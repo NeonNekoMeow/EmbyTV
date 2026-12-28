@@ -48,6 +48,8 @@ object NetworkModule {
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
+        // Emby's DeviceProfile requires explicit default values (e.g. hls/ts/h264, Method=External).
+        encodeDefaults = true
     }
 
     @Provides

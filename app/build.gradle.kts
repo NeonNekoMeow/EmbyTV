@@ -48,6 +48,11 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            // libmpv bundles libc++_shared.so for every ABI; keep a single copy if another
+            // native dependency contributes the same runtime library.
+            pickFirsts += listOf("**/libc++_shared.so")
+        }
     }
 }
 
@@ -111,6 +116,7 @@ dependencies {
     implementation(libs.androidx.media3.ui) {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
     }
+    implementation(libs.mpv.lib)
 
     // Unit tests. MockWebServer + coroutines-test are ready for request-count / TTL guards.
     testImplementation(libs.junit)

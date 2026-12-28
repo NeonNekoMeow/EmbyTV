@@ -163,6 +163,28 @@ interface EmbyApi {
         @Path("itemId") itemId: String,
     ): Response<Unit>
 
+    // Stage 5: playback info and session reporting. All POSTs are never retried.
+
+    /** Resolves DirectPlay / Transcode stream information for one item. */
+    @POST("Items/{itemId}/PlaybackInfo")
+    suspend fun getPlaybackInfo(
+        @Path("itemId") itemId: String,
+        @Query("userId") userId: String,
+        @Body request: PlaybackInfoRequestDto,
+    ): PlaybackInfoResponseDto
+
+    /** First playback notification for one play session. */
+    @POST("Sessions/Playing")
+    suspend fun reportPlaying(@Body request: PlayingSessionRequestDto): Response<Unit>
+
+    /** Periodic or event-driven progress notification. */
+    @POST("Sessions/Playing/Progress")
+    suspend fun reportProgress(@Body request: PlayingSessionRequestDto): Response<Unit>
+
+    /** Single terminal notification for one play session. */
+    @POST("Sessions/Playing/Stopped")
+    suspend fun reportStopped(@Body request: PlayingStoppedRequestDto): Response<Unit>
+
     companion object {
         const val DETAIL_FIELDS: String =
             "Overview,Genres,People,CommunityRating,OfficialRating,RunTimeTicks,MediaSources," +

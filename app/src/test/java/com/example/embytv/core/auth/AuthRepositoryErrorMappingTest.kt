@@ -6,6 +6,10 @@ import com.example.embytv.core.network.LoginRequestDto
 import com.example.embytv.core.network.LoginResponseDto
 import com.example.embytv.core.network.MediaItemDto
 import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.PlaybackInfoRequestDto
+import com.example.embytv.core.network.PlaybackInfoResponseDto
+import com.example.embytv.core.network.PlayingSessionRequestDto
+import com.example.embytv.core.network.PlayingStoppedRequestDto
 import com.example.embytv.core.network.PublicSystemInfoDto
 import com.example.embytv.core.network.SystemInfoDto
 import com.example.embytv.core.network.UserDto
@@ -265,5 +269,20 @@ class AuthRepositoryErrorMappingTest {
 
         override suspend fun markUnfavorite(userId: String, itemId: String): Response<Unit> =
             error("markUnfavorite not configured")
+
+        override suspend fun getPlaybackInfo(
+            itemId: String,
+            userId: String,
+            request: PlaybackInfoRequestDto,
+        ): PlaybackInfoResponseDto = error("getPlaybackInfo not configured")
+
+        override suspend fun reportPlaying(request: PlayingSessionRequestDto): Response<Unit> =
+            error("reportPlaying not configured")
+
+        override suspend fun reportProgress(request: PlayingSessionRequestDto): Response<Unit> =
+            error("reportProgress not configured")
+
+        override suspend fun reportStopped(request: PlayingStoppedRequestDto): Response<Unit> =
+            error("reportStopped not configured")
     }
 }

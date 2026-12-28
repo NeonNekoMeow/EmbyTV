@@ -1,0 +1,326 @@
+package com.example.embytv.core.player
+
+import android.view.Surface
+import com.example.embytv.core.datastore.AuthSession
+import com.example.embytv.core.datastore.SessionSnapshot
+import com.example.embytv.core.datastore.SessionSnapshotProvider
+import com.example.embytv.core.network.EmbyApi
+import com.example.embytv.core.network.EmbyAuthInterceptor
+import com.example.embytv.core.network.EmbyBaseUrlInterceptor
+import com.example.embytv.core.network.EmbyDefaults
+import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.PlaybackInfoRequestDto
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+private val TEST_JSON = kotlinx.serialization.json.Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    encodeDefaults = true
+}
+
+class FakeSessionProvider(
+    serverUrl: String,
+    token: String = "secret-token-1234",
+) : SessionSnapshotProvider {
+    private val snapshot = SessionSnapshot(
+        session = AuthSession(
+            serverUrl = serverUrl,
+            serverName = "Test Server",
+            serverId = "srv-1",
+            sessionId = "sess-1",
+            userId = "user-1",
+            userName = "Tester",
+            accessToken = token,
+            deviceId = "device-uuid-1234",
+        ),
+        deviceId = "device-uuid-1234",
+    )
+
+    override fun currentSnapshot(): SessionSnapshot = snapshot
+    override suspend fun getOrCreateDeviceId(): String = "device-uuid-1234"
+}
+
+class FakePreferences(
+    var defaultEngineValue: PlayerEngineType = PlayerEngineType.MEDIA3,
+) : PlayerPreferencesStore {
+    override suspend fun defaultEngine(): PlayerEngineType = defaultEngineValue
+    override suspend fun setDefaultEngine(type: PlayerEngineType) {
+        defaultEngineValue = type
+    }
+    override fun maxStreamingBitrate(): Long = DeviceProfiles.DEFAULT_MAX_STREAMING_BITRATE
+}
+
+class FakePlayerEngine(
+    override val type: PlayerEngineType,
+) : PlayerEngine {
+    private val _state = MutableStateFlow(PlayerEngineState())
+    override val state: StateFlow<PlayerEngineState> = _state.asStateFlow()
+    private val _errors = MutableSharedFlow<PlayerEngineError>(extraBufferCapacity = 8)
+    override val errors: SharedFlow<PlayerEngineError> = _errors.asSharedFlow()
+
+    val seekCalls = mutableListOf<Long>()
+    val prepareCalls = mutableListOf<Pair<String, Long>>()
+    var released: Boolean = false
+    var surfaceAttached: Boolean = false
+
+    override fun attachSurface(surface: Surface) {
+        surfaceAttached = true
+    }
+
+    override fun detachSurface() {
+        surfaceAttached = false
+    }
+
+    override fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long) {
+        prepareCalls += plan.streamUrl to startPositionMs
+        _state.update {
+            it.copy(
+                positionMs = startPositionMs,
+                durationMs = 600_000L,
+                isReady = true,
+                audioTracks = listOf(PlayerTrack(0, 1, "Audio")),
+                subtitleTracks = listOf(PlayerTrack(1, 1, "中文字幕")),
+                selectedAudioTrack = PlayerTrack(0, 1, "Audio"),
+            )
+        }
+    }
+
+    override fun play() {
+        _state.update { it.copy(isPlaying = true) }
+    }
+
+    override fun pause() {
+        _state.update { it.copy(isPlaying = false) }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        seekCalls += positionMs
+        _state.update { it.copy(positionMs = positionMs) }
+    }
+
+    override fun selectAudioTrack(track: PlayerTrack) {
+        _state.update { it.copy(selectedAudioTrack = track) }
+    }
+
+    override fun selectSubtitleTrack(track: PlayerTrack?) {
+        _state.update { it.copy(selectedSubtitleTrack = track) }
+    }
+
+    override fun release() {
+        released = true
+    }
+
+    fun emitError() {
+        _errors.tryEmit(PlayerEngineError.Playback("fake playback error"))
+    }
+
+    fun setPosition(positionMs: Long) {
+        _state.update { it.copy(positionMs = positionMs) }
+    }
+}
+
+class FakeEngineFactory(
+    var createFails: Boolean = false,
+) : PlayerEngineFactory {
+    val created = mutableListOf<FakePlayerEngine>()
+
+    override fun create(type: PlayerEngineType): PlayerEngine {
+        if (createFails) throw IllegalStateException("engine creation failed")
+        return FakePlayerEngine(type).also { created += it }
+    }
+
+    fun activeCount(): Int = created.count { !it.released }
+    fun latest(): FakePlayerEngine = created.last()
+}
+
+/** MockWebServer dispatcher emulating PlaybackInfo and session reporting endpoints. */
+class PlaybackDispatcher(
+    var directPlay: Boolean = true,
+    var playbackInfoStatus: Int = 200,
+    var failPlaybackInfoAfterFirst: Boolean = false,
+) : Dispatcher() {
+    val requests = Collections.synchronizedList(mutableListOf<RecordedRequest>())
+    val playbackInfoCalls = AtomicInteger(0)
+
+    override fun dispatch(request: RecordedRequest): MockResponse {
+        requests.add(request)
+        val path = request.path.orEmpty()
+        return when {
+            path.contains("/PlaybackInfo") -> {
+                val count = playbackInfoCalls.incrementAndGet()
+                if (playbackInfoStatus != 200 || (failPlaybackInfoAfterFirst && count > 1)) {
+                    MockResponse().setResponseCode(playbackInfoStatus.takeIf { it != 200 } ?: 500)
+                } else {
+                    MockResponse()
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(playbackInfoJson(directPlay))
+                }
+            }
+            path.contains("/Sessions/Playing/Stopped") -> MockResponse().setResponseCode(204)
+            path.contains("/Sessions/Playing") -> MockResponse().setResponseCode(204)
+            else -> MockResponse().setResponseCode(404)
+        }
+    }
+
+    fun count(pathPart: String, method: String? = null): Int = synchronized(requests) {
+        requests.count { request ->
+            request.path.orEmpty().contains(pathPart) &&
+                (method == null || request.method == method)
+        }
+    }
+
+    fun countExact(path: String, method: String? = null): Int = synchronized(requests) {
+        requests.count { request ->
+            request.path == path && (method == null || request.method == method)
+        }
+    }
+
+    fun allRequests(): List<RecordedRequest> = synchronized(requests) { requests.toList() }
+}
+
+fun playbackInfoJson(directPlay: Boolean): String = """
+{
+  "PlaySessionId": "ps-1",
+  "PlayMethod": "${if (directPlay) "DirectPlay" else "Transcode"}",
+  "MediaSources": [
+    {
+      "Id": "source-1",
+      "Container": "mkv",
+      "SupportsDirectPlay": true,
+      "SupportsTranscoding": true,
+      "DirectStreamUrl": "/Videos/item-1/stream.mkv?Static=true",
+      "TranscodingUrl": "/Videos/item-1/master.m3u8",
+      "DefaultAudioStreamIndex": 0,
+      "DefaultSubtitleStreamIndex": 1,
+      "MediaStreams": [
+        {"Index": 0, "Type": "Audio", "Codec": "ac3", "DisplayTitle": "DTS 5.1", "IsDefault": true},
+        {"Index": 1, "Type": "Subtitle", "Codec": "srt", "Language": "chi", "IsDefault": true,
+         "IsExternal": true, "DeliveryUrl": "/Videos/item-1/Subtitles/1/Stream.srt"}
+      ]
+    }
+  ]
+}
+""".trimIndent()
+
+fun createPlaybackStack(
+    server: MockWebServer,
+): Triple<DefaultPlaybackRepository, EmbyApi, NetworkRequestLimiter> {
+    val provider = FakeSessionProvider(server.url("/emby").toString())
+    val limiter = NetworkRequestLimiter()
+    val client = OkHttpClient.Builder()
+        .addInterceptor(EmbyBaseUrlInterceptor(provider))
+        .addInterceptor(EmbyAuthInterceptor(provider))
+        .retryOnConnectionFailure(false)
+        .build()
+    val retrofit = Retrofit.Builder()
+        .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
+        .client(client)
+        .addConverterFactory(TEST_JSON.asConverterFactory("application/json".toMediaType()))
+        .build()
+    val api = retrofit.create(EmbyApi::class.java)
+    return Triple(
+        DefaultPlaybackRepository(api, limiter, provider, FakePreferences()),
+        api,
+        limiter,
+    )
+}
+
+/** In-memory PlaybackRepository for deterministic virtual-time tests (zero real HTTP). */
+class RecordingPlaybackRepository(
+    var directPlay: Boolean = true,
+) : PlaybackRepository {
+    val playbackInfoRequests = mutableListOf<PlaybackInfoRequestDto>()
+    val directPlayFlags = mutableListOf<Boolean>()
+    val playingRequests = mutableListOf<PlaybackSessionPlan>()
+    val progressEvents = mutableListOf<String>()
+    val stoppedRequests = mutableListOf<PlaybackSessionPlan>()
+
+    override suspend fun fetchPlan(
+        itemId: String,
+        mediaSourceId: String?,
+        engineType: PlayerEngineType,
+        enableDirectPlay: Boolean,
+        itemTitle: String,
+    ): PlaybackSessionPlan {
+        playbackInfoRequests += PlaybackInfoRequestDto(
+            userId = "user-1",
+            deviceProfile = DeviceProfiles.forEngine(engineType, enableDirectPlay),
+            enableDirectPlay = if (enableDirectPlay) null else false,
+        )
+        directPlayFlags += enableDirectPlay
+        val isDirect = enableDirectPlay && directPlay
+        val audio = PlaybackStream(0, "Audio", "ac3", "Audio")
+        val subtitle = PlaybackStream(
+            embyIndex = 1,
+            type = "Subtitle",
+            codec = "srt",
+            displayTitle = "中文",
+            language = "chi",
+            isExternal = true,
+            deliveryUrl = "http://emby.invalid/Videos/$itemId/Subtitles/1/Stream.srt",
+        )
+        return PlaybackSessionPlan(
+            itemId = itemId,
+            userId = "user-1",
+            serverUrl = "http://emby.invalid",
+            itemTitle = itemTitle,
+            streamUrl = if (isDirect) {
+                "http://emby.invalid/Videos/$itemId/stream.mkv?Static=true"
+            } else {
+                "http://emby.invalid/Videos/$itemId/master.m3u8"
+            },
+            isDirectPlay = isDirect,
+            playSessionId = "ps-1",
+            mediaSourceId = "source-1",
+            audioStreams = listOf(audio),
+            subtitleStreams = listOf(subtitle),
+            defaultAudioStream = audio,
+            defaultSubtitleStream = subtitle,
+        )
+    }
+
+    override suspend fun reportPlaying(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
+    ): Result<Unit> {
+        playingRequests += plan
+        return Result.success(Unit)
+    }
+
+    override suspend fun reportProgress(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
+        eventName: String,
+    ): Result<Unit> {
+        progressEvents += eventName
+        return Result.success(Unit)
+    }
+
+    override suspend fun reportStopped(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+    ): Result<Unit> {
+        stoppedRequests += plan
+        return Result.success(Unit)
+    }
+}

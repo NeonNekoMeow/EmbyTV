@@ -1,0 +1,41 @@
+package com.example.embytv.core.player
+
+import android.view.Surface
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** Immutable snapshot of one engine's playback state. */
+data class PlayerEngineState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val isReady: Boolean = false,
+    val isBuffering: Boolean = false,
+    val ended: Boolean = false,
+    val audioTracks: List<PlayerTrack> = emptyList(),
+    val subtitleTracks: List<PlayerTrack> = emptyList(),
+    val selectedAudioTrack: PlayerTrack? = null,
+    val selectedSubtitleTrack: PlayerTrack? = null,
+)
+
+/** Kernel-independent playback engine contract. UI never talks to ExoPlayer or MPVLib directly. */
+interface PlayerEngine {
+    val type: PlayerEngineType
+    val state: StateFlow<PlayerEngineState>
+    val errors: SharedFlow<PlayerEngineError>
+
+    fun attachSurface(surface: Surface)
+    fun detachSurface()
+    fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long = 0L)
+    fun play()
+    fun pause()
+    fun seekTo(positionMs: Long)
+    fun selectAudioTrack(track: PlayerTrack)
+    fun selectSubtitleTrack(track: PlayerTrack?)
+    fun release()
+}
+
+/** Creates one engine at a time; injected into PlaybackController. */
+interface PlayerEngineFactory {
+    fun create(type: PlayerEngineType): PlayerEngine
+}

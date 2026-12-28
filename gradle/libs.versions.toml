@@ -18,6 +18,7 @@ kotlinxSerializationJson = "1.8.1"
 coroutines = "1.10.2"
 coil = "3.2.0"
 media3 = "1.8.0"
+mpvLib = "1.0.0"
 junit = "4.13.2"
 
 [libraries]
@@ -61,6 +62,9 @@ androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", versi
 androidx-media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
 androidx-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+
+# mpv native player (Maven Central, includes arm64-v8a / armeabi-v7a / x86 / x86_64, 16KB aligned)
+mpv-lib = { module = "dev.jdtech.mpv:libmpv", version.ref = "mpvLib" }
 
 # Tests
 junit = { module = "junit:junit", version.ref = "junit" }

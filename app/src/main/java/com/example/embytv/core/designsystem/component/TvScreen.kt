@@ -32,14 +32,26 @@ fun TvScreen(
             contentColor = MaterialTheme.colorScheme.onBackground,
         ),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    horizontal = TvLayoutDefaults.OverscanHorizontal,
-                    vertical = TvLayoutDefaults.OverscanVertical,
-                ),
-            content = content,
-        )
+        TvOverscan(content = content)
     }
+}
+
+/**
+ * Overscan-only safe area for transparent overlays (e.g. player controls) where the page surface
+ * background must not cover full-bleed video. Uses the exact same 48dp/32dp values as [TvScreen].
+ */
+@Composable
+fun TvOverscan(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(
+                horizontal = TvLayoutDefaults.OverscanHorizontal,
+                vertical = TvLayoutDefaults.OverscanVertical,
+            ),
+        content = content,
+    )
 }

@@ -5,12 +5,12 @@
 ## 1. 项目定位与当前阶段
 
 - 目标：使用 Kotlin + Jetpack Compose for TV 构建 Emby Android TV 客户端。
-- **当前阶段（Stage 4：详情页 + 媒体库网格页 + 搜索页，并打通导航）在 Stage 3 基础上交付浏览与搜索闭环。**
-  - 登录/会话闭环与 Stage 3 首页行为保持不变；首页卡片点击导航至 `detail/{itemId}`，顶部增加“搜索”入口，媒体库行标题/更多入口可进入 `library/{libraryId}`。
-  - 新增详情页（电影/剧集/单集）、媒体库网格分页页、搜索页；**不实现视频播放**（“播放/继续播放”按钮回调 `onPlay(itemId, mediaSourceId?)` 打印参数占位）；`feature/player`、`feature/settings` 仍为占位页，尚无 `core/player` 目录（播放器阶段创建）。
+- **当前阶段（Stage 5：全屏播放器核心，Media3 + mpv 双内核）在 Stage 4 基础上交付播放闭环。**
+  - 登录/会话、首页、详情、媒体库网格与搜索保持 Stage 4 行为；详情“播放/继续播放”通过 `onPlay(itemId, mediaSourceId?)` 启动独立 `PlayerActivity`（不传 token/serverUrl，会话由 `SessionStore` 提供）。
+  - 播放器支持 **Media3（ExoPlayer）与 mpv（libmpv）双内核**、手动切换内核、设备配置驱动的 DirectPlay/Transcode 决策与播放进度上报；本阶段只做播放内核、双内核切换与基础控制栏，选集等增强留待后续阶段；`feature/settings` 仍为占位页。
 - 单模块 `:app`，`namespace` / `applicationId` 为 `com.example.embytv`，源码根包 `com.example.embytv`，按功能/核心域分包隔离。
 - SDK：`minSdk = 26`，`compileSdk = 36`，`targetSdk = 36`，JVM 17。
-- 工具链版本集中在 `gradle/libs.versions.toml`（AGP 8.13.2、Kotlin 2.2.21、KSP、Hilt 2.57.2、Compose BOM、`androidx.tv:tv-material:1.0.1`、`androidx.tv:tv-foundation:1.0.0-alpha11`、Coil 3、Media3、Retrofit、OkHttp、DataStore、JUnit4、coroutines-test、MockWebServer）。
+- 工具链版本集中在 `gradle/libs.versions.toml`（AGP 8.13.2、Kotlin 2.2.21、KSP、Hilt 2.57.2、Compose BOM、`androidx.tv:tv-material:1.0.1`、`androidx.tv:tv-foundation:1.0.0-alpha11`、Coil 3、Media3 1.8.0、`dev.jdtech.mpv:libmpv:1.0.0`、Retrofit、OkHttp、DataStore、JUnit4、coroutines-test、MockWebServer）。
 
 ### 验收命令（每一阶段都必须通过）
 
@@ -29,10 +29,10 @@
   - **禁止**在 TV 界面中使用手机端的 `androidx.compose.material3.Button`、`Card` 等 Material3 组件或主题。
   - 主题为纯暗色（背景 `#0F1115`），无蓝色强调色/蓝色焦点。
 - DI：Hilt（`@HiltAndroidApp`、`@AndroidEntryPoint`、`@HiltViewModel`、`@InstallIn`）。Compose 导航使用 Navigation Compose + `hilt-navigation-compose`。
-- 网络：Retrofit + OkHttp + kotlinx.serialization（`Json { ignoreUnknownKeys = true }`，当前还开启 `coerceInputValues = true`）。
-- 持久化：DataStore Preferences（仅会话元数据与稳定的随机设备 UUID；**永远不持久化密码**；`allowBackup=false`）。
+- 网络：Retrofit + OkHttp + kotlinx.serialization（`Json { ignoreUnknownKeys = true }`，当前还开启 `coerceInputValues = true`、`encodeDefaults = true`，确保 Emby DeviceProfile 的默认值也显式写入 JSON）。
+- 持久化：DataStore Preferences（会话元数据、稳定的随机设备 UUID 与播放器默认内核偏好；**永远不持久化密码**；`allowBackup=false`）。
 - 图片：Coil 3（`coil-compose`）+ `coil-network-okhttp`，复用 Hilt 单例 `OkHttpClient`，并配置有界内存缓存与磁盘缓存。
-- 播放器依赖：Media3 **仅声明依赖** `media3-exoplayer`、`media3-exoplayer-hls`、`media3-datasource-okhttp`、`media3-ui`；当前阶段不写播放逻辑。
+- 播放器依赖：Media3 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-datasource-okhttp`、`media3-ui` 实际用于 `Media3PlayerEngine`；mpv 使用 Maven Central 坐标 `dev.jdtech.mpv:libmpv:1.0.0`（AAR SHA-256 `df146592480fc8418415a06b1f1a1d6318b0088e21f52254b0e9a82b61ca8fa2`，来自 `jarnedemeulemeester/libmpv-android` v1.0.0；`minCompileSdk=36`，与本项目 compileSdk 36 一致；1.1.0 要求 compileSdk 37 故不采用；含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 且 `PT_LOAD Align=0x4000` 支持 16KB 页对齐；严禁运行时下载 so）。`MpvBridge` 隔离第三方绑定，JVM 单测不加载 native so。
   - 四个 Media3 1.8.0 依赖都必须保留 `exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")`：`media3-common:1.8.0` 传递引入过时的 `kotlin-bom:1.8.0` 平台约束，与 Kotlin 2.2.21 stdlib 组合会在 Gradle 8.14.9 触发 `Corrupt serialized resolution result`，导致 `processDebugResources`/`dependencies` 失败。Kotlin stdlib 由 Kotlin 插件统一提供，排除该 BOM 不影响 Media3 功能；移除该排除前必须重新验证构建。
 - 测试依赖：JUnit 4、`kotlinx-coroutines-test`、`com.squareup.okhttp3:mockwebserver`。
 - 本地 HTTP：自建 Emby 服务器常用局域网明文 HTTP，因此 manifest 开启 `usesCleartextTraffic=true`；不要在任何地方记录密码/令牌。
@@ -51,6 +51,7 @@
   - 无 ActionBar 暗色主题 `@style/Theme.EmbyTv`
 - 权限：`INTERNET`、`ACCESS_NETWORK_STATE`。
 - 自适应启动图标位于 `mipmap-anydpi-v26/`。
+- 独立全屏播放 Activity：`android:name=".feature.player.PlayerActivity"`、`android:exported="false"`、`android:screenOrientation="sensorLandscape"`、`@style/Theme.EmbyTv`；播放时设置 `FLAG_KEEP_SCREEN_ON`。Intent extras 仅传 `itemId` 与可选 `mediaSourceId`，不传 token/serverUrl。
 
 ## 4. UI / 焦点 / 安全区规范（全局强制）
 
@@ -62,6 +63,7 @@
    - 焦点动画约 120ms；边框、背景、裁剪共享同一 `shape`。
 3. **页面背景** `#0F1115`（`EmbyTvColors.Background` / `tv_background`）。配色只使用 `core/designsystem/theme` 的中性暗色，不引入蓝色。
 4. **每页必须有 overscan 安全区**：水平 `48.dp`、垂直 `32.dp`，统一由 `core/designsystem/TvScreen.kt` 的 `TvScreen` 提供；功能页面不得绕过它。
+   - **播放器例外（Stage 5）**：视频画面允许全屏铺满（`#0F1115` 背景），overscan 安全区只作用于控制层、顶部提示、Toast 与对话框/错误页；控制层通过同一文件提供的 `TvOverscan`（48dp/32dp）叠加透明遮罩实现，错误页直接用 `TvScreen`。
 5. 当前首页 `HomeScreen`（仅 `Authenticated` 时显示）：
    - 顶部显示首页标题、“已连接 {serverName} - 用户 {userName}”、可 D-pad 聚焦的“刷新”“设置”“退出登录”按钮；保留应用设置占位入口；刷新中显示“刷新中…”并禁用。
    - 使用 `androidx.tv.foundation.lazy` 的 `TvLazyColumn` + 每行 `TvLazyRow`；行顺序为继续观看（非空才显示）、接下来看（非空才显示）、最新添加 - {库名}（非空才显示）。
@@ -89,6 +91,7 @@ com.example.embytv
 │   ├── home/                   HomeRepository、HomeModels（LibraryView/HomeItem）、首页行缓存
 │   ├── detail/                 DetailRepository、DetailModels（DetailItem/SeasonInfo/EpisodeInfo）、缓存 key
 │   ├── library/                LibraryRepository、LibraryModels（GridItem/SearchFilter）、分页与搜索缓存 key
+│   ├── player/                 PlayerEngineType、PlayerEngine、Media3PlayerEngine、MpvPlayerEngine、MpvBridge/MpvLibBridge、PlayerEngineFactory、PlaybackRepository、PlaybackSessionPlan、DeviceProfiles、PlaybackStreamResolver、MpvTrackMapper、DirectPlayFallbackPolicy、SeekDebouncer、ProgressReporter、PlayerPreferences、PlaybackController
 │   ├── network/                EmbyApi、拦截器、DTO、URL 构建、日志脱敏、NetworkRequestLimiter（Semaphore(4)）、Hilt NetworkModule
 │   │   └── cache/              TtlCache、EmbyCacheTtls
 │   └── designsystem/           TvLayoutDefaults、theme/、TvScreen、TvButton、TvTextField、TvPosterCard、TvPlaceholderScreen、TvFocusable
@@ -98,7 +101,7 @@ com.example.embytv
     ├── detail/                 DetailViewModel + DetailUiState + DetailScreen/DetailRoute（电影/剧集/单集）
     ├── library/                LibraryViewModel + LibraryUiState + LibraryScreen/LibraryRoute（StartIndex 分页网格）
     ├── search/                 SearchViewModel + SearchUiState + SearchScreen/SearchRoute（500ms 防抖 + 类型筛选）
-    ├── player/                 PlayerScreen 占位
+    ├── player/                 PlayerActivity + PlayerViewModel + PlayerUiState + PlayerScreen（全屏控制层）
     └── settings/               SettingsScreen 占位
 ```
 
@@ -271,23 +274,31 @@ com.example.embytv
 - 仅幂等 GET 自动重试，最多 2 次，延迟 1s、3s；400/401/403/404 不重试；POST 不自动重试。
 - WebSocket 仅前台重连，指数 5s → 10s → 30s → 60s，后台/离开页面必须取消。
 
-## 13. 播放器与播放保护规则（后续播放器阶段强制）
+## 13. 播放器与播放保护规则（Stage 5 强制）
 
-当前阶段仅包含 `feature/player` 占位页与 Media3 依赖声明（尚无 `core/player` 包）；实现播放器时必须遵守：
-
+- 双内核架构：`core/player` 定义内核无关 `PlayerEngine` 接口与 `PlayerEngineType(MEDIA3, MPV)`；UI 只调用 `PlaybackController`/`PlayerViewModel`，不直接调用 ExoPlayer 或 MPVLib。
+  - 默认内核 `MEDIA3`，由 `PlayerPreferences`（DataStore）持久化，可切 `MPV`。
+  - 手动切内核：取消旧 prepare 任务，复用当前 `PlaybackSessionPlan` 与 `PlaySessionId`（0 次新增 `PlaybackInfo`、0 次重复 `Playing`），保存 `positionMs` 与播放/暂停状态 → 释放旧引擎并清空其回调 → 创建/绑定新引擎并从该位置恢复；切换互斥锁防连点双发音；切换期间屏蔽 seek。
+  - `MpvBridge` 隔离第三方绑定，`MpvPlayerEngine` 严格按 create/init → 设置 option → init 后监听事件/property → attach surface → `loadfile(url)`；`surfaceDestroyed` 先暂停并 detach surface；`release()` 幂等且释放后不再更新 UI。
+  - mpv 鉴权通过 `http-header-fields` 设置 `X-Emby-Token` / Authorization，token 绝不进 URL、日志、Toast 或异常 message；外挂字幕 `sub-add <URL>`；ass/ssa 在 mpv 可渲染，Media3 本阶段不支持并跳过。
+  - 音轨/字幕映射用纯 Kotlin `MpvTrackMapper` 结合 MediaStreams 顺序与 mpv `track-list` 建立 Emby Index→`aid`/`sid` 映射；切轨优先本地选轨，不重新请求 `PlaybackInfo`。
 - **`PlaybackInfo` 调用时机严格受限**：
-  - 仅在**开始播放**时请求一次 `PlaybackInfo`；
-  - 或在 DirectPlay 播放失败时自动回退转码一次；
-  - 或当服务器要求 remux（如音频轨/字幕轨切换）时；
-  - **绝不在 seek（拖动/快进快退）时重新请求 `PlaybackInfo`**。
+  - 仅在**开始播放**时请求一次 `POST Items/{itemId}/PlaybackInfo?userId={userId}`（进行中 Job 保护，重复触发忽略）；
+  - 或在 DirectPlay 播放失败时由会话级 `AtomicBoolean transcodeFallbackUsed` 自动回退转码**最多 1 次**（切内核不重置，从出错前 `positionMs` 续播，顶部提示“已切换服务端转码”）；
+  - 或当服务器要求 remux 时；
+  - **绝不在 seek（拖动/快进快退）、切内核、音频焦点恢复时重新请求 `PlaybackInfo`**；已是 Transcode 再失败或第二次 DirectPlay 失败直接进错误态，显示可聚焦“重试”“切换内核播放”，绝不自动循环。
 - 进度上报：
-  - 由**唯一一个串行循环**负责：`while (isActive) { report(); delay(10_000) }`；
-  - 禁止重叠的 `fixedRateTimer`、多个并发上报协程或按视频帧/渲染回调逐帧上报；
-  - 上报失败静默丢弃，不重试、不阻塞播放、不弹错。
-- 停止上报：
-  - `Stopped`（`POST /Sessions/Playing/Stopped`）每个播放会话**只发送一次**，用 `AtomicBoolean` 保证幂等；
-  - 发送 `Stopped` 前必须先取消进度上报循环；离开播放页/应用切后台/销毁播放器时同样先停循环再发送。
-- 播放器错误不得触发无界重试或循环 `PlaybackInfo`；最多按上述规则执行一次直接播放→转码回退。
+  - `PositionTicks = positionMs * 10_000L`；公共字段 ItemId、MediaSourceId、PositionTicks、AudioStreamIndex、SubtitleStreamIndex、PlayMethod、PlaySessionId；`Progress` 额外带 `EventName="timeupdate"`；统一走 `EmbyApi` 与 `NetworkRequestLimiter`，POST 绝不自动重试、不打印 body/header。
+  - `Playing` 每个播放会话只发 1 次（切内核不重复）；周期 `Progress` 由**唯一一个串行循环**负责：`while (isActive) { reportProgressSafely(); delay(10_000) }`，单次请求带 8 秒超时，失败静默丢弃、不重试、不阻塞下一轮；禁止 `fixedRateTimer`、多个并发上报协程或按帧回调逐帧上报。
+  - pause/unpause/seek 额外 Progress 做 1 秒内合并节流；seek 完成后最多合并上报一次。
+- 停止与生命周期：
+  - `Stopped`（`POST /Sessions/Playing/Stopped`）每个播放会话**只发送一次**，用会话级 `AtomicBoolean` 保证幂等，`withContext(NonCancellable)` + `withTimeoutOrNull(3_000)`；Activity finish 与 ViewModel.onCleared 两条路径都调也只发一次。
+  - 发送 `Stopped` 前必须先取消周期上报循环；**只有退出播放页/finish/onDestroy 才发送 `Stopped`**。
+  - `onStop`（切后台）约定为“暂停 + 立即上报一次当前 Progress（防重复），**暂不结束播放会话、不发 Stopped**”；`onStart` 仅在切后台前处于播放状态时恢复（不重新请求 `PlaybackInfo`）。
+- 控制与防按键风暴：
+  - 底部控制层默认显示，任意遥控器按键唤醒；播放中无操作 5 秒自动隐藏（单个 Job 取消旧 delay 再重新计时）；隐藏时按 DPAD_CENTER 只唤出控制层，`MEDIA_PLAY_PAUSE` 直接切换暂停/播放；首次进入焦点落在“播放/暂停”。
+  - seek 支持左/右方向键或聚焦进度条，连续按/长按只更新预览目标时间，经 **500ms debounce** 合并后只调用一次当前引擎 `seekTo(targetMs)`；禁止每次 onKeyEvent 直接 seekTo；切内核互斥期间屏蔽 seek。
+  - Media3 设置 `AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_MOVIE)` 并处理音频焦点丢失自动暂停；mpv 同样响应 `AUDIOFOCUS_LOSS` 自动暂停。
 
 ## 14. 后续阶段开发约定
 
@@ -366,6 +377,9 @@ com.example.embytv
   - `feature/detail/DetailViewModelTest.kt`：详情/季/集接口与 60s 缓存、快速切季取消旧请求、标记已看/收藏本地更新且不重拉详情 GET、精确失效 Resume 缓存。
   - `feature/library/LibraryViewModelTest.kt`：空数组与 `<50` 条时多次 `loadMore()` 零请求、StartIndex 去重、乱序响应序列号守卫、首屏 30s 缓存。
   - `feature/search/SearchViewModelTest.kt`：快速输入连续变化防抖后仅 1 次搜索请求、空白查询零请求、筛选 chip 走统一查询流并取消旧请求。
+  - `core/player/DeviceProfilesTest.kt`：Media3 与 mpv DirectPlay/Subtitle 差异与相同 HLS ts h264 转码配置。
+  - `core/player/PlaybackStreamResolverTest.kt`：DirectStreamUrl 绝对/相对与 `/emby` base path、无 DirectStreamUrl 拼流、TranscodingUrl、URL 无 token、默认音轨/中文字幕、Emby Index→mpv aid/sid 映射、Ticks 换算边界。
+  - `core/player/PlaybackProtectionTest.kt`：500ms seek debounce（5 次方向键仅 1 次 seekTo 且 0 次 PlaybackInfo）、虚拟时间 25 秒 Progress ≤3 次、连续 5 次停止只发 1 次 Stopped、Media3/mpv 两种默认内核 DirectPlay 连续失败各最多 2 次 PlaybackInfo、播放中双向切内核 2 次仍 PlaybackInfo=1/Playing=1/单上报循环/Stopped≤1。
 - 关键实现文件：
   - `core/network/cache/TtlCache.kt`、`EmbyCacheTtls.kt`
   - `core/network/EmbyImageUrlBuilder.kt`、`NetworkTimeouts.kt`、`NetworkModule.kt`、`EmbyApi.kt`、`EmbyDtos.kt`
@@ -377,6 +391,7 @@ com.example.embytv
   - `feature/detail/`、`feature/library/`、`feature/search/`
   - `core/network/NetworkRequestLimiter.kt`、`core/common/MonotonicClock.kt`
   - `core/network/EmbyAuthInterceptor.kt`、`EmbyBaseUrlInterceptor.kt`、`EmbyAuthorization.kt`、`LogRedactor.kt`、`EmbyNetworkLoggingInterceptor.kt`
+  - `core/player/...`、`feature/player/...`
   - `core/designsystem/...`、`feature/home/...`、`feature/login/...`、`navigation/...`、`MainActivity.kt`、`EmbyTvApplication.kt`
 - 真机手动验证步骤（写入交付说明并随阶段更新）：
   1. 错误地址：输入不存在 IP / 非 Emby HTTP 服务 / 不可达地址，分别确认中文错误、按钮恢复、无缓存写入。
@@ -402,7 +417,7 @@ com.example.embytv
 
 ## 18. Stage 4 详情 / 媒体库网格 / 搜索规则（强制）
 
-- 路由：`home`、`library/{libraryId}`、`detail/{itemId}`、`search`（另保留 `player`、`settings` 占位）。返回首页/库列表时若缓存未过期，直接展示缓存并恢复上次焦点，不闪 Loading、不重发请求；焦点记忆使用 `SavedStateHandle` 或 `core/common/FocusMemoryStore` 内存 Map。
+- 路由：`home`、`library/{libraryId}`、`detail/{itemId}`、`search`（另保留 `settings` 占位；播放走独立 `PlayerActivity`）。返回首页/库列表时若缓存未过期，直接展示缓存并恢复上次焦点，不闪 Loading、不重发请求；焦点记忆使用 `SavedStateHandle` 或 `core/common/FocusMemoryStore` 内存 Map。
 - 详情接口（相对路径，经 `NetworkRequestLimiter` Semaphore(4)，TTL 60s）：
   - `GET Users/{userId}/Items/{itemId}?Fields=Overview,Genres,People,CommunityRating,OfficialRating,RunTimeTicks,MediaSources,ChildCount,SeriesName,SeasonName,ProductionYear,Studios`，key `detail:item:{userId}:{itemId}`。
   - `GET Shows/{seriesId}/Seasons?userId={userId}`，key `detail:seasons:{userId}:{seriesId}`；`GET Shows/{seriesId}/Episodes?userId={userId}&SeasonId={seasonId}&Fields=Overview,RunTimeTicks`，key `detail:episodes:{userId}:{seriesId}:{seasonId}`。
@@ -411,4 +426,17 @@ com.example.embytv
 - 写操作：`POST`/`DELETE Users/{userId}/PlayedItems/{itemId}`、`POST`/`DELETE Users/{userId}/FavoriteItems/{itemId}`；进行中禁用按钮防连点、POST/DELETE 绝不自动重试。成功后立即本地更新 StateFlow 中 item/episode/season 的 `UserData.Played`、`PlayedPercentage`、`IsFavorite`，仅精确失效相关 `detail:` 缓存与 `home:resume:{userId}`，绝不重新发起整页或全首页 GET。
 - 媒体库网格：`GET Users/{userId}/Items?ParentId={libraryId}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit=50&Fields=PrimaryImageAspectRatio`，按页缓存 30s（`FIRST_PAGE_MILLIS`）；`TvLazyVerticalGrid` + 手写 StartIndex 分页，剩余可见项 <=10 时触发 `loadMore()`；in-flight 锁 + 已加载 StartIndex 集合 + 序列号守卫；空数组、`items.size < 50`、已加载总数 >= `TotalRecordCount` 任一满足即 `canLoadMore=false`，此后绝不再请求。
 - 搜索：顶部 `TvTextField` + 类型 chips（全部/电影/剧集），统一查询流 `combine(query, filter)` → `debounce(500ms)` → `distinctUntilChanged()` → `flatMapLatest`（含空查询取消在途请求并清空结果）；trim 后空白绝不发 `SearchTerm` 为空的全库扫描；`GET Users/{userId}/Items?SearchTerm={encoded}&Recursive=true&IncludeItemTypes=Movie,Series&Limit=40&Fields=PrimaryImageAspectRatio`。
-- 详情默认焦点在“播放”或“继续播放 xx:xx”；季横向列表、集卡片列表与操作按钮行之间上下左右可达、无焦点死区；单集详情展示 `SeriesName`、S/E、剧情与播放按钮；点击集进入 `detail/{episodeId}`。播放按钮只通过 `onPlay(itemId, mediaSourceId?)` 打印参数占位，不实现播放器。
+- 详情默认焦点在“播放”或“继续播放 xx:xx”；季横向列表、集卡片列表与操作按钮行之间上下左右可达、无焦点死区；单集详情展示 `SeriesName`、S/E、剧情与播放按钮；点击集进入 `detail/{episodeId}`。播放按钮通过 `onPlay(itemId, mediaSourceId?)` 启动独立 `PlayerActivity`（Stage 5 起）。
+
+## 19. Stage 5 播放核心验收与真机清单（强制）
+
+- 构建与单测：`.\gradlew.bat assembleDebug`、`.\gradlew.bat testDebugUnitTest`；同时确认 APK 内包含 `lib/<abi>/libmpv.so`（`unzip`/`jar tf` 或 apkanalyzer）。
+- 真机手动验证清单：
+  1. Media3 与 mpv 各自播放 MKV/H.264、H.265、DTS/TrueHD 音轨差异（Media3 DTS/TrueHD 转码，mpv 直放）。
+  2. 外挂 srt/ass 字幕：Media3 跳过 ass/ssa，mpv 可加载渲染。
+  3. 遥控器长按左右 seek 防抖（500ms 合并一次 seekTo，无 PlaybackInfo）。
+  4. 播放中 5 秒自动隐藏控制层；隐藏时按 OK 只唤出控制层；`MEDIA_PLAY_PAUSE` 直接暂停/播放。
+  5. 播放中手动双向切换内核 2 次，位置连续、不双发音、PlaybackInfo 与 Playing 各仅 1 次。
+  6. DirectPlay 失败自动转码一次并顶部提示“已切换服务端转码”，再次失败进错误页（可聚焦“重试”“切换内核播放”）。
+  7. 切后台（`onStop` 暂停 + 1 次 Progress，不发 Stopped）、返回键/finish/onDestroy 发 Stopped 且释放 Surface 无 crash。
+- logcat 过滤 tag：`PlayerActivity`、`PlayerViewModel`、`Media3PlayerEngine`、`MpvPlayerEngine`、`ProgressReporter`，确认日志无 token/密码泄露。

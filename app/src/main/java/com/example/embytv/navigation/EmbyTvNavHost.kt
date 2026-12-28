@@ -1,7 +1,5 @@
 package com.example.embytv.navigation
 
-import android.util.Log
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -9,11 +7,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.example.embytv.R
 import com.example.embytv.feature.detail.DetailRoute
 import com.example.embytv.feature.home.HomeRoute
 import com.example.embytv.feature.library.LibraryRoute
-import com.example.embytv.feature.player.PlayerScreen
+import com.example.embytv.feature.player.PlayerActivity
 import com.example.embytv.feature.search.SearchRoute
 import com.example.embytv.feature.settings.SettingsScreen
 
@@ -64,20 +61,9 @@ fun EmbyTvNavHost(
                     navController.navigateTo(AppRoutes.detailRoute(nextItemId))
                 },
                 onPlay = { playedItemId, mediaSourceId ->
-                    // Stage 4 placeholder: log + Toast only; no player navigation yet.
-                    Log.d(
-                        "EmbyTvPlay",
-                        "onPlay(itemId=$playedItemId, mediaSourceId=$mediaSourceId)",
+                    context.startActivity(
+                        PlayerActivity.newIntent(context, playedItemId, mediaSourceId),
                     )
-                    Toast.makeText(
-                        context,
-                        context.getString(
-                            R.string.detail_play_placeholder,
-                            playedItemId,
-                            mediaSourceId ?: "-",
-                        ),
-                        Toast.LENGTH_SHORT,
-                    ).show()
                 },
             )
         }
@@ -88,9 +74,6 @@ fun EmbyTvNavHost(
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
                 },
             )
-        }
-        composable(AppRoutes.PLAYER) {
-            PlayerScreen(onBack = { navController.popBackStack() })
         }
         composable(AppRoutes.SETTINGS) {
             SettingsScreen(onBack = { navController.popBackStack() })

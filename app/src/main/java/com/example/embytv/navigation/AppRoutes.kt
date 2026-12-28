@@ -8,7 +8,6 @@ object AppRoutes {
     const val LIBRARY = "library/{libraryId}"
     const val DETAIL = "detail/{itemId}"
     const val SEARCH = "search"
-    const val PLAYER = "player"
     const val SETTINGS = "settings"
 
     const val ARG_LIBRARY_ID = "libraryId"

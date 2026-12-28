@@ -1,0 +1,166 @@
+package com.example.embytv.core.player
+
+import com.example.embytv.core.datastore.SessionSnapshotProvider
+import com.example.embytv.core.network.EmbyApi
+import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.PlaybackInfoRequestDto
+import com.example.embytv.core.network.PlayingSessionRequestDto
+import com.example.embytv.core.network.PlayingStoppedRequestDto
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Inject
+import javax.inject.Singleton
+import retrofit2.Response
+
+/** All playback-related Emby HTTP calls; injectable so tests can use an in-memory double. */
+interface PlaybackRepository {
+    suspend fun fetchPlan(
+        itemId: String,
+        mediaSourceId: String?,
+        engineType: PlayerEngineType,
+        enableDirectPlay: Boolean = true,
+        itemTitle: String = "",
+    ): PlaybackSessionPlan
+
+    suspend fun reportPlaying(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
+    ): Result<Unit>
+
+    suspend fun reportProgress(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
+        eventName: String,
+    ): Result<Unit>
+
+    suspend fun reportStopped(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+    ): Result<Unit>
+}
+
+/**
+ * Production implementation.
+ *
+ * Every call is gated by the global Semaphore(4) and uses relative paths, so the shared OkHttp
+ * interceptors inject the current session's auth headers. POSTs are never cached or auto-retried.
+ */
+@Singleton
+class DefaultPlaybackRepository @Inject constructor(
+    private val api: EmbyApi,
+    private val limiter: NetworkRequestLimiter,
+    private val sessionProvider: SessionSnapshotProvider,
+    private val preferences: PlayerPreferencesStore,
+) : PlaybackRepository {
+
+    override suspend fun fetchPlan(
+        itemId: String,
+        mediaSourceId: String?,
+        engineType: PlayerEngineType,
+        enableDirectPlay: Boolean,
+        itemTitle: String,
+    ): PlaybackSessionPlan {
+        val session = checkNotNull(sessionProvider.currentSnapshot().session) {
+            "No authenticated Emby session available for playback"
+        }
+        val maxBitrate = preferences.maxStreamingBitrate()
+        val request = PlaybackInfoRequestDto(
+            userId = session.userId,
+            maxStreamingBitrate = maxBitrate,
+            deviceProfile = DeviceProfiles.forEngine(
+                type = engineType,
+                enableDirectPlay = enableDirectPlay,
+                maxStreamingBitrate = maxBitrate,
+            ),
+            enableDirectPlay = if (enableDirectPlay) null else false,
+        )
+        val response = limiter.withPermit {
+            api.getPlaybackInfo(itemId = itemId, userId = session.userId, request = request)
+        }
+        return PlaybackStreamResolver.resolve(
+            serverUrl = session.serverUrl,
+            userId = session.userId,
+            itemId = itemId,
+            itemTitle = itemTitle,
+            response = response,
+            preferredMediaSourceId = mediaSourceId,
+            allowDirectPlay = enableDirectPlay,
+        )
+    }
+
+    override suspend fun reportPlaying(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
+    ): Result<Unit> = safePost {
+        api.reportPlaying(
+            PlayingSessionRequestDto(
+                itemId = plan.itemId,
+                mediaSourceId = plan.mediaSourceId,
+                positionTicks = PlaybackTicks.fromMs(positionMs),
+                audioStreamIndex = audioStreamIndex,
+                subtitleStreamIndex = subtitleStreamIndex,
+                playMethod = plan.playMethod,
+                playSessionId = plan.playSessionId,
+            ),
+        )
+    }
+
+    override suspend fun reportProgress(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
+        eventName: String,
+    ): Result<Unit> = safePost {
+        api.reportProgress(
+            PlayingSessionRequestDto(
+                itemId = plan.itemId,
+                mediaSourceId = plan.mediaSourceId,
+                positionTicks = PlaybackTicks.fromMs(positionMs),
+                audioStreamIndex = audioStreamIndex,
+                subtitleStreamIndex = subtitleStreamIndex,
+                playMethod = plan.playMethod,
+                playSessionId = plan.playSessionId,
+                eventName = eventName,
+            ),
+        )
+    }
+
+    override suspend fun reportStopped(
+        plan: PlaybackSessionPlan,
+        positionMs: Long,
+    ): Result<Unit> = safePost {
+        api.reportStopped(
+            PlayingStoppedRequestDto(
+                itemId = plan.itemId,
+                mediaSourceId = plan.mediaSourceId,
+                positionTicks = PlaybackTicks.fromMs(positionMs),
+                playSessionId = plan.playSessionId,
+            ),
+        )
+    }
+
+    private suspend fun safePost(block: suspend () -> Response<Unit>): Result<Unit> =
+        runCatching {
+            val response = limiter.withPermit { block() }
+            if (!response.isSuccessful) {
+                error("Playback report HTTP ${response.code()}")
+            }
+        }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class PlaybackRepositoryModule {
+    @Binds
+    @Singleton
+    abstract fun bindPlaybackRepository(impl: DefaultPlaybackRepository): PlaybackRepository
+}

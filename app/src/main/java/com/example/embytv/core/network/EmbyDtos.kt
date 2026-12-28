@@ -111,4 +111,101 @@ data class StudioDto(
 @Serializable
 data class MediaSourceDto(
     @SerialName("Id") val id: String = "",
+    @SerialName("Container") val container: String = "",
+    @SerialName("DirectStreamUrl") val directStreamUrl: String? = null,
+    @SerialName("TranscodingUrl") val transcodingUrl: String? = null,
+    @SerialName("SupportsDirectPlay") val supportsDirectPlay: Boolean = false,
+    @SerialName("SupportsTranscoding") val supportsTranscoding: Boolean = false,
+    @SerialName("DefaultAudioStreamIndex") val defaultAudioStreamIndex: Int? = null,
+    @SerialName("DefaultSubtitleStreamIndex") val defaultSubtitleStreamIndex: Int? = null,
+    @SerialName("MediaStreams") val mediaStreams: List<MediaStreamDto> = emptyList(),
+    @SerialName("Path") val path: String? = null,
+    @SerialName("Protocol") val protocol: String? = null,
+    @SerialName("PlayMethod") val playMethod: String? = null,
+)
+
+@Serializable
+data class MediaStreamDto(
+    @SerialName("Index") val index: Int = -1,
+    @SerialName("Type") val type: String = "",
+    @SerialName("Codec") val codec: String = "",
+    @SerialName("DisplayTitle") val displayTitle: String? = null,
+    @SerialName("Language") val language: String? = null,
+    @SerialName("IsDefault") val isDefault: Boolean = false,
+    @SerialName("IsExternal") val isExternal: Boolean = false,
+    @SerialName("DeliveryUrl") val deliveryUrl: String? = null,
+    @SerialName("Format") val format: String? = null,
+    @SerialName("Channels") val channels: Int? = null,
+    @SerialName("BitRate") val bitRate: Int? = null,
+)
+
+// Stage 5: playback info, device profiles and session reporting.
+
+@Serializable
+data class DirectPlayProfileDto(
+    @SerialName("Container") val container: String,
+    @SerialName("VideoCodec") val videoCodec: String? = null,
+    @SerialName("AudioCodec") val audioCodec: String? = null,
+    @SerialName("Type") val type: String = "Video",
+)
+
+@Serializable
+data class TranscodingProfileDto(
+    @SerialName("Type") val type: String = "Video",
+    @SerialName("Container") val container: String = "ts",
+    @SerialName("Protocol") val protocol: String = "hls",
+    @SerialName("VideoCodec") val videoCodec: String = "h264",
+    @SerialName("AudioCodec") val audioCodec: String = "aac,ac3",
+    @SerialName("MaxAudioChannels") val maxAudioChannels: Int = 2,
+)
+
+@Serializable
+data class SubtitleProfileDto(
+    @SerialName("Format") val format: String,
+    @SerialName("Method") val method: String = "External",
+)
+
+@Serializable
+data class DeviceProfileDto(
+    @SerialName("Name") val name: String = "EmbyTV",
+    @SerialName("MaxStreamingBitrate") val maxStreamingBitrate: Long = 120_000_000L,
+    @SerialName("DirectPlayProfiles") val directPlayProfiles: List<DirectPlayProfileDto> = emptyList(),
+    @SerialName("TranscodingProfiles") val transcodingProfiles: List<TranscodingProfileDto> = emptyList(),
+    @SerialName("SubtitleProfiles") val subtitleProfiles: List<SubtitleProfileDto> = emptyList(),
+)
+
+@Serializable
+data class PlaybackInfoRequestDto(
+    @SerialName("UserId") val userId: String,
+    @SerialName("MaxStreamingBitrate") val maxStreamingBitrate: Long = 120_000_000L,
+    @SerialName("DeviceProfile") val deviceProfile: DeviceProfileDto,
+    @SerialName("EnableDirectPlay") val enableDirectPlay: Boolean? = null,
+)
+
+@Serializable
+data class PlaybackInfoResponseDto(
+    @SerialName("PlaySessionId") val playSessionId: String = "",
+    @SerialName("MediaSources") val mediaSources: List<MediaSourceDto> = emptyList(),
+    @SerialName("PlayMethod") val playMethod: String? = null,
+    @SerialName("ErrorCode") val errorCode: String? = null,
+)
+
+@Serializable
+data class PlayingSessionRequestDto(
+    @SerialName("ItemId") val itemId: String,
+    @SerialName("MediaSourceId") val mediaSourceId: String? = null,
+    @SerialName("PositionTicks") val positionTicks: Long = 0L,
+    @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerialName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
+    @SerialName("PlayMethod") val playMethod: String = "DirectPlay",
+    @SerialName("PlaySessionId") val playSessionId: String = "",
+    @SerialName("EventName") val eventName: String? = null,
+)
+
+@Serializable
+data class PlayingStoppedRequestDto(
+    @SerialName("ItemId") val itemId: String,
+    @SerialName("MediaSourceId") val mediaSourceId: String? = null,
+    @SerialName("PositionTicks") val positionTicks: Long = 0L,
+    @SerialName("PlaySessionId") val playSessionId: String = "",
 )
