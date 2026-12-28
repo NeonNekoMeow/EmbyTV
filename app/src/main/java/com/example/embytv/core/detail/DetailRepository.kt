@@ -70,13 +70,80 @@ class DetailRepository @Inject constructor(
         return fetchAndCache(key) {
             limiter.withPermit { api.getEpisodes(seriesId, userId, seasonId) }
                 .items
-                .mapNotNull { it.toEpisodeInfo() }
+                .mapNotNull { dto -> dto.toEpisodeInfo(seriesId) }
                 .distinctBy { it.id }
         }
     }
 
+    /** Non-suspend cache peek for playback chapter data; never issues a network request. */
+    fun cachedItem(userId: String, itemId: String): DetailItem? =
+        cache.get(DetailCacheKeys.item(userId, itemId)) as? DetailItem
+
+    /**
+     * All episodes of a series across seasons, cached by seriesId for 60s. Used by the player's
+     * episode picker and one-shot next-episode lookup; repeated menu opens within TTL are free.
+     */
+    suspend fun getSeriesEpisodes(userId: String, seriesId: String): DetailResult<List<EpisodeInfo>> {
+        val key = DetailCacheKeys.seriesEpisodes(userId, seriesId)
+        (cache.get(key) as? List<*>)?.filterIsInstance<EpisodeInfo>()?.let {
+            return DetailResult.Success(it)
+        }
+        return fetchAndCache(key) {
+            limiter.withPermit { api.getSeriesEpisodes(seriesId, userId) }
+                .items
+                .mapNotNull { dto -> dto.toEpisodeInfo(seriesId) }
+                .distinctBy { it.id }
+        }
+    }
+
+    /** Tab-separated list lookup is never needed; the map above is populated at mapping time. */
+
+    /** Non-suspend cache peek for the series episode list; returns null when not yet cached. */
+    fun cachedSeriesEpisodes(userId: String, seriesId: String): List<EpisodeInfo>? =
+        (cache.get(DetailCacheKeys.seriesEpisodes(userId, seriesId)) as? List<*>)
+            ?.filterIsInstance<EpisodeInfo>()
+
+    fun hasCachedSeriesEpisodes(userId: String, seriesId: String): Boolean =
+        cache.get(DetailCacheKeys.seriesEpisodes(userId, seriesId)) != null
+
     fun hasCachedItem(userId: String, itemId: String): Boolean =
         cache.get(DetailCacheKeys.item(userId, itemId)) != null
+
+    /** EpisodeId -> seriesId learned from any cached series/episode list (never network). */
+    private val episodeSeriesMemory = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun rememberEpisodeSeries(episodeId: String, seriesId: String) {
+        if (episodeId.isNotBlank() && seriesId.isNotBlank()) {
+            episodeSeriesMemory[episodeId] = seriesId
+        }
+    }
+
+    fun knownSeriesId(episodeId: String): String? = episodeSeriesMemory[episodeId]
+
+    /**
+     * Returns the episode's parent series id, scanning the already-cached season/episode lists
+     * only (never issues a request). Used when opening an episode detail directly.
+     */
+    suspend fun resolveSeriesIdFromCacheOrFetch(userId: String, episodeId: String, seriesIds: List<String>): String? {
+        knownSeriesId(episodeId)?.let { return it }
+        for (seriesId in seriesIds) {
+            val seasons = when (val result = getSeasons(userId, seriesId)) {
+                is DetailResult.Success -> result.value
+                is DetailResult.Failure -> continue
+            }
+            for (season in seasons) {
+                val episodes = when (val result = getEpisodes(userId, seriesId, season.id)) {
+                    is DetailResult.Success -> result.value
+                    is DetailResult.Failure -> continue
+                }
+                if (episodes.any { it.id == episodeId }) {
+                    rememberEpisodeSeries(episodeId, seriesId)
+                    return seriesId
+                }
+            }
+        }
+        return null
+    }
 
     fun hasCachedSeasons(userId: String, seriesId: String): Boolean =
         cache.get(DetailCacheKeys.seasons(userId, seriesId)) != null
@@ -122,12 +189,14 @@ class DetailRepository @Inject constructor(
             val seriesId = item.seriesId
             if (!seriesId.isNullOrBlank()) {
                 cache.invalidate(DetailCacheKeys.seasons(userId, seriesId))
+                cache.invalidate(DetailCacheKeys.seriesEpisodes(userId, seriesId))
                 if (!item.seasonId.isNullOrBlank()) {
                     cache.invalidate(DetailCacheKeys.episodes(userId, seriesId, item.seasonId))
                 }
             }
         } else if (item.isSeries) {
             cache.invalidate(DetailCacheKeys.seasons(userId, item.id))
+            cache.invalidate(DetailCacheKeys.seriesEpisodes(userId, item.id))
         }
     }
 
@@ -152,6 +221,9 @@ class DetailRepository @Inject constructor(
     private fun MediaItemDto.toDetailItem(): DetailItem? {
         if (id.isBlank()) return null
         val data = userData
+        if (type.equals("Episode", ignoreCase = true) && !seriesId.isNullOrBlank()) {
+            rememberEpisodeSeries(id, seriesId)
+        }
         return DetailItem(
             id = id,
             name = name,
@@ -175,6 +247,12 @@ class DetailRepository @Inject constructor(
             backdropTag = backdropImageTags.firstOrNull { it.isNotBlank() },
             primaryImageAspectRatio = primaryImageAspectRatio,
             mediaSourceIds = mediaSources.mapNotNull { it.id.takeIf(String::isNotBlank) },
+            chapters = chapters.map { chapter ->
+                ChapterInfo(
+                    startPositionTicks = chapter.startPositionTicks.coerceAtLeast(0L),
+                    name = chapter.name,
+                )
+            },
             userData = DetailUserData(
                 played = data?.played == true,
                 playedPercentage = data?.playedPercentage,
@@ -196,8 +274,9 @@ class DetailRepository @Inject constructor(
         )
     }
 
-    private fun MediaItemDto.toEpisodeInfo(): EpisodeInfo? {
+    private fun MediaItemDto.toEpisodeInfo(seriesId: String): EpisodeInfo? {
         if (id.isBlank()) return null
+        rememberEpisodeSeries(id, seriesId)
         val data = userData
         return EpisodeInfo(
             id = id,

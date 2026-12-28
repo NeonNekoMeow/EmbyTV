@@ -21,6 +21,8 @@ interface MpvBridge {
     fun getPropertyBoolean(name: String): Boolean?
     fun getPropertyString(name: String): String?
     fun setPropertyInt(name: String, value: Int)
+    fun setPropertyDouble(name: String, value: Double) {}
+    fun setPropertyString(name: String, value: String) {}
     fun observeProperty(name: String, format: Int)
     fun addObserver(observer: EventObserver)
     fun removeObserver(observer: EventObserver)

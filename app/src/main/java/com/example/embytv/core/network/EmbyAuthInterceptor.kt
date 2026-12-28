@@ -23,6 +23,29 @@ class EmbyAuthInterceptor @Inject constructor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        // Playback progress POSTs have their own short timeout; media/stream requests are long-lived
+        // and should not be aborted by the API read timeout.
+        val path = request.url.encodedPath
+        val isMediaStream = path.contains("/Videos/") &&
+            (path.contains("/stream", ignoreCase = true) ||
+                path.contains("master.m3u8", ignoreCase = true) ||
+                path.contains(".m3u8", ignoreCase = true) ||
+                path.contains(".ts", ignoreCase = true))
+        val isProgressReport = path.endsWith("/Sessions/Playing/Progress") ||
+            path.endsWith("/Sessions/Playing")
+        val baseBuilder = if (isMediaStream || isProgressReport) {
+            val timeoutMillis = if (isMediaStream) {
+                MEDIA_STREAM_READ_TIMEOUT_MILLIS
+            } else {
+                PROGRESS_REPORT_TIMEOUT_MILLIS
+            }
+            chain.withReadTimeout(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .withWriteTimeout(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } else {
+            chain
+        }
+
         var snapshot = sessionProvider.currentSnapshot()
         if (snapshot.deviceId == null) {
             // Fresh install: create and persist the random UUID exactly once. This path only
@@ -36,7 +59,7 @@ class EmbyAuthInterceptor @Inject constructor(
         }
         val accessToken = snapshot.accessToken
 
-        val requestBuilder = chain.request().newBuilder()
+        val requestBuilder = request.newBuilder()
             .header(
                 EmbyDefaults.AUTHORIZATION_HEADER,
                 EmbyAuthorization.header(deviceId = deviceId, accessToken = accessToken),
@@ -50,6 +73,11 @@ class EmbyAuthInterceptor @Inject constructor(
         // Never carry a stale legacy header forward after logout or token refresh.
         requestBuilder.removeHeader(EmbyDefaults.LEGACY_AUTHORIZATION_HEADER)
 
-        return chain.proceed(requestBuilder.build())
+        return baseBuilder.proceed(requestBuilder.build())
+    }
+
+    private companion object {
+        const val PROGRESS_REPORT_TIMEOUT_MILLIS: Int = 8_000
+        const val MEDIA_STREAM_READ_TIMEOUT_MILLIS: Int = 120_000
     }
 }

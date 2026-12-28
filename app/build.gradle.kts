@@ -26,11 +26,15 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Local debug keystore signs release for sideload testing; no production secrets
+            // are committed. adb install -r app/build/outputs/apk/release/app-release.apk
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

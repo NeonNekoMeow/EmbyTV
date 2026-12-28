@@ -33,6 +33,7 @@ data class DetailItem(
     val backdropTag: String? = null,
     val primaryImageAspectRatio: Double? = null,
     val mediaSourceIds: List<String> = emptyList(),
+    val chapters: List<ChapterInfo> = emptyList(),
     val userData: DetailUserData = DetailUserData(),
 ) {
     val isSeries: Boolean get() = type.equals("Series", ignoreCase = true)
@@ -61,6 +62,20 @@ data class EpisodeInfo(
     val userData: DetailUserData = DetailUserData(),
 )
 
+/** One playback chapter mapped from `Item.Chapters`. */
+data class ChapterInfo(
+    val startPositionTicks: Long,
+    val name: String,
+) {
+    val startMs: Long get() = startPositionTicks / 10_000L
+}
+
+/** One Intro media segment mapped from `GET MediaSegments/{itemId}`. */
+data class IntroSegment(
+    val startMs: Long,
+    val endMs: Long,
+)
+
 enum class DetailLoadError {
     Timeout,
     Unreachable,
@@ -83,4 +98,7 @@ object DetailCacheKeys {
 
     fun episodes(userId: String, seriesId: String, seasonId: String): String =
         "detail:episodes:$userId:$seriesId:$seasonId"
+
+    fun seriesEpisodes(userId: String, seriesId: String): String =
+        "detail:series-episodes:$userId:$seriesId"
 }

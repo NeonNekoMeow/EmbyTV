@@ -65,3 +65,46 @@ data class PlayerTrack(
     val language: String? = null,
     val isExternal: Boolean = false,
 )
+
+/** One episode shown in the player episode picker; also used for auto-next lookup. */
+data class PlayerEpisode(
+    val id: String,
+    val name: String,
+    val seriesName: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+)
+
+/** One-shot metadata for the currently playing item (fetched once per item and cached). */
+data class PlayerItemContext(
+    val id: String,
+    val name: String,
+    val type: String,
+    val seriesId: String? = null,
+    val seriesName: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val chapters: List<com.example.embytv.core.detail.ChapterInfo> = emptyList(),
+) {
+    val isEpisode: Boolean get() = type.equals("Episode", ignoreCase = true)
+}
+
+/** Where the player gets item metadata, series episodes and Intro segments (cached/faked). */
+interface PlayerExtrasSource {
+    suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext?
+
+    suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode>
+
+    suspend fun loadIntroSegment(itemId: String): com.example.embytv.core.detail.IntroSegment?
+}
+
+/** Default used only when a caller constructs PlaybackController without extras support. */
+object NoOpPlayerExtrasSource : PlayerExtrasSource {
+    override suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext? = null
+
+    override suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode> =
+        emptyList()
+
+    override suspend fun loadIntroSegment(itemId: String): com.example.embytv.core.detail.IntroSegment? =
+        null
+}

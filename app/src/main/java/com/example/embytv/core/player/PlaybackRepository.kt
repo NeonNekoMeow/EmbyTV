@@ -6,6 +6,7 @@ import com.example.embytv.core.network.NetworkRequestLimiter
 import com.example.embytv.core.network.PlaybackInfoRequestDto
 import com.example.embytv.core.network.PlayingSessionRequestDto
 import com.example.embytv.core.network.PlayingStoppedRequestDto
+import com.example.embytv.core.settings.SettingsStore
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -22,6 +23,8 @@ interface PlaybackRepository {
         engineType: PlayerEngineType,
         enableDirectPlay: Boolean = true,
         itemTitle: String = "",
+        audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
     ): PlaybackSessionPlan
 
     suspend fun reportPlaying(
@@ -56,7 +59,7 @@ class DefaultPlaybackRepository @Inject constructor(
     private val api: EmbyApi,
     private val limiter: NetworkRequestLimiter,
     private val sessionProvider: SessionSnapshotProvider,
-    private val preferences: PlayerPreferencesStore,
+    private val settingsStore: SettingsStore,
 ) : PlaybackRepository {
 
     override suspend fun fetchPlan(
@@ -65,20 +68,28 @@ class DefaultPlaybackRepository @Inject constructor(
         engineType: PlayerEngineType,
         enableDirectPlay: Boolean,
         itemTitle: String,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
     ): PlaybackSessionPlan {
         val session = checkNotNull(sessionProvider.currentSnapshot().session) {
             "No authenticated Emby session available for playback"
         }
-        val maxBitrate = preferences.maxStreamingBitrate()
+        // Settings are read as one snapshot at each real playback start / explicit reload;
+        // playback never observes the Flow mid-session.
+        val settings = settingsStore.snapshot()
+        val effectiveDirectPlay = enableDirectPlay && settings.preferDirectPlay
+        val maxBitrate = settings.maxStreamingBitrate
         val request = PlaybackInfoRequestDto(
             userId = session.userId,
             maxStreamingBitrate = maxBitrate,
             deviceProfile = DeviceProfiles.forEngine(
                 type = engineType,
-                enableDirectPlay = enableDirectPlay,
+                enableDirectPlay = effectiveDirectPlay,
                 maxStreamingBitrate = maxBitrate,
             ),
-            enableDirectPlay = if (enableDirectPlay) null else false,
+            enableDirectPlay = if (effectiveDirectPlay) null else false,
+            audioStreamIndex = audioStreamIndex,
+            subtitleStreamIndex = subtitleStreamIndex,
         )
         val response = limiter.withPermit {
             api.getPlaybackInfo(itemId = itemId, userId = session.userId, request = request)
@@ -90,7 +101,9 @@ class DefaultPlaybackRepository @Inject constructor(
             itemTitle = itemTitle,
             response = response,
             preferredMediaSourceId = mediaSourceId,
-            allowDirectPlay = enableDirectPlay,
+            allowDirectPlay = effectiveDirectPlay,
+            requestedAudioStreamIndex = audioStreamIndex,
+            requestedSubtitleStreamIndex = subtitleStreamIndex,
         )
     }
 

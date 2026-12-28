@@ -4,13 +4,23 @@ import android.os.SystemClock
 import android.view.Surface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.embytv.core.auth.AuthState
+import com.example.embytv.core.auth.SessionManager
 import com.example.embytv.core.common.MonotonicClock
+import com.example.embytv.core.detail.ChapterInfo
 import com.example.embytv.core.player.PlaybackController
 import com.example.embytv.core.player.PlaybackRepository
 import com.example.embytv.core.player.PlayerEngineFactory
+import com.example.embytv.core.player.PlayerEngineType
+import com.example.embytv.core.player.PlayerEpisode
+import com.example.embytv.core.player.PlayerExtrasSource
+import com.example.embytv.core.player.PlayerMenu
 import com.example.embytv.core.player.PlayerPreferencesStore
 import com.example.embytv.core.player.PlayerTrack
 import com.example.embytv.core.player.ProgressReporter
+import com.example.embytv.core.player.VideoResizeMode
+import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.SettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -27,6 +37,9 @@ class PlayerViewModel @Inject constructor(
     repository: PlaybackRepository,
     engineFactory: PlayerEngineFactory,
     private val preferences: PlayerPreferencesStore,
+    private val extrasSource: PlayerExtrasSource,
+    private val settingsStore: SettingsStore,
+    private val sessionManager: SessionManager,
 ) : ViewModel() {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
@@ -38,21 +51,26 @@ class PlayerViewModel @Inject constructor(
         progressReporter = reporter,
         scope = viewModelScope,
         clock = clock,
+        extrasSource = extrasSource,
+        settingsSnapshot = { settingsStore.snapshot() },
     )
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var autoHideJob: Job? = null
+    private var started = false
 
     init {
         viewModelScope.launch {
             controller.state.collect { session ->
                 val previous = _uiState.value
                 _uiState.update { session.toUiState(previous) }
-                if (session.isPlaying && previous.controlsVisible) {
+                val blockingOverlay = session.openMenu != PlayerMenu.NONE ||
+                    session.nextEpisodePrompt != null
+                if (session.isPlaying && previous.controlsVisible && !blockingOverlay) {
                     scheduleAutoHide()
-                } else if (!session.isPlaying) {
+                } else if (!session.isPlaying || blockingOverlay) {
                     autoHideJob?.cancel()
                     autoHideJob = null
                 }
@@ -61,9 +79,21 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun start(itemId: String, mediaSourceId: String?) {
+        if (started) return
+        started = true
         viewModelScope.launch {
-            controller.setEngineType(preferences.defaultEngine())
-            controller.start(itemId, mediaSourceId)
+            val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session
+            val settings = runCatching { settingsStore.snapshot() }.getOrDefault(AppSettings())
+            val engineType = preferences.defaultEngine()
+            controller.setEngineType(engineType)
+            controller.start(
+                itemId = itemId,
+                mediaSourceId = mediaSourceId,
+                title = "",
+                userId = session?.userId.orEmpty(),
+                subtitlePreference = settings.subtitlePreference,
+                autoPlayNext = settings.autoPlayNext,
+            )
         }
     }
 
@@ -87,21 +117,49 @@ class PlayerViewModel @Inject constructor(
         controller.switchEngine()
     }
 
-    fun cycleAudioTrack() {
-        val tracks = _uiState.value.audioTracks
-        if (tracks.isEmpty()) return
-        val currentIndex = tracks.indexOfFirst { it.embyIndex == _uiState.value.selectedAudioTrack?.embyIndex }
-        controller.selectAudioTrack(tracks[(currentIndex + 1) % tracks.size])
+    fun openMenu(menu: PlayerMenu) {
+        wakeControls()
+        autoHideJob?.cancel()
+        autoHideJob = null
+        controller.openMenu(menu)
     }
 
-    fun cycleSubtitleTrack() {
-        val tracks = _uiState.value.subtitleTracks
-        val currentIndex = tracks.indexOfFirst { it.embyIndex == _uiState.value.selectedSubtitleTrack?.embyIndex }
-        val next: PlayerTrack? = if (currentIndex + 1 >= tracks.size) null else tracks[currentIndex + 1]
-        controller.selectSubtitleTrack(next)
+    fun closeMenu() {
+        controller.closeMenu()
+        wakeControls()
     }
+
+    fun selectAudioTrack(track: PlayerTrack) = controller.selectAudioTrack(track)
+
+    fun selectSubtitleTrack(track: PlayerTrack?) = controller.selectSubtitleTrack(track)
+
+    fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+
+    fun setResizeMode(mode: VideoResizeMode) = controller.setResizeMode(mode)
+
+    fun toggleResizeMode() = controller.toggleResizeMode()
+
+    fun selectEpisode(episode: PlayerEpisode) {
+        controller.closeMenu()
+        controller.playEpisode(episode.id, episode.name)
+    }
+
+    fun seekToChapter(chapter: ChapterInfo) {
+        controller.closeMenu()
+        controller.seekTo(chapter.startMs)
+    }
+
+    fun skipIntro() {
+        val segment = _uiState.value.introSegment ?: return
+        controller.seekTo(segment.endMs)
+    }
+
+    fun confirmNextEpisode() = controller.confirmNextEpisode()
+
+    fun cancelNextEpisodePrompt() = controller.cancelNextEpisodePrompt()
 
     fun retry() {
+        if (_uiState.value.isRetrying) return
         wakeControls()
         controller.retry()
     }
@@ -109,8 +167,18 @@ class PlayerViewModel @Inject constructor(
     fun attachSurface(surface: Surface) = controller.attachSurface(surface)
     fun onSurfaceDestroyed() = controller.onSurfaceDestroyed()
     fun detachSurface() = controller.detachSurface()
-    fun onStop() = controller.onStop()
-    fun onStart() = controller.onStart()
+
+    fun onStop() {
+        // Background: stop the controls auto-hide timer; playback pauses + reports one Progress.
+        autoHideJob?.cancel()
+        autoHideJob = null
+        controller.onStop()
+    }
+
+    fun onStart() {
+        controller.onStart()
+        if (_uiState.value.isPlaying && _uiState.value.controlsVisible) scheduleAutoHide()
+    }
     fun clearFallbackNoticeIfExpired() = controller.clearFallbackNoticeIfExpired()
     fun stopAndRelease() = controller.stopAndRelease()
 
@@ -131,5 +199,11 @@ class PlayerViewModel @Inject constructor(
 
     companion object {
         const val CONTROLS_AUTO_HIDE_MILLIS: Long = 5_000L
+
+        /** Speeds exposed by the player panel; all applied locally with zero network. */
+        val PLAYBACK_SPEEDS: List<Float> = PlaybackController.PLAYBACK_SPEEDS
+
+        /** Resize modes exposed by the player panel; FIT default, ZOOM crops to fill. */
+        val RESIZE_MODES: List<VideoResizeMode> = listOf(VideoResizeMode.FIT, VideoResizeMode.ZOOM)
     }
 }

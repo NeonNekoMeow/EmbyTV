@@ -59,6 +59,19 @@ class MpvPlayerEngine(
     private val observer = object : MpvBridge.EventObserver {
         override fun event(eventId: Int) {
             if (released.get()) return
+            if (eventId == MPV_EVENT_FILE_LOADED) {
+                _state.update { it.copy(isReady = true, isBuffering = false) }
+                // mpv resets properties for a new file; re-apply local playback preferences.
+                if (initialized && !released.get()) {
+                    bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
+                    applyResizeMode()
+                }
+                return
+            }
+            if (eventId == MPV_EVENT_PLAYBACK_RESTART) {
+                _state.update { it.copy(isReady = true, isBuffering = false) }
+                return
+            }
             if (eventId == MPV_EVENT_END_FILE) {
                 // libmpv 1.0.0's EventObserver does not expose the end-file error code; use
                 // `eof-reached` to distinguish normal completion from a failed load.
@@ -92,7 +105,7 @@ class MpvPlayerEngine(
             if (released.get()) return
             when (name) {
                 "pause" -> _state.update { it.copy(isPlaying = !value) }
-                "core-idle" -> _state.update { it.copy(isBuffering = false) }
+                "core-idle" -> _state.update { it.copy(isBuffering = value) }
                 "eof-reached" -> eofReached = value
             }
         }
@@ -101,7 +114,11 @@ class MpvPlayerEngine(
     override fun attachSurface(surface: Surface) {
         if (released.get()) return
         attachedSurface = surface
-        if (initialized) bridge.attachSurface(surface)
+        if (initialized) {
+            bridge.attachSurface(surface)
+            if (_state.value.isReady) bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
+            applyResizeMode()
+        }
     }
 
     override fun detachSurface() {
@@ -140,8 +157,15 @@ class MpvPlayerEngine(
             bridge.observeProperty("eof-reached", MPV_FORMAT_FLAG)
             bridge.observeProperty("track-list/count", MPV_FORMAT_INT64)
         }
+        pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
+        pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
+        if (plan.defaultSubtitleStream == null) {
+            bridge.setPropertyString("sid", "no")
+        }
 
         attachedSurface?.let(bridge::attachSurface)
+        bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
+        applyResizeMode()
         requestAudioFocus()
 
         val startSeconds = startPositionMs.coerceAtLeast(0L) / 1000.0
@@ -161,6 +185,7 @@ class MpvPlayerEngine(
                 positionMs = startPositionMs.coerceAtLeast(0L),
                 durationMs = 0L,
                 isReady = false,
+                isBuffering = true,
                 isPlaying = true,
                 ended = false,
             )
@@ -185,15 +210,46 @@ class MpvPlayerEngine(
     }
 
     override fun selectAudioTrack(track: PlayerTrack) {
+        pendingAudioStreamIndex = track.embyIndex
         if (!released.get() && initialized) bridge.setPropertyInt("aid", track.engineId)
         _state.update { it.copy(selectedAudioTrack = track) }
     }
 
     override fun selectSubtitleTrack(track: PlayerTrack?) {
+        pendingSubtitleStreamIndex = track?.embyIndex
         if (!released.get() && initialized) {
-            bridge.setPropertyInt("sid", track?.engineId ?: -1)
+            if (track == null) {
+                bridge.setPropertyString("sid", "no")
+            } else {
+                bridge.setPropertyInt("sid", track.engineId)
+            }
         }
         _state.update { it.copy(selectedSubtitleTrack = track) }
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        playbackSpeed = speed.toDouble().coerceIn(0.25, 4.0).toFloat()
+        if (!released.get() && initialized && _state.value.isReady) {
+            bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
+        }
+    }
+
+    override fun setResizeMode(mode: VideoResizeMode) {
+        resizeMode = mode
+        if (!released.get() && initialized) applyResizeMode()
+    }
+
+    private fun applyResizeMode() {
+        when (resizeMode) {
+            VideoResizeMode.FIT -> {
+                bridge.setPropertyString("video-unscaled", "no")
+                bridge.setPropertyString("panscan", "0")
+            }
+            VideoResizeMode.ZOOM -> {
+                bridge.setPropertyString("video-unscaled", "no")
+                bridge.setPropertyString("panscan", "1.0")
+            }
+        }
     }
 
     override fun release() {
@@ -248,28 +304,46 @@ class MpvPlayerEngine(
         trackMapping = MpvTrackMapper.map(plan.audioStreams, plan.subtitleStreams, tracks)
         if (!defaultTracksApplied && trackMapping.audioTracks.isNotEmpty()) {
             defaultTracksApplied = true
-            val (audioId, subtitleId) = MpvTrackMapper.defaultMpvIds(plan, trackMapping)
+            val audioId = pendingAudioStreamIndex?.let { index ->
+                trackMapping.audioTracks.firstOrNull { it.embyIndex == index }?.engineId
+            } ?: MpvTrackMapper.defaultMpvIds(plan, trackMapping).first
+            val subtitleId = pendingSubtitleStreamIndex?.let { index ->
+                trackMapping.subtitleTracks.firstOrNull { it.embyIndex == index }?.engineId
+            }
             audioId?.let { bridge.setPropertyInt("aid", it) }
-            subtitleId?.let { bridge.setPropertyInt("sid", it) }
+            if (subtitleId != null) {
+                bridge.setPropertyInt("sid", subtitleId)
+            } else {
+                bridge.setPropertyString("sid", "no")
+            }
         }
+        val selectedAudioId = bridge.getPropertyInt("aid")
+        val selectedSubtitleId = bridge.getPropertyInt("sid")
         _state.update {
             it.copy(
                 audioTracks = trackMapping.audioTracks,
                 subtitleTracks = trackMapping.subtitleTracks,
                 selectedAudioTrack = trackMapping.audioTracks.firstOrNull { track ->
-                    track.engineId == bridge.getPropertyInt("aid")
+                    track.engineId == selectedAudioId
                 } ?: trackMapping.audioTracks.firstOrNull(),
                 selectedSubtitleTrack = trackMapping.subtitleTracks.firstOrNull { track ->
-                    track.engineId == bridge.getPropertyInt("sid")
+                    track.engineId == selectedSubtitleId
                 },
             )
         }
     }
+
+    private var pendingAudioStreamIndex: Int? = null
+    private var pendingSubtitleStreamIndex: Int? = null
+    private var playbackSpeed: Float = 1.0f
+    private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
 
     companion object {
         private const val MPV_FORMAT_FLAG = 3
         private const val MPV_FORMAT_INT64 = 4
         private const val MPV_FORMAT_DOUBLE = 5
         private const val MPV_EVENT_END_FILE = 7
+        private const val MPV_EVENT_FILE_LOADED = 8
+        private const val MPV_EVENT_PLAYBACK_RESTART = 16
     }
 }

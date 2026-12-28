@@ -25,6 +25,12 @@ object MpvLibBridge : MpvBridge.Factory {
         override fun getPropertyBoolean(name: String): Boolean? = lib.getPropertyBoolean(name)
         override fun getPropertyString(name: String): String? = lib.getPropertyString(name)
         override fun setPropertyInt(name: String, value: Int) = lib.setPropertyInt(name, value)
+        override fun setPropertyDouble(name: String, value: Double) =
+            lib.setPropertyDouble(name, value)
+
+        override fun setPropertyString(name: String, value: String) =
+            lib.setPropertyString(name, value)
+
         override fun observeProperty(name: String, format: Int) = lib.observeProperty(name, format)
 
         override fun addObserver(observer: MpvBridge.EventObserver) {

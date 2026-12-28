@@ -1,10 +1,16 @@
 package com.example.embytv.feature.player
 
 import com.example.embytv.R
+import com.example.embytv.core.detail.ChapterInfo
+import com.example.embytv.core.detail.IntroSegment
+import com.example.embytv.core.player.NextEpisodePrompt
 import com.example.embytv.core.player.PlayerEngineType
+import com.example.embytv.core.player.PlayerEpisode
 import com.example.embytv.core.player.PlayerErrorKind
+import com.example.embytv.core.player.PlayerMenu
 import com.example.embytv.core.player.PlayerSessionState
 import com.example.embytv.core.player.PlayerTrack
+import com.example.embytv.core.player.VideoResizeMode
 import java.util.Locale
 
 /** Immutable UI state consumed by PlayerScreen. */
@@ -14,13 +20,14 @@ data class PlayerUiState(
     val engineType: PlayerEngineType = PlayerEngineType.MEDIA3,
     val isDirectPlay: Boolean? = null,
     val isPreparing: Boolean = false,
+    val isReloadingStream: Boolean = false,
     val isPlaying: Boolean = false,
+    val isReady: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
     val isSwitchingEngine: Boolean = false,
-    val controlsVisible: Boolean = true,
     val fallbackNoticeActive: Boolean = false,
     val error: PlayerErrorKind? = null,
     val audioTracks: List<PlayerTrack> = emptyList(),
@@ -28,15 +35,46 @@ data class PlayerUiState(
     val selectedAudioTrack: PlayerTrack? = null,
     val selectedSubtitleTrack: PlayerTrack? = null,
     val unsupportedSubtitleHint: Boolean = false,
-)
+    val controlsVisible: Boolean = true,
+    val openMenu: PlayerMenu = PlayerMenu.NONE,
+    val playbackSpeed: Float = 1.0f,
+    val resizeMode: VideoResizeMode = VideoResizeMode.FIT,
+    val isTrackSwitching: Boolean = false,
+    val isEpisodeSwitching: Boolean = false,
+    val isEpisode: Boolean = false,
+    val seriesId: String? = null,
+    val seriesName: String? = null,
+    val chapters: List<ChapterInfo> = emptyList(),
+    val episodes: List<PlayerEpisode> = emptyList(),
+    val episodesLoading: Boolean = false,
+    val currentEpisodeId: String = "",
+    val nextEpisodePrompt: NextEpisodePrompt? = null,
+    val introSegment: IntroSegment? = null,
+    val showSkipIntro: Boolean = false,
+    val isRetrying: Boolean = false,
+    val autoPlayNextEnabled: Boolean = true,
+) {
+    /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
+    val hasBlockingOverlay: Boolean
+        get() = openMenu != PlayerMenu.NONE || nextEpisodePrompt != null
+
+    val isBusyReloading: Boolean
+        get() = isPreparing || isReloadingStream || isTrackSwitching || isEpisodeSwitching ||
+            isSwitchingEngine
+
+    val seekEnabled: Boolean
+        get() = !isBusyReloading
+}
 
 fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previous.copy(
     itemId = itemId,
     title = title,
     engineType = engineType,
-    isDirectPlay = plan?.isDirectPlay,
+    isDirectPlay = isDirectPlay,
     isPreparing = isPreparing,
+    isReloadingStream = isReloadingStream,
     isPlaying = isPlaying,
+    isReady = isReady,
     isBuffering = isBuffering,
     positionMs = positionMs,
     durationMs = durationMs,
@@ -49,6 +87,23 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     selectedAudioTrack = selectedAudioTrack,
     selectedSubtitleTrack = selectedSubtitleTrack,
     unsupportedSubtitleHint = unsupportedSubtitleHint,
+    openMenu = openMenu,
+    playbackSpeed = playbackSpeed,
+    resizeMode = resizeMode,
+    isTrackSwitching = isTrackSwitching,
+    isEpisodeSwitching = isEpisodeSwitching,
+    isEpisode = isEpisode,
+    seriesId = seriesId,
+    seriesName = seriesName,
+    chapters = chapters,
+    episodes = episodes,
+    episodesLoading = episodesLoading,
+    currentEpisodeId = currentEpisodeId,
+    nextEpisodePrompt = nextEpisodePrompt,
+    introSegment = introSegment,
+    showSkipIntro = showSkipIntro,
+    isRetrying = isPreparing && error == null && previous.error != null,
+    autoPlayNextEnabled = autoPlayNextEnabled,
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {

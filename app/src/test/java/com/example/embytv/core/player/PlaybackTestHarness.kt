@@ -10,6 +10,8 @@ import com.example.embytv.core.network.EmbyBaseUrlInterceptor
 import com.example.embytv.core.network.EmbyDefaults
 import com.example.embytv.core.network.NetworkRequestLimiter
 import com.example.embytv.core.network.PlaybackInfoRequestDto
+import com.example.embytv.core.settings.InMemorySettingsStore
+import com.example.embytv.core.settings.SettingsStore
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,8 +78,14 @@ class FakePlayerEngine(
 
     val seekCalls = mutableListOf<Long>()
     val prepareCalls = mutableListOf<Pair<String, Long>>()
+    val selectedAudioCalls = mutableListOf<Int>()
+    val selectedSubtitleCalls = mutableListOf<Int?>()
+    val speedCalls = mutableListOf<Float>()
+    val resizeCalls = mutableListOf<VideoResizeMode>()
     var released: Boolean = false
     var surfaceAttached: Boolean = false
+    var autoReady: Boolean = true
+    var durationMsValue: Long = 600_000L
 
     override fun attachSurface(surface: Surface) {
         surfaceAttached = true
@@ -89,24 +97,53 @@ class FakePlayerEngine(
 
     override fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long) {
         prepareCalls += plan.streamUrl to startPositionMs
+        playing = false
+        val audioTracks = plan.audioStreams.mapIndexed { index, stream ->
+            PlayerTrack(
+                embyIndex = stream.embyIndex,
+                engineId = index + 1,
+                title = stream.displayTitle.ifBlank { "Audio ${stream.embyIndex}" },
+                language = stream.language,
+            )
+        }.ifEmpty { listOf(PlayerTrack(0, 1, "Audio")) }
+        val subtitleTracks = plan.subtitleStreams.mapIndexed { index, stream ->
+            PlayerTrack(
+                embyIndex = stream.embyIndex,
+                engineId = index + 1,
+                title = stream.displayTitle.ifBlank { "Subtitle ${stream.embyIndex}" },
+                language = stream.language,
+                isExternal = stream.isExternal,
+            )
+        }
+        val defaultAudio = audioTracks.firstOrNull {
+            it.embyIndex == plan.defaultAudioStream?.embyIndex
+        } ?: audioTracks.first()
+        val defaultSubtitle = plan.defaultSubtitleStream?.let { stream ->
+            subtitleTracks.firstOrNull { it.embyIndex == stream.embyIndex }
+        }
         _state.update {
             it.copy(
                 positionMs = startPositionMs,
-                durationMs = 600_000L,
-                isReady = true,
-                audioTracks = listOf(PlayerTrack(0, 1, "Audio")),
-                subtitleTracks = listOf(PlayerTrack(1, 1, "中文字幕")),
-                selectedAudioTrack = PlayerTrack(0, 1, "Audio"),
+                durationMs = durationMsValue,
+                isReady = autoReady,
+                audioTracks = audioTracks,
+                subtitleTracks = subtitleTracks,
+                selectedAudioTrack = defaultAudio,
+                selectedSubtitleTrack = defaultSubtitle,
             )
         }
     }
 
+    var playing: Boolean = false
+
     override fun play() {
+        playing = true
         _state.update { it.copy(isPlaying = true) }
     }
 
     override fun pause() {
         _state.update { it.copy(isPlaying = false) }
+        playing = false
     }
 
     override fun seekTo(positionMs: Long) {
@@ -115,15 +152,26 @@ class FakePlayerEngine(
     }
 
     override fun selectAudioTrack(track: PlayerTrack) {
+        selectedAudioCalls += track.embyIndex
         _state.update { it.copy(selectedAudioTrack = track) }
     }
 
     override fun selectSubtitleTrack(track: PlayerTrack?) {
+        selectedSubtitleCalls += track?.embyIndex
         _state.update { it.copy(selectedSubtitleTrack = track) }
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        speedCalls += speed
+    }
+
+    override fun setResizeMode(mode: VideoResizeMode) {
+        resizeCalls += mode
     }
 
     override fun release() {
         released = true
+        playing = false
     }
 
     fun emitError() {
@@ -133,16 +181,29 @@ class FakePlayerEngine(
     fun setPosition(positionMs: Long) {
         _state.update { it.copy(positionMs = positionMs) }
     }
+
+    fun setReady(ready: Boolean) {
+        _state.update { it.copy(isReady = ready) }
+    }
+
+    fun setEnded() {
+        _state.update { it.copy(isPlaying = false, ended = true) }
+    }
 }
 
 class FakeEngineFactory(
     var createFails: Boolean = false,
+    var autoReady: Boolean = true,
+    var durationMs: Long = 600_000L,
 ) : PlayerEngineFactory {
     val created = mutableListOf<FakePlayerEngine>()
 
     override fun create(type: PlayerEngineType): PlayerEngine {
         if (createFails) throw IllegalStateException("engine creation failed")
-        return FakePlayerEngine(type).also { created += it }
+        return FakePlayerEngine(type).apply {
+            this.autoReady = this@FakeEngineFactory.autoReady
+            durationMsValue = this@FakeEngineFactory.durationMs
+        }.also { created += it }
     }
 
     fun activeCount(): Int = created.count { !it.released }
@@ -235,7 +296,7 @@ fun createPlaybackStack(
         .build()
     val api = retrofit.create(EmbyApi::class.java)
     return Triple(
-        DefaultPlaybackRepository(api, limiter, provider, FakePreferences()),
+        DefaultPlaybackRepository(api, limiter, provider, InMemorySettingsStore()),
         api,
         limiter,
     )
@@ -247,9 +308,19 @@ class RecordingPlaybackRepository(
 ) : PlaybackRepository {
     val playbackInfoRequests = mutableListOf<PlaybackInfoRequestDto>()
     val directPlayFlags = mutableListOf<Boolean>()
+    val requestedItems = mutableListOf<String>()
+    val requestedAudioIndexes = mutableListOf<Int?>()
+    val requestedSubtitleIndexes = mutableListOf<Int?>()
     val playingRequests = mutableListOf<PlaybackSessionPlan>()
+    val playingPositions = mutableListOf<Long>()
     val progressEvents = mutableListOf<String>()
+    val progressPositions = mutableListOf<Long>()
+    val progressPlanItems = mutableListOf<String>()
     val stoppedRequests = mutableListOf<PlaybackSessionPlan>()
+    val stoppedPositions = mutableListOf<Long>()
+
+    var fetchPlanGate: (suspend () -> Unit)? = null
+    var failNextFetch: Boolean = false
 
     override suspend fun fetchPlan(
         itemId: String,
@@ -257,24 +328,55 @@ class RecordingPlaybackRepository(
         engineType: PlayerEngineType,
         enableDirectPlay: Boolean,
         itemTitle: String,
+        audioStreamIndex: Int?,
+        subtitleStreamIndex: Int?,
     ): PlaybackSessionPlan {
+        fetchPlanGate?.invoke()
+        if (failNextFetch) {
+            failNextFetch = false
+            error("simulated PlaybackInfo failure")
+        }
+        requestedItems += itemId
+        requestedAudioIndexes += audioStreamIndex
+        requestedSubtitleIndexes += subtitleStreamIndex
         playbackInfoRequests += PlaybackInfoRequestDto(
             userId = "user-1",
             deviceProfile = DeviceProfiles.forEngine(engineType, enableDirectPlay),
             enableDirectPlay = if (enableDirectPlay) null else false,
+            audioStreamIndex = audioStreamIndex,
+            subtitleStreamIndex = subtitleStreamIndex,
         )
         directPlayFlags += enableDirectPlay
         val isDirect = enableDirectPlay && directPlay
-        val audio = PlaybackStream(0, "Audio", "ac3", "Audio")
-        val subtitle = PlaybackStream(
-            embyIndex = 1,
-            type = "Subtitle",
-            codec = "srt",
-            displayTitle = "中文",
-            language = "chi",
-            isExternal = true,
-            deliveryUrl = "http://emby.invalid/Videos/$itemId/Subtitles/1/Stream.srt",
+        val audio = PlaybackStream(0, "Audio", "ac3", "Audio 1")
+        val audio2 = PlaybackStream(2, "Audio", "aac", "Audio 2")
+        val subtitles = listOf(
+            PlaybackStream(
+                embyIndex = 1,
+                type = "Subtitle",
+                codec = "srt",
+                displayTitle = "中文",
+                language = "chi",
+                isExternal = true,
+                deliveryUrl = "http://emby.invalid/Videos/$itemId/Subtitles/1/Stream.srt",
+            ),
+            PlaybackStream(
+                embyIndex = 3,
+                type = "Subtitle",
+                codec = "subrip",
+                displayTitle = "English",
+                language = "eng",
+                isExternal = false,
+            ),
         )
+        val selectedAudio = audioStreamIndex?.let { idx ->
+            listOf(audio, audio2).firstOrNull { it.embyIndex == idx }
+        } ?: audio
+        val selectedSubtitle = when (subtitleStreamIndex) {
+            null -> subtitles.first()
+            -1 -> null
+            else -> subtitles.firstOrNull { it.embyIndex == subtitleStreamIndex }
+        }
         return PlaybackSessionPlan(
             itemId = itemId,
             userId = "user-1",
@@ -286,12 +388,12 @@ class RecordingPlaybackRepository(
                 "http://emby.invalid/Videos/$itemId/master.m3u8"
             },
             isDirectPlay = isDirect,
-            playSessionId = "ps-1",
+            playSessionId = "ps-${requestedItems.size}",
             mediaSourceId = "source-1",
-            audioStreams = listOf(audio),
-            subtitleStreams = listOf(subtitle),
-            defaultAudioStream = audio,
-            defaultSubtitleStream = subtitle,
+            audioStreams = listOf(audio, audio2),
+            subtitleStreams = subtitles,
+            defaultAudioStream = selectedAudio,
+            defaultSubtitleStream = selectedSubtitle,
         )
     }
 
@@ -302,6 +404,7 @@ class RecordingPlaybackRepository(
         subtitleStreamIndex: Int?,
     ): Result<Unit> {
         playingRequests += plan
+        playingPositions += positionMs
         return Result.success(Unit)
     }
 
@@ -313,6 +416,8 @@ class RecordingPlaybackRepository(
         eventName: String,
     ): Result<Unit> {
         progressEvents += eventName
+        progressPositions += positionMs
+        progressPlanItems += plan.itemId
         return Result.success(Unit)
     }
 
@@ -321,6 +426,7 @@ class RecordingPlaybackRepository(
         positionMs: Long,
     ): Result<Unit> {
         stoppedRequests += plan
+        stoppedPositions += positionMs
         return Result.success(Unit)
     }
 }

@@ -5,6 +5,7 @@ import com.example.embytv.core.network.ItemsResultDto
 import com.example.embytv.core.network.LoginRequestDto
 import com.example.embytv.core.network.LoginResponseDto
 import com.example.embytv.core.network.MediaItemDto
+import com.example.embytv.core.network.MediaSegmentsResponseDto
 import com.example.embytv.core.network.NetworkRequestLimiter
 import com.example.embytv.core.network.PlaybackInfoRequestDto
 import com.example.embytv.core.network.PlaybackInfoResponseDto
@@ -284,5 +285,14 @@ class AuthRepositoryErrorMappingTest {
 
         override suspend fun reportStopped(request: PlayingStoppedRequestDto): Response<Unit> =
             error("reportStopped not configured")
+
+        override suspend fun getSeriesEpisodes(
+            seriesId: String,
+            userId: String,
+            fields: String,
+        ): ItemsResultDto = error("getSeriesEpisodes not configured")
+
+        override suspend fun getMediaSegments(itemId: String): MediaSegmentsResponseDto =
+            error("getMediaSegments not configured")
     }
 }

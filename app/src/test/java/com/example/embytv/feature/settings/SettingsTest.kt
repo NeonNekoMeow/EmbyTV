@@ -1,0 +1,336 @@
+package com.example.embytv.feature.settings
+
+import com.example.embytv.core.auth.AuthRepository
+import com.example.embytv.core.auth.AuthState
+import com.example.embytv.core.auth.SessionManager
+import com.example.embytv.core.datastore.AuthSession
+import com.example.embytv.core.datastore.SessionPersistence
+import com.example.embytv.core.datastore.SessionSnapshot
+import com.example.embytv.core.network.EmbyApi
+import com.example.embytv.core.network.EmbyAuthInterceptor
+import com.example.embytv.core.network.EmbyBaseUrlInterceptor
+import com.example.embytv.core.network.EmbyDefaults
+import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.SystemInfoDto
+import com.example.embytv.core.network.cache.TtlCache
+import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.ImageCacheCleaner
+import com.example.embytv.core.settings.InMemorySettingsStore
+import com.example.embytv.core.settings.PlaybackQuality
+import com.example.embytv.core.settings.SettingsRepository
+import com.example.embytv.core.settings.SettingsStore
+import com.example.embytv.core.settings.SubtitlePreference
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsTest {
+
+    private lateinit var server: MockWebServer
+    private lateinit var dispatcher: SettingsDispatcher
+    private lateinit var store: FakeSessionPersistence
+    private lateinit var cache: TtlCache<String, Any>
+    private lateinit var settingsStore: SettingsStore
+    private lateinit var settingsRepository: SettingsRepository
+    private lateinit var imageCacheCleaner: FakeImageCacheCleaner
+    private lateinit var manager: SessionManager
+    private var nowMs: Long = 1_000L
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        server = MockWebServer()
+        server.start()
+        dispatcher = SettingsDispatcher()
+        server.dispatcher = dispatcher
+        val serverUrl = server.url("/").toString().trimEnd('/')
+        store = FakeSessionPersistence(
+            initial = AuthSession(
+                serverUrl = serverUrl,
+                serverName = "Living Room",
+                serverId = "server-1",
+                sessionId = "session-1",
+                userId = "user-1",
+                userName = "Alice",
+                accessToken = "access-token-123",
+                deviceId = "device-uuid-1234",
+            ),
+        )
+        cache = TtlCache(clock = { nowMs })
+        val limiter = NetworkRequestLimiter()
+        val client = OkHttpClient.Builder()
+            .retryOnConnectionFailure(false)
+            .addInterceptor(EmbyBaseUrlInterceptor(store))
+            .addInterceptor(EmbyAuthInterceptor(store))
+            .build()
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val api = Retrofit.Builder()
+            .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(EmbyApi::class.java)
+        settingsStore = InMemorySettingsStore()
+        settingsRepository = SettingsRepository(api, cache, limiter, store)
+        imageCacheCleaner = FakeImageCacheCleaner()
+        val authRepository = AuthRepository(api = api, cache = cache, limiter = limiter)
+        manager = SessionManager(authRepository, store, cache)
+        manager.start()
+        runBlocking {
+            withTimeout(5_000L) { manager.authState.first { it is AuthState.Authenticated } }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+        Dispatchers.resetMain()
+    }
+
+    private fun newViewModel(): SettingsViewModel = SettingsViewModel(
+        settingsStore = settingsStore,
+        settingsRepository = settingsRepository,
+        sessionManager = manager,
+        sessionProvider = store,
+        imageCacheCleaner = imageCacheCleaner,
+        clock = { nowMs },
+    )
+
+    @Test
+    fun systemInfo_isCached120s_repeatedPageEntriesSendOneRequest() = runBlocking {
+        val first = settingsRepository.getSystemInfo()
+        val second = settingsRepository.getSystemInfo()
+        val third = settingsRepository.getSystemInfo()
+        assertTrue(first.isSuccess)
+        assertEquals("4.8.0.0", second.getOrNull()?.version)
+        assertEquals("4.8.0.0", third.getOrNull()?.version)
+        assertEquals(1, dispatcher.count("/System/Info"))
+
+        // After 120s TTL the value expires and the next explicit call refetches once.
+        nowMs += 120_001L
+        settingsRepository.getSystemInfo()
+        assertEquals(2, dispatcher.count("/System/Info"))
+    }
+
+    @Test
+    fun systemInfo_failureIsNotCached_andManualRetryWorks() = runBlocking {
+        dispatcher.failSystemInfo = true
+        val first = settingsRepository.getSystemInfo()
+        assertTrue(first.isFailure)
+        assertEquals(1, dispatcher.count("/System/Info"))
+
+        // No auto retry: nothing happens until the caller asks again.
+        Thread.sleep(150)
+        assertEquals(1, dispatcher.count("/System/Info"))
+        assertNull(settingsRepository.cachedSystemInfo())
+
+        dispatcher.failSystemInfo = false
+        val second = settingsRepository.getSystemInfo()
+        assertTrue(second.isSuccess)
+        assertEquals(2, dispatcher.count("/System/Info"))
+    }
+
+    @Test
+    fun clearImageCache_hasInFlightAnd3sCooldown_thenWorksAgain() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.start()
+        val events = CopyOnWriteArrayList<SettingsEvent>()
+        val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        collectorScope.launch { viewModel.events.collect { events += it } }
+        try {
+            viewModel.clearImageCache()
+            assertEquals(1, imageCacheCleaner.clearAllCalls)
+            assertTrue(events.contains(SettingsEvent.IMAGE_CACHE_CLEARED))
+            // Cooldown still active: repeated calls are ignored.
+            nowMs += 2_000L
+            viewModel.clearImageCache()
+            viewModel.clearImageCache()
+            assertEquals(1, imageCacheCleaner.clearAllCalls)
+            assertEquals(1, events.size)
+
+            // After 3s from the accepted click it can run again and emits another Toast event.
+            nowMs += 1_001L
+            viewModel.clearImageCache()
+            assertEquals(2, imageCacheCleaner.clearAllCalls)
+            assertEquals(2, events.count { it == SettingsEvent.IMAGE_CACHE_CLEARED })
+        } finally {
+            collectorScope.cancel()
+        }
+    }
+
+    @Test
+    fun logoutDialog_requiresConfirmation_thenClearsSessionAndMemoryImageCache() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.start()
+        assertFalse(viewModel.uiState.value.showLogoutConfirm)
+
+        viewModel.requestLogout()
+        assertTrue(viewModel.uiState.value.showLogoutConfirm)
+        // Cancelling does not log out.
+        viewModel.dismissLogoutConfirm()
+        assertFalse(viewModel.uiState.value.showLogoutConfirm)
+        assertTrue(manager.authState.value is AuthState.Authenticated)
+
+        viewModel.requestLogout()
+        viewModel.confirmLogout()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Unauthenticated }
+        }
+        assertEquals(1, dispatcher.count("/Sessions/Logout"))
+        assertNull(store.session)
+        assertEquals("device-uuid-1234", store.deviceId)
+        assertEquals(0, cache.size)
+        assertEquals(1, imageCacheCleaner.clearMemoryCalls)
+    }
+
+    @Test
+    fun changingSettings_writesToStore_withoutAnyPlaybackInfoOrServerRequest() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.start()
+        val requestsBefore = dispatcher.allRequests().size
+
+        viewModel.setPlaybackQuality(PlaybackQuality.MBPS_10)
+        viewModel.setPreferDirectPlay(false)
+        viewModel.setAutoPlayNext(false)
+        viewModel.setSubtitlePreference(SubtitlePreference.PREFER_CHINESE)
+        val snapshot = settingsStore.snapshot()
+
+        assertEquals(PlaybackQuality.MBPS_10, snapshot.playbackQuality)
+        assertEquals(10_000_000L, snapshot.maxStreamingBitrate)
+        assertFalse(snapshot.preferDirectPlay)
+        assertFalse(snapshot.autoPlayNext)
+        assertEquals(SubtitlePreference.PREFER_CHINESE, snapshot.subtitlePreference)
+        // Only the initial /System/Info from start(); settings edits trigger zero new requests.
+        assertEquals(requestsBefore, dispatcher.allRequests().filter { !it.contains("/System/Info") }.size)
+        assertEquals(0, dispatcher.count("/PlaybackInfo"))
+    }
+
+    @Test
+    fun appSettings_defaults_areAuto120MbpsDirectPlayOnAutoNextOnServerSubtitle() {
+        val defaults = AppSettings()
+        assertEquals(PlaybackQuality.AUTO, defaults.playbackQuality)
+        assertEquals(120_000_000L, defaults.maxStreamingBitrate)
+        assertTrue(defaults.preferDirectPlay)
+        assertTrue(defaults.autoPlayNext)
+        assertEquals(SubtitlePreference.SERVER_DEFAULT, defaults.subtitlePreference)
+        assertEquals(40_000_000L, PlaybackQuality.MBPS_40.maxStreamingBitrate)
+        assertEquals(8_000_000L, PlaybackQuality.MBPS_8.maxStreamingBitrate)
+    }
+
+    @Test
+    fun settingsViewModel_start_populatesAboutFromSessionAndCachedServerInfo() = runBlocking {
+        settingsRepository.getSystemInfo()
+        val viewModel = newViewModel()
+        viewModel.start()
+        val state = viewModel.uiState.value
+        assertEquals("device-uuid-1234", state.deviceId)
+        assertEquals(server.url("/").toString().trimEnd('/'), state.serverUrl)
+        assertEquals("4.8.0.0", state.systemInfo?.version)
+        assertEquals(1, dispatcher.count("/System/Info"))
+    }
+
+    private class FakeImageCacheCleaner : ImageCacheCleaner {
+        var clearMemoryCalls = 0
+        var clearAllCalls = 0
+        var clearDiskCalls = 0
+
+        override fun clearMemory() {
+            clearMemoryCalls++
+        }
+
+        override fun clearAll() {
+            clearAllCalls++
+            clearMemoryCalls++
+            clearDiskCalls++
+        }
+
+        override fun clearDisk() {
+            clearDiskCalls++
+        }
+    }
+
+    private class SettingsDispatcher : Dispatcher() {
+        val requests = CopyOnWriteArrayList<RecordedRequest>()
+        val counts = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+
+        @Volatile
+        var failSystemInfo: Boolean = false
+
+        fun count(path: String): Int = counts[path]?.get() ?: 0
+
+        fun allRequests(): List<String> = requests.map { "${it.method} ${it.path}" }
+
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            requests += request
+            val path = request.path.orEmpty()
+            counts.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
+            return when {
+                path == "/Users/user-1" -> json("""{"Id":"user-1","Name":"Alice"}""")
+                path == "/System/Info" -> {
+                    if (failSystemInfo) {
+                        MockResponse().setResponseCode(500).setBody("{}")
+                    } else {
+                        json("""{"Id":"srv-1","ServerName":"Living Room","Version":"4.8.0.0","OperatingSystem":"Linux"}""")
+                    }
+                }
+                path == "/Sessions/Logout" -> MockResponse().setResponseCode(204)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        private fun json(body: String): MockResponse = MockResponse()
+            .setResponseCode(200)
+            .setHeader("Content-Type", "application/json")
+            .setBody(body)
+    }
+
+    private class FakeSessionPersistence(
+        initial: AuthSession? = null,
+        var deviceId: String? = "device-uuid-1234",
+    ) : SessionPersistence {
+        @Volatile
+        var session: AuthSession? = initial
+
+        override fun currentSnapshot(): SessionSnapshot =
+            SessionSnapshot(session = session, deviceId = deviceId)
+
+        override suspend fun getOrCreateDeviceId(): String = deviceId ?: "generated"
+
+        override suspend fun loadSession(): AuthSession? = session
+
+        override suspend fun saveSession(session: AuthSession) {
+            this.session = session
+        }
+
+        override suspend fun clearSession() {
+            session = null
+        }
+    }
+}

@@ -110,6 +110,14 @@ interface EmbyApi {
         @Query("Fields") fields: String = "Overview,RunTimeTicks",
     ): ItemsResultDto
 
+    /** All episodes of a series across every season (player episode picker + auto next). */
+    @GET("Shows/{seriesId}/Episodes")
+    suspend fun getSeriesEpisodes(
+        @Path("seriesId") seriesId: String,
+        @Query("userId") userId: String,
+        @Query("Fields") fields: String = "Overview,RunTimeTicks",
+    ): ItemsResultDto
+
     /** Hand-written StartIndex paging for the library grid. */
     @GET("Users/{userId}/Items")
     suspend fun getLibraryItems(
@@ -185,7 +193,15 @@ interface EmbyApi {
     @POST("Sessions/Playing/Stopped")
     suspend fun reportStopped(@Body request: PlayingStoppedRequestDto): Response<Unit>
 
+    // Stage 5 enhancements: media segments (intro skipping). GET only, never retried.
+
+    /** Intro/recap/outro segments for an episode; 404 is a normal "no segments" answer. */
+    @GET("MediaSegments/{itemId}")
+    suspend fun getMediaSegments(@Path("itemId") itemId: String): MediaSegmentsResponseDto
+
     companion object {
+        // Exact Stage 4 contract: keep the Fields list/order stable for cached detail requests.
+        // Chapters are parsed when a server includes them even though not requested explicitly.
         const val DETAIL_FIELDS: String =
             "Overview,Genres,People,CommunityRating,OfficialRating,RunTimeTicks,MediaSources," +
                 "ChildCount,SeriesName,SeasonName,ProductionYear,Studios"

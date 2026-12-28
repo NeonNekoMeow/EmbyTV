@@ -45,6 +45,9 @@ class Media3PlayerEngine(
 
     private val released = AtomicBoolean(false)
     private var plan: PlaybackSessionPlan? = null
+    private var initialTracksApplied = false
+    private var pendingAudioStreamIndex: Int? = null
+    private var pendingSubtitleStreamIndex: Int? = null
 
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -69,10 +72,17 @@ class Media3PlayerEngine(
                 )
             }
             if (playbackState == Player.STATE_READY) syncTracks()
+            if (playbackState == Player.STATE_BUFFERING) {
+                _state.update { it.copy(isReady = false, isBuffering = true) }
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            refreshPosition()
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -96,6 +106,10 @@ class Media3PlayerEngine(
     override fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long) {
         if (released.get()) return
         this.plan = plan
+        initialTracksApplied = false
+        pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
+        pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
+        player.trackSelectionParameters = TrackSelectionParameters.Builder().build()
         val subtitles = plan.externalSubtitles.mapNotNull { stream ->
             val extension = stream.format?.lowercase()
                 ?: stream.deliveryUrl?.substringAfterLast('.', "")?.lowercase()
@@ -118,7 +132,16 @@ class Media3PlayerEngine(
         player.setMediaItem(mediaItem)
         player.seekTo(startPositionMs.coerceAtLeast(0L))
         player.prepare()
-        _state.update { it.copy(positionMs = startPositionMs.coerceAtLeast(0L), ended = false) }
+        startProgressPolling()
+        _state.update {
+            it.copy(
+                positionMs = startPositionMs.coerceAtLeast(0L),
+                ended = false,
+                isReady = false,
+                selectedAudioTrack = null,
+                selectedSubtitleTrack = null,
+            )
+        }
     }
 
     override fun play() {
@@ -136,38 +159,36 @@ class Media3PlayerEngine(
 
     override fun selectAudioTrack(track: PlayerTrack) {
         if (released.get()) return
-        val groupIndex = track.engineId ushr 16
-        val trackIndex = track.engineId and 0xFFFF
-        val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
-        if (group.type != C.TRACK_TYPE_AUDIO || trackIndex >= group.length) return
-        player.trackSelectionParameters = TrackSelectionParameters.Builder()
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-            .build()
+        applyTrackOverride(track, C.TRACK_TYPE_AUDIO)
         _state.update { it.copy(selectedAudioTrack = track) }
     }
 
     override fun selectSubtitleTrack(track: PlayerTrack?) {
         if (released.get()) return
         if (track == null) {
-            player.trackSelectionParameters = TrackSelectionParameters.Builder()
-                .setDisabledTrackTypes(setOf(C.TRACK_TYPE_TEXT))
-                .build()
+            disableTextTracks()
             _state.update { it.copy(selectedSubtitleTrack = null) }
             return
         }
-        val groupIndex = track.engineId ushr 16
-        val trackIndex = track.engineId and 0xFFFF
-        val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
-        if (group.type != C.TRACK_TYPE_TEXT || trackIndex >= group.length) return
-        player.trackSelectionParameters = TrackSelectionParameters.Builder()
-            .setDisabledTrackTypes(emptySet())
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-            .build()
+        applyTrackOverride(track, C.TRACK_TYPE_TEXT)
         _state.update { it.copy(selectedSubtitleTrack = track) }
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        if (!released.get()) player.setPlaybackSpeed(speed)
+    }
+
+    override fun setResizeMode(mode: VideoResizeMode) {
+        if (released.get()) return
+        player.videoScalingMode = when (mode) {
+            VideoResizeMode.FIT -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            VideoResizeMode.ZOOM -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        }
     }
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        stopProgressPolling()
         player.removeListener(listener)
         player.release()
     }
@@ -176,6 +197,8 @@ class Media3PlayerEngine(
         val activePlan = plan ?: return
         val audio = mutableListOf<PlayerTrack>()
         val subtitles = mutableListOf<PlayerTrack>()
+        val consumedAudio = mutableSetOf<Int>()
+        val consumedSubtitles = mutableSetOf<Int>()
 
         player.currentTracks.groups.forEachIndexed { groupIndex, group ->
             val type = when (group.type) {
@@ -184,36 +207,148 @@ class Media3PlayerEngine(
                 else -> return@forEachIndexed
             }
             val streams = if (type == "Audio") activePlan.audioStreams else activePlan.subtitleStreams
+            val consumed = if (type == "Audio") consumedAudio else consumedSubtitles
             for (trackIndex in 0 until group.length) {
                 val format = group.getTrackFormat(trackIndex)
                 val engineId = (groupIndex shl 16) or trackIndex
+                // Match each Emby stream at most once so identical language/title streams keep
+                // distinct Emby indexes and local TrackSelectionOverride switches the right one.
                 val matched = streams.firstOrNull { stream ->
-                    (!stream.language.isNullOrBlank() && stream.language.equals(format.language, ignoreCase = true)) ||
-                        (stream.displayTitle.isNotBlank() && stream.displayTitle.equals(format.label, ignoreCase = true))
-                }
+                    stream.embyIndex !in consumed && matches(stream, format)
+                }?.also { consumed += it.embyIndex }
                 val playerTrack = PlayerTrack(
                     embyIndex = matched?.embyIndex ?: trackIndex,
                     engineId = engineId,
                     title = matched?.displayTitle?.ifBlank { format.label.orEmpty() }
                         ?: format.label.orEmpty(),
-                    language = format.language,
+                    language = streamLanguage(format.language, matched?.language),
                     isExternal = matched?.isExternal ?: false,
                 )
                 if (type == "Audio") audio += playerTrack else subtitles += playerTrack
             }
         }
-        val defaultAudio = audio.firstOrNull { it.embyIndex == activePlan.defaultAudioStream?.embyIndex }
-            ?: audio.firstOrNull()
-        val defaultSubtitle = activePlan.defaultSubtitleStream?.embyIndex?.let { index ->
-            subtitles.firstOrNull { it.embyIndex == index }
+        if (!initialTracksApplied && audio.isNotEmpty()) {
+            initialTracksApplied = true
+            val targetSubtitle = pendingSubtitleStreamIndex?.let { index ->
+                subtitles.firstOrNull { it.embyIndex == index }
+            }
+            applyTrackOverride(audio.firstOrNull { it.embyIndex == pendingAudioStreamIndex }, C.TRACK_TYPE_AUDIO)
+            applyTrackOverride(targetSubtitle, C.TRACK_TYPE_TEXT)
+            if (targetSubtitle == null) {
+                disableTextTracks()
+            }
         }
+        val selectedAudio = _state.value.selectedAudioTrack
+            ?.takeIf { previous -> previous.embyIndex in consumedAudio || audio.any { it.embyIndex == previous.embyIndex } }
+            ?.let { previous -> audio.firstOrNull { it.embyIndex == previous.embyIndex } }
+            ?: audio.firstOrNull { it.embyIndex == pendingAudioStreamIndex }
+            ?: audio.firstOrNull()
+        val selectedSubtitle = _state.value.selectedSubtitleTrack
+            ?.takeIf { previous -> subtitles.any { it.embyIndex == previous.embyIndex } }
+            ?.let { previous -> subtitles.firstOrNull { it.embyIndex == previous.embyIndex } }
+            ?: pendingSubtitleStreamIndex?.let { index ->
+                subtitles.firstOrNull { it.embyIndex == index }
+            }
         _state.update {
             it.copy(
                 audioTracks = audio,
                 subtitleTracks = subtitles,
-                selectedAudioTrack = it.selectedAudioTrack ?: defaultAudio,
-                selectedSubtitleTrack = defaultSubtitle,
+                selectedAudioTrack = selectedAudio,
+                selectedSubtitleTrack = selectedSubtitle,
             )
         }
+    }
+
+    private fun matches(stream: PlaybackStream, format: androidx.media3.common.Format): Boolean {
+        if (!stream.language.isNullOrBlank() && stream.language.equals(format.language, ignoreCase = true)) {
+            return true
+        }
+        if (stream.displayTitle.isNotBlank() && stream.displayTitle.equals(format.label, ignoreCase = true)) {
+            return true
+        }
+        if (stream.codec.isNotBlank() && stream.codec.equals(format.codecs, ignoreCase = true)) {
+            return true
+        }
+        return stream.isExternal && format.sampleMimeType?.startsWith("text/") == true
+    }
+
+    private fun applyTrackOverride(track: PlayerTrack?, trackType: Int) {
+        if (track == null) return
+        val groupIndex = track.engineId ushr 16
+        val trackIndex = track.engineId and 0xFFFF
+        val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
+        if (group.type != trackType || trackIndex >= group.length) return
+        val builder = player.trackSelectionParameters.buildUpon()
+        if (trackType == C.TRACK_TYPE_TEXT) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        }
+        player.trackSelectionParameters = builder
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
+        pendingAudioStreamIndex = if (trackType == C.TRACK_TYPE_AUDIO) {
+            track.embyIndex
+        } else {
+            pendingAudioStreamIndex
+        }
+        pendingSubtitleStreamIndex = if (trackType == C.TRACK_TYPE_TEXT) {
+            track.embyIndex
+        } else {
+            pendingSubtitleStreamIndex
+        }
+    }
+
+    private fun disableTextTracks() {
+        pendingSubtitleStreamIndex = null
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+    }
+
+    private fun streamLanguage(formatLang: String?, streamLang: String?): String? =
+        formatLang?.takeIf { it.isNotBlank() } ?: streamLang
+
+    private fun refreshPosition() {
+        if (released.get()) return
+        val duration = player.duration.takeIf { d -> d != C.TIME_UNSET && d > 0L } ?: 0L
+        val playbackState = player.playbackState
+        _state.update {
+            it.copy(
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                durationMs = if (duration > 0L) duration else it.durationMs,
+                isPlaying = player.isPlaying,
+                isBuffering = playbackState == Player.STATE_BUFFERING,
+                isReady = playbackState == Player.STATE_READY,
+                ended = playbackState == Player.STATE_ENDED,
+            )
+        }
+        if (playbackState == Player.STATE_READY) {
+            if (!initialTracksApplied || player.currentTracks.groups.isNotEmpty() &&
+                _state.value.audioTracks.isEmpty()
+            ) {
+                syncTracks()
+            }
+        }
+    }
+
+    private fun startProgressPolling() {
+        if (released.get() || pollingHandler.hasCallbacks(pollingRunnable)) return
+        pollingHandler.postDelayed(pollingRunnable, PROGRESS_POLL_INTERVAL_MS)
+    }
+
+    private fun stopProgressPolling() {
+        pollingHandler.removeCallbacks(pollingRunnable)
+    }
+
+    private val pollingHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val pollingRunnable = object : Runnable {
+        override fun run() {
+            if (released.get()) return
+            refreshPosition()
+            pollingHandler.postDelayed(this, PROGRESS_POLL_INTERVAL_MS)
+        }
+    }
+
+    private companion object {
+        const val PROGRESS_POLL_INTERVAL_MS = 500L
     }
 }

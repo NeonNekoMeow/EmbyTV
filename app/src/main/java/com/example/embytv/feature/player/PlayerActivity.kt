@@ -39,7 +39,7 @@ class PlayerActivity : ComponentActivity() {
                         contentColor = MaterialTheme.colorScheme.onBackground,
                     ),
                 ) {
-                    PlayerScreen(viewModel = viewModel)
+                    PlayerScreen(viewModel = viewModel, onBack = { finish() })
                 }
             }
         }
@@ -58,7 +58,11 @@ class PlayerActivity : ComponentActivity() {
             return true
         }
         // When controls are hidden, OK only wakes the control layer; it does not seek or click.
-        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && !state.controlsVisible && state.isPlaying) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER &&
+            !state.controlsVisible &&
+            state.isPlaying &&
+            !state.hasBlockingOverlay
+        ) {
             viewModel.wakeControls()
             return true
         }

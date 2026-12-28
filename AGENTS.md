@@ -5,9 +5,10 @@
 ## 1. 项目定位与当前阶段
 
 - 目标：使用 Kotlin + Jetpack Compose for TV 构建 Emby Android TV 客户端。
-- **当前阶段（Stage 5：全屏播放器核心，Media3 + mpv 双内核）在 Stage 4 基础上交付播放闭环。**
-  - 登录/会话、首页、详情、媒体库网格与搜索保持 Stage 4 行为；详情“播放/继续播放”通过 `onPlay(itemId, mediaSourceId?)` 启动独立 `PlayerActivity`（不传 token/serverUrl，会话由 `SessionStore` 提供）。
-  - 播放器支持 **Media3（ExoPlayer）与 mpv（libmpv）双内核**、手动切换内核、设备配置驱动的 DirectPlay/Transcode 决策与播放进度上报；本阶段只做播放内核、双内核切换与基础控制栏，选集等增强留待后续阶段；`feature/settings` 仍为占位页。
+- **当前阶段（Stage 6：设置中心、播放体验增强与发布收尾）在 Stage 5 基础上完成收尾交付。**
+  - 登录/会话、首页、详情、媒体库网格、搜索、双内核播放全屏与播放保护逻辑保持 Stage 5 行为；本阶段增量加入：播放控制菜单（音轨/字幕/倍速/画面比例/选集/章节/跳过片头）、自动连播下一集提示、设置中心（DataStore 持久化码率/DirectPlay/自动连播/字幕偏好/关于/清图片缓存/退出确认）、首页顶部栏搜索/设置入口与上下焦点往返、全局焦点与负载审计、release 构建（R8 + 资源压缩 + 本地 debug 签名）。
+  - 设置变更仅对下一次起播生效，不在设置页触发任何 PlaybackInfo 或重启当前播放；`PlayerPreferences` 与 `SettingsStore` 统一由 DataStore 提供。
+  - 关键新增模块：`core/settings/`（SettingsModels/SettingsStore/SettingsRepository）、`feature/settings/`（SettingsViewModel/SettingsUiState/SettingsScreen）、`core/player/` 中 `PlayerExtrasSource`/`DefaultPlayerExtrasSource` 及增强后的 `PlaybackController`/`ProgressReporter`。
 - 单模块 `:app`，`namespace` / `applicationId` 为 `com.example.embytv`，源码根包 `com.example.embytv`，按功能/核心域分包隔离。
 - SDK：`minSdk = 26`，`compileSdk = 36`，`targetSdk = 36`，JVM 17。
 - 工具链版本集中在 `gradle/libs.versions.toml`（AGP 8.13.2、Kotlin 2.2.21、KSP、Hilt 2.57.2、Compose BOM、`androidx.tv:tv-material:1.0.1`、`androidx.tv:tv-foundation:1.0.0-alpha11`、Coil 3、Media3 1.8.0、`dev.jdtech.mpv:libmpv:1.0.0`、Retrofit、OkHttp、DataStore、JUnit4、coroutines-test、MockWebServer）。
@@ -16,8 +17,11 @@
 
 ```powershell
 .\gradlew.bat assembleDebug
+.\gradlew.bat assembleRelease
 .\gradlew.bat testDebugUnitTest
 ```
+
+- 完成标准（Stage 6）：三条命令全部通过；release 使用 `minifyEnabled=true` / `shrinkResources=true` 与 `app/proguard-rules.pro`，由本地 debug keystore 签名（不提交生产密钥），APK 位于 `app/build/outputs/apk/release/app-release.apk`，可用 `adb install -r` 侧载。
 
 - 环境：Windows，`JAVA_HOME=C:\Android\jdk\temurin-17`，`ANDROID_HOME=C:\Android\sdk`。
 - 每完成一个阶段都要实际运行以上两条命令并修复所有编译/测试失败，不能只凭“看起来能编译”就宣称完成。
@@ -427,6 +431,61 @@ com.example.embytv
 - 媒体库网格：`GET Users/{userId}/Items?ParentId={libraryId}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit=50&Fields=PrimaryImageAspectRatio`，按页缓存 30s（`FIRST_PAGE_MILLIS`）；`TvLazyVerticalGrid` + 手写 StartIndex 分页，剩余可见项 <=10 时触发 `loadMore()`；in-flight 锁 + 已加载 StartIndex 集合 + 序列号守卫；空数组、`items.size < 50`、已加载总数 >= `TotalRecordCount` 任一满足即 `canLoadMore=false`，此后绝不再请求。
 - 搜索：顶部 `TvTextField` + 类型 chips（全部/电影/剧集），统一查询流 `combine(query, filter)` → `debounce(500ms)` → `distinctUntilChanged()` → `flatMapLatest`（含空查询取消在途请求并清空结果）；trim 后空白绝不发 `SearchTerm` 为空的全库扫描；`GET Users/{userId}/Items?SearchTerm={encoded}&Recursive=true&IncludeItemTypes=Movie,Series&Limit=40&Fields=PrimaryImageAspectRatio`。
 - 详情默认焦点在“播放”或“继续播放 xx:xx”；季横向列表、集卡片列表与操作按钮行之间上下左右可达、无焦点死区；单集详情展示 `SeriesName`、S/E、剧情与播放按钮；点击集进入 `detail/{episodeId}`。播放按钮通过 `onPlay(itemId, mediaSourceId?)` 启动独立 `PlayerActivity`（Stage 5 起）。
+
+## 19b. Stage 6（播放体验增强 + 设置中心 + 发布收尾）规则
+
+### 播放体验增强（PlaybackController / ProgressReporter 增量）
+
+- **音轨切换**：
+  - DirectPlay 模式：直接调用引擎本地选轨（Media3 `TrackSelectionOverride` / mpv `aid`），零 PlaybackInfo、不重启流。
+  - Transcode 模式：取消上一个未完成的切轨协程 → 带新 `AudioStreamIndex` 重新 `POST PlaybackInfo` → 从当前 `positionMs` 续播；同一目标进行中重复点击忽略，最多 1 次新请求；不重复发 `Playing`。
+- **字幕切换**：
+  - “关闭字幕” + 所有 Subtitle 流；内嵌字幕与 mpv 外挂字幕走本地切换（零 PlaybackInfo）；仅 Media3 + Transcode 的外挂字幕允许 1 次带 `SubtitleStreamIndex` 的 PlaybackInfo 重载并回到原位置；切轨期间屏蔽 seek。
+  - 本次会话同一剧集记忆用户选择（`preferredSubtitleEmbyIndex`）；新起播按 `SettingsStore.subtitlePreference`（跟随服务器默认/优先中文/默认关闭）读取一次。
+- **倍速与画面比例**：`0.5/0.75/1.0/1.25/1.5/2.0` 与 FIT/ZOOM 全部本地生效，零网络。
+- **选集与自动连播**：
+  - 剧集条目元数据（SeriesId/章节）播放时仅查一次并走 `DetailRepository` 60s TtlCache；跨季剧集列表 `GET Shows/{seriesId}/Episodes?userId={userId}&Fields=Overview,RunTimeTicks` 按 `seriesId` 60s 缓存，每个 series 每会话最多请求一次，菜单重复打开不发请求。
+  - 切集流程：切集锁（防连点）→ 取消旧周期上报协程 → 旧集 `Stopped` 仅一次 → 释放清空旧引擎/状态 → 新集 PlaybackInfo → 新 `Playing` → 单一年上报循环；旧集不再上报。
+  - 下一集解析只读内存缓存的生命周期：`nextEpisode` 在 item/episodes 就绪后解析一次；进度回调仅做纯内存判断（`剩余 < 30s && nextEpisode != null && 未弹过 && 自动连播开启`），严禁在进度回调发网络请求。
+  - 剩余 < 30 秒右下角“下一集：{title}”卡片：默认聚焦“立即播放”，含“取消”与 10 秒倒计时自动切集；取消后本次播放不再弹出；`autoPlayNextEnabled=false` 时不弹不切。
+- **章节与跳过片头**：
+  - `Item.Chapters` 非空时菜单提供章节列表（本地 seek，零网络），进度条上方渲染刻度。
+  - `GET MediaSegments/{itemId}` 每个 itemId 每会话仅请求一次（含 404/失败/空也记入 `mediaSegmentsQueriedIds`），静默忽略异常；Intro 片段内且距结束 >5s 显示左下角可聚焦“跳过片头”，点击 `seekTo(endMs)`。
+- **进度与体验**：
+  - 缓冲/准备/重载/切轨/切集期间居中加载圈（纯 Canvas 动画，不可聚焦）；`ProgressReporter` 在非 READY 或 reload 期间跳过 timeupdate，避免把中间态 0 进度上报覆盖服务端记录。
+  - 转码兜底/重载复用同一 `PlaySessionId` 与 `Playing/Stopped` 一次性守卫；手动重试带 `isPreparing` + 原子锁，仅手动有效。
+  - 所有面板/Toast/错误页遵守白框 `tvFocusable`、无蓝色、`TvOverscan` 安全区；返回键优先关闭面板/下一集卡片，再退出播放器。
+- **单测** `core/player/PlaybackEnhancementsTest.kt`：①位置从 60s 推进到结尾做 200+ 次判断仅读缓存、Episodes 请求 ≤1；②DirectPlay 连点音轨 5 次 0 PlaybackInfo，Transcode 连点被取消/去重限制在最小范围，切集连点 5 次只多 1 次 PlaybackInfo；③切集后旧集 Stopped 仅 1 次且旧循环不再上报；另覆盖章节/片头/倍速画面/字幕记忆/转码兜底进度抑制/错误重试防连点。
+
+### 设置中心（`core/settings` + `feature/settings`）
+
+- `SettingsStore`（DataStore `emby_settings`，默认值：自动 120Mbps、DirectPlay 开、自动连播开、字幕跟随服务器）：
+  - `PlaybackQuality`：AUTO 120M / 40M / 20M / 10M / 8M → `MaxStreamingBitrate`。
+  - `preferDirectPlay=false` 时 `PlaybackInfo` 的 `DirectPlayProfiles=[]` 且 `EnableDirectPlay=false` 强制转码。
+  - 设置页面修改仅写 DataStore，不触发任何 PlaybackInfo/重启播放；`DefaultPlaybackRepository.fetchPlan()` 每次起播读一次快照。
+- 关于：`BuildConfig.VERSION_NAME`、DeviceId、当前 serverUrl；`GET System/Info` 经 `SettingsRepository` 缓存 120s（key `settings:system-info:{serverUrl}`），进入设置页不重复请求，失败仅手动重试。
+- 操作：
+  - “清除图片缓存”：清空 Coil memoryCache + diskCache，Toast 提示，单调时钟 3 秒冷却防连点。
+  - “退出当前账号”：二次确认 Dialog（默认焦点在“取消”）→ `SessionManager.logout()`（清会话、清 TtlCache 全量）+ 清 Coil memoryCache → 返回登录页。
+- 首页顶部栏：左侧 App 标题/连接状态，右侧“刷新”“搜索”“设置”“退出登录”；海报行按上可到顶栏，顶栏按下去回上次聚焦的海报行（`topBarFocus` 状态 + 记住的 row/item/index + DOWN 拦截）。搜索页确认 IME 关闭后结果网格可聚焦；返回首页恢复原海报焦点。
+
+### 全局焦点、重组与负载终检
+
+- 所有 `LaunchedEffect` 仅使用稳定原始值/ID（`userId`、`itemId`、`libraryId`、`dataVersionForFocus`、`focusRestoreToken`、`openMenu`、`episode.id` 等），不得把每次重组新建的 lambda/对象当 key；局部数据更新不重复滚动定位或抢焦点。
+- 检查全仓库 `while`/`Timer`/`scheduleAtFixedRate`/`postDelayed`/`LaunchedEffect`：不存在的无退避网络重试循环；Media3 进度轮询仅在 release 前移除；mpv 事件驱动；`ProgressReporter` 单一 10s 串行循环，暂停/退出即停；播放器 `onStop` 取消控制层自动隐藏定时。
+- `EmbyAuthInterceptor` 对媒体流设置长读超时（120s），对 `Sessions/Playing*` 上报设置 8s 读写超时（失败静默丢弃）。
+- `StoreIntegrationTest`（MockWebServer）覆盖：首页↔详情↔首页反复 5 次 TTL 内 Views/Resume/NextUp 仍只请求 1 次；起播设置参数生效且改设置不产生网络；进度 ~10s 一次与 Stopped 单次在 `PlaybackProtectionTest`/`PlaybackEnhancementsTest` 中验证；空页/满页终止条件由 `LibraryViewModelTest` 覆盖；搜索防抖单请求由 `SearchViewModelTest` 覆盖。
+
+### 发布构建配置
+
+- `app/build.gradle.kts` release：`isMinifyEnabled = true`、`isShrinkResources = true`、`signingConfig = signingConfigs.getByName("debug")`（本地默认 keystore，仅侧载测试，不提交生产密钥）。
+- `app/proguard-rules.pro`：覆盖 kotlinx.serialization、Retrofit/OkHttp、Media3、Hilt/Dagger、libmpv `dev.jdtech.mpv.MPVLib`、Coil、DataStore 与枚举 keep 规则。
+- 安装：`.\gradlew.bat assembleRelease` 后 `adb install -r app/build/outputs/apk/release/app-release.apk`。
+- 运行时查询/上报清单（自制 Emby）：
+  - 首页冷启动：`GET Users/{id}`（冷启动校验 1 次）+ `Views` 1 + `Resume` 1 + `NextUp` 1 + 前 5 库 `Items` 各 1；共约 8 个 API 请求（+ 图片按 maxWidth=350/1280 懒加载）。
+  - 打开详情：电影 1 次 `GET Users/{id}/Items/{itemId}`；剧集 +1 次 `Shows/{seriesId}/Seasons` +1 次 `Shows/{seriesId}/Episodes?SeasonId=...`（全部 60s 缓存）。
+  - 起播：`POST Items/{itemId}/PlaybackInfo` 1 次（DirectPlay 失败最多 +1 次转码）+ `POST Sessions/Playing` 1 次 + 本集 `MediaSegments` 1 次 + 剧集 `Shows/{seriesId}/Episodes` 1 次（60s 复用）；不重复拉详情（走缓存）。
+  - 播放 1 分钟：`POST Sessions/Playing/Progress` 约 6 次（每 10 秒 1 次；pause/unpause/seek 额外事件按 1 秒节流合并；失败静默丢弃不重试）；切轨/切集/倍速/画面按上节规则。
 
 ## 19. Stage 5 播放核心验收与真机清单（强制）
 

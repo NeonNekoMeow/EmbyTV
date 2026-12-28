@@ -1,61 +1,111 @@
+@file:Suppress("DEPRECATION")
+
 package com.example.embytv.feature.player
 
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.foundation.lazy.list.TvLazyColumn
+import androidx.tv.foundation.lazy.list.items
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
 import com.example.embytv.R
 import com.example.embytv.core.designsystem.component.TvButton
 import com.example.embytv.core.designsystem.component.TvOverscan
 import com.example.embytv.core.designsystem.component.TvScreen
-import com.example.embytv.core.designsystem.modifier.TvFocusDefaults
 import com.example.embytv.core.designsystem.modifier.tvFocusable
 import com.example.embytv.core.designsystem.theme.EmbyTvColors
 import com.example.embytv.core.player.PlaybackController
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
+import com.example.embytv.core.player.PlayerEpisode
+import com.example.embytv.core.player.PlayerMenu
+import com.example.embytv.core.player.PlayerTrack
+import com.example.embytv.core.player.VideoResizeMode
+import com.example.embytv.core.detail.ChapterInfo
+import java.util.Locale
 
 /**
  * Full-screen player UI.
  *
  * The video surface fills the whole window (the Stage 5 overscan exception); all controls,
- * notices and error/dialog overlays sit inside [TvOverscan] or [TvScreen] (48dp/32dp).
+ * notices, panels, prompts and error/dialog overlays sit inside [TvOverscan] or [TvScreen]
+ * (48dp/32dp). All focusable elements use the unified white [tvFocusable] treatment.
  */
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Hoisted above the controls layer: when a panel opens, PlayerControls leaves composition;
+    // on close we return D-pad focus to the exact button that opened the panel.
+    var menuTrigger by remember { mutableStateOf(PlayerMenu.NONE) }
 
     LaunchedEffect(uiState.fallbackNoticeActive) {
-        if (uiState.fallbackNoticeActive) viewModel.clearFallbackNoticeIfExpired()
+        if (uiState.fallbackNoticeActive) {
+            kotlinx.coroutines.delay(PlaybackController.FALLBACK_NOTICE_MILLIS + 50L)
+            viewModel.clearFallbackNoticeIfExpired()
+        }
+    }
+
+    // Back closes an open panel/prompt first; only exits the player when nothing is open.
+    BackHandler(enabled = uiState.openMenu != PlayerMenu.NONE || uiState.nextEpisodePrompt != null) {
+        if (uiState.nextEpisodePrompt != null) {
+            viewModel.cancelNextEpisodePrompt()
+        } else {
+            viewModel.closeMenu()
+        }
     }
 
     Box(
@@ -89,10 +139,12 @@ fun PlayerScreen(
             },
         )
 
-        val showControls = uiState.controlsVisible || !uiState.isPlaying ||
-            uiState.isPreparing || uiState.error != null
+        val showPrimaryControls = uiState.openMenu == PlayerMenu.NONE &&
+            uiState.nextEpisodePrompt == null &&
+            (uiState.controlsVisible || !uiState.isPlaying || uiState.isPreparing ||
+                uiState.isReloadingStream || uiState.error != null)
 
-        if (showControls) {
+        if (showPrimaryControls && uiState.error == null) {
             TvOverscan(
                 modifier = Modifier.background(
                     Brush.verticalGradient(
@@ -104,14 +156,115 @@ fun PlayerScreen(
                     ),
                 ),
             ) {
-                PlayerControls(uiState = uiState, viewModel = viewModel)
+                PlayerControls(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    returnTrigger = menuTrigger,
+                    onMenuOpened = { menu -> menuTrigger = menu },
+                    onReturnHandled = { menuTrigger = PlayerMenu.NONE },
+                )
             }
         }
 
         if (uiState.error != null) {
+            BackHandler { onBack() }
             TvScreen {
-                PlayerErrorState(uiState = uiState, viewModel = viewModel)
+                PlayerErrorState(uiState = uiState, viewModel = viewModel, onBack = onBack)
             }
+        } else {
+            // Buffering spinner is always centered and never focusable.
+            if (uiState.isBuffering || uiState.isPreparing || uiState.isReloadingStream) {
+                CenteredBufferingIndicator(
+                    label = stringResource(
+                        when {
+                            uiState.isReloadingStream || uiState.isTrackSwitching -> R.string.player_reloading_stream
+                            uiState.isPreparing -> R.string.player_preparing
+                            else -> R.string.player_buffering
+                        },
+                    ),
+                )
+            }
+
+            if (uiState.openMenu != PlayerMenu.NONE && uiState.nextEpisodePrompt == null) {
+                TvOverscan {
+                    PlayerMenuPanel(uiState = uiState, viewModel = viewModel)
+                }
+            }
+
+            if (uiState.nextEpisodePrompt != null) {
+                TvOverscan {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        NextEpisodeCard(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        )
+                    }
+                }
+            }
+
+            if (uiState.showSkipIntro && !uiState.hasBlockingOverlay) {
+                TvOverscan {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        TvButton(
+                            text = stringResource(R.string.player_skip_intro),
+                            onClick = viewModel::skipIntro,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(bottom = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenteredBufferingIndicator(label: String) {
+    val transition = rememberInfiniteTransition(label = "buffering")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "bufferingRotation",
+    )
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(modifier = Modifier.size(56.dp)) {
+                val stroke = 5.dp.toPx()
+                val inset = stroke / 2f
+                val arcSize = Size(size.width - stroke, size.height - stroke)
+                drawArc(
+                    color = Color(0x55FFFFFF),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke),
+                )
+                rotate(rotation) {
+                    drawArc(
+                        color = Color.White,
+                        startAngle = -90f,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = stroke),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = label,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }
@@ -120,11 +273,35 @@ fun PlayerScreen(
 private fun PlayerControls(
     uiState: PlayerUiState,
     viewModel: PlayerViewModel,
+    returnTrigger: PlayerMenu,
+    onMenuOpened: (PlayerMenu) -> Unit,
+    onReturnHandled: () -> Unit,
 ) {
     val playPauseFocus = remember { FocusRequester() }
+    val trackMenuFocus = remember { FocusRequester() }
+    val speedMenuFocus = remember { FocusRequester() }
+    val episodesMenuFocus = remember { FocusRequester() }
+    val chaptersMenuFocus = remember { FocusRequester() }
 
+    // First entry focuses Play/Pause; returning from a panel focuses the trigger button.
     LaunchedEffect(Unit) {
-        playPauseFocus.requestFocus()
+        val target = when (returnTrigger) {
+            PlayerMenu.TRACKS -> trackMenuFocus
+            PlayerMenu.SPEED_RESIZE -> speedMenuFocus
+            PlayerMenu.EPISODES -> episodesMenuFocus
+            PlayerMenu.CHAPTERS -> chaptersMenuFocus
+            PlayerMenu.NONE -> playPauseFocus
+        }
+        try {
+            target.requestFocus()
+            if (returnTrigger != PlayerMenu.NONE) onReturnHandled()
+        } catch (_: IllegalStateException) {
+            try {
+                playPauseFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                Unit
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -134,6 +311,7 @@ private fun PlayerControls(
                 style = MaterialTheme.typography.titleLarge,
                 color = Color.White,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (uiState.fallbackNoticeActive) {
                 Text(
@@ -185,6 +363,15 @@ private fun PlayerControls(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        if (uiState.chapters.isNotEmpty()) {
+            ChapterMarkersRow(
+                chapters = uiState.chapters,
+                durationMs = uiState.durationMs,
+                currentPositionMs = displayPositionMs,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+
         // Non-focusable display bar.
         Box(
             modifier = Modifier
@@ -210,7 +397,7 @@ private fun PlayerControls(
                 .tvFocusable(
                     shape = RoundedCornerShape(8.dp),
                     onClick = null,
-                    enabled = !uiState.isSwitchingEngine,
+                    enabled = uiState.seekEnabled,
                     containerColor = Color.Transparent,
                     focusedContainerColor = Color(0x33FFFFFF),
                     onClickLabel = stringResource(R.string.player_seek_bar_label),
@@ -230,13 +417,13 @@ private fun PlayerControls(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TvButton(
                 text = stringResource(R.string.player_rewind_15s),
                 onClick = { viewModel.previewSeekBy(-PlaybackController.SEEK_STEP_MILLIS) },
-                enabled = !uiState.isSwitchingEngine,
+                enabled = uiState.seekEnabled,
             )
             TvButton(
                 text = if (uiState.isPlaying) {
@@ -245,13 +432,13 @@ private fun PlayerControls(
                     stringResource(R.string.player_play)
                 },
                 onClick = viewModel::togglePlayPause,
-                enabled = !uiState.isSwitchingEngine,
+                enabled = !uiState.isBusyReloading,
                 modifier = Modifier.focusRequester(playPauseFocus),
             )
             TvButton(
                 text = stringResource(R.string.player_forward_15s),
                 onClick = { viewModel.previewSeekBy(PlaybackController.SEEK_STEP_MILLIS) },
-                enabled = !uiState.isSwitchingEngine,
+                enabled = uiState.seekEnabled,
             )
             TvButton(
                 text = if (uiState.engineType == com.example.embytv.core.player.PlayerEngineType.MEDIA3) {
@@ -260,33 +447,78 @@ private fun PlayerControls(
                     stringResource(R.string.player_switch_to_media3)
                 },
                 onClick = viewModel::switchEngine,
-                enabled = !uiState.isSwitchingEngine,
-            )
-            TvButton(
-                text = stringResource(R.string.player_audio_track),
-                onClick = viewModel::cycleAudioTrack,
-                enabled = !uiState.isSwitchingEngine && uiState.audioTracks.size > 1,
-            )
-            TvButton(
-                text = stringResource(R.string.player_subtitle_track),
-                onClick = viewModel::cycleSubtitleTrack,
-                enabled = !uiState.isSwitchingEngine && uiState.subtitleTracks.isNotEmpty(),
+                enabled = !uiState.isBusyReloading,
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MenuButton(
+                text = stringResource(R.string.player_menu_tracks),
+                onClick = {
+                    onMenuOpened(PlayerMenu.TRACKS)
+                    viewModel.openMenu(PlayerMenu.TRACKS)
+                },
+                enabled = !uiState.isBusyReloading,
+                modifier = Modifier.focusRequester(trackMenuFocus),
+            )
+            MenuButton(
+                text = stringResource(R.string.player_menu_speed_resize),
+                onClick = {
+                    onMenuOpened(PlayerMenu.SPEED_RESIZE)
+                    viewModel.openMenu(PlayerMenu.SPEED_RESIZE)
+                },
+                enabled = true,
+                modifier = Modifier.focusRequester(speedMenuFocus),
+            )
+            if (uiState.isEpisode) {
+                MenuButton(
+                    text = stringResource(R.string.player_menu_episodes),
+                    onClick = {
+                        onMenuOpened(PlayerMenu.EPISODES)
+                        viewModel.openMenu(PlayerMenu.EPISODES)
+                    },
+                    enabled = !uiState.isEpisodeSwitching,
+                    modifier = Modifier.focusRequester(episodesMenuFocus),
+                )
+            }
+            if (uiState.chapters.isNotEmpty()) {
+                MenuButton(
+                    text = stringResource(R.string.player_menu_chapters),
+                    onClick = {
+                        onMenuOpened(PlayerMenu.CHAPTERS)
+                        viewModel.openMenu(PlayerMenu.CHAPTERS)
+                    },
+                    enabled = !uiState.isBusyReloading,
+                    modifier = Modifier.focusRequester(chaptersMenuFocus),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         val modeText = if (uiState.isDirectPlay == true) {
             stringResource(R.string.player_mode_direct_play)
         } else {
             stringResource(R.string.player_mode_transcode)
         }
+        val speed = uiState.playbackSpeed
+        val speedText = if (speed == speed.toInt().toFloat()) {
+            String.format(Locale.US, "%.1fx", speed)
+        } else {
+            "${speed}x"
+        }
         Text(
             text = stringResource(
                 R.string.player_engine_mode,
                 uiState.engineType.displayName,
                 modeText,
-            ),
+            ) + " · " + speedText,
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.8f),
             modifier = Modifier.alpha(if (uiState.isBuffering) 0.8f else 1f),
@@ -295,13 +527,562 @@ private fun PlayerControls(
 }
 
 @Composable
-private fun PlayerErrorState(
+private fun MenuButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(52.dp)
+            .tvFocusable(
+                shape = RoundedCornerShape(12.dp),
+                onClick = onClick,
+                enabled = enabled,
+                containerColor = EmbyTvColors.ButtonContainer,
+                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                onClickLabel = text,
+            )
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ChapterMarkersRow(
+    chapters: List<ChapterInfo>,
+    durationMs: Long,
+    currentPositionMs: Long,
+) {
+    if (durationMs <= 0L) return
+    Box(modifier = Modifier.fillMaxWidth().height(10.dp)) {
+        chapters.forEach { chapter ->
+            val fraction = (chapter.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(1.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                Spacer(Modifier.weight(fraction.coerceAtLeast(0.0001f)))
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .height(10.dp)
+                        .background(Color(0xCCFFFFFF)),
+                )
+                Spacer(Modifier.weight((1f - fraction).coerceAtLeast(0.0001f)))
+            }
+        }
+        // Current position indicator.
+        if (durationMs > 0L) {
+            val currentFraction = (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(currentFraction.coerceAtLeast(0.0001f)))
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(10.dp)
+                        .background(Color.White),
+                )
+                Spacer(Modifier.weight((1f - currentFraction).coerceAtLeast(0.0001f)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerMenuPanel(
     uiState: PlayerUiState,
     viewModel: PlayerViewModel,
 ) {
+    val closeFocus = remember(uiState.openMenu) { FocusRequester() }
+    val firstItemFocus = remember(uiState.openMenu) { FocusRequester() }
+
+    LaunchedEffect(uiState.openMenu) {
+        try {
+            firstItemFocus.requestFocus()
+        } catch (_: IllegalStateException) {
+            try {
+                closeFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                Unit
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(620.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(16.dp))
+                .background(EmbyTvColors.SurfaceElevated)
+                .border(1.dp, EmbyTvColors.Outline, RoundedCornerShape(16.dp))
+                .padding(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(panelTitleRes(uiState.openMenu)),
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                MenuButton(
+                    text = stringResource(R.string.player_menu_close),
+                    onClick = viewModel::closeMenu,
+                    enabled = true,
+                    modifier = Modifier.focusRequester(closeFocus),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
+            when (uiState.openMenu) {
+                PlayerMenu.TRACKS -> TracksPanelBody(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    firstItemFocus = firstItemFocus,
+                )
+                PlayerMenu.SPEED_RESIZE -> SpeedResizePanelBody(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    firstItemFocus = firstItemFocus,
+                )
+                PlayerMenu.EPISODES -> EpisodesPanelBody(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    firstItemFocus = firstItemFocus,
+                )
+                PlayerMenu.CHAPTERS -> ChaptersPanelBody(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    firstItemFocus = firstItemFocus,
+                )
+                PlayerMenu.NONE -> Unit
+            }
+        }
+    }
+}
+
+private fun panelTitleRes(menu: PlayerMenu): Int = when (menu) {
+    PlayerMenu.TRACKS -> R.string.player_menu_tracks
+    PlayerMenu.SPEED_RESIZE -> R.string.player_menu_speed_resize
+    PlayerMenu.EPISODES -> R.string.player_menu_episodes
+    PlayerMenu.CHAPTERS -> R.string.player_menu_chapters
+    PlayerMenu.NONE -> R.string.player_title
+}
+
+@Composable
+private fun TracksPanelBody(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+    firstItemFocus: FocusRequester,
+) {
+    var firstAssigned by remember { mutableStateOf(false) }
+    if (uiState.isTrackSwitching) {
+        Text(
+            text = stringResource(R.string.player_track_switching),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 16.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+    TvLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp),
+    ) {
+        item(key = "audio-header") {
+            Text(
+                text = stringResource(R.string.player_menu_audio),
+                color = EmbyTvColors.OnSurfaceMuted,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        items(
+            items = uiState.audioTracks,
+            key = { track -> "audio:${track.engineId}:${track.embyIndex}" },
+        ) { track ->
+            val selected = uiState.selectedAudioTrack?.embyIndex == track.embyIndex
+            PanelRow(
+                label = trackDisplayName(track),
+                selected = selected,
+                enabled = !uiState.isTrackSwitching && !uiState.isBusyReloading,
+                modifier = if (!firstAssigned) {
+                    firstAssigned = true
+                    Modifier.focusRequester(firstItemFocus)
+                } else {
+                    Modifier
+                },
+                onClick = { viewModel.selectAudioTrack(track) },
+            )
+        }
+        item(key = "subtitle-header") {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.player_menu_subtitles),
+                color = EmbyTvColors.OnSurfaceMuted,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        item(key = "subtitle-off") {
+            PanelRow(
+                label = stringResource(R.string.player_subtitle_off),
+                selected = uiState.selectedSubtitleTrack == null,
+                enabled = !uiState.isTrackSwitching && !uiState.isBusyReloading,
+                modifier = if (!firstAssigned) {
+                    firstAssigned = true
+                    Modifier.focusRequester(firstItemFocus)
+                } else {
+                    Modifier
+                },
+                onClick = { viewModel.selectSubtitleTrack(null) },
+            )
+        }
+        items(
+            items = uiState.subtitleTracks,
+            key = { track -> "sub:${track.engineId}:${track.embyIndex}" },
+        ) { track ->
+            val selected = uiState.selectedSubtitleTrack?.embyIndex == track.embyIndex
+            PanelRow(
+                label = trackDisplayName(track),
+                selected = selected,
+                enabled = !uiState.isTrackSwitching && !uiState.isBusyReloading,
+                onClick = { viewModel.selectSubtitleTrack(track) },
+            )
+        }
+    }
+}
+
+private fun trackDisplayName(track: PlayerTrack): String {
+    val title = track.title.ifBlank { track.language ?: "" }
+    val suffix = buildList {
+        if (track.language != null && !track.title.contains(track.language, ignoreCase = true)) {
+            add(track.language)
+        }
+        if (track.isExternal) add("外挂")
+    }.joinToString(" · ")
+    return if (suffix.isBlank()) title.ifBlank { "音轨 ${track.embyIndex}" } else "$title ($suffix)"
+}
+
+@Composable
+private fun SpeedResizePanelBody(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+    firstItemFocus: FocusRequester,
+) {
+    var firstAssigned by remember { mutableStateOf(false) }
+    Column {
+        Text(
+            text = stringResource(R.string.player_menu_speed),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlayerViewModel.PLAYBACK_SPEEDS.forEach { speed ->
+                val label = if (speed == speed.toInt().toFloat()) {
+                    String.format(Locale.US, "%.1fx", speed)
+                } else {
+                    "${speed}x"
+                }
+                PanelRow(
+                    label = label,
+                    selected = uiState.playbackSpeed == speed,
+                    enabled = true,
+                    modifier = if (!firstAssigned) {
+                        firstAssigned = true
+                        Modifier.focusRequester(firstItemFocus)
+                    } else {
+                        Modifier
+                    },
+                    onClick = { viewModel.setPlaybackSpeed(speed) },
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = stringResource(R.string.player_menu_resize),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PanelRow(
+                label = stringResource(R.string.player_resize_fit),
+                selected = uiState.resizeMode == VideoResizeMode.FIT,
+                enabled = true,
+                onClick = { viewModel.setResizeMode(VideoResizeMode.FIT) },
+            )
+            PanelRow(
+                label = stringResource(R.string.player_resize_zoom),
+                selected = uiState.resizeMode == VideoResizeMode.ZOOM,
+                enabled = true,
+                onClick = { viewModel.setResizeMode(VideoResizeMode.ZOOM) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodesPanelBody(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+    firstItemFocus: FocusRequester,
+) {
+    if (uiState.episodesLoading && uiState.episodes.isEmpty()) {
+        Text(
+            text = stringResource(R.string.player_episodes_loading),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 16.sp,
+        )
+        return
+    }
+    if (uiState.episodes.isEmpty()) {
+        Text(
+            text = stringResource(R.string.player_episodes_empty),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 16.sp,
+        )
+        return
+    }
+    val currentIndex = uiState.episodes.indexOfFirst { it.id == uiState.currentEpisodeId }
+    var firstAssigned by remember(uiState.episodes) { mutableStateOf(false) }
+    val listState = rememberTvLazyListState()
+    LaunchedEffect(uiState.episodes.size, uiState.currentEpisodeId) {
+        if (currentIndex > 0) {
+            listState.scrollToItem((currentIndex - 1).coerceAtLeast(0))
+        }
+        try {
+            firstItemFocus.requestFocus()
+        } catch (_: IllegalStateException) {
+            Unit
+        }
+    }
+    TvLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp),
+    ) {
+        items(
+            items = uiState.episodes,
+            key = { episode -> episode.id },
+        ) { episode ->
+            val isCurrent = episode.id == uiState.currentEpisodeId
+            val isFirstFocusTarget = !firstAssigned && (currentIndex < 0 || episode.id == uiState.currentEpisodeId)
+            if (isFirstFocusTarget) firstAssigned = true
+            val index = uiState.episodes.indexOf(episode)
+            PanelRow(
+                label = episodeLabel(episode, index),
+                selected = isCurrent,
+                enabled = !uiState.isEpisodeSwitching,
+                modifier = if (isFirstFocusTarget) Modifier.focusRequester(firstItemFocus) else Modifier,
+                onClick = { viewModel.selectEpisode(episode) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun episodeLabel(episode: PlayerEpisode, ordinal: Int): String {
+    val badge = buildString {
+        episode.seasonNumber?.let { append("S$it") }
+        episode.episodeNumber?.let { append(" E$it") }
+    }.trim()
+    val prefix = if (badge.isNotBlank()) "$badge · " else "${ordinal + 1}. "
+    return prefix + episode.name
+}
+
+@Composable
+private fun ChaptersPanelBody(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+    firstItemFocus: FocusRequester,
+) {
+    if (uiState.chapters.isEmpty()) {
+        Text(
+            text = stringResource(R.string.player_chapters_empty),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 16.sp,
+        )
+        return
+    }
+    var firstAssigned by remember { mutableStateOf(false) }
+    TvLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp),
+    ) {
+        items(
+            items = uiState.chapters,
+            key = { chapter -> chapter.startPositionTicks },
+        ) { chapter ->
+            val label = "${formatPlaybackClock(chapter.startMs)} · " +
+                chapter.name.ifBlank { stringResource(R.string.player_chapter_unnamed) }
+            PanelRow(
+                label = label,
+                selected = false,
+                enabled = !uiState.isBusyReloading,
+                modifier = if (!firstAssigned) {
+                    firstAssigned = true
+                    Modifier.focusRequester(firstItemFocus)
+                } else {
+                    Modifier
+                },
+                onClick = { viewModel.seekToChapter(chapter) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PanelRow(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusable(
+                shape = RoundedCornerShape(10.dp),
+                onClick = onClick,
+                enabled = enabled,
+                containerColor = if (selected) EmbyTvColors.ButtonContainerFocused else EmbyTvColors.ButtonContainer,
+                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                onClickLabel = label,
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selected) {
+                Text(
+                    text = "● ",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                )
+            }
+            Text(
+                text = label,
+                color = if (enabled) Color.White else Color.White.copy(alpha = 0.5f),
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NextEpisodeCard(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val prompt = uiState.nextEpisodePrompt ?: return
+    val playNextFocus = remember(prompt.episode.id) { FocusRequester() }
+    val cancelFocus = remember(prompt.episode.id) { FocusRequester() }
+
+    LaunchedEffect(prompt.episode.id) {
+        try {
+            playNextFocus.requestFocus()
+        } catch (_: IllegalStateException) {
+            try {
+                cancelFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                Unit
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .width(460.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xF2171A21))
+            .border(1.dp, EmbyTvColors.Outline, RoundedCornerShape(14.dp))
+            .padding(18.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.player_next_episode_title, prompt.episode.name),
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.player_next_episode_countdown, prompt.secondsRemaining),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 15.sp,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MenuButton(
+                text = stringResource(R.string.player_next_episode_play_now),
+                onClick = viewModel::confirmNextEpisode,
+                enabled = true,
+                modifier = Modifier.focusRequester(playNextFocus),
+            )
+            MenuButton(
+                text = stringResource(R.string.player_next_episode_cancel),
+                onClick = viewModel::cancelNextEpisodePrompt,
+                enabled = true,
+                modifier = Modifier.focusRequester(cancelFocus),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerErrorState(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+    onBack: () -> Unit,
+) {
     val retryFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
     LaunchedEffect(uiState.error) {
-        retryFocus.requestFocus()
+        try {
+            retryFocus.requestFocus()
+        } catch (_: IllegalStateException) {
+            try {
+                backFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                Unit
+            }
+        }
     }
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -315,20 +1096,30 @@ private fun PlayerErrorState(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = stringResource(uiState.error!!.textRes()),
+            text = stringResource((uiState.error ?: com.example.embytv.core.player.PlayerErrorKind.PLAYBACK_FAILED).textRes()),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(28.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             TvButton(
-                text = stringResource(R.string.player_retry),
+                text = stringResource(
+                    if (uiState.isRetrying) R.string.player_retrying else R.string.player_retry,
+                ),
                 onClick = viewModel::retry,
+                enabled = !uiState.isRetrying,
                 modifier = Modifier.focusRequester(retryFocus),
             )
             TvButton(
                 text = stringResource(R.string.player_switch_engine_play),
                 onClick = viewModel::switchEngine,
+                enabled = !uiState.isSwitchingEngine,
+            )
+            TvButton(
+                text = stringResource(R.string.player_back),
+                onClick = onBack,
+                enabled = true,
+                modifier = Modifier.focusRequester(backFocus),
             )
         }
     }

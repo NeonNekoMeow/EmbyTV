@@ -25,6 +25,8 @@ object PlaybackStreamResolver {
         response: PlaybackInfoResponseDto,
         preferredMediaSourceId: String? = null,
         allowDirectPlay: Boolean = true,
+        requestedAudioStreamIndex: Int? = null,
+        requestedSubtitleStreamIndex: Int? = null,
     ): PlaybackSessionPlan {
         val sources = response.mediaSources
         require(sources.isNotEmpty()) { "PlaybackInfo returned no media sources" }
@@ -63,8 +65,14 @@ object PlaybackStreamResolver {
                 ?.let { resolveUrl(serverUrl, it) },
             audioStreams = audioStreams,
             subtitleStreams = subtitleStreams,
-            defaultAudioStream = pickDefaultAudio(audioStreams, source),
-            defaultSubtitleStream = pickDefaultSubtitle(subtitleStreams, source),
+            defaultAudioStream = requestedAudioStreamIndex?.let { index ->
+                audioStreams.firstOrNull { it.embyIndex == index }
+            } ?: pickDefaultAudio(audioStreams, source),
+            defaultSubtitleStream = if (requestedSubtitleStreamIndex != null) {
+                subtitleStreams.firstOrNull { it.embyIndex == requestedSubtitleStreamIndex }
+            } else {
+                pickDefaultSubtitle(subtitleStreams, source)
+            },
         )
     }
 

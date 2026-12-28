@@ -44,6 +44,8 @@ data class HomeUiState(
     val focusedRowKey: String? = null,
     val focusedItemId: String? = null,
     val focusedItemIndex: Int = -1,
+    /** True while focus is in the top bar; DOWN returns to the remembered poster row/item. */
+    val topBarFocus: Boolean = false,
     /**
      * Bumped only when a fresh home snapshot becomes available (initial load, manual retry, or a
      * refresh that turns an empty page into content). Lazy row loads and refreshes over existing

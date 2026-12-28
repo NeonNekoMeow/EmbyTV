@@ -2,15 +2,22 @@ package com.example.embytv.core.player
 
 import android.view.Surface
 import com.example.embytv.core.common.MonotonicClock
+import com.example.embytv.core.detail.ChapterInfo
+import com.example.embytv.core.detail.IntroSegment
+import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.SubtitlePreference
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,6 +29,15 @@ enum class PlayerErrorKind {
     PLAYBACK_FAILED,
 }
 
+/** Active in-player panel; only one modal panel is open at a time. */
+enum class PlayerMenu {
+    NONE,
+    TRACKS,
+    SPEED_RESIZE,
+    EPISODES,
+    CHAPTERS,
+}
+
 /** Immutable session state consumed by PlayerViewModel / PlayerScreen. */
 data class PlayerSessionState(
     val itemId: String = "",
@@ -30,8 +46,11 @@ data class PlayerSessionState(
     val engineType: PlayerEngineType = PlayerEngineType.MEDIA3,
     val plan: PlaybackSessionPlan? = null,
     val isPreparing: Boolean = false,
+    val isReloadingStream: Boolean = false,
     val isPlaying: Boolean = false,
+    val isReady: Boolean = false,
     val isBuffering: Boolean = false,
+    val isEnded: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
@@ -44,11 +63,37 @@ data class PlayerSessionState(
     val selectedAudioTrack: PlayerTrack? = null,
     val selectedSubtitleTrack: PlayerTrack? = null,
     val unsupportedSubtitleHint: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
+    val resizeMode: VideoResizeMode = VideoResizeMode.FIT,
+    val openMenu: PlayerMenu = PlayerMenu.NONE,
+    val isTrackSwitching: Boolean = false,
+    val isEpisodeSwitching: Boolean = false,
+    val currentEpisodeId: String = "",
+    val isEpisode: Boolean = false,
+    val seriesId: String? = null,
+    val seriesName: String? = null,
+    val chapters: List<ChapterInfo> = emptyList(),
+    val episodes: List<PlayerEpisode> = emptyList(),
+    val episodesLoading: Boolean = false,
+    val nextEpisode: PlayerEpisode? = null,
+    val nextEpisodePrompt: NextEpisodePrompt? = null,
+    val introSegment: IntroSegment? = null,
+    val showSkipIntro: Boolean = false,
+    val autoPlayNextEnabled: Boolean = true,
+) {
+    val isDirectPlay: Boolean? get() = plan?.isDirectPlay
+}
+
+/** Countdown prompt shown over the last 30 seconds of an episode. */
+data class NextEpisodePrompt(
+    val episode: PlayerEpisode,
+    val secondsRemaining: Int,
 )
 
 /**
  * Owns all playback orchestration: engine lifecycle, PlaybackInfo throttling, DirectPlay fallback,
- * manual engine switching, seek debouncing, progress reporting and Activity lifecycle hooks.
+ * manual engine switching, local/transcode track switching, episode playback, intro segments,
+ * seek debouncing, progress reporting and Activity lifecycle hooks.
  */
 class PlaybackController(
     private val repository: PlaybackRepository,
@@ -57,6 +102,8 @@ class PlaybackController(
     private val progressReporter: ProgressReporter,
     private val scope: CoroutineScope,
     private val clock: MonotonicClock,
+    private val extrasSource: PlayerExtrasSource = NoOpPlayerExtrasSource,
+    private val settingsSnapshot: suspend () -> AppSettings = { AppSettings() },
     private val seekDebounceMillis: Long = SeekDebouncer.DEFAULT_DEBOUNCE_MILLIS,
 ) {
     private val _state = MutableStateFlow(PlayerSessionState())
@@ -67,7 +114,15 @@ class PlaybackController(
 
     private val engineMutex = Mutex()
     private val prepareSeq = AtomicInteger(0)
+    private val trackSwitchSeq = AtomicInteger(0)
+
+    /** Test seam: toggles the real debounced 500ms seekTo path off for deterministic seek asserts. */
+    internal var seekDebounceEnabled: Boolean = true
     private var prepareJob: Job? = null
+    private var trackSwitchJob: Job? = null
+    private val episodeSwitchInFlight = AtomicBoolean(false)
+    private val retryInFlight = AtomicBoolean(false)
+    private var currentUserId: String = ""
     private var engine: PlayerEngine? = null
     private var engineStateJob: Job? = null
     private var engineErrorJob: Job? = null
@@ -79,6 +134,27 @@ class PlaybackController(
     private var wasPlayingBeforeBackground: Boolean = false
     private var fallbackNoticeExpiresAt: Long = 0L
     private var destroyed: Boolean = false
+    private var preparingFreshSession: Boolean = false
+
+    // One-shot per-item / per-session guards (never reset by seek or ordinary panel actions).
+    private var itemContextLoadedFor: String? = null
+    private val seriesEpisodesRequestedIds = HashSet<String>()
+    private val mediaSegmentsQueriedIds = HashSet<String>()
+    private var nextEpisodeCheckedFor: String? = null
+    private var nextEpisodePromptDismissedFor: String? = null
+    private var nextEpisodePromptFor: String? = null
+    private var nextEpisodeCountdownJob: Job? = null
+
+    // Remembered user selection for the current session (same series keeps subtitle choice).
+    private var sessionSeriesId: String? = null
+    private var hasPreferredSubtitleSelection: Boolean = false
+    private var preferredSubtitleEmbyIndex: Int? = null
+    private var initialSubtitlePreference: SubtitlePreference = SubtitlePreference.SERVER_DEFAULT
+
+    // Pending local selection applied as soon as the engine publishes its track list.
+    private var pendingAudioEmbyIndex: Int? = null
+    private var pendingSubtitleApply: Boolean = false
+    private var pendingSubtitleEmbyIndex: Int? = null
 
     private data class PlaybackRequest(
         val itemId: String,
@@ -91,38 +167,110 @@ class PlaybackController(
         _state.update { it.copy(engineType = type) }
     }
 
-    /** Starts a new playback session; ignores repeated calls for the same item/source. */
-    fun start(itemId: String, mediaSourceId: String?, title: String = "") {
+    /**
+     * Starts the initial playback session. [subtitlePreference] and auto-play-next are read once
+     * from settings by the caller before this call, never observed mid-session.
+     */
+    fun start(
+        itemId: String,
+        mediaSourceId: String?,
+        title: String = "",
+        userId: String = "",
+        subtitlePreference: SubtitlePreference? = null,
+        autoPlayNext: Boolean? = null,
+    ) {
         if (itemId.isBlank()) return
+        if (_state.value.isPreparing && !retryInFlight.get()) return
         val request = PlaybackRequest(itemId, mediaSourceId, title)
-        if (currentRequest == request && (_state.value.plan != null || _state.value.isPreparing)) {
+        if (currentRequest == request &&
+            (_state.value.plan != null || _state.value.isPreparing) &&
+            !retryInFlight.get()
+        ) {
             return
         }
         currentRequest = request
+        if (userId.isNotBlank()) currentUserId = userId
         destroyed = false
         fallbackPolicy = DirectPlayFallbackPolicy()
         playingRequested = false
+        resetPerItemPlaybackState()
+        retryInFlight.set(false)
+        hasPreferredSubtitleSelection = false
+        preferredSubtitleEmbyIndex = null
+        sessionSeriesId = null
+        subtitlePreference?.let { initialSubtitlePreference = it }
         _state.update {
             it.copy(
                 itemId = itemId,
                 mediaSourceId = mediaSourceId,
                 title = title,
+                currentEpisodeId = itemId,
+                autoPlayNextEnabled = autoPlayNext ?: it.autoPlayNextEnabled,
                 seekPreviewMs = null,
                 error = null,
                 fallbackNoticeActive = false,
                 transcodeFallbackUsed = false,
+                nextEpisodePrompt = null,
+                nextEpisode = null,
+                showSkipIntro = false,
+                introSegment = null,
+                chapters = emptyList(),
+                openMenu = PlayerMenu.NONE,
+                isEpisode = false,
+                seriesId = null,
+                seriesName = null,
+                episodes = emptyList(),
+                episodesLoading = false,
+                isReady = false,
+                isPlaying = false,
+                isBuffering = false,
+                isEnded = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                selectedAudioTrack = null,
+                selectedSubtitleTrack = null,
             )
         }
-        prepare(enableDirectPlay = true)
+        prepare(enableDirectPlay = true, newSession = true)
+    }
+
+    private fun resetPerItemPlaybackState() {
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        nextEpisodePromptFor = null
+        nextEpisodeCheckedFor = null
+        pendingAudioEmbyIndex = null
+        pendingSubtitleApply = false
+        pendingSubtitleEmbyIndex = null
     }
 
     /** Requests exactly one PlaybackInfo (plus at most one transcode fallback), never on seek. */
-    private fun prepare(enableDirectPlay: Boolean, resumePositionMs: Long = 0L) {
+    private fun prepare(
+        enableDirectPlay: Boolean,
+        resumePositionMs: Long = 0L,
+        audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
+        newSession: Boolean = false,
+        userId: String? = null,
+        subtitlePreference: SubtitlePreference? = null,
+        autoPlayNext: Boolean? = null,
+    ) {
         val request = currentRequest ?: return
+        if (userId != null) currentUserId = userId
+        if (subtitlePreference != null) initialSubtitlePreference = subtitlePreference
+        if (autoPlayNext != null) {
+            _state.update { it.copy(autoPlayNextEnabled = autoPlayNext) }
+        }
         prepareJob?.cancel()
         val seq = prepareSeq.incrementAndGet()
-        prepareJob = scope.launch {
+        val isReload = !newSession && _state.value.plan != null
+        if (isReload) {
+            _state.update { it.copy(isReloadingStream = true) }
+        } else {
+            preparingFreshSession = true
             _state.update { it.copy(isPreparing = true, error = null) }
+        }
+        prepareJob = scope.launch {
             try {
                 val engineType = _state.value.engineType
                 val plan = repository.fetchPlan(
@@ -131,18 +279,31 @@ class PlaybackController(
                     engineType = engineType,
                     enableDirectPlay = enableDirectPlay,
                     itemTitle = request.title,
+                    audioStreamIndex = audioStreamIndex,
+                    subtitleStreamIndex = subtitleStreamIndex,
                 )
                 if (seq != prepareSeq.get() || destroyed) return@launch
 
-                progressReporter.startSession(
-                    plan = plan,
-                    positionSupplier = { currentPositionMs() },
-                    tracksSupplier = { currentTrackIndexes() },
-                )
+                if (isReload) {
+                    // Same play session: reuse Playing/Stopped guards and the single reporting loop.
+                    progressReporter.replacePlan(plan)
+                    progressReporter.updateSources(
+                        positionSupplier = { currentPositionMs() },
+                        tracksSupplier = { currentTrackIndexes() },
+                    )
+                } else {
+                    progressReporter.setReadinessCheck { isReadyForProgress() }
+                    progressReporter.startSession(
+                        plan = plan,
+                        positionSupplier = { currentPositionMs() },
+                        tracksSupplier = { currentTrackIndexes() },
+                    )
+                }
                 _state.update {
                     it.copy(
                         plan = plan,
                         isPreparing = false,
+                        isReloadingStream = isReload,
                         transcodeFallbackUsed = fallbackPolicy.isUsed,
                         unsupportedSubtitleHint = engineType == PlayerEngineType.MEDIA3 &&
                             plan.subtitleStreams.any { stream ->
@@ -151,6 +312,18 @@ class PlaybackController(
                             },
                     )
                 }
+                if (isReload) {
+                    // Re-apply the remembered audio/subtitle choices after the reloaded plan.
+                    pendingAudioEmbyIndex = audioStreamIndex ?: _state.value.selectedAudioTrack?.embyIndex
+                    pendingSubtitleApply = true
+                    pendingSubtitleEmbyIndex = if (subtitleStreamIndex != null) {
+                        subtitleStreamIndex
+                    } else {
+                        selectedSubtitleEmbyIndex(_state.value, plan)
+                    }
+                } else {
+                    configureInitialSubtitleSelection(plan)
+                }
 
                 val targetEngine = ensureEngineLocked(engineType)
                 if (seq != prepareSeq.get() || destroyed) return@launch
@@ -158,13 +331,23 @@ class PlaybackController(
                 targetEngine.prepare(plan, resumePositionMs)
                 playingRequested = true
                 targetEngine.play()
-                progressReporter.markPlayingStarted()
+                if (!isReload) {
+                    progressReporter.markPlayingStarted()
+                    onNewItemPlanReady(request.itemId)
+                    retryInFlight.set(false)
+                    finalizeFreshSession()
+                }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
             } catch (error: Exception) {
                 if (seq != prepareSeq.get() || destroyed) return@launch
+                preparingFreshSession = false
+                retryInFlight.set(false)
                 progressReporter.cancelLoop()
                 _state.update {
                     it.copy(
                         isPreparing = false,
+                        isReloadingStream = false,
                         error = if (error.message?.contains("no media sources", ignoreCase = true) == true) {
                             PlayerErrorKind.NO_MEDIA_SOURCE
                         } else {
@@ -176,6 +359,48 @@ class PlaybackController(
         }
     }
 
+    private fun configureInitialSubtitleSelection(plan: PlaybackSessionPlan) {
+        val targetIndex: Int? = if (hasPreferredSubtitleSelection) {
+            preferredSubtitleEmbyIndex?.takeIf { index ->
+                plan.subtitleStreams.any { it.embyIndex == index }
+            }
+        } else {
+            when (initialSubtitlePreference) {
+                SubtitlePreference.SERVER_DEFAULT -> plan.defaultSubtitleStream?.embyIndex
+                SubtitlePreference.PREFER_CHINESE -> pickChineseSubtitle(plan)?.embyIndex
+                    ?: plan.defaultSubtitleStream?.embyIndex
+                SubtitlePreference.OFF -> null
+            }
+        }
+        pendingSubtitleApply = true
+        pendingSubtitleEmbyIndex = targetIndex
+        if (!hasPreferredSubtitleSelection) {
+            preferredSubtitleEmbyIndex = targetIndex
+        }
+    }
+
+    private fun pickChineseSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
+        plan.subtitleStreams.firstOrNull { stream ->
+            val lang = stream.language?.lowercase().orEmpty()
+            lang.startsWith("zh") || lang.startsWith("chi") || lang.startsWith("chs") ||
+                lang.startsWith("cht") || lang == "zho"
+        }
+
+    private fun selectedSubtitleEmbyIndex(
+        state: PlayerSessionState,
+        plan: PlaybackSessionPlan? = state.plan,
+    ): Int? = when {
+        hasPreferredSubtitleSelection -> preferredSubtitleEmbyIndex
+        state.selectedSubtitleTrack != null -> state.selectedSubtitleTrack.embyIndex
+        else -> plan?.defaultSubtitleStream?.embyIndex
+    }
+
+    private fun onNewItemPlanReady(itemId: String) {
+        _state.update { it.copy(currentEpisodeId = itemId) }
+        loadItemContextOnce(itemId)
+        loadMediaSegmentsOnce(itemId)
+    }
+
     private suspend fun ensureEngineLocked(type: PlayerEngineType): PlayerEngine {
         val existing = engine
         if (existing != null && existing.type == type) return existing
@@ -183,6 +408,8 @@ class PlaybackController(
         val created = engineFactory.create(type)
         engine = created
         bindEngine(created)
+        created.setPlaybackSpeed(_state.value.playbackSpeed)
+        created.setResizeMode(_state.value.resizeMode)
         return created
     }
 
@@ -190,44 +417,316 @@ class PlaybackController(
         engineStateJob?.cancel()
         engineErrorJob?.cancel()
         engineStateJob = scope.launch {
+            var previousSnapshot = PlayerEngineState()
             created.state.collect { snapshot ->
+                if (engine !== created) return@collect
                 _state.update {
                     it.copy(
                         positionMs = snapshot.positionMs,
-                        durationMs = snapshot.durationMs,
+                        durationMs = if (snapshot.durationMs > 0L) snapshot.durationMs else it.durationMs,
                         isPlaying = snapshot.isPlaying,
+                        isReady = snapshot.isReady,
                         isBuffering = snapshot.isBuffering,
+                        isEnded = snapshot.ended,
                         audioTracks = snapshot.audioTracks,
                         subtitleTracks = snapshot.subtitleTracks,
                         selectedAudioTrack = snapshot.selectedAudioTrack,
                         selectedSubtitleTrack = snapshot.selectedSubtitleTrack,
+                        isReloadingStream = it.isReloadingStream && !snapshot.isReady,
                     )
                 }
+                if (snapshot.isReady) {
+                    applyPendingSelections(created, snapshot)
+                    evaluateIntroVisibility()
+                }
+                onPositionOrStateChanged(previousSnapshot, snapshot)
+                previousSnapshot = snapshot
             }
         }
         engineErrorJob = scope.launch {
-            created.errors.collect { onEngineError() }
+            created.errors.collect {
+                if (engine === created) onEngineError()
+            }
+        }
+    }
+
+    private fun applyPendingSelections(engine: PlayerEngine, snapshot: PlayerEngineState) {
+        val state = _state.value
+        val audioTargetIndex = pendingAudioEmbyIndex
+        if (audioTargetIndex != null && snapshot.audioTracks.isNotEmpty()) {
+            val tracked = snapshot.audioTracks.firstOrNull { it.embyIndex == audioTargetIndex }
+            if (tracked != null && snapshot.selectedAudioTrack?.embyIndex != tracked.embyIndex) {
+                engine.selectAudioTrack(tracked)
+                _state.update { it.copy(selectedAudioTrack = tracked) }
+            }
+            pendingAudioEmbyIndex = null
+        }
+        if (pendingSubtitleApply) {
+            val plan = state.plan
+            if (plan != null) {
+                val wantIndex = pendingSubtitleEmbyIndex
+                if (wantIndex == null) {
+                    if (snapshot.subtitleTracks.isNotEmpty() || plan.subtitleStreams.isEmpty()) {
+                        engine.selectSubtitleTrack(null)
+                        _state.update { it.copy(selectedSubtitleTrack = null) }
+                        pendingSubtitleApply = false
+                    }
+                } else {
+                    val tracked = snapshot.subtitleTracks.firstOrNull { it.embyIndex == wantIndex }
+                    if (tracked != null) {
+                        engine.selectSubtitleTrack(tracked)
+                        _state.update { it.copy(selectedSubtitleTrack = tracked) }
+                        pendingSubtitleApply = false
+                    } else if (snapshot.subtitleTracks.isNotEmpty()) {
+                        // Track list arrived without the remembered index: leave it off.
+                        engine.selectSubtitleTrack(null)
+                        _state.update { it.copy(selectedSubtitleTrack = null) }
+                        pendingSubtitleApply = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun evaluateIntroVisibility() {
+        val state = _state.value
+        val segment = state.introSegment ?: return
+        val position = state.positionMs
+        val visible = position >= segment.startMs && position < segment.endMs - INTRO_MIN_REMAINING_MS
+        if (visible != state.showSkipIntro) {
+            _state.update { it.copy(showSkipIntro = visible) }
+        }
+    }
+
+    /** Pure-memory checks driven by engine updates; never issues a next-episode network call. */
+    private fun onPositionOrStateChanged(previous: PlayerEngineState, snapshot: PlayerEngineState) {
+        val state = _state.value
+        if (state.isPreparing || state.isEpisodeSwitching) return
+        evaluateIntroVisibility()
+        val duration = snapshot.durationMs
+        val position = snapshot.positionMs
+        val next = state.nextEpisode
+        if (state.isEpisode && next != null && duration > 0L && !state.isReloadingStream) {
+            val remaining = duration - position
+            if (
+                remaining <= NEXT_EPISODE_REMAINING_MS &&
+                remaining >= 0L &&
+                state.autoPlayNextEnabled &&
+                state.nextEpisodePrompt == null &&
+                state.currentEpisodeId != nextEpisodePromptDismissedFor &&
+                state.currentEpisodeId != nextEpisodePromptFor
+            ) {
+                showNextEpisodePrompt(next)
+            }
+        }
+        if (snapshot.isReady && !previous.isReady) {
+            engine?.setPlaybackSpeed(state.playbackSpeed)
+            engine?.setResizeMode(state.resizeMode)
+        }
+        if (snapshot.ended && !previous.ended) {
+            onPlaybackEnded()
+        }
+    }
+
+    private fun showNextEpisodePrompt(episode: PlayerEpisode) {
+        val itemId = _state.value.currentEpisodeId
+        if (itemId.isBlank()) return
+        nextEpisodePromptFor = itemId
+        _state.update {
+            it.copy(
+                nextEpisodePrompt = NextEpisodePrompt(
+                    episode = episode,
+                    secondsRemaining = NEXT_EPISODE_PROMPT_SECONDS,
+                ),
+            )
+        }
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = scope.launch {
+            var remaining = NEXT_EPISODE_PROMPT_SECONDS
+            while (isActive && remaining > 0) {
+                delay(1_000L)
+                remaining -= 1
+                val prompt = _state.value.nextEpisodePrompt ?: return@launch
+                if (prompt.episode.id != episode.id) return@launch
+                if (remaining <= 0) {
+                    _state.update { it.copy(nextEpisodePrompt = null) }
+                    nextEpisodePromptFor = null
+                    playEpisode(episode.id, episode.name)
+                    return@launch
+                }
+                _state.update {
+                    it.copy(nextEpisodePrompt = prompt.copy(secondsRemaining = remaining))
+                }
+            }
+        }
+    }
+
+    fun confirmNextEpisode() {
+        val prompt = _state.value.nextEpisodePrompt ?: return
+        dismissNextEpisodePrompt()
+        playEpisode(prompt.episode.id, prompt.episode.name)
+    }
+
+    fun cancelNextEpisodePrompt() {
+        nextEpisodePromptDismissedFor = _state.value.currentEpisodeId
+        nextEpisodePromptFor = null
+        dismissNextEpisodePrompt()
+    }
+
+    private fun dismissNextEpisodePrompt() {
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        _state.update { it.copy(nextEpisodePrompt = null) }
+    }
+
+    private fun onPlaybackEnded() {
+        val state = _state.value
+        if (!state.autoPlayNextEnabled || !state.isEpisode) return
+        if (state.isEpisodeSwitching || state.isPreparing) return
+        if (state.currentEpisodeId == nextEpisodePromptDismissedFor) return
+        val next = state.nextEpisode ?: return
+        playEpisode(next.id, next.name)
+    }
+
+    /**
+     * Loads item metadata once per played item; for episodes this yields SeriesId, chapters and
+     * series name (the detail response is cached 60s in TtlCache).
+     */
+    private fun loadItemContextOnce(itemId: String) {
+        if (itemContextLoadedFor == itemId) return
+        itemContextLoadedFor = itemId
+        val userId = currentUserId
+        if (userId.isBlank()) return
+        scope.launch {
+            val context = extrasSource.loadItemContext(userId, itemId) ?: return@launch
+            if (_state.value.itemId != itemId) return@launch
+            val seriesId = context.seriesId
+            if (context.isEpisode && !seriesId.isNullOrBlank() && sessionSeriesId != seriesId) {
+                sessionSeriesId = seriesId
+                hasPreferredSubtitleSelection = false
+                preferredSubtitleEmbyIndex = null
+            }
+            _state.update {
+                it.copy(
+                    title = context.name.ifBlank { it.title },
+                    isEpisode = context.isEpisode,
+                    seriesId = seriesId,
+                    seriesName = context.seriesName,
+                    chapters = context.chapters,
+                    currentEpisodeId = itemId,
+                )
+            }
+            if (context.isEpisode && !seriesId.isNullOrBlank()) {
+                requestSeriesEpisodesOnce(userId, seriesId)
+                resolveNextEpisodeIfNeeded(itemId)
+            }
+        }
+    }
+
+    /** Called once after a fresh-session plan becomes active. */
+    private fun finalizeFreshSession() {
+        // no-op placeholder kept for readability of prepare()
+    }
+
+    /**
+     * Requests the series-wide episode list at most once per series per session, regardless of
+     * success/empty (the repository caches successes for 60s by seriesId). Called from item
+     * context load, player menu open and one-shot next-episode resolution only.
+     */
+    private fun requestSeriesEpisodesOnce(userId: String, seriesId: String) {
+        if (seriesId in seriesEpisodesRequestedIds) return
+        seriesEpisodesRequestedIds += seriesId
+        _state.update { it.copy(episodesLoading = true) }
+        scope.launch {
+            val episodes = extrasSource.loadSeriesEpisodes(userId, seriesId)
+            if (_state.value.seriesId != seriesId) return@launch
+            _state.update {
+                it.copy(
+                    episodes = episodes,
+                    episodesLoading = false,
+                )
+            }
+            resolveNextEpisodeIfNeeded(_state.value.itemId)
+        }
+    }
+
+    /** Called when the episode picker opens; uses the cached list / single in-flight request. */
+    fun loadEpisodesForMenu() {
+        val state = _state.value
+        val seriesId = state.seriesId ?: return
+        if (currentUserId.isBlank()) return
+        if (seriesId in seriesEpisodesRequestedIds) return
+        requestSeriesEpisodesOnce(currentUserId, seriesId)
+    }
+
+    /**
+     * Resolves the next episode exactly once per item using only in-memory state. If the list is
+     * still loading, this returns without requesting anything extra.
+     */
+    private fun resolveNextEpisodeIfNeeded(itemId: String) {
+        if (itemId.isBlank() || nextEpisodeCheckedFor == itemId) return
+        val state = _state.value
+        if (!state.isEpisode) {
+            nextEpisodeCheckedFor = itemId
+            return
+        }
+        val seriesId = state.seriesId ?: return
+        if (state.episodesLoading || seriesId !in seriesEpisodesRequestedIds) return
+        // List fetch has completed (even empty/failure): consume the one-shot check.
+        if (state.episodes.isEmpty() && state.episodesLoading) return
+        nextEpisodeCheckedFor = itemId
+        val episodes = state.episodes
+        val index = episodes.indexOfFirst { it.id == itemId }
+        val next = if (index >= 0 && index + 1 < episodes.size) episodes[index + 1] else null
+        _state.update { it.copy(nextEpisode = next) }
+    }
+
+    /** MediaSegments/{itemId}: queried once per item per session; 404/errors silently ignored. */
+    private fun loadMediaSegmentsOnce(itemId: String) {
+        if (itemId in mediaSegmentsQueriedIds) return
+        mediaSegmentsQueriedIds += itemId
+        scope.launch {
+            val segment = extrasSource.loadIntroSegment(itemId) ?: return@launch
+            if (_state.value.currentEpisodeId != itemId) return@launch
+            _state.update { it.copy(introSegment = segment) }
+            evaluateIntroVisibility()
         }
     }
 
     /** Global DirectPlay -> Transcode fallback: at most once per play session. */
     private fun onEngineError() {
-        val plan = _state.value.plan
+        val state = _state.value
+        if (state.isEpisodeSwitching || state.isPreparing) return
+        val plan = state.plan
         if (plan != null && plan.isDirectPlay && fallbackPolicy.tryConsume()) {
-            val resumeFrom = currentPositionMs()
+            val resumeFrom = state.positionMs.coerceAtLeast(0L)
             _state.update {
                 it.copy(
                     error = null,
                     isPlaying = false,
+                    isReady = false,
+                    isReloadingStream = true,
                     transcodeFallbackUsed = true,
                     fallbackNoticeActive = true,
                 )
             }
             fallbackNoticeExpiresAt = clock.nowMillis() + FALLBACK_NOTICE_MILLIS
-            prepare(enableDirectPlay = false, resumePositionMs = resumeFrom)
+            prepare(
+                enableDirectPlay = false,
+                resumePositionMs = resumeFrom,
+                audioStreamIndex = state.selectedAudioTrack?.embyIndex,
+                subtitleStreamIndex = selectedSubtitleEmbyIndex(state),
+            )
         } else {
+            retryInFlight.set(false)
             progressReporter.cancelLoop()
-            _state.update { it.copy(isPlaying = false, error = PlayerErrorKind.PLAYBACK_FAILED) }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isReloadingStream = false,
+                    error = PlayerErrorKind.PLAYBACK_FAILED,
+                )
+            }
         }
     }
 
@@ -241,15 +740,14 @@ class PlaybackController(
     fun switchEngine() {
         scope.launch {
             engineMutex.withLock {
-                if (_state.value.isSwitchingEngine) return@withLock
+                if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return@withLock
                 val target = _state.value.engineType.other
                 val plan = _state.value.plan
                 if (plan == null) {
-                    // Switching from an error state before a plan existed starts a fresh session.
                     _state.update { it.copy(engineType = target) }
                     preferences.setDefaultEngine(target)
                     fallbackPolicy = DirectPlayFallbackPolicy()
-                    prepare(enableDirectPlay = true)
+                    prepare(enableDirectPlay = true, newSession = true)
                     return@withLock
                 }
 
@@ -257,17 +755,26 @@ class PlaybackController(
                 prepareJob?.cancel()
                 val savedPosition = currentPositionMs()
                 val wasPlaying = _state.value.isPlaying || playingRequested
+                val speed = _state.value.playbackSpeed
+                val resize = _state.value.resizeMode
+                val savedAudio = _state.value.selectedAudioTrack?.embyIndex
+                val savedSubtitle = selectedSubtitleEmbyIndex(_state.value)
 
                 releaseEngine()
                 try {
                     val created = engineFactory.create(target)
                     engine = created
                     bindEngine(created)
+                    created.setPlaybackSpeed(speed)
+                    created.setResizeMode(resize)
                     surface?.let(created::attachSurface)
                     progressReporter.updateSources(
                         positionSupplier = { currentPositionMs() },
                         tracksSupplier = { currentTrackIndexes() },
                     )
+                    pendingAudioEmbyIndex = savedAudio
+                    pendingSubtitleApply = true
+                    pendingSubtitleEmbyIndex = savedSubtitle
                     created.prepare(plan, savedPosition)
                     if (wasPlaying) {
                         created.play()
@@ -293,7 +800,7 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        if (_state.value.isSwitchingEngine) return
+        if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return
         val active = engine ?: return
         if (_state.value.isPlaying) {
             active.pause()
@@ -311,14 +818,52 @@ class PlaybackController(
 
     /** Updates only the seek preview target; actual seekTo is debounced by 500ms. */
     fun previewSeekBy(deltaMs: Long) {
-        if (_state.value.isSwitchingEngine) return
+        if (isSeekBlocked()) return
         val duration = _state.value.durationMs
         val base = _state.value.seekPreviewMs ?: _state.value.positionMs
         val target = (base + deltaMs).coerceAtLeast(0L).let {
             if (duration > 0L) it.coerceAtMost(duration) else it
         }
         _state.update { it.copy(seekPreviewMs = target) }
+        if (!seekDebounceEnabled) {
+            performSeekNow(target)
+            return
+        }
         ensureSeekDebouncer().request(target)
+    }
+
+    /** Direct local seek (chapters, skip intro); still debounced so rapid OK just moves target. */
+    fun seekTo(targetMs: Long) {
+        if (isSeekBlocked()) return
+        val duration = _state.value.durationMs
+        val target = targetMs.coerceAtLeast(0L).let {
+            if (duration > 0L) it.coerceAtMost(duration) else it
+        }
+        _state.update { it.copy(seekPreviewMs = target) }
+        if (!seekDebounceEnabled) {
+            performSeekNow(target)
+            return
+        }
+        ensureSeekDebouncer().request(target)
+    }
+
+    private fun performSeekNow(targetMs: Long) {
+        if (isSeekBlocked()) return
+        engine?.seekTo(targetMs)
+        _state.update {
+            it.copy(
+                seekPreviewMs = null,
+                positionMs = targetMs,
+                showSkipIntro = false,
+            )
+        }
+        progressReporter.markSeekReported()
+    }
+
+    private fun isSeekBlocked(): Boolean {
+        val state = _state.value
+        return state.isSwitchingEngine || state.isEpisodeSwitching || state.isTrackSwitching ||
+            state.isReloadingStream
     }
 
     private fun ensureSeekDebouncer(): SeekDebouncer {
@@ -327,25 +872,307 @@ class PlaybackController(
             scope = scope,
             debounceMillis = seekDebounceMillis,
             onSeek = { targetMs ->
-                if (_state.value.isSwitchingEngine) return@SeekDebouncer
-                engine?.seekTo(targetMs)
-                _state.update { it.copy(seekPreviewMs = null, positionMs = targetMs) }
-                progressReporter.reportEvent("seek")
+                performSeekNow(targetMs)
             },
         )
         seekDebouncer = debouncer
         return debouncer
     }
 
-    fun selectAudioTrack(track: PlayerTrack) {
-        if (_state.value.isSwitchingEngine) return
-        engine?.selectAudioTrack(track)
+    fun setPlaybackSpeed(speed: Float) {
+        val coerced = speed.coerceIn(0.25f, 4.0f)
+        engine?.setPlaybackSpeed(coerced)
+        _state.update { it.copy(playbackSpeed = coerced) }
     }
 
-    fun selectSubtitleTrack(track: PlayerTrack?) {
-        if (_state.value.isSwitchingEngine) return
-        engine?.selectSubtitleTrack(track)
+    fun setResizeMode(mode: VideoResizeMode) {
+        engine?.setResizeMode(mode)
+        _state.update { it.copy(resizeMode = mode) }
     }
+
+    fun toggleResizeMode() {
+        setResizeMode(
+            if (_state.value.resizeMode == VideoResizeMode.FIT) {
+                VideoResizeMode.ZOOM
+            } else {
+                VideoResizeMode.FIT
+            },
+        )
+    }
+
+    /** Opens/closes an in-player panel; the core controls are not focus targets while open. */
+    fun openMenu(menu: PlayerMenu) {
+        if (menu == PlayerMenu.NONE) {
+            closeMenu()
+            return
+        }
+        _state.update { it.copy(openMenu = menu) }
+        if (menu == PlayerMenu.EPISODES) loadEpisodesForMenu()
+    }
+
+    fun closeMenu() {
+        _state.update { it.copy(openMenu = PlayerMenu.NONE) }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Audio / subtitle switching (local for DirectPlay, at most one PlaybackInfo for transcode)
+    // ---------------------------------------------------------------------------------------
+
+    fun selectAudioTrack(track: PlayerTrack) {
+        val state = _state.value
+        if (state.isSwitchingEngine || state.isEpisodeSwitching) return
+        if (state.plan?.isDirectPlay == true) {
+            // DirectPlay: local ExoPlayer/mpv TrackSelectionOverride, zero network, no restart.
+            engine?.selectAudioTrack(track)
+            _state.update { it.copy(selectedAudioTrack = track) }
+            return
+        }
+        // Transcode: container must be remuxed with new AudioStreamIndex. Ignore a repeat click
+        // for the same in-flight target; a different choice cancels the previous pending job.
+        if (state.isTrackSwitching && pendingAudioSwitchTarget == track.embyIndex) return
+        pendingAudioSwitchTarget = track.embyIndex
+        startTranscodeTrackReload(
+            audioIndex = track.embyIndex,
+            subtitleIndex = selectedSubtitleEmbyIndex(state),
+        )
+    }
+
+    private var pendingAudioSwitchTarget: Int? = null
+
+    fun selectSubtitleTrack(track: PlayerTrack?) {
+        val state = _state.value
+        if (state.isSwitchingEngine || state.isEpisodeSwitching) return
+        hasPreferredSubtitleSelection = true
+        preferredSubtitleEmbyIndex = track?.embyIndex
+        // mpv adds every external subtitle via sub-add up front, so sid switches are local for
+        // mpv as well. Only Media3 in Transcode mode needs a PlaybackInfo reload for external subs.
+        val needsReload = track != null &&
+            track.isExternal &&
+            state.plan?.isDirectPlay != true &&
+            state.engineType == PlayerEngineType.MEDIA3
+        if (!needsReload) {
+            // Off or embedded subtitles (and any DirectPlay/native mpv track): local selection.
+            engine?.selectSubtitleTrack(track)
+            _state.update { it.copy(selectedSubtitleTrack = track) }
+            return
+        }
+        if (state.isTrackSwitching && pendingSubtitleSwitchTarget == track.embyIndex) return
+        pendingSubtitleSwitchTarget = track.embyIndex
+        startTranscodeTrackReload(
+            audioIndex = state.selectedAudioTrack?.embyIndex,
+            subtitleIndex = track.embyIndex,
+        )
+    }
+
+    private var pendingSubtitleSwitchTarget: Int? = null
+
+    private fun startTranscodeTrackReload(
+        audioIndex: Int?,
+        subtitleIndex: Int?,
+    ) {
+        trackSwitchJob?.cancel()
+        val seq = trackSwitchSeq.incrementAndGet()
+        val request = currentRequest ?: return
+        val resumeFrom = currentPositionMs().coerceAtLeast(0L)
+        _state.update { it.copy(isTrackSwitching = true, isReloadingStream = true) }
+        trackSwitchJob = scope.launch {
+            try {
+                val plan = repository.fetchPlan(
+                    itemId = request.itemId,
+                    mediaSourceId = request.mediaSourceId,
+                    engineType = _state.value.engineType,
+                    enableDirectPlay = false,
+                    itemTitle = request.title,
+                    audioStreamIndex = audioIndex,
+                    subtitleStreamIndex = subtitleIndex,
+                )
+                if (seq != trackSwitchSeq.get() || destroyed) return@launch
+                progressReporter.replacePlan(plan)
+                progressReporter.updateSources(
+                    positionSupplier = { currentPositionMs() },
+                    tracksSupplier = { currentTrackIndexes() },
+                )
+                pendingAudioEmbyIndex = audioIndex
+                pendingSubtitleApply = true
+                pendingSubtitleEmbyIndex = subtitleIndex
+                _state.update {
+                    it.copy(
+                        plan = plan,
+                        transcodeFallbackUsed = fallbackPolicy.isUsed,
+                    )
+                }
+                val targetEngine = engine
+                targetEngine?.prepare(plan, resumeFrom)
+                targetEngine?.play()
+                playingRequested = true
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                if (seq == trackSwitchSeq.get()) {
+                    // Keep the previous stream; simply clear loading state.
+                    _state.update { it.copy(isReloadingStream = false) }
+                }
+            } finally {
+                if (seq == trackSwitchSeq.get()) {
+                    pendingAudioSwitchTarget = null
+                    pendingSubtitleSwitchTarget = null
+                    _state.update { it.copy(isTrackSwitching = false) }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Episodes: selection, switch flow, next-episode card
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Switches to another episode of the same series. Anti-double-click lock + single-flow:
+     * cancel current loop → old Stopped once → release engine → new PlaybackInfo → Playing.
+     */
+    fun playEpisode(episodeId: String, episodeName: String = "") {
+        if (episodeId.isBlank()) return
+        if (_state.value.isEpisodeSwitching) return
+        if (!episodeSwitchInFlight.compareAndSet(false, true)) return
+        if (_state.value.itemId == episodeId) {
+            episodeSwitchInFlight.set(false)
+            return
+        }
+
+        // Snapshot fresh settings for the new episode (not a Flow observer).
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        trackSwitchJob?.cancel()
+        prepareJob?.cancel()
+        val switchSeq = prepareSeq.incrementAndGet()
+        trackSwitchSeq.incrementAndGet()
+        seekDebouncer?.cancel()
+        seekDebouncer = null
+        progressReporter.cancelLoop()
+        _state.update {
+            it.copy(
+                isEpisodeSwitching = true,
+                nextEpisodePrompt = null,
+                openMenu = PlayerMenu.NONE,
+                error = null,
+                fallbackNoticeActive = false,
+                showSkipIntro = false,
+                introSegment = null,
+                isTrackSwitching = false,
+                isReloadingStream = false,
+                isPreparing = true,
+            )
+        }
+
+        scope.launch {
+            try {
+                // 1. Cancel the old periodic loop (already done) and send old Stopped once.
+                progressReporter.stop()
+
+                // 2. Release and clear current engine/state.
+                releaseEngine()
+                playingRequested = false
+                fallbackPolicy = DirectPlayFallbackPolicy()
+                resetPerItemPlaybackState()
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isReady = false,
+                        isBuffering = false,
+                        isEnded = false,
+                        positionMs = 0L,
+                        durationMs = 0L,
+                        seekPreviewMs = null,
+                        audioTracks = emptyList(),
+                        subtitleTracks = emptyList(),
+                        selectedAudioTrack = null,
+                        selectedSubtitleTrack = null,
+                        nextEpisode = null,
+                        chapters = emptyList(),
+                        transcodeFallbackUsed = false,
+                        isReloadingStream = false,
+                    )
+                }
+
+                val settings = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                val request = PlaybackRequest(episodeId, null, episodeName)
+                currentRequest = request
+                _state.update {
+                    it.copy(
+                        itemId = episodeId,
+                        mediaSourceId = null,
+                        currentEpisodeId = episodeId,
+                        title = episodeName.ifBlank { it.title },
+                        autoPlayNextEnabled = settings.autoPlayNext,
+                    )
+                }
+
+                // 3. Fresh PlaybackInfo for the new episode.
+                val plan = repository.fetchPlan(
+                    itemId = episodeId,
+                    mediaSourceId = null,
+                    engineType = _state.value.engineType,
+                    enableDirectPlay = true,
+                    itemTitle = episodeName,
+                )
+                if (switchSeq != prepareSeq.get() || destroyed) return@launch
+
+                // 4. Reuse the single reporter class: resets Playing/Stopped guards and loop.
+                progressReporter.setReadinessCheck { isReadyForProgress() }
+                progressReporter.startSession(
+                    plan = plan,
+                    positionSupplier = { currentPositionMs() },
+                    tracksSupplier = { currentTrackIndexes() },
+                )
+                configureInitialSubtitleSelection(plan)
+                _state.update {
+                    it.copy(
+                        plan = plan,
+                        isPreparing = false,
+                        transcodeFallbackUsed = false,
+                        unsupportedSubtitleHint = _state.value.engineType == PlayerEngineType.MEDIA3 &&
+                            plan.subtitleStreams.any { stream ->
+                                stream.format.equals("ass", ignoreCase = true) ||
+                                    stream.format.equals("ssa", ignoreCase = true)
+                            },
+                    )
+                }
+
+                val targetEngine = ensureEngineLocked(_state.value.engineType)
+                if (switchSeq != prepareSeq.get() || destroyed) return@launch
+                surface?.let(targetEngine::attachSurface)
+                targetEngine.prepare(plan, 0L)
+                playingRequested = true
+                targetEngine.play()
+                progressReporter.markPlayingStarted()
+                retryInFlight.set(false)
+                onNewItemPlanReady(episodeId)
+                finalizeFreshSession()
+            } catch (error: Exception) {
+                if (switchSeq != prepareSeq.get() || destroyed) return@launch
+                progressReporter.cancelLoop()
+                _state.update {
+                    it.copy(
+                        isPreparing = false,
+                        error = if (error.message?.contains("no media sources", ignoreCase = true) == true) {
+                            PlayerErrorKind.NO_MEDIA_SOURCE
+                        } else {
+                            PlayerErrorKind.NETWORK
+                        },
+                    )
+                }
+            } finally {
+                if (switchSeq == prepareSeq.get()) {
+                    _state.update { it.copy(isEpisodeSwitching = false) }
+                }
+                episodeSwitchInFlight.set(false)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Surface / lifecycle / terminal cleanup
+    // ---------------------------------------------------------------------------------------
 
     fun attachSurface(surface: Surface) {
         this.surface = surface
@@ -380,20 +1207,59 @@ class PlaybackController(
         playingRequested = true
     }
 
-    /** Manual retry starts a fresh session (new PlaybackInfo allowed, fallback reset). */
+    /**
+     * Manual retry starts a fresh session (new PlaybackInfo allowed, fallback reset).
+     * Guarded by an in-flight lock; repeated OK presses while a retry is running are ignored.
+     */
     fun retry() {
         val request = currentRequest ?: return
-        cleanupScope.launch {
-            progressReporter.stop()
-            fallbackPolicy = DirectPlayFallbackPolicy()
-                currentRequest = null
-            start(request.itemId, request.mediaSourceId, request.title)
+        if (_state.value.isEpisodeSwitching || _state.value.isPreparing) return
+        if (!retryInFlight.compareAndSet(false, true)) return
+        prepareJob?.cancel()
+        _state.update {
+            it.copy(
+                error = null,
+                isPreparing = true,
+                isReloadingStream = false,
+                isTrackSwitching = false,
+                isEnded = false,
+                plan = null,
+                isReady = false,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                seekPreviewMs = null,
+                nextEpisodePrompt = null,
+                openMenu = PlayerMenu.NONE,
+            )
+        }
+        scope.launch {
+            try {
+                // End the previous play session once, then start a clean fresh session; rapid
+                // retry presses hit the isPreparing guard above.
+                progressReporter.stop()
+                releaseEngine()
+                fallbackPolicy = DirectPlayFallbackPolicy()
+                resetPerItemPlaybackState()
+                currentRequest = request
+                prepare(enableDirectPlay = true, newSession = true)
+            } catch (_: Exception) {
+                retryInFlight.set(false)
+                _state.update { it.copy(isPreparing = false, error = PlayerErrorKind.PLAYBACK_FAILED) }
+            }
         }
     }
 
     /** Terminal cleanup: cancel the reporter loop, send Stopped once, release engines. */
     fun stopAndRelease() {
+        if (destroyed) return
         destroyed = true
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        trackSwitchJob?.cancel()
+        trackSwitchJob = null
+        prepareJob?.cancel()
         seekDebouncer?.cancel()
         seekDebouncer = null
         progressReporter.cancelLoop()
@@ -404,6 +1270,18 @@ class PlaybackController(
 
     /** For tests: number of active engines (must never exceed 1). */
     fun activeEngineCount(): Int = if (engine != null) 1 else 0
+
+    /** True only while the current engine is READY and no reload/switch/switch-episode is active. */
+    fun isReadyForProgress(): Boolean {
+        val state = _state.value
+        if (state.isPreparing || state.isReloadingStream || state.isEpisodeSwitching ||
+            state.isTrackSwitching || state.isSwitchingEngine
+        ) {
+            return false
+        }
+        val engineSnapshot = engine?.state?.value ?: return false
+        return engineSnapshot.isReady && state.isReady
+    }
 
     @Synchronized
     private fun releaseEngine() {
@@ -426,5 +1304,10 @@ class PlaybackController(
     companion object {
         const val FALLBACK_NOTICE_MILLIS: Long = 3_000L
         const val SEEK_STEP_MILLIS: Long = 15_000L
+        const val NEXT_EPISODE_PROMPT_SECONDS: Int = 10
+        const val NEXT_EPISODE_REMAINING_MS: Long = 30_000L
+        const val INTRO_MIN_REMAINING_MS: Long = 5_000L
+
+        val PLAYBACK_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     }
 }

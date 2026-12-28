@@ -265,7 +265,8 @@ class HomeViewModel @Inject constructor(
         val current = _uiState.value
         if (current.focusedRowKey == rowKey &&
             current.focusedItemId == itemId &&
-            current.focusedItemIndex == index
+            current.focusedItemIndex == index &&
+            !current.topBarFocus
         ) {
             return
         }
@@ -274,6 +275,7 @@ class HomeViewModel @Inject constructor(
                 focusedRowKey = rowKey,
                 focusedItemId = itemId,
                 focusedItemIndex = index,
+                topBarFocus = false,
             )
         }
         val userId = _uiState.value.userId
@@ -283,6 +285,12 @@ class HomeViewModel @Inject constructor(
                 FocusMemoryStore.RowFocus(rowKey, itemId, index),
             )
         }
+    }
+
+    /** Called when any top-bar button receives D-pad focus; DOWN from top bar returns to rows. */
+    fun onTopBarFocused() {
+        if (_uiState.value.topBarFocus) return
+        _uiState.update { it.copy(topBarFocus = true) }
     }
 
     /**

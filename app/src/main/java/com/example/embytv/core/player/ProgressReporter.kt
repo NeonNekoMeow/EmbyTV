@@ -14,12 +14,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Single, serial progress reporter for one playback session.
+ * Single, serial progress reporter for the current playback session.
  *
  * - `Playing` is sent once when playback actually starts (engine switches never resend it).
  * - Periodic `Progress` comes from exactly one `while (isActive) { report(); delay(10s) }` loop.
+ * - Intermediate reload states (stream reload / transcode audio switch / episode switch) are
+ *   skipped while `readinessCheck()` is false so stale 0ms progress is never posted.
  * - Extra `pause`/`unpause`/`seek` events are merged with a 1s per-event throttle.
- * - `Stopped` is sent once per session with a bounded timeout after the loop is cancelled.
+ * - `Stopped` is sent once per playback session with a bounded timeout after the loop is cancelled.
+ * - Episode switches reuse this exact class: [stop] old session first, then [startSession] with
+ *   fresh one-shot guards, so a second reporting loop can never exist.
  */
 class ProgressReporter(
     private val repository: PlaybackRepository,
@@ -28,17 +32,21 @@ class ProgressReporter(
     private val progressIntervalMillis: Long = DEFAULT_INTERVAL_MILLIS,
     private val eventThrottleMillis: Long = DEFAULT_EVENT_THROTTLE_MILLIS,
     private val stoppedTimeoutMillis: Long = DEFAULT_STOPPED_TIMEOUT_MILLIS,
+    private val readySupplier: () -> Boolean = { true },
 ) {
     private var loopJob: Job? = null
     private var currentPlan: PlaybackSessionPlan? = null
     private var positionSupplier: () -> Long = { 0L }
     private var tracksSupplier: () -> Pair<Int?, Int?> = { null to null }
+    private var readinessCheck: () -> Boolean = readySupplier
 
     private val playingSent = AtomicBoolean(false)
     private val stoppedSent = AtomicBoolean(false)
     private val backgroundPauseSent = AtomicBoolean(false)
+    private val seekEventThrottle = EventThrottler(eventThrottleMillis) { clock.nowMillis() }
+    private val pauseEventThrottle = EventThrottler(eventThrottleMillis) { clock.nowMillis() }
+    private val unpauseEventThrottle = EventThrottler(eventThrottleMillis) { clock.nowMillis() }
     private val loopLaunches = AtomicInteger(0)
-    private val lastEventAt = mutableMapOf<String, Long>()
 
     /** Number of active periodic loops; always 0 or 1. */
     val activeLoopCount: Int get() = if (loopJob?.isActive == true) 1 else 0
@@ -60,7 +68,9 @@ class ProgressReporter(
         playingSent.set(false)
         stoppedSent.set(false)
         backgroundPauseSent.set(false)
-        lastEventAt.clear()
+        seekEventThrottle.reset()
+        pauseEventThrottle.reset()
+        unpauseEventThrottle.reset()
         startLoop()
     }
 
@@ -73,6 +83,18 @@ class ProgressReporter(
         this.tracksSupplier = tracksSupplier
     }
 
+    /** Replaces the plan for an in-session reload (fallback / track switch) without new guards. */
+    fun replacePlan(plan: PlaybackSessionPlan) {
+        if (currentPlan != null) currentPlan = plan
+    }
+
+    /** Installs the controller's readiness predicate used to skip unstable timeupdate posts. */
+    fun setReadinessCheck(check: () -> Boolean) {
+        readinessCheck = check
+    }
+
+    fun currentSessionPlan(): PlaybackSessionPlan? = currentPlan
+
     /** Sends `Playing` once per session, then ensures the periodic loop is running. */
     suspend fun markPlayingStarted() {
         if (!playingSent.compareAndSet(false, true)) return
@@ -82,19 +104,32 @@ class ProgressReporter(
         if (loopJob?.isActive != true) startLoop()
     }
 
-    /** throttled pause/unpause/seek event; failures are silently discarded. */
+    /**
+     * Throttled seek completion: only one `seek` Progress per second; the debounced seek already
+     * happened, so no extra post is emitted from the debounce callback itself. The next periodic
+     * timeupdate carries the new position.
+     */
+    fun markSeekReported() {
+        seekEventThrottle.tryAcquire()
+    }
+
+    /** throttled pause/unpause event; failures are silently discarded. */
     suspend fun reportEvent(eventName: String) {
-        val now = clock.nowMillis()
-        val previous = lastEventAt[eventName]
-        if (previous != null && now - previous < eventThrottleMillis) return
-        lastEventAt[eventName] = now
+        when (eventName) {
+            "pause" -> if (!pauseEventThrottle.tryAcquire()) return
+            "unpause" -> if (!unpauseEventThrottle.tryAcquire()) return
+            "seek" -> {
+                if (!seekEventThrottle.tryAcquire()) return
+                return
+            }
+        }
         reportProgressSafely(eventName)
     }
 
     /** Background transition: pause + exactly one immediate Progress without ending the session. */
     suspend fun reportBackgroundPause() {
         if (!backgroundPauseSent.compareAndSet(false, true)) return
-        reportProgressSafely("pause", bypassThrottle = true)
+        reportProgressSafely("pause", allowWhenNotReady = true)
     }
 
     fun resumeFromBackground() {
@@ -125,7 +160,7 @@ class ProgressReporter(
         loopLaunches.incrementAndGet()
         loopJob = scope.launch {
             while (isActive) {
-                reportProgressSafely("timeupdate", bypassThrottle = true)
+                reportProgressSafely("timeupdate")
                 delay(progressIntervalMillis)
             }
         }
@@ -133,15 +168,11 @@ class ProgressReporter(
 
     private suspend fun reportProgressSafely(
         eventName: String,
-        bypassThrottle: Boolean = false,
+        allowWhenNotReady: Boolean = false,
     ) {
         val plan = currentPlan ?: return
-        if (!bypassThrottle) {
-            val now = clock.nowMillis()
-            val previous = lastEventAt[eventName]
-            if (previous != null && now - previous < eventThrottleMillis) return
-            lastEventAt[eventName] = now
-        }
+        // Never post intermediate 0ms progress while the engine is reloading a stream or new item.
+        if (!allowWhenNotReady && !readinessCheck()) return
         val (audio, subtitle) = tracksSupplier()
         // Progress POST failures are silently discarded: no retry, no playback interruption.
         repository.reportProgress(plan, positionSupplier(), audio, subtitle, eventName)
@@ -151,5 +182,27 @@ class ProgressReporter(
         const val DEFAULT_INTERVAL_MILLIS: Long = 10_000L
         const val DEFAULT_EVENT_THROTTLE_MILLIS: Long = 1_000L
         const val DEFAULT_STOPPED_TIMEOUT_MILLIS: Long = 3_000L
+    }
+}
+
+/** Thread-safe single-event 1s throttle: requires a gap of [windowMillis] between acceptances. */
+internal class EventThrottler(
+    private val windowMillis: Long,
+    private val now: () -> Long,
+) {
+    private var lastAcceptedAt: Long? = null
+
+    @Synchronized
+    fun tryAcquire(): Boolean {
+        val current = now()
+        val previous = lastAcceptedAt
+        if (previous != null && current - previous < windowMillis) return false
+        lastAcceptedAt = current
+        return true
+    }
+
+    @Synchronized
+    fun reset() {
+        lastAcceptedAt = null
     }
 }

@@ -18,6 +18,12 @@ data class PlayerEngineState(
     val selectedSubtitleTrack: PlayerTrack? = null,
 )
 
+/** Local picture scaling mode; never triggers network traffic. */
+enum class VideoResizeMode {
+    FIT,
+    ZOOM,
+}
+
 /** Kernel-independent playback engine contract. UI never talks to ExoPlayer or MPVLib directly. */
 interface PlayerEngine {
     val type: PlayerEngineType
@@ -32,6 +38,8 @@ interface PlayerEngine {
     fun seekTo(positionMs: Long)
     fun selectAudioTrack(track: PlayerTrack)
     fun selectSubtitleTrack(track: PlayerTrack?)
+    fun setPlaybackSpeed(speed: Float) {}
+    fun setResizeMode(mode: VideoResizeMode) {}
     fun release()
 }
 

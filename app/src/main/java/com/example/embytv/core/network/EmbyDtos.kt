@@ -75,10 +75,30 @@ data class MediaItemDto(
     @SerialName("ProductionYear") val productionYear: Int? = null,
     @SerialName("Studios") val studios: List<StudioDto> = emptyList(),
     @SerialName("MediaSources") val mediaSources: List<MediaSourceDto> = emptyList(),
+    @SerialName("Chapters") val chapters: List<ChapterDto> = emptyList(),
     @SerialName("PrimaryImageAspectRatio") val primaryImageAspectRatio: Double? = null,
     @SerialName("ImageTags") val imageTags: ImageTagsDto? = null,
     @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
     @SerialName("UserData") val userData: UserItemDataDto? = null,
+)
+
+@Serializable
+data class ChapterDto(
+    @SerialName("StartPositionTicks") val startPositionTicks: Long = 0L,
+    @SerialName("Name") val name: String = "",
+)
+
+/** One media segment (Intro / Recap / Outro ...) returned by `GET MediaSegments/{itemId}`. */
+@Serializable
+data class MediaSegmentDto(
+    @SerialName("Type") val type: String = "",
+    @SerialName("StartTicks") val startTicks: Long = 0L,
+    @SerialName("EndTicks") val endTicks: Long = 0L,
+)
+
+@Serializable
+data class MediaSegmentsResponseDto(
+    @SerialName("Items") val items: List<MediaSegmentDto> = emptyList(),
 )
 
 @Serializable
@@ -180,6 +200,8 @@ data class PlaybackInfoRequestDto(
     @SerialName("MaxStreamingBitrate") val maxStreamingBitrate: Long = 120_000_000L,
     @SerialName("DeviceProfile") val deviceProfile: DeviceProfileDto,
     @SerialName("EnableDirectPlay") val enableDirectPlay: Boolean? = null,
+    @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerialName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
 )
 
 @Serializable

@@ -12,7 +12,7 @@ import com.example.embytv.feature.home.HomeRoute
 import com.example.embytv.feature.library.LibraryRoute
 import com.example.embytv.feature.player.PlayerActivity
 import com.example.embytv.feature.search.SearchRoute
-import com.example.embytv.feature.settings.SettingsScreen
+import com.example.embytv.feature.settings.SettingsRoute
 
 /**
  * Authenticated navigation graph. Login/restore gating lives above this NavHost in MainActivity,
@@ -76,7 +76,7 @@ fun EmbyTvNavHost(
             )
         }
         composable(AppRoutes.SETTINGS) {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsRoute(onBack = { navController.popBackStack() })
         }
     }
 }

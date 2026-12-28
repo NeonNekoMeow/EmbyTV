@@ -28,9 +28,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -91,6 +98,7 @@ fun HomeRoute(
         onLogoutClick = viewModel::logout,
         onItemClick = onItemClick,
         onItemFocused = viewModel::onItemFocused,
+        onTopBarFocused = viewModel::onTopBarFocused,
         onLatestLibraryVisible = viewModel::onLatestLibraryVisible,
         modifier = modifier,
     )
@@ -111,9 +119,11 @@ fun HomeScreen(
     onLogoutClick: () -> Unit,
     onItemClick: (String) -> Unit,
     onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
+    onTopBarFocused: () -> Unit,
     onLatestLibraryVisible: (libraryId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val refreshFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val columnState = rememberTvLazyListState()
@@ -222,6 +232,35 @@ fun HomeScreen(
         }
     }
 
+    // DOWN from the top bar returns to the remembered poster row/item instead of the first item.
+    fun focusRememberedContent() {
+        val rows = uiState.rows.filter { it.items.isNotEmpty() }
+        val rememberedRow = uiState.focusedRowKey?.let { key ->
+            rows.firstOrNull { it.key == key }
+        }
+        val targetRow = rememberedRow ?: rows.firstOrNull()
+        if (targetRow == null) return
+        val savedId = uiState.focusedItemId?.takeIf { targetRow.key == uiState.focusedRowKey }
+        val byId = savedId?.let { id -> targetRow.items.indexOfFirst { it.id == id } } ?: -1
+        val index = if (byId >= 0) {
+            byId
+        } else {
+            uiState.focusedItemIndex.coerceIn(0, targetRow.items.lastIndex)
+        }
+        val requester = cardFocusRequesters[
+            cardFocusKey(targetRow.key, targetRow.items[index].id),
+        ]
+        if (requester != null) {
+            try {
+                requester.requestFocus()
+                return
+            } catch (_: IllegalStateException) {
+                // Lazy row item not attached yet; fall through to default focus search.
+            }
+        }
+        focusManager.moveFocus(FocusDirection.Down)
+    }
+
     TvScreen(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
             HomeTopBar(
@@ -234,6 +273,8 @@ fun HomeScreen(
                 onOpenSearch = onOpenSearch,
                 onSettingsClick = onSettingsClick,
                 onLogoutClick = onLogoutClick,
+                onTopBarFocused = onTopBarFocused,
+                onNavigateDown = ::focusRememberedContent,
             )
 
             uiState.notice?.let { notice ->
@@ -267,6 +308,7 @@ fun HomeScreen(
                             key = { row -> row.key },
                             contentType = { row -> row.type },
                         ) { row ->
+                            // Modifier on the row's container is applied inside HomeRowSection.
                             HomeRowSection(
                                 row = row,
                                 serverUrl = uiState.serverUrl,
@@ -301,9 +343,22 @@ private fun HomeTopBar(
     onOpenSearch: () -> Unit,
     onSettingsClick: () -> Unit,
     onLogoutClick: () -> Unit,
+    onTopBarFocused: () -> Unit,
+    onNavigateDown: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    event.key == Key.DirectionDown
+                ) {
+                    onNavigateDown()
+                    true
+                } else {
+                    false
+                }
+            },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -346,17 +401,24 @@ private fun HomeTopBar(
                 ),
                 onClick = onRefreshClick,
                 enabled = !uiState.isRefreshing && !uiState.isLoading,
-                modifier = Modifier.focusRequester(refreshFocus),
+                onFocused = onTopBarFocused,
+                modifier = Modifier
+                    .focusRequester(refreshFocus)
+                    .focusProperties { down = FocusRequester.Cancel },
             )
             TopBarButton(
                 text = stringResource(R.string.home_action_search),
                 onClick = onOpenSearch,
                 enabled = true,
+                onFocused = onTopBarFocused,
+                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
             )
             TopBarButton(
                 text = stringResource(R.string.home_action_settings),
                 onClick = onSettingsClick,
                 enabled = true,
+                onFocused = onTopBarFocused,
+                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
             )
             TopBarButton(
                 text = stringResource(
@@ -368,6 +430,8 @@ private fun HomeTopBar(
                 ),
                 onClick = onLogoutClick,
                 enabled = !uiState.isLoggingOut,
+                onFocused = onTopBarFocused,
+                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
             )
         }
     }
@@ -379,9 +443,11 @@ private fun TopBarButton(
     onClick: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
 ) {
     Box(
         modifier = modifier
+            .onFocusChanged { state -> if (state.isFocused) onFocused() }
             .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
             .tvFocusable(
                 shape = RoundedCornerShape(12.dp),
