@@ -1,0 +1,194 @@
+package com.example.embytv.core.auth
+
+import com.example.embytv.core.network.EmbyApi
+import com.example.embytv.core.network.LoginRequestDto
+import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.PublicSystemInfoDto
+import com.example.embytv.core.network.cache.EmbyCacheTtls
+import com.example.embytv.core.network.cache.TtlCache
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.inject.Inject
+import javax.inject.Singleton
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerializationException
+import retrofit2.HttpException
+
+/**
+ * Network-backed authentication operations. All requests go through the shared singleton
+ * OkHttp/Retrofit stack; this class never retries POST login requests and never logs secrets.
+ */
+@Singleton
+class AuthRepository @Inject constructor(
+    private val api: EmbyApi,
+    private val cache: TtlCache<String, Any>,
+    private val limiter: NetworkRequestLimiter,
+) {
+
+    /**
+     * Probes `/System/Info/Public`. Successful results are cached in memory for 120 seconds,
+     * keyed by the normalized server URL; failures are never cached.
+     */
+    suspend fun probeServer(serverUrl: String): ServerProbeResult {
+        val normalized = ServerUrlNormalizer.normalizeOrNull(serverUrl)
+            ?: return ServerProbeResult.Failure(AuthError.InvalidServerUrl)
+        val key = publicSystemInfoCacheKey(normalized)
+        (cache.get(key) as? PublicSystemInfoDto)?.let { cached ->
+            return ServerProbeResult.Success(cached.toServerInfo(normalized))
+        }
+
+        return try {
+            val endpoint = ServerUrlNormalizer.endpoint(normalized, "System/Info/Public")
+            val dto = limiter.withPermit { api.getPublicSystemInfo(endpoint) }
+            if (
+                dto.id.isBlank() ||
+                dto.serverName.isBlank() ||
+                dto.version.isBlank()
+            ) {
+                ServerProbeResult.Failure(AuthError.NotEmbyServer)
+            } else {
+                cache.put(key, dto, EmbyCacheTtls.SYSTEM_INFO_MILLIS)
+                ServerProbeResult.Success(dto.toServerInfo(normalized))
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            ServerProbeResult.Failure(mapProbeError(throwable))
+        }
+    }
+
+    /** Sends exactly one username/password POST; never retries on failure. */
+    suspend fun authenticate(
+        serverUrl: String,
+        username: String,
+        password: String,
+    ): AuthenticateResult {
+        val normalized = ServerUrlNormalizer.normalizeOrNull(serverUrl)
+            ?: return AuthenticateResult.Failure(AuthError.InvalidServerUrl)
+
+        return try {
+            val endpoint = ServerUrlNormalizer.endpoint(normalized, "Users/AuthenticateByName")
+            val response = limiter.withPermit {
+                api.authenticateByName(
+                    url = endpoint,
+                    request = LoginRequestDto(username = username, password = password),
+                )
+            }
+            if (
+                response.accessToken.isBlank() ||
+                response.user.id.isBlank() ||
+                response.user.name.isBlank()
+            ) {
+                AuthenticateResult.Failure(AuthError.InvalidResponse)
+            } else {
+                AuthenticateResult.Success(
+                    AuthenticatedUser(
+                        accessToken = response.accessToken,
+                        serverId = response.serverId,
+                        sessionId = response.sessionId,
+                        userId = response.user.id,
+                        userName = response.user.name,
+                    ),
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            AuthenticateResult.Failure(mapLoginError(throwable))
+        }
+    }
+
+    /** Verifies a persisted token with a single `GET /Users/{userId}` request. */
+    suspend fun verifySession(userId: String): SessionVerificationResult {
+        return try {
+            limiter.withPermit { api.getUserInfo(userId) }
+            SessionVerificationResult.Valid
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (http: HttpException) {
+            if (http.code() == 401) {
+                SessionVerificationResult.Unauthorized
+            } else {
+                SessionVerificationResult.Failure(AuthError.ServerError)
+            }
+        } catch (throwable: Throwable) {
+            SessionVerificationResult.Failure(mapVerificationError(throwable))
+        }
+    }
+
+    /** Best-effort logout. Errors are swallowed because local cleanup must always continue. */
+    suspend fun logout() {
+        try {
+            limiter.withPermit { api.logout() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // Local session and cache cleanup is handled by SessionManager regardless.
+        }
+    }
+
+    private fun PublicSystemInfoDto.toServerInfo(normalizedUrl: String) = ServerInfo(
+        serverUrl = normalizedUrl,
+        serverName = serverName,
+        version = version,
+        serverId = id,
+    )
+
+    private fun mapProbeError(throwable: Throwable): AuthError = when (throwable) {
+        is HttpException -> when (throwable.code()) {
+            // NotEmbyServer is reserved for 404 / non-JSON / missing public info fields.
+            // A public endpoint rejecting with 401/403 is a server-side HTTP error.
+            401, 403, in 500..599 -> AuthError.ServerError
+            else -> AuthError.NotEmbyServer
+        }
+        is SerializationException -> AuthError.NotEmbyServer
+        else -> mapTransportError(throwable, malformedResponse = AuthError.NotEmbyServer)
+    }
+
+    private fun mapLoginError(throwable: Throwable): AuthError = when (throwable) {
+        is HttpException -> when (throwable.code()) {
+            400, 401, 403 -> AuthError.InvalidCredentials
+            404 -> AuthError.NotEmbyServer
+            in 500..599 -> AuthError.ServerError
+            else -> AuthError.ServerError
+        }
+        is SerializationException -> AuthError.InvalidResponse
+        else -> mapTransportError(throwable, malformedResponse = AuthError.InvalidResponse)
+    }
+
+    private fun mapVerificationError(throwable: Throwable): AuthError = when (throwable) {
+        is HttpException -> AuthError.ServerError
+        is SerializationException -> AuthError.InvalidResponse
+        else -> mapTransportError(throwable, malformedResponse = AuthError.InvalidResponse)
+    }
+
+    private fun mapTransportError(throwable: Throwable, malformedResponse: AuthError): AuthError =
+        when (throwable) {
+            is SocketTimeoutException -> AuthError.Timeout
+            is InterruptedIOException -> {
+                if (throwable.message?.contains("timeout", ignoreCase = true) == true) {
+                    AuthError.Timeout
+                } else {
+                    AuthError.Unreachable
+                }
+            }
+            is UnknownHostException,
+            is ConnectException,
+            is NoRouteToHostException,
+            is SSLException,
+            -> AuthError.Unreachable
+            is IOException -> AuthError.Unreachable
+            is IllegalArgumentException -> malformedResponse
+            else -> AuthError.Unknown
+        }
+
+    companion object {
+        fun publicSystemInfoCacheKey(normalizedServerUrl: String): String =
+            "server:public:$normalizedServerUrl"
+    }
+}

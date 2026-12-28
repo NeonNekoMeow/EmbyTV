@@ -1,0 +1,414 @@
+# AGENTS.md — Emby Android TV 客户端
+
+本文件是所有后续阶段必须遵守的总规范。任何改动前先读完本文件；若需求变更，先更新本文件与验收命令，再写代码。
+
+## 1. 项目定位与当前阶段
+
+- 目标：使用 Kotlin + Jetpack Compose for TV 构建 Emby Android TV 客户端。
+- **当前阶段（Stage 4：详情页 + 媒体库网格页 + 搜索页，并打通导航）在 Stage 3 基础上交付浏览与搜索闭环。**
+  - 登录/会话闭环与 Stage 3 首页行为保持不变；首页卡片点击导航至 `detail/{itemId}`，顶部增加“搜索”入口，媒体库行标题/更多入口可进入 `library/{libraryId}`。
+  - 新增详情页（电影/剧集/单集）、媒体库网格分页页、搜索页；**不实现视频播放**（“播放/继续播放”按钮回调 `onPlay(itemId, mediaSourceId?)` 打印参数占位）；`feature/player`、`feature/settings` 仍为占位页，尚无 `core/player` 目录（播放器阶段创建）。
+- 单模块 `:app`，`namespace` / `applicationId` 为 `com.example.embytv`，源码根包 `com.example.embytv`，按功能/核心域分包隔离。
+- SDK：`minSdk = 26`，`compileSdk = 36`，`targetSdk = 36`，JVM 17。
+- 工具链版本集中在 `gradle/libs.versions.toml`（AGP 8.13.2、Kotlin 2.2.21、KSP、Hilt 2.57.2、Compose BOM、`androidx.tv:tv-material:1.0.1`、`androidx.tv:tv-foundation:1.0.0-alpha11`、Coil 3、Media3、Retrofit、OkHttp、DataStore、JUnit4、coroutines-test、MockWebServer）。
+
+### 验收命令（每一阶段都必须通过）
+
+```powershell
+.\gradlew.bat assembleDebug
+.\gradlew.bat testDebugUnitTest
+```
+
+- 环境：Windows，`JAVA_HOME=C:\Android\jdk\temurin-17`，`ANDROID_HOME=C:\Android\sdk`。
+- 每完成一个阶段都要实际运行以上两条命令并修复所有编译/测试失败，不能只凭“看起来能编译”就宣称完成。
+
+## 2. 依赖与技术栈约束
+
+- UI 只能是 **Compose for TV**：
+  - 使用 `androidx.tv:tv-material`（1.0.x，当前 1.0.1），组件来自 `androidx.tv.material3`（`Surface`、`MaterialTheme`、`Text` 等）。
+  - **禁止**在 TV 界面中使用手机端的 `androidx.compose.material3.Button`、`Card` 等 Material3 组件或主题。
+  - 主题为纯暗色（背景 `#0F1115`），无蓝色强调色/蓝色焦点。
+- DI：Hilt（`@HiltAndroidApp`、`@AndroidEntryPoint`、`@HiltViewModel`、`@InstallIn`）。Compose 导航使用 Navigation Compose + `hilt-navigation-compose`。
+- 网络：Retrofit + OkHttp + kotlinx.serialization（`Json { ignoreUnknownKeys = true }`，当前还开启 `coerceInputValues = true`）。
+- 持久化：DataStore Preferences（仅会话元数据与稳定的随机设备 UUID；**永远不持久化密码**；`allowBackup=false`）。
+- 图片：Coil 3（`coil-compose`）+ `coil-network-okhttp`，复用 Hilt 单例 `OkHttpClient`，并配置有界内存缓存与磁盘缓存。
+- 播放器依赖：Media3 **仅声明依赖** `media3-exoplayer`、`media3-exoplayer-hls`、`media3-datasource-okhttp`、`media3-ui`；当前阶段不写播放逻辑。
+  - 四个 Media3 1.8.0 依赖都必须保留 `exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")`：`media3-common:1.8.0` 传递引入过时的 `kotlin-bom:1.8.0` 平台约束，与 Kotlin 2.2.21 stdlib 组合会在 Gradle 8.14.9 触发 `Corrupt serialized resolution result`，导致 `processDebugResources`/`dependencies` 失败。Kotlin stdlib 由 Kotlin 插件统一提供，排除该 BOM 不影响 Media3 功能；移除该排除前必须重新验证构建。
+- 测试依赖：JUnit 4、`kotlinx-coroutines-test`、`com.squareup.okhttp3:mockwebserver`。
+- 本地 HTTP：自建 Emby 服务器常用局域网明文 HTTP，因此 manifest 开启 `usesCleartextTraffic=true`；不要在任何地方记录密码/令牌。
+
+## 3. Android TV 清单要求
+
+`app/src/main/AndroidManifest.xml` 必须保持：
+
+- `android.software.leanback`：`android:required="true"`
+- `android.hardware.touchscreen`：`android:required="false"`
+- 启动 Activity：
+  - `android:exported="true"`
+  - intent-filter `MAIN` + `LEANBACK_LAUNCHER`
+  - Activity 与 `<application>` 都带 `android:banner="@drawable/tv_banner"`（资源为 640×360 横版 PNG，位于 `drawable-nodpi`）
+  - 横屏 `screenOrientation="landscape"`（当前阶段）
+  - 无 ActionBar 暗色主题 `@style/Theme.EmbyTv`
+- 权限：`INTERNET`、`ACCESS_NETWORK_STATE`。
+- 自适应启动图标位于 `mipmap-anydpi-v26/`。
+
+## 4. UI / 焦点 / 安全区规范（全局强制）
+
+1. **仅支持遥控器 D-pad**：所有可点击元素必须可被 D-pad 聚焦（不能有只能触摸点击的控件）；按 OK / DPAD_CENTER / Enter 触发。
+2. **统一 TV 焦点效果**（只允许通过 `core/designsystem/modifier/TvFocusable.kt` 的 `Modifier.tvFocusable(...)` 或基于它封装的组件，例如 `TvButton`）：
+   - 聚焦时：缩放 **1.04f–1.06f**（实现为 `1.05f`，`TvFocusDefaults.FOCUSED_SCALE`），**2dp 纯白 `0xFFFFFFFF` 边框**，圆角形状与控件一致，带轻微阴影。
+   - 未聚焦时：1.0 缩放、**无可见边框**、无阴影。
+   - **任何地方都不得出现蓝色焦点边框/高亮**或默认 Material 水波纹/indication；焦点状态通过 `indication = null` 且自定义边框实现。
+   - 焦点动画约 120ms；边框、背景、裁剪共享同一 `shape`。
+3. **页面背景** `#0F1115`（`EmbyTvColors.Background` / `tv_background`）。配色只使用 `core/designsystem/theme` 的中性暗色，不引入蓝色。
+4. **每页必须有 overscan 安全区**：水平 `48.dp`、垂直 `32.dp`，统一由 `core/designsystem/TvScreen.kt` 的 `TvScreen` 提供；功能页面不得绕过它。
+5. 当前首页 `HomeScreen`（仅 `Authenticated` 时显示）：
+   - 顶部显示首页标题、“已连接 {serverName} - 用户 {userName}”、可 D-pad 聚焦的“刷新”“设置”“退出登录”按钮；保留应用设置占位入口；刷新中显示“刷新中…”并禁用。
+   - 使用 `androidx.tv.foundation.lazy` 的 `TvLazyColumn` + 每行 `TvLazyRow`；行顺序为继续观看（非空才显示）、接下来看（非空才显示）、最新添加 - {库名}（非空才显示）。
+   - 卡片 `PosterCard` 的 2:3 海报必须用 `EmbyImageUrlBuilder.primary(maxWidth=350)` + Coil `AsyncImage`，加载中/失败显示深灰占位 + 标题首字；显示标题、副标题（剧集为“S1 E3 · 第3集”或 SeriesName）；`PlaybackPositionTicks > 0` 时底部显示细进度条（`PlaybackPositionTicks / RunTimeTicks`），只用白色/中性色、禁蓝色。
+   - 卡片可 D-pad 聚焦、OK 触发 `onItemClick(itemId)` 导航至 `detail/{itemId}`；记住首页/每行最后聚焦 itemId 与索引，首次加载完成或从其他页返回首页时用 `FocusRequester` + `LaunchedEffect(loadedDataStableFlag)` 仅恢复一次，之后局部刷新不得抢回焦点。
+   - `Loading`（骨架/居中加载圈 + 文字）、`Error`（错误说明 + 可聚焦“重试”按钮，仅手动点击才重试）、空内容状态齐全；首页按返回键正常退出 Activity。
+   - 全部可操作项必须可被 D-pad 聚焦并可用 OK 触发，初始焦点明确；按钮文案全部来自 `strings.xml`；首页只在已登录导航图内按需请求媒体库数据。
+   - 退出登录：保留 Stage 2 规则（点击后立即加进行中锁，按钮显示“退出中…”且禁用，调用 `POST /Sessions/Logout`；即使请求失败也必须继续本地清理：清空 DataStore 会话、保留设备 UUID、`TtlCache.clear()` 全清，随后回到登录步骤 A）。
+6. 登录页（`feature/login`）必须使用 `TvScreen` 安全区，并提供：
+   - 步骤 A：服务器地址输入框（未填协议默认补 `http://`、去尾部 `/`）、`:8096` 端口快捷按钮、“连接”按钮（进行中显示“连接中…”并禁用，禁止重复请求）、错误中文提示。
+   - 步骤 B：用户名输入框、密码输入框（默认掩码，提供“显示密码/隐藏密码”可聚焦切换按钮）、“登录”按钮（进行中锁定，未完成前严禁并发第二个 POST，失败不自动重试）、“更换服务器”。
+   - 所有 TV 输入框必须基于 `TvFocusable.kt` 的统一焦点视觉：聚焦时清晰 2dp 纯白边框 + 1.05 倍缩放 + 轻微阴影，未聚焦无边框；点击/按 OK 弹系统 IME，D-pad 可在输入框与按钮间顺畅移动。
+
+## 5. 架构与包结构
+
+```
+com.example.embytv
+├── EmbyTvApplication.kt        @HiltAndroidApp + Coil SingletonImageLoader
+├── MainActivity.kt             edge-to-edge + EmbyTvTheme + 根 Surface + NavHost
+├── navigation/                 AppRoutes、EmbyTvNavHost
+├── core/
+│   ├── datastore/              AuthSession、SessionSnapshot、SessionStore、SessionSnapshotProvider、SessionPersistence
+│   ├── auth/                   SessionManager、AuthState/SessionRestoreState、AuthRepository、AuthError、ServerUrlNormalizer
+│   ├── common/                 MonotonicClock、FocusMemoryStore（跨页面焦点记忆）
+│   ├── home/                   HomeRepository、HomeModels（LibraryView/HomeItem）、首页行缓存
+│   ├── detail/                 DetailRepository、DetailModels（DetailItem/SeasonInfo/EpisodeInfo）、缓存 key
+│   ├── library/                LibraryRepository、LibraryModels（GridItem/SearchFilter）、分页与搜索缓存 key
+│   ├── network/                EmbyApi、拦截器、DTO、URL 构建、日志脱敏、NetworkRequestLimiter（Semaphore(4)）、Hilt NetworkModule
+│   │   └── cache/              TtlCache、EmbyCacheTtls
+│   └── designsystem/           TvLayoutDefaults、theme/、TvScreen、TvButton、TvTextField、TvPosterCard、TvPlaceholderScreen、TvFocusable
+└── feature/
+    ├── home/                   HomeViewModel + HomeUiState + HomeScreen/HomeRoute（含海报卡片与焦点恢复；媒体库海报行/继续观看/接下来看）
+    ├── login/                  LoginViewModel + LoginUiState + LoginScreen/LoginRoute（两步登录流程）
+    ├── detail/                 DetailViewModel + DetailUiState + DetailScreen/DetailRoute（电影/剧集/单集）
+    ├── library/                LibraryViewModel + LibraryUiState + LibraryScreen/LibraryRoute（StartIndex 分页网格）
+    ├── search/                 SearchViewModel + SearchUiState + SearchScreen/SearchRoute（500ms 防抖 + 类型筛选）
+    ├── player/                 PlayerScreen 占位
+    └── settings/               SettingsScreen 占位
+```
+
+- **Composable 中禁止直接调用网络**。页面只消费 ViewModel / 全局 SessionManager 暴露的不可变 `StateFlow<UiState>`（`collectAsStateWithLifecycle()`），事件以方法调用交给 ViewModel；数据加载、缓存、请求去重全部在 ViewModel / SessionManager / repository / 数据层。
+- `SessionManager` 位于 `core/auth`，是全局登录状态唯一来源；`MainActivity` 根层只根据 `SessionManager.restoreState` + `authState` 选择“恢复中 / 恢复失败重试 / 登录流程 / 已登录导航图”，页面不自行重复校验。
+- `core` 不依赖 `feature`；功能包之间不直接互相依赖（导航由 `navigation` 层拼装回调）。
+- 单例（OkHttp/Retrofit/EmbyApi/ImageLoader）只创建一次；服务器地址、令牌等运行时变化必须通过动态读取会话快照生效，**不得**为了切换服务器或登录/登出而重建 Hilt 单例。
+
+## 6. Emby 会话、认证头与网络约束
+
+### 6.1 认证头
+
+- Authorization 头的**精确格式**：
+
+  ```
+  MediaBrowser Client="EmbyTV", Device="AndroidTV", DeviceId="<persisted random UUID>", Version="0.1.0"
+  ```
+
+  登录后（有 access token）追加：
+
+  ```
+  , Token="<accessToken>"
+  ```
+
+  即完整形式：`MediaBrowser Client="EmbyTV", Device="AndroidTV", DeviceId="<uuid>", Version="0.1.0", Token="<accessToken>"`。
+- 同时发送 `X-Emby-Token: <accessToken>`（仅在已登录且 token 非空时；登出后必须移除，不能残留旧头）；移除遗留的 `X-Emby-Authorization` 头。
+- `Authorizaton`/token 的生成集中在 `EmbyAuthorization`，请求头注入在 `EmbyAuthInterceptor`。
+- `DeviceId` 是由应用生成并持久化到 DataStore 的随机 UUID：
+  - 生成一次后跨登录/登出保留（`clearSession` 清除 serverUrl/serverName/serverId/sessionId/userId/userName/accessToken，不清 `device_id`）。
+  - 首次安装/首次请求时生成，不能使用 `ANDROID_ID` 或硬件标识。
+  - 当前实现：`SessionStore.getOrCreateDeviceId()` 在 `SessionSnapshotProvider` 接口中，由 `EmbyAuthInterceptor` 在缺失时仅调用一次；多线程安全由 `Mutex` 保护。
+
+### 6.2 会话快照（同步读取，动态生效）
+
+- `SessionStore` 是 DataStore 的唯一入口，同时维护内存 `StateFlow<SessionSnapshot>` / `SessionSnapshot(session, deviceId)`：
+  - `currentSnapshot()` 同步返回当前 token、serverUrl、userId、deviceId；供拦截器等非 suspend 调用方使用。
+  - **拦截器不得每个请求用 `runBlocking { dataStore...first() }` 读盘**；已完成一次预热后每请求只读内存快照（首启仅首次可能同步等待 DataStore 加载一次）。
+  - `saveSession()` / `clearSession()` 必须在返回前把新快照发布到 StateFlow，保证下一个 OkHttp 请求立即看到新服务器/新 token 或已登出。
+  - 网络层通过 `SessionSnapshotProvider` 接口依赖快照，便于单元测试替换。
+- 当前网络设计：
+  - Retrofit baseUrl 固定为占位 `http://emby.invalid/`。
+  - `EmbyBaseUrlInterceptor` 只重写 host 为 `emby.invalid` 的请求：用快照中的 `serverUrl` 替换 scheme/host/port，并拼接服务器可能带有的 base path（如 `/emby`）；保留请求路径与查询参数。
+  - 带绝对 `@Url` 的登录前公共接口请求不经过重写（原样发送）。
+  - 快照没有有效 `serverUrl` 而请求命中占位 host 时抛 `IOException`。
+- 超时：`NetworkTimeouts` 可配置；默认 **connect 10s、read 20s、write 20s**，在 `NetworkModule.provideOkHttpClient` 中应用到共享 `OkHttpClient`。后续设置页可替换 Hilt 提供的 `NetworkTimeouts`，无需改拦截器/客户端构造代码。
+
+### 6.3 日志与敏感信息
+
+- **日志绝不能打印完整密码、access token、Authorization 头、X-Emby-Token 或请求/响应体**。
+- **禁止把 token 放在明文 URL 查询参数中**发请求。
+- 调试日志拦截器 `EmbyNetworkLoggingInterceptor`：
+  - 仅 `BuildConfig.DEBUG` 生效，release 直接放行不记录。
+  - 只记录：HTTP 方法、脱敏后的 URL、响应码/`IO_FAILURE`、耗时（ms）。
+  - URL 脱敏由 `LogRedactor.redactUrl` 完成：对 `token`、`api_key`、`apikey`、`access_token`、`password`、`X-Emby-Token` 等敏感查询参数值替换为 `REDACTED`，保留 `tag`、`maxWidth` 等无害参数。
+  - `LogRedactor.maskSecret`：长秘密仅暴露前 4 位并加 `****`，短秘密统一 `****`，空值 `<empty>`。
+- 新增日志必须沿用脱敏规则，不得绕过。
+
+### 6.4 API 骨架与错误约定
+
+- `EmbyApi` Stage 2 接口：
+  - `GET @Url` `getPublicSystemInfo(url)`：连接服务器探测 `/System/Info/Public`，无需 token；成功结果按规范化服务器 URL 写入 `TtlCache`，TTL 120 秒（`EmbyCacheTtls.SYSTEM_INFO_MILLIS`）；失败不缓存。
+  - `POST @Url` `authenticateByName(url, LoginRequestDto(Username, Pw))`：登录 `/Users/AuthenticateByName`，JSON body 精确字段 `Username`、`Pw`；解析 `AccessToken`、`User.Id`、`User.Name`、`ServerId`、`SessionId`。
+  - `GET Users/{userId}` `getUserInfo()`：已登录冷启动验证 token；相对路径，经 `EmbyBaseUrlInterceptor` + `EmbyAuthInterceptor` 使用已保存会话。
+  - `POST Sessions/Logout` `logout()`：登出；相对路径，携带当前 token。
+  - `GET System/Info` `getSystemInfo()`：保留供后续使用，Stage 2 不调用。
+  - Stage 3 首页接口（均为登录后相对路径，经 `EmbyBaseUrlInterceptor` + `EmbyAuthInterceptor`，统一由 `NetworkRequestLimiter` 的 `Semaphore(4)` 包裹）：
+    - `GET Users/{userId}/Views`：顶层媒体库列表（TTL 120s，key `home:views:{userId}`）。
+    - `GET Users/{userId}/Items/Resume?Recursive=true&Fields=PrimaryImageAspectRatio,Overview,RunTimeTicks&ImageTypeLimit=1&EnableImageTypes=Primary,Backdrop&MediaTypes=Video&Limit=20`（TTL 60s，key `home:resume:{userId}`）。
+    - `GET Shows/NextUp?userId={userId}&Limit=20&Fields=Overview,RunTimeTicks`（TTL 60s，key `home:nextup:{userId}`）。
+    - `GET Users/{userId}/Items?ParentId={libraryId}&SortBy=DateCreated&SortOrder=Descending&Recursive=true&IncludeItemTypes=Movie,Series&Limit=16&Fields=PrimaryImageAspectRatio`（TTL 60s，key `home:latest:{userId}:{libraryId}`）。
+    - 进度取 `UserData.PlaybackPositionTicks / RunTimeTicks`；POST/失败不缓存，失败也绝不自动重试。
+- DTO 使用 `@Serializable`，未知字段必须被忽略（`ignoreUnknownKeys = true`）。
+- 错误分类：`InvalidServerUrl`、`Unreachable`（连接失败/未知主机/SSL 等，中文“地址不可达”）、`NotEmbyServer`（HTTP 404/非 JSON/缺少 Emby 公共信息字段，中文“非 Emby 服务”）、`Timeout`（连接/读取超时，中文“连接超时”）、`InvalidCredentials`、`ServerError`、`InvalidResponse`。错误不得泄露密码/token。
+- 共享 `OkHttpClient` 设置 `retryOnConnectionFailure(false)`：禁用 OkHttp 传输层隐式重发，确保登录/登出 POST 永不自动重试；Stage 2 的公开信息探测与冷启动校验失败也一律由用户手动重试。
+- 后续新增接口时：
+  - 登录前/探测接口使用绝对 `@Url`；登录后接口使用相对路径。
+  - 只对 **幂等 GET** 做自动重试，且最多 2 次，间隔 1s / 3s；**不得**无界 `while(true)`。
+  - 401 / 403 / 404 / 400 **绝不自动重试**。
+  - **POST（登录、上报播放进度等）绝不自动重试**。
+  - WebSocket 重连仅在应用处于前台时进行，指数退避 **5s → 10s → 30s → 60s**（封顶 60s）。
+
+## 7. 图片 URL 与 Coil 缓存
+
+- `EmbyImageUrlBuilder` 是唯一构造 Emby 图片 URL 的入口，**禁止不带宽度加载原图**（`maxWidth` 必须 > 0）：
+  - 主图/海报：`/Items/{id}/Images/Primary?tag={imageTags.Primary}&maxWidth={w}`，默认 `maxWidth = 350`。
+  - 背景图：`/Items/{id}/Images/Backdrop/0?tag={tag}&maxWidth={w}`，默认 `maxWidth = 1280`。
+  - `tag` 缺失、为 null 或空白时**省略整个 `tag` 参数**；有 tag 时查询参数顺序为 `tag` 在前、`maxWidth` 在后。
+  - 正确保留 `serverUrl` 的 base path（如 `https://host/emby`）并做 URL 编码；非法 URL / 空 itemId / 非正宽度抛 `IllegalArgumentException`。
+- Coil `ImageLoader` 在 `NetworkModule.provideImageLoader` 中配置：
+  - `OkHttpNetworkFetcherFactory(callFactory = okHttpClient)` 复用同一个单例 `OkHttpClient`（共享连接池并自动带 Emby 认证头）。
+  - 内存缓存 `MemoryCache.Builder().maxSizePercent(context, 0.15f)`（可用内存约 15%）。
+  - 磁盘缓存 `DiskCache` 位于 `context.cacheDir/emby_image_cache`，`maxSizeBytes = 128 MiB`（满足 ≥100MB 要求，`NetworkModule.IMAGE_DISK_CACHE_BYTES`）。
+  - `crossfade(true)`。
+- `EmbyTvApplication` 在 `onCreate` 中把 Hilt 注入的 `ImageLoader` 通过 `SingletonImageLoader.setSafe { imageLoader }` 注册为 Coil 进程单例。
+
+## 8. 缓存（TtlCache）与服务器减负规则
+
+### 8.1 `TtlCache<K : Any, V : Any>`（`core/network/cache/TtlCache.kt`）
+
+- 线程安全（内部锁保护所有操作）；有界容量，默认上限 **100** 条，超限时按 LRU 淘汰（`LinkedHashMap(accessOrder = true)`）。
+- `put(key, value, ttlMillis)`：`ttlMillis` 必须 > 0；覆盖旧值并重置 TTL；写入前清理过期条目，超容量再按 LRU 淘汰。
+- `get(key)`：条目在 `now >= expiresAt` 时视为过期并移除；读取不延长 TTL；过期条目当作不存在。
+- `invalidate(key)`：精确移除单个 key，返回是否存在。
+- `invalidateByPrefix(prefix, keySelector)`：只移除字符串表示以 `prefix` 为前缀的 key，其他 key 原样保留；返回移除数量。默认 `keySelector = { it.toString() }`，非 String key 必须传入与写入 key 约定一致的 selector。前缀应带分隔符（如 `home:resume:`）以保证精确。
+- 其他 API：`removeExpired()`、`clear()`、`size`；时钟可注入（`clock: () -> Long`，默认 `System.nanoTime() / 1_000_000L`）以便确定性测试。
+- 单测 `TtlCacheTest` 覆盖：TTL 边界与过期、读取不续期、覆盖重置 TTL、LRU 容量淘汰、先清理过期再淘汰、精确单 key 失效、前缀失效不误伤同前缀族（`item:detail:` 不影响 `item:details:`）及无关 key、自定义 selector、`removeExpired`、`clear`、默认容量 100、非法参数、并发读写不超容量。
+
+### 8.2 标准 TTL（`EmbyCacheTtls`）
+
+| 数据 | 常量 | TTL |
+|---|---|---|
+| 首页行（继续观看 Resume / 接下来 NextUp / 最新 Latest） | `HOME_ROWS_SECONDS` / `HOME_ROWS_MILLIS` | 60s |
+| 媒体库 Views（顶层库列表） | `LIBRARY_VIEWS_SECONDS` / `LIBRARY_VIEWS_MILLIS` | 120s |
+| 详情 / 季列表 / 集列表 | `DETAIL_SECONDS` / `DETAIL_MILLIS` | 60s |
+| 任意分页列表的第一页 | `FIRST_PAGE_SECONDS` / `FIRST_PAGE_MILLIS` | 30s |
+| `/System/Info` | `SYSTEM_INFO_SECONDS` / `SYSTEM_INFO_MILLIS` | 120s |
+
+### 8.3 缓存展示与刷新规则（后续业务阶段必须遵守）
+
+- 屏幕恢复（resume）、从详情页返回首页、应用回到前台时：若缓存条目**未过期**，直接展示缓存内容，**不得**自动重新请求；`LaunchedEffect` 只能因稳定 key 变化或显式刷新触发。
+- 仅在**用户手动刷新**或**缓存过期**时才重新拉取。
+- 成功的写操作（例如标记已看/收藏/更新播放进度等）返回后：
+  - 立即更新本地 `StateFlow` 中的对应数据以反映变化；
+  - 仅按 key / 前缀**精确失效相关缓存条目**（如更新的单条 item、对应首页行），**禁止**为了省事清空全部缓存或重新加载所有首页行。
+
+### 8.4 Stage 3 首页缓存与刷新（强制）
+
+- 首页数据统一存单例 `TtlCache<String, Any>`，key 与 TTL：
+  - `home:views:{userId}`（120s）
+  - `home:resume:{userId}`（60s）
+  - `home:nextup:{userId}`（60s）
+  - `home:latest:{userId}:{libraryId}`（60s）
+- 每次 `loadHome()` 先读 `TtlCache`；缓存命中直接展示，不重发请求。连续触发 `loadHome()`（加载中或 TTL 内）只允许一轮请求；缓存过期仅在 `loadHome()` 被调用时自然重拉缺失条目。
+- `refresh()`：先检查 in-flight 锁与 3 秒冷却（可注入单调时钟），冷却内或刷新中重复点击直接忽略；接受后仅按精确 key/前缀清除该用户的 `home:` 缓存（不清无关详情等缓存），再重新加载首页。
+- 缓存只写成功结果（含空列表），失败不缓存、不自动重试；401/403/404/400 绝不自动重试。刷新失败时若已有内容则保留旧行内容并显示小提示，不抢焦点。
+
+## 9. 并发限制与懒加载
+
+- 全局网络请求并发上限 **4**：通过 `kotlinx.coroutines.sync.Semaphore(4)`（或等价受限调度器）包裹实际网络调用；所有 repository/网络请求都必须经过该限制。
+- 媒体库行、列表、扩展信息采用**懒加载**：仅当用户导航到可见区域/进入对应页面时再加载，不预取全部库或全部行。
+- 首页首屏只并行加载 `resume`、`nextup` 与前 5 个顶层媒体库的 Latest Items；第 6 个及以后的库不得在首屏一次性发出，只有对应占位行/行即将进入屏幕可视区域时才触发加载（同 key 60s TTL）；单库失败只隐藏该行或显示小提示，不影响其他行。
+- 首页可并行加载的多请求（Resume/NextUp/前 5 个库 Latest）同样在 `Semaphore(4)` 内调度，不能一次性无界并发。
+
+## 10. 分页规则（防重复请求与空页穿透）
+
+- 翻页请求以 `(列表标识, StartIndex, Limit)` 去重：
+  - 正在加载中时忽略重复 `StartIndex`；
+  - 已加载过的 `StartIndex` 不得再次请求（不能并发发起同一页）。
+- 停止条件（任一满足立刻停止，置 `canLoadMore = false` / `nextKey = null`）：
+  - 返回列表为空；
+  - 返回条目数 < `Limit`；
+  - 已加载条目数 >= `TotalRecordCount`。
+- 到达停止条件后**绝不再请求下一页**，包括不能继续请求一个必然为空的页。
+- 所有分页状态（loaded indices、in-flight 集合、canLoadMore/nextKey）由 ViewModel 内部串行化保护（如 `Mutex` / 单线程状态更新），避免 D-pad 连按/滚动触发的并发重复页请求。
+
+## 11. Coroutines、Compose 与搜索规则
+
+- `LaunchedEffect` / `collectAsStateWithLifecycle` / `flatMapLatest` 等只传**稳定原始值 key**（`userId`、`libraryId`、`itemId`、`searchQuery` 字符串等）；**禁止**把 lambda、每次重组新建的 data class、整个 Session 对象当 key。
+- 新的加载开始前取消前一个 `Job`（`flatMapLatest` 或手动 `job?.cancel()`）；过期结果不得覆盖新结果。
+- 点击触发的网络调用（刷新、重试、翻页、收藏等）必须有 in-flight / loading 锁，重复按 OK 不得重复发请求。
+- 搜索：
+  - 输入 `searchQuery` 经 **500ms debounce**；
+  - 再 `flatMapLatest` 发起请求并 `distinctUntilChanged()`；
+  - **trim 后为空字符串时不得发起任何请求**。
+- ViewModel 协程使用 `viewModelScope`（或 `SupervisorJob` 作用域），禁止 `GlobalScope`。
+
+## 12. 重试与 WebSocket（再强调）
+
+- 无界重试循环一律禁止（`while(true)` 不带 `isActive`/上限均不可接受）。
+- 仅幂等 GET 自动重试，最多 2 次，延迟 1s、3s；400/401/403/404 不重试；POST 不自动重试。
+- WebSocket 仅前台重连，指数 5s → 10s → 30s → 60s，后台/离开页面必须取消。
+
+## 13. 播放器与播放保护规则（后续播放器阶段强制）
+
+当前阶段仅包含 `feature/player` 占位页与 Media3 依赖声明（尚无 `core/player` 包）；实现播放器时必须遵守：
+
+- **`PlaybackInfo` 调用时机严格受限**：
+  - 仅在**开始播放**时请求一次 `PlaybackInfo`；
+  - 或在 DirectPlay 播放失败时自动回退转码一次；
+  - 或当服务器要求 remux（如音频轨/字幕轨切换）时；
+  - **绝不在 seek（拖动/快进快退）时重新请求 `PlaybackInfo`**。
+- 进度上报：
+  - 由**唯一一个串行循环**负责：`while (isActive) { report(); delay(10_000) }`；
+  - 禁止重叠的 `fixedRateTimer`、多个并发上报协程或按视频帧/渲染回调逐帧上报；
+  - 上报失败静默丢弃，不重试、不阻塞播放、不弹错。
+- 停止上报：
+  - `Stopped`（`POST /Sessions/Playing/Stopped`）每个播放会话**只发送一次**，用 `AtomicBoolean` 保证幂等；
+  - 发送 `Stopped` 前必须先取消进度上报循环；离开播放页/应用切后台/销毁播放器时同样先停循环再发送。
+- 播放器错误不得触发无界重试或循环 `PlaybackInfo`；最多按上述规则执行一次直接播放→转码回退。
+
+## 14. 后续阶段开发约定
+
+- 新功能必须先确认属于哪个 `core` / `feature` 包；不要把业务逻辑塞进 Composable 或 `core/designsystem`。
+- ViewModel 状态不可变（`data class UiState`），通过 `MutableStateFlow.update {}` 更新，`asStateFlow()` 暴露。
+- 网络/缓存/分页/搜索/重试/播放保护改动必须新增或更新 JVM 单元测试（MockWebServer、可注入 Clock、coroutines-test）。
+- 任何 UI 改动检查：仅 D-pad、可聚焦、白框+1.05 缩放聚焦、无蓝色、无默认 ripple、`#0F1115` 背景、`TvScreen` overscan `48dp/32dp`、页面全部中文文案在 `strings.xml`。
+- 任何网络改动检查：Authorization 精确格式、`X-Emby-Token`、动态会话快照、无敏感日志、超时 10s/20s 可配置、图片 URL 必带 `maxWidth`、失效精确。
+- 阶段完成定义：`.\gradlew.bat assembleDebug` 与 `.\gradlew.bat testDebugUnitTest` 全部通过，且无未提交的临时文件/调试输出。
+
+## 15. Stage 2 登录、会话与登出规则（强制）
+
+### 15.1 服务器地址与步骤 A
+
+- `ServerUrlNormalizer` 是服务器地址规范化唯一入口：
+  - `trim()`；未填协议时自动补 `http://`；仅允许 `http` / `https`；使用 OkHttp `HttpUrl` 校验并规范化 scheme/host（小写、默认端口省略）；去掉末尾所有 `/`（保留 base path，如 `https://host/emby/` → `https://host/emby`）。
+  - 非法/空地址抛出 `IllegalArgumentException`；网络层不得自行拼接未校验地址。
+  - `:8096` 快捷按钮仅在地址末尾尚无 `:8096` 时追加，方便遥控器输入典型 Emby 端口。
+- 步骤 A 点击“连接”：规范化地址 → 若与已记录/已保存服务器地址不同，先清除旧会话与 `TtlCache` 全清 → 调用 `GET {serverUrl}/System/Info/Public`。
+  - 连接中按钮文案“连接中…”且禁用，逻辑层同时有进行中锁，重复按 OK 不得发第二个探测请求。
+  - 成功进入步骤 B，展示服务器名称与版本；结果在 `TtlCache` 内存缓存 120 秒；缓存命中不再请求。缓存 key 必须带服务器 URL，切换服务器清空缓存。
+  - 失败留在步骤 A 并显示明确中文错误：地址不可达 / 非 Emby 服务 / 超时（以及非法地址等），失败不写入缓存。
+- 步骤 B：用户输入非空用户名/密码后调用 `POST {serverUrl}/Users/AuthenticateByName`，JSON body 为 `{"Username":"...","Pw":"..."}`。
+  - 登录进行中时 `AuthState = Authenticating`，按钮显示“登录中…”且禁用；`SessionManager.login()` 内部用原子锁/互斥锁保证**前一个 POST 未完成前连续触发多次 login() 只发出 1 次 POST**。
+  - 登录 POST 失败绝不自动后台重试、不循环；仅显示错误（如用户名或密码错误、超时、地址不可达）由用户手动重试。
+  - 成功解析 `AccessToken`、`User.Id`、`User.Name`、`ServerId`、`SessionId`，连同规范化 `serverUrl`、`serverName`、持久化 `deviceId` 写入 `SessionStore`，随后 `AuthState = Authenticated(session)` 并进入主页。
+  - 密码只存在于登录页内存状态中，**禁止写入 DataStore、缓存、日志或 Session**。
+
+### 15.2 全局 SessionManager / AuthStateFlow
+
+- `core/auth/SessionManager` 为 Hilt 单例，暴露：
+  - `authState: StateFlow<AuthState>`：`Unauthenticated` / `Authenticating` / `Authenticated(session)`（精确三类）。
+  - `restoreState: StateFlow<SessionRestoreState>`：`Checking` / `Idle` / `Failed(error)`；冷启动校验与错误页使用，不污染三类 `AuthState`。
+  - `loginEpoch: StateFlow<Int>`：登出/401 清理时递增，登录页据此重置回步骤 A，但配置变化不得误清空输入。
+- `EmbyTvApplication.onCreate` 调用 `SessionManager.start()` 且仅一次（`AtomicBoolean` 保护）；`start` 内完成首次读取与冷启动验证，Composable 重组/配置变化不得再次触发验证。
+
+### 15.3 冷启动会话校验
+
+- 无保存的 accessToken：直接 `Unauthenticated`（`restoreState = Idle`），显示步骤 A。
+- 有保存会话：整个冷启动流程只调用一次 `GET /Users/{userId}` 验证 token（`restoreState = Checking`）。
+  - 成功（2xx）：`Authenticated(savedSession)`，进入主页，不再请求。
+  - HTTP 401：清除 DataStore 会话字段（保留 deviceId）、清空 `TtlCache`、回到 `Unauthenticated` / 步骤 A；不得自动登录或循环。
+  - 超时 / 断网 / 其他网络失败：`restoreState = Failed(error)`，展示错误页与“重试”按钮；**绝不自动重连/自动重试**。仅在用户点击“重试”时再验证一次（进行中锁防连点）。
+  - 403/404/5xx 等其他失败同样进入错误页等待手动重试，不静默清空 token，不循环请求。
+
+### 15.4 登出与跨服务器隔离
+
+- 主页“退出登录”点击后先加防连点锁（`HomeViewModel` + `SessionManager` 双重进行中保护，按钮禁用并显示“退出中…”）。
+- 调用 `POST /Sessions/Logout`；无论成功、HTTP 错误或网络异常，都必须继续本地清理：
+  1. `SessionStore.clearSession()` 清除 serverUrl/serverName/serverId/sessionId/userId/userName/accessToken，保留随机 `device_id`；
+  2. `TtlCache.clear()` 全清；
+  3. `activeServerUrl` 清空，`AuthState = Unauthenticated`，`restoreState = Idle`；
+  4. 回到登录步骤 A，用户名/密码/连接信息重置。
+- 切换服务器（连接不同的规范化 serverUrl）时同样必须清除旧会话与 `TtlCache` 全部条目，禁止旧服务器 token/缓存跨服务器复用；单例 OkHttp/Retrofit/EmbyApi/ImageLoader 不重建。
+
+### 15.5 TV 输入框
+
+- 统一使用 `core/designsystem/component/TvTextField`；复用 `TvFocusable.kt` 中的共享焦点视觉（1.05x 缩放、2dp 纯白边框、圆角同 shape、轻微阴影、120ms 动画；未聚焦无边框、无阴影、无蓝色、无 ripple）。
+- 输入框必须是单一可编辑焦点目标：D-pad 可聚焦，OK/Enter 或指针点击聚焦并唤起系统 IME；编号 `imeAction=Next` 可移动到下一输入框，Done 收起 IME。
+- 密码输入默认 `PasswordVisualTransformation()` 掩码；提供可 D-pad 聚焦的“显示密码/隐藏密码”按钮切换明文显示，绝不记录或持久化密码。
+
+## 16. 当前仓库验证入口与关键测试
+
+- 构建：`.\gradlew.bat assembleDebug`
+- 单测：`.\gradlew.bat testDebugUnitTest`（报告位于 `app/build/reports/tests/testDebugUnitTest/index.html`）
+- 当前测试类：
+  - `core/network/cache/TtlCacheTest.kt`：TTL、LRU 容量、精确单 key 与前缀失效、并发安全。
+  - `core/network/EmbyImageUrlBuilderTest.kt`：主图 350 / 背景 1280、省略 tag、自定义宽度、base path、非法参数。
+  - `core/network/EmbyNetworkContractTest.kt`：Authorization 格式、URL 解析、日志脱敏、超时默认值、全局 TTL 常量。
+  - `core/network/EmbyNetworkStackTest.kt`：MockWebServer + 真实拦截器/Retrofit 栈验证未登录/已登录/登出/切换服务器与重新登录时无需重建客户端即可动态生效，以及缺失 DeviceId 仅生成一次。
+  - `core/auth/ServerUrlNormalizerTest.kt`：协议补全、尾部斜杠、IP:8096、https 域名、base path、快捷 `:8096` 与非法地址。
+  - `core/auth/SessionManagerTest.kt`：MockWebServer 上 3 次并发/连续登录仅 1 次 POST、公开信息 120s 缓存、冷启动 401 清理、断网错误页手动重试、登出失败也清会话与缓存、切换服务器清会话与缓存。
+  - `feature/login/LoginViewModelTest.kt`：连接/登录进行中连点仅发 1 次探测与 1 次登录 POST、成功后清理内存密码、同一 loginEpoch 配置变化保留输入而 epoch 变化重置回步骤 A。
+  - `core/auth/AuthRepositoryErrorMappingTest.kt`：用假 `EmbyApi` 覆盖探测/登录/校验的超时、不可达、非 Emby、401、5xx、序列化与缺失字段错误分类，并确认失败不写缓存、登录请求字段精确。
+  - `feature/home/HomeViewModelTest.kt`：MockWebServer 上验证连续 3 次 `loadHome()` 在 TTL 内各首页接口只请求 1 次、查询参数精确；超过 5 个媒体库时首屏只请求前 5 个库且最大并发 <=4，第 6 个库仅在可见触发后请求；`refresh()` 3 秒冷却内连点只触发一轮刷新且只清首页相关缓存；失败/重试与 TTL 过期行为。
+  - `feature/detail/DetailViewModelTest.kt`：详情/季/集接口与 60s 缓存、快速切季取消旧请求、标记已看/收藏本地更新且不重拉详情 GET、精确失效 Resume 缓存。
+  - `feature/library/LibraryViewModelTest.kt`：空数组与 `<50` 条时多次 `loadMore()` 零请求、StartIndex 去重、乱序响应序列号守卫、首屏 30s 缓存。
+  - `feature/search/SearchViewModelTest.kt`：快速输入连续变化防抖后仅 1 次搜索请求、空白查询零请求、筛选 chip 走统一查询流并取消旧请求。
+- 关键实现文件：
+  - `core/network/cache/TtlCache.kt`、`EmbyCacheTtls.kt`
+  - `core/network/EmbyImageUrlBuilder.kt`、`NetworkTimeouts.kt`、`NetworkModule.kt`、`EmbyApi.kt`、`EmbyDtos.kt`
+  - `core/datastore/SessionStore.kt`、`AuthSession.kt`、`SessionSnapshot.kt`、`SessionSnapshotProvider.kt`、`SessionPersistence.kt`、`SessionModule.kt`
+  - `core/auth/SessionManager.kt`、`AuthRepository.kt`、`AuthState.kt`、`ServerUrlNormalizer.kt`
+  - `core/home/HomeRepository.kt`、`HomeModels.kt`
+  - `feature/home/HomeViewModel.kt`、`HomeUiState.kt`、`HomeScreen.kt`（海报卡片与焦点恢复逻辑均在 `HomeScreen.kt` 内）
+  - `core/detail/DetailRepository.kt`、`DetailModels.kt`；`core/library/LibraryRepository.kt`、`LibraryModels.kt`；`core/common/FocusMemoryStore.kt`
+  - `feature/detail/`、`feature/library/`、`feature/search/`
+  - `core/network/NetworkRequestLimiter.kt`、`core/common/MonotonicClock.kt`
+  - `core/network/EmbyAuthInterceptor.kt`、`EmbyBaseUrlInterceptor.kt`、`EmbyAuthorization.kt`、`LogRedactor.kt`、`EmbyNetworkLoggingInterceptor.kt`
+  - `core/designsystem/...`、`feature/home/...`、`feature/login/...`、`navigation/...`、`MainActivity.kt`、`EmbyTvApplication.kt`
+- 真机手动验证步骤（写入交付说明并随阶段更新）：
+  1. 错误地址：输入不存在 IP / 非 Emby HTTP 服务 / 不可达地址，分别确认中文错误、按钮恢复、无缓存写入。
+  2. 错误密码：输入错误密码确认页面报错且不自动重复请求；改对密码成功进入主页并显示“已连接 {serverName} - 用户 {userName}”。
+  3. 连按登录键：请求未完成时连续按 OK，确认只发出一次 `POST /Users/AuthenticateByName`，按钮不可重复触发。
+  4. 杀进程自动登录：登录成功后强制停止进程再启动，确认只发出一次 `GET /Users/{userId}` 并自动进入主页；旋转/配置变化不重复验证。
+  5. 断网冷启动：登录后停服务器或断网，杀进程重开，确认出现带“重试”的错误页且不会自动循环请求；恢复网络点“重试”可进入主页；401 场景清 token 回步骤 A。
+  6. 退出登录清缓存：主页点“退出登录”，确认发出 `POST /Sessions/Logout`（可验证失败时仍清理），DataStore 会话被清空、缓存全清、回到步骤 A，杀进程重开不再自动登录；切换服务器不串 token/缓存。
+  7. 首页首屏：登录后确认顶部显示“已连接 {serverName} - 用户 {userName}”、“刷新”“设置”“退出登录”；行顺序为继续观看 → 接下来看 → 最新添加 - {库名}，空行隐藏；海报带 `maxWidth=350`，已有缓存时不重复发图片请求。
+  8. 懒加载与并发：准备 >5 个媒体库，确认首屏只请求前 5 个库的 Items；向下滚动到第 6 个库的占位行时才发出它的 Items 请求；单库 500 只隐藏该行，其他行正常显示。
+  9. 刷新冷却：首屏加载完成后记录服务端日志，3 秒内连续按“刷新”多次，确认只触发一轮首页请求且按钮显示“刷新中…”；3 秒后再次按可刷新；无关缓存不受影响。
+  10. 卡片与焦点：D-pad 聚焦海报显示白色边框 + 1.05 缩放，OK 触发 `onItemClick(itemId)` Toast 占位而不进入详情页；进度条只在 `PlaybackPositionTicks>0` 时显示；进入“设置”再返回首页，焦点恢复到上次卡片。
+
+## 17. Stage 3 首页规则（强制）
+
+- 行数据来源与顺序：继续观看（`Users/{userId}/Items/Resume`，非空才显示）→ 接下来看（`Shows/NextUp`，非空才显示）→ 最新添加 - {库名}（`Users/{userId}/Items` 按库，非空才显示）。
+- 首屏只加载前 5 个顶层媒体库的 Latest；第 6 个及以后仅当对应占位行进入可视区域时由 `onLatestLibraryVisible(libraryId)` 触发，in-flight 去重，结果写入同一 60s TTL 缓存；失败隐藏该行/小提示，不阻塞其他行。
+- 所有请求经 `NetworkRequestLimiter`（`Semaphore(4)`）与 `TtlCache`；`loadHome()` 加载中或 TTL 内重复调用不重发；`refresh()` 3 秒冷却 + in-flight 忽略，只清该用户 `home:` 缓存。
+- UI 只能用 `androidx.tv.foundation.lazy` 的 `TvLazyColumn` / `TvLazyRow`（依赖 `androidx.tv:tv-foundation:1.0.0-alpha11`）+ `androidx.tv.material3`；`PosterCard` 2:3 海报用 `EmbyImageUrlBuilder.primary(maxWidth=350)` + Coil `AsyncImage`，失败/加载中显示深灰占位 + 标题首字，标题/副标题/进度条/剧集副标题按 §4.5。
+- 焦点：记录 `focusedRowKey`、每行 `focusedItemId`/索引；`HomeScreen` 用 `FocusRequester` + `LaunchedEffect(loadedDataStableFlag)` 仅恢复一次并标记已恢复；后续懒加载/局部刷新不得抢焦点；错误状态初始焦点在“重试”，空内容在“刷新”。
+- 返回键：首页不注册拦截，按 BACK 正常退出 Activity。
+- 卡片点击：`HomeRoute(onItemClick: (String) -> Unit, ...)`；导航层跳转 `detail/{itemId}`。保持“设置”可进入占位设置页。
+
+## 18. Stage 4 详情 / 媒体库网格 / 搜索规则（强制）
+
+- 路由：`home`、`library/{libraryId}`、`detail/{itemId}`、`search`（另保留 `player`、`settings` 占位）。返回首页/库列表时若缓存未过期，直接展示缓存并恢复上次焦点，不闪 Loading、不重发请求；焦点记忆使用 `SavedStateHandle` 或 `core/common/FocusMemoryStore` 内存 Map。
+- 详情接口（相对路径，经 `NetworkRequestLimiter` Semaphore(4)，TTL 60s）：
+  - `GET Users/{userId}/Items/{itemId}?Fields=Overview,Genres,People,CommunityRating,OfficialRating,RunTimeTicks,MediaSources,ChildCount,SeriesName,SeasonName,ProductionYear,Studios`，key `detail:item:{userId}:{itemId}`。
+  - `GET Shows/{seriesId}/Seasons?userId={userId}`，key `detail:seasons:{userId}:{seriesId}`；`GET Shows/{seriesId}/Episodes?userId={userId}&SeasonId={seasonId}&Fields=Overview,RunTimeTicks`，key `detail:episodes:{userId}:{seriesId}:{seasonId}`。
+  - 默认选中第一集未看的季（season `UserData.Played == false`），否则第一季；快速切季用 `flatMapLatest` / Job 取消旧拉集请求，过期结果不得覆盖当前季。
+  - 背景图用 `EmbyImageUrlBuilder.backdrop(maxWidth=1280)` 或 `primary(maxWidth=600)`，叠加从底部 0.95 alpha 到顶部 0.3 alpha 的深色渐变遮罩。
+- 写操作：`POST`/`DELETE Users/{userId}/PlayedItems/{itemId}`、`POST`/`DELETE Users/{userId}/FavoriteItems/{itemId}`；进行中禁用按钮防连点、POST/DELETE 绝不自动重试。成功后立即本地更新 StateFlow 中 item/episode/season 的 `UserData.Played`、`PlayedPercentage`、`IsFavorite`，仅精确失效相关 `detail:` 缓存与 `home:resume:{userId}`，绝不重新发起整页或全首页 GET。
+- 媒体库网格：`GET Users/{userId}/Items?ParentId={libraryId}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit=50&Fields=PrimaryImageAspectRatio`，按页缓存 30s（`FIRST_PAGE_MILLIS`）；`TvLazyVerticalGrid` + 手写 StartIndex 分页，剩余可见项 <=10 时触发 `loadMore()`；in-flight 锁 + 已加载 StartIndex 集合 + 序列号守卫；空数组、`items.size < 50`、已加载总数 >= `TotalRecordCount` 任一满足即 `canLoadMore=false`，此后绝不再请求。
+- 搜索：顶部 `TvTextField` + 类型 chips（全部/电影/剧集），统一查询流 `combine(query, filter)` → `debounce(500ms)` → `distinctUntilChanged()` → `flatMapLatest`（含空查询取消在途请求并清空结果）；trim 后空白绝不发 `SearchTerm` 为空的全库扫描；`GET Users/{userId}/Items?SearchTerm={encoded}&Recursive=true&IncludeItemTypes=Movie,Series&Limit=40&Fields=PrimaryImageAspectRatio`。
+- 详情默认焦点在“播放”或“继续播放 xx:xx”；季横向列表、集卡片列表与操作按钮行之间上下左右可达、无焦点死区；单集详情展示 `SeriesName`、S/E、剧情与播放按钮；点击集进入 `detail/{episodeId}`。播放按钮只通过 `onPlay(itemId, mediaSourceId?)` 打印参数占位，不实现播放器。

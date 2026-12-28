@@ -1,0 +1,285 @@
+@file:Suppress("DEPRECATION")
+
+package com.example.embytv.feature.library
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.foundation.lazy.grid.TvGridCells
+import androidx.tv.foundation.lazy.grid.TvLazyVerticalGrid
+import androidx.tv.foundation.lazy.grid.itemsIndexed
+import androidx.tv.foundation.lazy.grid.rememberTvLazyGridState
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.example.embytv.R
+import com.example.embytv.core.designsystem.component.TvButton
+import com.example.embytv.core.designsystem.component.TvPosterCard
+import com.example.embytv.core.designsystem.component.TvScreen
+import com.example.embytv.core.designsystem.theme.EmbyTvColors
+import com.example.embytv.core.library.GridItem
+import com.example.embytv.core.network.EmbyImageUrlBuilder
+
+/** Stateful library grid entry point. */
+@Composable
+fun LibraryRoute(
+    libraryId: String,
+    onBack: () -> Unit,
+    onOpenItem: (String) -> Unit,
+    onOpenSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: LibraryViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(libraryId) {
+        viewModel.loadInitial()
+    }
+
+    LibraryScreen(
+        uiState = uiState,
+        onBack = onBack,
+        onOpenItem = onOpenItem,
+        onOpenSearch = onOpenSearch,
+        onLoadMore = viewModel::loadMore,
+        onRetry = viewModel::retry,
+        onItemFocused = viewModel::onItemFocused,
+        modifier = modifier,
+    )
+}
+
+/** D-pad stable poster grid with hand-written StartIndex pagination. */
+@Composable
+fun LibraryScreen(
+    uiState: LibraryUiState,
+    onBack: () -> Unit,
+    onOpenItem: (String) -> Unit,
+    onOpenSearch: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    onItemFocused: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val gridState = rememberTvLazyGridState()
+    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var lastRestoredToken by remember { mutableStateOf(-1) }
+
+    // One-shot focus restore when returning from detail with the cached grid intact.
+    LaunchedEffect(uiState.focusRestoreToken) {
+        val token = uiState.focusRestoreToken
+        if (token <= 0 || token == lastRestoredToken) return@LaunchedEffect
+        lastRestoredToken = token
+        val rememberedId = uiState.focusedItemId
+        val targetIndex = if (rememberedId != null) {
+            uiState.items.indexOfFirst { it.id == rememberedId }
+        } else {
+            -1
+        }
+        if (targetIndex >= 0) {
+            gridState.scrollToItem(targetIndex / GRID_COLUMNS)
+        }
+        val targetId = if (targetIndex >= 0) rememberedId else uiState.items.firstOrNull()?.id
+        if (targetId != null) {
+            for (attempt in 0 until 6) {
+                androidx.compose.runtime.withFrameNanos { }
+                val requester = cardFocusRequesters[targetId]
+                if (requester != null) {
+                    try {
+                        requester.requestFocus()
+                        break
+                    } catch (_: IllegalStateException) {
+                        // Grid item not attached yet; wait for the next frame.
+                    }
+                }
+            }
+        }
+    }
+
+    TvScreen(modifier = modifier) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TvButton(
+                        text = stringResource(R.string.detail_action_back),
+                        onClick = onBack,
+                        modifier = Modifier.width(200.dp),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        text = uiState.libraryName.ifBlank { stringResource(R.string.library_title) },
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TvButton(
+                    text = stringResource(R.string.library_action_search),
+                    onClick = onOpenSearch,
+                    modifier = Modifier.width(200.dp),
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            when {
+                uiState.error != null -> LibraryErrorBody(
+                    error = uiState.error,
+                    onRetry = onRetry,
+                )
+                uiState.isLoading -> LibraryLoadingBody()
+                uiState.items.isEmpty() -> LibraryEmptyBody()
+                else -> {
+                    if (uiState.loadMoreError != null) {
+                        Text(
+                            text = stringResource(R.string.library_load_more_error),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 15.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    TvLazyVerticalGrid(
+                        columns = TvGridCells.Fixed(GRID_COLUMNS),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        itemsIndexed(items = uiState.items, key = { _, item -> item.id }) { index, item ->
+                            // Trigger loadMore when the remaining items are within 10 of the end.
+                            if (uiState.canLoadMore && index >= uiState.items.size - PAGINATION_THRESHOLD) {
+                                LaunchedEffect(index, uiState.items.size, uiState.canLoadMore) {
+                                    onLoadMore()
+                                }
+                            }
+                            val posterUrl = remember(uiState.serverUrl, item.id, item.imageTag) {
+                                runCatching {
+                                    EmbyImageUrlBuilder.primary(
+                                        serverUrl = uiState.serverUrl,
+                                        itemId = item.id,
+                                        imageTag = item.imageTag,
+                                    )
+                                }.getOrNull()
+                            }
+                            TvPosterCard(
+                                imageUrl = posterUrl,
+                                title = item.name,
+                                subtitle = gridSubtitle(item),
+                                progressFraction = item.progressFraction,
+                                focusRequester = cardFocusRequesters.getOrPut(item.id) {
+                                    FocusRequester()
+                                },
+                                onClick = { onOpenItem(item.id) },
+                                onFocused = { onItemFocused(item.id) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    if (uiState.isLoadingMore || uiState.loadMoreError != null) {
+                        Text(
+                            text = stringResource(
+                                if (uiState.loadMoreError != null) {
+                                    R.string.library_load_more_retry
+                                } else {
+                                    R.string.library_loading_more
+                                },
+                            ),
+                            color = EmbyTvColors.OnSurfaceMuted,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun gridSubtitle(item: GridItem): String = when {
+    item.seasonNumber != null && item.episodeNumber != null -> stringResource(
+        R.string.home_episode_subtitle,
+        item.seasonNumber,
+        item.episodeNumber,
+        item.episodeNumber,
+    )
+    item.type.equals("Series", ignoreCase = true) -> stringResource(R.string.home_type_series)
+    item.type.equals("Movie", ignoreCase = true) -> stringResource(R.string.home_type_movie)
+    else -> item.seriesName.orEmpty()
+}
+
+@Composable
+private fun LibraryLoadingBody() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            text = stringResource(R.string.library_loading),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 20.sp,
+        )
+    }
+}
+
+@Composable
+private fun LibraryEmptyBody() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            text = stringResource(R.string.library_empty),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 20.sp,
+        )
+    }
+}
+
+@Composable
+private fun LibraryErrorBody(error: com.example.embytv.core.library.LibraryLoadError, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.Start,
+    ) {
+        Text(
+            text = stringResource(R.string.library_error_title),
+            color = EmbyTvColors.OnSurface,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(libraryErrorTextRes(error)),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 18.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+        TvButton(text = stringResource(R.string.library_retry), onClick = onRetry)
+    }
+}
+
+private const val GRID_COLUMNS = 4
+private const val PAGINATION_THRESHOLD = 10

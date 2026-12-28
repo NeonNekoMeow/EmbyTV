@@ -1,0 +1,428 @@
+package com.example.embytv.core.auth
+
+import com.example.embytv.core.datastore.AuthSession
+import com.example.embytv.core.datastore.SessionPersistence
+import com.example.embytv.core.datastore.SessionSnapshot
+import com.example.embytv.core.network.EmbyApi
+import com.example.embytv.core.network.EmbyBaseUrlInterceptor
+import com.example.embytv.core.network.EmbyAuthInterceptor
+import com.example.embytv.core.network.EmbyDefaults
+import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.cache.TtlCache
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+/**
+ * JVM tests for Stage 2 login/session behavior using the real Retrofit/OkHttp/interceptor
+ * stack against MockWebServer.
+ */
+class SessionManagerTest {
+
+    private lateinit var server: MockWebServer
+    private lateinit var store: FakeSessionPersistence
+    private lateinit var cache: TtlCache<String, Any>
+    private lateinit var repository: AuthRepository
+    private lateinit var manager: SessionManager
+    private lateinit var serverUrl: String
+    private var nowMs: Long = 0L
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        serverUrl = server.url("/").toString().trimEnd('/')
+
+        store = FakeSessionPersistence(deviceId = DEVICE_ID)
+        nowMs = 0L
+        cache = TtlCache(clock = { nowMs })
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(EmbyBaseUrlInterceptor(store))
+            .addInterceptor(EmbyAuthInterceptor(store))
+            .build()
+        val json = Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+        }
+        val api = Retrofit.Builder()
+            .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(EmbyApi::class.java)
+
+        repository = AuthRepository(api = api, cache = cache, limiter = NetworkRequestLimiter())
+        manager = SessionManager(repository = repository, sessionStore = store, cache = cache)
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun login_threeTriggersWhileInFlight_sendOnlyOnePost() = runBlocking {
+        val requestReceived = CountDownLatch(1)
+        val releaseResponse = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "POST" && request.path == "/Users/AuthenticateByName") {
+                    requestReceived.countDown()
+                    releaseResponse.await(5, TimeUnit.SECONDS)
+                    return loginJson()
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+
+        try {
+            val first = async(Dispatchers.IO) {
+                manager.login(serverUrl, "alice", "secret-password", "Living Room")
+            }
+            assertTrue("first login POST should reach MockWebServer", requestReceived.await(5, TimeUnit.SECONDS))
+
+            val second = async(Dispatchers.IO) {
+                manager.login(serverUrl, "alice", "secret-password", "Living Room")
+            }
+            val third = async(Dispatchers.IO) {
+                manager.login(serverUrl, "alice", "secret-password", "Living Room")
+            }
+
+            assertEquals(LoginResult.Busy, second.await())
+            assertEquals(LoginResult.Busy, third.await())
+            assertEquals(AuthState.Authenticating, manager.authState.value)
+            assertEquals(1, server.requestCount)
+
+            releaseResponse.countDown()
+            assertEquals(LoginResult.Success, first.await())
+            assertEquals(1, server.requestCount)
+
+            val recorded = server.takeRequest(5, TimeUnit.SECONDS)
+            assertNotNull(recorded)
+            assertEquals("POST", recorded!!.method)
+            assertEquals("/Users/AuthenticateByName", recorded.path)
+            assertNull(recorded.getHeader("X-Emby-Token"))
+            assertFalse(recorded.getHeader("Authorization")!!.contains("Token="))
+
+            val body = Json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals("alice", body["Username"]?.jsonPrimitive?.content)
+            assertEquals("secret-password", body["Pw"]?.jsonPrimitive?.content)
+
+            val authenticated = manager.authState.value as AuthState.Authenticated
+            assertEquals(serverUrl, authenticated.session.serverUrl)
+            assertEquals("Living Room", authenticated.session.serverName)
+            assertEquals("server-1", authenticated.session.serverId)
+            assertEquals("session-1", authenticated.session.sessionId)
+            assertEquals("user-7", authenticated.session.userId)
+            assertEquals("Alice", authenticated.session.userName)
+            assertEquals("access-token-123", authenticated.session.accessToken)
+            assertEquals(DEVICE_ID, authenticated.session.deviceId)
+            assertEquals(authenticated.session, store.session)
+        } finally {
+            releaseResponse.countDown()
+        }
+    }
+
+    @Test
+    fun login_invalidCredentials_returnsFailureWithoutPostRetry() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        val result = manager.login(serverUrl, "alice", "wrong", "Living Room")
+
+        assertEquals(LoginResult.Failure(AuthError.InvalidCredentials), result)
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertEquals(1, server.requestCount)
+        assertNull(store.session)
+
+        val recorded = server.takeRequest()
+        assertEquals("POST", recorded.method)
+        assertEquals("/Users/AuthenticateByName", recorded.path)
+    }
+
+    @Test
+    fun connectServer_cachesPublicInfoFor120Seconds() = runBlocking {
+        server.enqueue(publicInfoJson(serverName = "Living Room", version = "4.8.0.0"))
+
+        val first = manager.connectServer(" $serverUrl/ ")
+        assertTrue(first is ServerConnectResult.Success)
+        val firstSuccess = first as ServerConnectResult.Success
+        assertEquals("Living Room", firstSuccess.info.serverName)
+        assertEquals("4.8.0.0", firstSuccess.info.version)
+        assertEquals(1, server.requestCount)
+        assertEquals(1, cache.size)
+
+        val cached = manager.connectServer(serverUrl)
+        assertTrue(cached is ServerConnectResult.Success)
+        assertEquals("4.8.0.0", (cached as ServerConnectResult.Success).info.version)
+        assertEquals(1, server.requestCount)
+
+        nowMs += 119_999L
+        val stillCached = manager.connectServer("$serverUrl///")
+        assertTrue(stillCached is ServerConnectResult.Success)
+        assertEquals(1, server.requestCount)
+
+        nowMs += 1L
+        server.enqueue(publicInfoJson(serverName = "Living Room", version = "4.8.1.0"))
+        val refreshed = manager.connectServer(serverUrl)
+        assertTrue(refreshed is ServerConnectResult.Success)
+        assertEquals("4.8.1.0", (refreshed as ServerConnectResult.Success).info.version)
+        assertEquals(2, server.requestCount)
+
+        val firstRequest = server.takeRequest()
+        val secondRequest = server.takeRequest()
+        assertEquals("GET", firstRequest.method)
+        assertEquals("/System/Info/Public", firstRequest.path)
+        assertEquals("/System/Info/Public", secondRequest.path)
+    }
+
+    @Test
+    fun connectServer_nonEmbyHtml_returnsNotEmbyErrorAndDoesNotCache() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html")
+                .setBody("<html><body>not emby</body></html>"),
+        )
+
+        val result = manager.connectServer(serverUrl)
+
+        assertEquals(ServerConnectResult.Failure(AuthError.NotEmbyServer), result)
+        assertEquals(1, server.requestCount)
+        assertEquals(0, cache.size)
+    }
+
+    @Test
+    fun coldStart_savedTokenValid_verifiesExactlyOnceAndRestoresSession() = runBlocking {
+        val saved = savedSession()
+        store.session = saved
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice","Unknown":"ignored"}"""))
+
+        manager.start()
+        val authenticated = withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        } as AuthState.Authenticated
+
+        assertEquals(saved, authenticated.session)
+        assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
+        assertEquals(1, server.requestCount)
+
+        val recorded = server.takeRequest()
+        assertEquals("GET", recorded.method)
+        assertEquals("/Users/user-1", recorded.path)
+        assertTrue(recorded.getHeader("Authorization")!!.endsWith(", Token=\"saved-token\""))
+        assertEquals("saved-token", recorded.getHeader("X-Emby-Token"))
+
+        // A second start (for example after a config change) must be a no-op.
+        manager.start()
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun coldStart_401_clearsTokenAndCacheAndReturnsToLogin() = runBlocking {
+        store.session = savedSession()
+        cache.put("home:rows", "cached", 60_000L)
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        manager.start()
+        val settled = withTimeout(5_000L) {
+            manager.restoreState.first { it !is SessionRestoreState.Checking }
+        }
+
+        assertEquals(SessionRestoreState.Idle, settled)
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertNull(store.session)
+        assertEquals(DEVICE_ID, store.deviceId)
+        assertEquals(0, cache.size)
+        assertEquals(1, server.requestCount)
+
+        val recorded = server.takeRequest()
+        assertEquals("GET", recorded.method)
+        assertEquals("/Users/user-1", recorded.path)
+        assertEquals("saved-token", recorded.getHeader("X-Emby-Token"))
+
+        manager.start()
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun coldStart_failureShowsErrorWithoutAutoRetry_andManualRetryVerifiesAgain() = runBlocking {
+        val saved = savedSession()
+        store.session = saved
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+
+        manager.start()
+        val failed = withTimeout(5_000L) {
+            manager.restoreState.first { it is SessionRestoreState.Failed }
+        } as SessionRestoreState.Failed
+
+        assertEquals(AuthError.ServerError, failed.error)
+        assertEquals(1, server.requestCount)
+        assertNotNull(store.session) // network/server errors never silently clear the token
+
+        manager.retrySessionVerification()
+        manager.retrySessionVerification() // ignored: retry already in flight / checking
+
+        val authenticated = withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        } as AuthState.Authenticated
+        assertEquals(saved, authenticated.session)
+        assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun logout_networkFailureStillClearsSessionCacheAndReturnsToLogin() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        manager.start()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        }
+        cache.put("home:rows", "cached", 60_000L)
+        cache.put("item:detail:1", "detail", 60_000L)
+
+        assertTrue(manager.logout())
+
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
+        assertNull(store.session)
+        assertEquals(DEVICE_ID, store.deviceId)
+        assertEquals(0, cache.size)
+        assertEquals(2, server.requestCount)
+
+        val verify = server.takeRequest()
+        val logout = server.takeRequest()
+        assertEquals("/Users/user-1", verify.path)
+        assertEquals("POST", logout.method)
+        assertEquals("/Sessions/Logout", logout.path)
+        assertTrue(logout.getHeader("Authorization")!!.endsWith(", Token=\"saved-token\""))
+        assertEquals("saved-token", logout.getHeader("X-Emby-Token"))
+    }
+
+    @Test
+    fun switchServer_clearsOldSessionAndAllCaches_beforeProbingNewServer() = runBlocking {
+        val serverUrlA = server.url("/emby-a").toString().trimEnd('/')
+        val serverUrlB = server.url("/emby-b").toString().trimEnd('/')
+        store.session = savedSession(serverUrl = serverUrlA, accessToken = "token-a")
+        cache.put("home:rows", "from-server-a", 60_000L)
+        cache.put("server:public:$serverUrlA", "from-server-a", 60_000L)
+        server.enqueue(publicInfoJson(serverName = "Server B", version = "4.9.0.0"))
+
+        val result = manager.connectServer("$serverUrlB/")
+
+        assertTrue(result is ServerConnectResult.Success)
+        val success = result as ServerConnectResult.Success
+        assertEquals("Server B", success.info.serverName)
+        assertEquals(serverUrlB, success.info.serverUrl)
+        assertNull(store.session)
+        assertEquals(DEVICE_ID, store.deviceId)
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertEquals(1, cache.size)
+        assertNull(cache.get("home:rows"))
+        assertNull(cache.get("server:public:$serverUrlA"))
+
+        val probe = server.takeRequest()
+        assertEquals("GET", probe.method)
+        assertEquals("/emby-b/System/Info/Public", probe.path)
+        assertFalse(probe.getHeader("Authorization")!!.contains("Token="))
+        assertNull(probe.getHeader("X-Emby-Token"))
+    }
+
+    private fun savedSession(
+        serverUrl: String = this.serverUrl,
+        accessToken: String = "saved-token",
+    ) = AuthSession(
+        serverUrl = serverUrl,
+        serverName = "Saved Server",
+        serverId = "server-1",
+        sessionId = "session-1",
+        userId = "user-1",
+        userName = "Alice",
+        accessToken = accessToken,
+        deviceId = DEVICE_ID,
+    )
+
+    private fun jsonResponse(body: String): MockResponse = MockResponse()
+        .setResponseCode(200)
+        .setHeader("Content-Type", "application/json")
+        .setBody(body)
+
+    private fun publicInfoJson(serverName: String, version: String): MockResponse =
+        jsonResponse(
+            """{"Id":"server-1","ServerName":"$serverName","Version":"$version","Unknown":true}""",
+        )
+
+    private fun loginJson(): MockResponse = jsonResponse(
+        """
+        {
+          "AccessToken":"access-token-123",
+          "ServerId":"server-1",
+          "SessionId":"session-1",
+          "User":{"Id":"user-7","Name":"Alice","UnknownField":"ignored"},
+          "UnknownField":123
+        }
+        """.trimIndent(),
+    )
+
+    private class FakeSessionPersistence(
+        initial: AuthSession? = null,
+        var deviceId: String? = DEVICE_ID,
+    ) : SessionPersistence {
+        @Volatile
+        var session: AuthSession? = initial
+
+        @Volatile
+        var clearedCount: Int = 0
+
+        override fun currentSnapshot(): SessionSnapshot =
+            SessionSnapshot(session = session, deviceId = deviceId)
+
+        override suspend fun getOrCreateDeviceId(): String {
+            deviceId?.let { return it }
+            return "generated-device-uuid".also { deviceId = it }
+        }
+
+        override suspend fun loadSession(): AuthSession? = session
+
+        override suspend fun saveSession(session: AuthSession) {
+            this.session = session
+            if (deviceId == null) deviceId = session.deviceId
+        }
+
+        override suspend fun clearSession() {
+            session = null
+            clearedCount += 1
+        }
+    }
+
+    private companion object {
+        const val DEVICE_ID = "device-uuid-1234"
+    }
+}

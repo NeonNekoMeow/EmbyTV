@@ -1,0 +1,171 @@
+package com.example.embytv.core.network
+
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.Path
+import retrofit2.http.Query
+import retrofit2.http.Url
+
+/**
+ * Emby HTTP API. Stage 2 only exposes the authentication/session endpoints.
+ *
+ * URL conventions:
+ * - Calls made before or independently of a saved session (public server probe, login) take
+ *   an absolute `@Url`, so the placeholder base URL is not used.
+ * - Calls made after login use relative paths. [EmbyBaseUrlInterceptor] resolves them against
+ *   the `serverUrl` persisted in `SessionStore`; [EmbyAuthInterceptor] adds credentials.
+ */
+interface EmbyApi {
+
+    /** Public server information used by login step A; [url] must be the absolute endpoint URL. */
+    @GET
+    suspend fun getPublicSystemInfo(@Url url: String): PublicSystemInfoDto
+
+    /** Username/password login; [url] must be the absolute endpoint URL. Never retried. */
+    @POST
+    suspend fun authenticateByName(
+        @Url url: String,
+        @Body request: LoginRequestDto,
+    ): LoginResponseDto
+
+    /** Validates the persisted token once during cold start. */
+    @GET("Users/{userId}")
+    suspend fun getUserInfo(@Path("userId") userId: String): UserDto
+
+    /** Invalidates the current Emby session. Relative to the persisted server URL. */
+    @POST("Sessions/Logout")
+    suspend fun logout(): Response<Unit>
+
+    /** Authenticated server information, reserved for later stages. */
+    @GET("System/Info")
+    suspend fun getSystemInfo(): SystemInfoDto
+
+    /** Top-level media libraries visible to the signed-in user. */
+    @GET("Users/{userId}/Views")
+    suspend fun getLibraryViews(@Path("userId") userId: String): ItemsResultDto
+
+    /**
+     * Continue-watching row. Exact query parameters are part of the Stage 3 contract:
+     * `Recursive=true&Fields=PrimaryImageAspectRatio,Overview,RunTimeTicks&ImageTypeLimit=1&
+     * EnableImageTypes=Primary,Backdrop&MediaTypes=Video&Limit=20`.
+     */
+    @GET("Users/{userId}/Items/Resume")
+    suspend fun getResumeItems(
+        @Path("userId") userId: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("Fields") fields: String = "PrimaryImageAspectRatio,Overview,RunTimeTicks",
+        @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
+        @Query("EnableImageTypes") enableImageTypes: String = "Primary,Backdrop",
+        @Query("MediaTypes") mediaTypes: String = "Video",
+        @Query("Limit") limit: Int = 20,
+    ): ItemsResultDto
+
+    /** Next-up row; `userId` is a query parameter exactly as Emby expects here. */
+    @GET("Shows/NextUp")
+    suspend fun getNextUp(
+        @Query("userId") userId: String,
+        @Query("Limit") limit: Int = 20,
+        @Query("Fields") fields: String = "Overview,RunTimeTicks",
+    ): ItemsResultDto
+
+    /** Latest additions for one library; [parentId] is the library's `Id`. */
+    @GET("Users/{userId}/Items")
+    suspend fun getLatestItems(
+        @Path("userId") userId: String,
+        @Query("ParentId") parentId: String,
+        @Query("SortBy") sortBy: String = "DateCreated",
+        @Query("SortOrder") sortOrder: String = "Descending",
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
+        @Query("Limit") limit: Int = 16,
+        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+    ): ItemsResultDto
+
+    // Stage 4: detail, seasons/episodes, paged library grid, search and user-data writes.
+
+    /** Full item detail for movie, series or episode. */
+    @GET("Users/{userId}/Items/{itemId}")
+    suspend fun getItemDetail(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+        @Query("Fields") fields: String = DETAIL_FIELDS,
+    ): MediaItemDto
+
+    /** Seasons of a series. */
+    @GET("Shows/{seriesId}/Seasons")
+    suspend fun getSeasons(
+        @Path("seriesId") seriesId: String,
+        @Query("userId") userId: String,
+    ): ItemsResultDto
+
+    /** Episodes of a season. */
+    @GET("Shows/{seriesId}/Episodes")
+    suspend fun getEpisodes(
+        @Path("seriesId") seriesId: String,
+        @Query("userId") userId: String,
+        @Query("SeasonId") seasonId: String,
+        @Query("Fields") fields: String = "Overview,RunTimeTicks",
+    ): ItemsResultDto
+
+    /** Hand-written StartIndex paging for the library grid. */
+    @GET("Users/{userId}/Items")
+    suspend fun getLibraryItems(
+        @Path("userId") userId: String,
+        @Query("ParentId") parentId: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
+        @Query("SortBy") sortBy: String = "SortName",
+        @Query("SortOrder") sortOrder: String = "Ascending",
+        @Query("StartIndex") startIndex: Int,
+        @Query("Limit") limit: Int = 50,
+        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+    ): ItemsResultDto
+
+    /** Search with a mandatory non-blank [searchTerm]. */
+    @GET("Users/{userId}/Items")
+    suspend fun searchItems(
+        @Path("userId") userId: String,
+        @Query("SearchTerm") searchTerm: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
+        @Query("Limit") limit: Int = 40,
+        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+    ): ItemsResultDto
+
+    /** Marks an item played. Never retried. */
+    @POST("Users/{userId}/PlayedItems/{itemId}")
+    suspend fun markPlayed(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
+
+    /** Marks an item unplayed. Never retried. */
+    @DELETE("Users/{userId}/PlayedItems/{itemId}")
+    suspend fun markUnplayed(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
+
+    /** Adds an item to favorites. Never retried. */
+    @POST("Users/{userId}/FavoriteItems/{itemId}")
+    suspend fun markFavorite(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
+
+    /** Removes an item from favorites. Never retried. */
+    @DELETE("Users/{userId}/FavoriteItems/{itemId}")
+    suspend fun markUnfavorite(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
+
+    companion object {
+        const val DETAIL_FIELDS: String =
+            "Overview,Genres,People,CommunityRating,OfficialRating,RunTimeTicks,MediaSources," +
+                "ChildCount,SeriesName,SeasonName,ProductionYear,Studios"
+    }
+}

@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EmbyTV</string>
+
+    <string name="home_title">首页</string>
+    <string name="home_connected_status">已连接 %1$s - 用户 %2$s</string>
+    <string name="home_action_refresh">刷新</string>
+    <string name="home_action_refreshing">刷新中…</string>
+    <string name="home_action_settings">设置</string>
+    <string name="home_action_logout">退出登录</string>
+    <string name="home_action_logging_out">退出中…</string>
+    <string name="home_loading">正在加载首页…</string>
+    <string name="home_error_title">首页加载失败</string>
+    <string name="home_error_timeout">连接服务器超时，请检查网络后重试。</string>
+    <string name="home_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="home_error_unauthorized">登录状态可能已失效，请重新登录。</string>
+    <string name="home_error_server">服务器返回错误，请稍后重试。</string>
+    <string name="home_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
+    <string name="home_error_unknown">加载首页失败，请稍后重试。</string>
+    <string name="home_retry">重试</string>
+    <string name="home_empty_title">暂无内容</string>
+    <string name="home_empty_hint">媒体库中还没有可显示的内容，可按“刷新”重新加载。</string>
+    <string name="home_row_resume">继续观看</string>
+    <string name="home_row_nextup">接下来看</string>
+    <string name="home_row_latest">最新添加 - %1$s</string>
+    <string name="home_row_library_failed">该媒体库加载失败</string>
+    <string name="home_row_loading_placeholder">加载中…</string>
+    <string name="home_episode_subtitle">S%1$d E%2$d · 第%3$d集</string>
+    <string name="home_type_movie">电影</string>
+    <string name="home_type_series">剧集</string>
+    <string name="home_notice_refresh_failed">刷新失败，已保留当前内容</string>
+    <string name="home_item_click_toast">已选择：%1$s</string>
+    <string name="home_overscan_hint" formatted="false">5% overscan 安全区 · 48dp / 32dp</string>
+
+    <string name="action_back">返回</string>
+    <string name="action_back_home">返回首页</string>
+    <string name="footer_hint">OK 确认 · BACK 返回</string>
+
+    <string name="login_eyebrow_server">EMBYTV · 连接服务器</string>
+    <string name="login_title_server">连接 Emby 服务器</string>
+    <string name="login_subtitle_server">输入服务器地址，例如 http://192.168.1.10:8096 或 https://emby.example.com；未填写协议时默认使用 http://。</string>
+    <string name="login_label_server">服务器地址</string>
+    <string name="login_placeholder_server">例如 192.168.1.10:8096</string>
+    <string name="login_button_port">:8096</string>
+    <string name="login_button_connect">连接</string>
+    <string name="login_button_connecting">连接中…</string>
+    <string name="login_footer_brand">EmbyTV · 仅保存会话令牌，密码不落盘</string>
+    <string name="login_hint_server">方向键移动焦点 · OK 弹出键盘 · 输入完成后选择“连接”</string>
+
+    <string name="login_eyebrow_credentials">EMBYTV · 账号登录</string>
+    <string name="login_title_credentials">登录到 %1$s</string>
+    <string name="login_server_meta">服务器：%1$s · 版本 %2$s</string>
+    <string name="login_label_username">用户名</string>
+    <string name="login_placeholder_username">输入 Emby 用户名</string>
+    <string name="login_label_password">密码</string>
+    <string name="login_placeholder_password">输入密码</string>
+    <string name="login_button_show_password">显示密码</string>
+    <string name="login_button_hide_password">隐藏密码</string>
+    <string name="login_button_login">登录</string>
+    <string name="login_button_logging_in">登录中…</string>
+    <string name="login_button_change_server">更换服务器</string>
+    <string name="login_hint_credentials">方向键移动焦点 · OK 弹出键盘 · 密码仅用于本次登录</string>
+
+    <string name="login_error_invalid_server">服务器地址无效，请检查后重试</string>
+    <string name="login_error_unreachable">无法连接到服务器，请检查地址和网络</string>
+    <string name="login_error_not_emby">该地址不是有效的 Emby 服务</string>
+    <string name="login_error_timeout">连接服务器超时，请检查地址和网络</string>
+    <string name="login_error_invalid_credentials">用户名或密码错误</string>
+    <string name="login_error_missing_credentials">请输入用户名和密码</string>
+    <string name="login_error_invalid_response">服务器返回了无法识别的数据</string>
+    <string name="login_error_server">服务器返回错误，请稍后重试</string>
+    <string name="login_error_unknown">操作失败，请稍后重试</string>
+
+    <string name="session_restore_eyebrow">EMBYTV · 会话恢复</string>
+    <string name="session_checking_title">正在验证登录状态…</string>
+    <string name="session_restore_error_title">无法验证登录状态</string>
+    <string name="session_restore_error_timeout">连接服务器超时，请检查网络后重试。</string>
+    <string name="session_restore_error_network">无法连接到服务器，请检查网络后重试。</string>
+    <string name="session_restore_error_generic">验证登录状态失败，请稍后重试。</string>
+    <string name="session_restore_retry">重试</string>
+    <string name="session_restore_hint">按 OK 重试 · 不会自动重复请求</string>
+
+    <string name="placeholder_detail_eyebrow">FEATURE / DETAIL</string>
+    <string name="placeholder_detail_title">媒体详情</string>
+    <string name="placeholder_detail_description">媒体详情、季列表与集列表将在后续阶段实现。页面需遵守 TTL 缓存、分页去重与请求并发限制规范。</string>
+    <string name="placeholder_detail_open_player">打开播放器占位页</string>
+    <string name="placeholder_detail_footnote">com.example.embytv.feature.detail</string>
+
+    <string name="placeholder_player_eyebrow">FEATURE / PLAYER</string>
+    <string name="placeholder_player_title">播放器</string>
+    <string name="placeholder_player_description">播放器模块将在后续阶段基于 Media3 实现。当前仅完成 exoplayer、exoplayer-hls、datasource-okhttp 与 ui 依赖和 core/player 包准备。</string>
+    <string name="placeholder_player_footnote">com.example.embytv.feature.player</string>
+
+    <string name="placeholder_settings_eyebrow">FEATURE / SETTINGS</string>
+    <string name="placeholder_settings_title">应用设置</string>
+    <string name="placeholder_settings_description">服务器地址、播放偏好与缓存设置将在后续阶段实现。</string>
+    <string name="placeholder_settings_footnote">com.example.embytv.feature.settings</string>
+
+    <string name="home_action_search">搜索</string>
+    <string name="home_library_open">查看全部</string>
+
+    <string name="detail_title">媒体详情</string>
+    <string name="detail_action_back">返回</string>
+    <string name="detail_action_play">播放</string>
+    <string name="detail_action_continue">继续播放 %1$s</string>
+    <string name="detail_action_mark_played">标记已看</string>
+    <string name="detail_action_mark_unplayed">标记未看</string>
+    <string name="detail_action_add_favorite">收藏</string>
+    <string name="detail_action_remove_favorite">取消收藏</string>
+    <string name="detail_action_failed">操作失败，请稍后重试</string>
+    <string name="detail_play_placeholder">播放占位：%1$s · 媒体源 %2$s</string>
+    <string name="detail_loading">正在加载详情…</string>
+    <string name="detail_retry">重试</string>
+    <string name="detail_error_title">详情加载失败</string>
+    <string name="detail_error_timeout">连接服务器超时，请检查网络后重试。</string>
+    <string name="detail_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="detail_error_unauthorized">登录状态可能已失效，请重新登录。</string>
+    <string name="detail_error_server">服务器返回错误，请稍后重试。</string>
+    <string name="detail_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
+    <string name="detail_error_unknown">加载详情失败，请稍后重试。</string>
+    <string name="detail_rating">评分 %1$s</string>
+    <string name="detail_runtime_minutes">%1$d 分钟</string>
+    <string name="detail_runtime_hours_minutes">%1$d 小时 %2$d 分钟</string>
+    <string name="detail_episode_badge">S%1$d E%2$d</string>
+    <string name="detail_episode_played">已观看</string>
+    <string name="detail_episode_unplayed">未观看</string>
+    <string name="detail_seasons_title">选择季</string>
+    <string name="detail_season_number">第 %1$d 季</string>
+    <string name="detail_episodes_loading">正在加载集数…</string>
+    <string name="detail_episodes_title">剧集列表</string>
+
+    <string name="library_title">媒体库</string>
+    <string name="library_action_search">搜索</string>
+    <string name="library_loading">正在加载媒体库…</string>
+    <string name="library_loading_more">正在加载更多…</string>
+    <string name="library_empty">暂无内容</string>
+    <string name="library_load_more_error">加载更多失败</string>
+    <string name="library_load_more_retry">加载更多失败，请重试</string>
+    <string name="library_error_title">媒体库加载失败</string>
+    <string name="library_retry">重试</string>
+    <string name="library_error_timeout">连接服务器超时，请检查网络后重试。</string>
+    <string name="library_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="library_error_unauthorized">登录状态可能已失效，请重新登录。</string>
+    <string name="library_error_server">服务器返回错误，请稍后重试。</string>
+    <string name="library_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
+    <string name="library_error_unknown">加载媒体库失败，请稍后重试。</string>
+
+    <string name="search_title">搜索</string>
+    <string name="search_placeholder">输入关键词搜索电影或剧集</string>
+    <string name="search_hint">请输入关键词开始搜索</string>
+    <string name="search_loading">正在搜索…</string>
+    <string name="search_empty">没有找到相关内容</string>
+    <string name="search_filter_all">全部</string>
+    <string name="search_filter_movie">电影</string>
+    <string name="search_filter_series">剧集</string>
+    <string name="search_retry">重试</string>
+    <string name="search_error_title">搜索失败</string>
+    <string name="search_error_timeout">连接服务器超时，请检查网络后重试。</string>
+    <string name="search_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="search_error_unauthorized">登录状态可能已失效，请重新登录。</string>
+    <string name="search_error_server">服务器返回错误，请稍后重试。</string>
+    <string name="search_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
+    <string name="search_error_unknown">搜索失败，请稍后重试。</string>
+</resources>

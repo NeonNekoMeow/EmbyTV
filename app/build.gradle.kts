@@ -1,0 +1,119 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+}
+
+android {
+    namespace = "com.example.embytv"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.example.embytv"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+        }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+
+    // Compose for TV. Never mix in androidx.compose.material3 Button/Card.
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.animation)
+    implementation(libs.androidx.tv.material)
+    // TvLazyColumn / TvLazyRow for TV D-pad aware lazy rows.
+    implementation(libs.androidx.tv.foundation)
+
+    // Navigation + Hilt
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.hilt.navigation.compose)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+
+    // Persistence
+    implementation(libs.androidx.datastore.preferences)
+
+    // Networking + serialization
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.kotlinx.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.android)
+
+    // Images: coil-network-okhttp reuses the Hilt-provided OkHttpClient.
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+
+    // Media3: dependencies are wired now; playback logic lands in a later stage.
+    // Media3 1.8.0 pulls the obsolete org.jetbrains.kotlin:kotlin-bom:1.8.0 platform, which
+    // conflicts with the app's Kotlin 2.2.21 stdlib and triggers a Gradle 8.14.9 resolution
+    // result serialization bug ("Corrupt serialized resolution result"). Excluding only that
+    // BOM keeps Media3's real dependencies while letting the Kotlin plugin manage stdlib.
+    implementation(libs.androidx.media3.exoplayer) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
+    }
+    implementation(libs.androidx.media3.exoplayer.hls) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
+    }
+    implementation(libs.androidx.media3.datasource.okhttp) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
+    }
+    implementation(libs.androidx.media3.ui) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
+    }
+
+    // Unit tests. MockWebServer + coroutines-test are ready for request-count / TTL guards.
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
+}

@@ -1,0 +1,300 @@
+package com.example.embytv.feature.detail
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.embytv.R
+import com.example.embytv.core.auth.AuthState
+import com.example.embytv.core.auth.SessionManager
+import com.example.embytv.core.detail.DetailItem
+import com.example.embytv.core.detail.DetailRepository
+import com.example.embytv.core.detail.DetailResult
+import com.example.embytv.core.detail.EpisodeInfo
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Detail state holder for movie, series and episode screens.
+ *
+ * - Reads are cached for 60s and single-flight; returning to a cached detail never flashes Loading.
+ * - Season selection uses `flatMapLatest` so fast left/right switching cancels the previous
+ *   episode fetch and only the selected season's result can be applied.
+ * - Played/favorite writes update the current StateFlow locally and invalidate only exact detail
+ *   keys plus the user's home Resume cache; no page reload follows.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class DetailViewModel @Inject constructor(
+    private val sessionManager: SessionManager,
+    private val detailRepository: DetailRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DetailUiState())
+    val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+
+    private val seasonSelection = MutableStateFlow<SeasonSelection?>(null)
+    private var loadJob: Job? = null
+    private val detailSeq = AtomicInteger(0)
+    private val episodesSeq = AtomicInteger(0)
+
+    init {
+        viewModelScope.launch {
+            seasonSelection
+                .flatMapLatest { selection ->
+                    if (selection == null) return@flatMapLatest emptyFlow<EpisodeOutcome>()
+                    flow {
+                        val seq = episodesSeq.incrementAndGet()
+                        val cached = detailRepository.hasCachedEpisodes(
+                            selection.userId,
+                            selection.seriesId,
+                            selection.seasonId,
+                        )
+                        emit(EpisodeOutcome.Loading(selection.seasonId, seq, showSpinner = !cached))
+                        when (
+                            val result = detailRepository.getEpisodes(
+                                selection.userId,
+                                selection.seriesId,
+                                selection.seasonId,
+                            )
+                        ) {
+                            is DetailResult.Success -> emit(
+                                EpisodeOutcome.Loaded(selection.seasonId, seq, result.value),
+                            )
+                            is DetailResult.Failure -> emit(
+                                EpisodeOutcome.Failed(selection.seasonId, seq),
+                            )
+                        }
+                    }
+                }
+                .collect { outcome ->
+                    val state = _uiState.value
+                    if (outcome.seasonId != state.selectedSeasonId || outcome.seq != episodesSeq.get()) {
+                        return@collect
+                    }
+                    _uiState.update {
+                        when (outcome) {
+                            is EpisodeOutcome.Loading -> it.copy(
+                                isEpisodesLoading = outcome.showSpinner,
+                                episodes = emptyList(),
+                            )
+                            is EpisodeOutcome.Loaded -> it.copy(
+                                isEpisodesLoading = false,
+                                episodes = outcome.episodes,
+                            )
+                            is EpisodeOutcome.Failed -> it.copy(
+                                isEpisodesLoading = false,
+                                episodes = emptyList(),
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    /** Loads one item; repeated or back-navigation calls reuse the cached detail without a GET. */
+    fun load(itemId: String) {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        val current = _uiState.value
+        if (current.itemId == itemId && current.item != null && current.error == null) return
+
+        loadJob?.cancel()
+        val seq = detailSeq.incrementAndGet()
+        val userId = session.userId
+        val hasCache = detailRepository.hasCachedItem(userId, itemId)
+        seasonSelection.value = null
+        _uiState.update {
+            it.copy(
+                itemId = itemId,
+                userId = userId,
+                serverUrl = session.serverUrl,
+                item = null,
+                isLoading = !hasCache,
+                error = null,
+                seasons = emptyList(),
+                selectedSeasonId = null,
+                episodes = emptyList(),
+                isEpisodesLoading = false,
+                actionErrorRes = null,
+            )
+        }
+        loadJob = viewModelScope.launch {
+            when (val result = detailRepository.getItem(userId, itemId)) {
+                is DetailResult.Success -> {
+                    if (seq != detailSeq.get()) return@launch
+                    applyItem(result.value, userId, seq)
+                }
+                is DetailResult.Failure -> {
+                    if (seq != detailSeq.get()) return@launch
+                    _uiState.update { it.copy(isLoading = false, error = result.error) }
+                }
+            }
+        }
+    }
+
+    /** Explicit manual retry from the error state; never called automatically. */
+    fun retry() {
+        val itemId = _uiState.value.itemId
+        if (itemId.isNotBlank()) load(itemId)
+    }
+
+    fun selectSeason(seasonId: String) {
+        val state = _uiState.value
+        val seriesId = state.item?.id ?: return
+        if (state.userId.isBlank() || state.selectedSeasonId == seasonId) return
+        _uiState.update {
+            it.copy(selectedSeasonId = seasonId, episodes = emptyList(), isEpisodesLoading = true)
+        }
+        seasonSelection.value = SeasonSelection(state.userId, seriesId, seasonId)
+    }
+
+    /** Toggles played state with an in-flight lock; updates local state without refetching. */
+    fun togglePlayed() {
+        val state = _uiState.value
+        val item = state.item ?: return
+        if (state.playedInFlight) return
+        val target = !item.userData.played
+        _uiState.update { it.copy(playedInFlight = true, actionErrorRes = null) }
+        viewModelScope.launch {
+            try {
+                when (val result = detailRepository.setPlayed(state.userId, item.id, target)) {
+                    is DetailResult.Success -> {
+                        val newData = item.userData.copy(
+                            played = target,
+                            playedPercentage = if (target) 100.0 else 0.0,
+                        )
+                        val updated = item.copy(userData = newData)
+                        _uiState.update { current ->
+                            val episodes = current.episodes.map { episode ->
+                                if (episode.id == updated.id) {
+                                    episode.copy(userData = newData)
+                                } else {
+                                    episode
+                                }
+                            }
+                            current.copy(
+                                item = updated,
+                                episodes = episodes,
+                                seasons = current.seasons.map { season ->
+                                    if (updated.isEpisode && season.id == updated.seasonId) {
+                                        season.copy(
+                                            played = episodes.isNotEmpty() &&
+                                                episodes.all { it.userData.played },
+                                        )
+                                    } else {
+                                        season
+                                    }
+                                },
+                            )
+                        }
+                        detailRepository.invalidateAfterUserDataChange(state.userId, updated)
+                    }
+                    is DetailResult.Failure -> _uiState.update {
+                        it.copy(actionErrorRes = detailErrorTextRes(result.error))
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(playedInFlight = false) }
+            }
+        }
+    }
+
+    /** Toggles favorite state with an in-flight lock; updates local state without refetching. */
+    fun toggleFavorite() {
+        val state = _uiState.value
+        val item = state.item ?: return
+        if (state.favoriteInFlight) return
+        val target = !item.userData.isFavorite
+        _uiState.update { it.copy(favoriteInFlight = true, actionErrorRes = null) }
+        viewModelScope.launch {
+            try {
+                when (val result = detailRepository.setFavorite(state.userId, item.id, target)) {
+                    is DetailResult.Success -> {
+                        val newData = item.userData.copy(isFavorite = target)
+                        val updated = item.copy(userData = newData)
+                        _uiState.update { current ->
+                            current.copy(
+                                item = updated,
+                                episodes = current.episodes.map { episode ->
+                                    if (episode.id == updated.id) {
+                                        episode.copy(userData = newData)
+                                    } else {
+                                        episode
+                                    }
+                                },
+                            )
+                        }
+                        detailRepository.invalidateAfterUserDataChange(state.userId, updated)
+                    }
+                    is DetailResult.Failure -> _uiState.update {
+                        it.copy(actionErrorRes = R.string.detail_action_failed)
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(favoriteInFlight = false) }
+            }
+        }
+    }
+
+    private suspend fun applyItem(item: DetailItem, userId: String, seq: Int) {
+        _uiState.update {
+            it.copy(
+                item = item,
+                isLoading = false,
+                error = null,
+                dataVersionForFocus = it.dataVersionForFocus + 1,
+            )
+        }
+        if (!item.isSeries) return
+        when (val result = detailRepository.getSeasons(userId, item.id)) {
+            is DetailResult.Success -> {
+                if (seq != detailSeq.get()) return
+                val seasons = result.value
+                val defaultSeason = seasons.firstOrNull { !it.played } ?: seasons.firstOrNull()
+                _uiState.update { it.copy(seasons = seasons, selectedSeasonId = defaultSeason?.id) }
+                if (defaultSeason != null) {
+                    seasonSelection.value = SeasonSelection(userId, item.id, defaultSeason.id)
+                }
+            }
+            is DetailResult.Failure -> {
+                _uiState.update { it.copy(seasons = emptyList(), selectedSeasonId = null) }
+            }
+        }
+    }
+
+    private data class SeasonSelection(
+        val userId: String,
+        val seriesId: String,
+        val seasonId: String,
+    )
+
+    private sealed interface EpisodeOutcome {
+        val seasonId: String
+        val seq: Int
+
+        data class Loading(
+            override val seasonId: String,
+            override val seq: Int,
+            val showSpinner: Boolean,
+        ) : EpisodeOutcome
+        data class Loaded(
+            override val seasonId: String,
+            override val seq: Int,
+            val episodes: List<EpisodeInfo>,
+        ) : EpisodeOutcome
+
+        data class Failed(
+            override val seasonId: String,
+            override val seq: Int,
+        ) : EpisodeOutcome
+    }
+}
