@@ -41,6 +41,13 @@ data class PlaybackSessionPlan(
     /** External subtitle URLs already resolved against the server base path. */
     val externalSubtitles: List<PlaybackStream>
         get() = subtitleStreams.filter { it.isExternal && !it.deliveryUrl.isNullOrBlank() }
+
+    /**
+     * Id used for transcode reloads when the server answered with an error and no real media
+     * source was available; empty when a real source (or a plain itemId) backs this plan.
+     */
+    val transcodingUrlFallbackId: String
+        get() = mediaSourceId
 }
 
 /** Redacted playback error surfaced to the UI; messages never contain tokens or headers. */

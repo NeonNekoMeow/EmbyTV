@@ -29,25 +29,35 @@ object PlaybackStreamResolver {
         requestedSubtitleStreamIndex: Int? = null,
     ): PlaybackSessionPlan {
         val sources = response.mediaSources
-        require(sources.isNotEmpty()) { "PlaybackInfo returned no media sources" }
+        val errorResponse = !response.errorCode.isNullOrBlank()
+        require(sources.isNotEmpty() || errorResponse) { "PlaybackInfo returned no media sources" }
+        val source = if (errorResponse && sources.isEmpty()) {
+            null
+        } else {
+            selectSource(sources, preferredMediaSourceId) ?: sources.first()
+        }
+        val fallbackSourceId = source?.id ?: itemId
 
-        val source = selectSource(sources, preferredMediaSourceId)
         val serverRequestsTranscode = response.playMethod.equals("Transcode", ignoreCase = true)
-        val isDirectPlay = allowDirectPlay &&
+        val isDirectPlay = source != null &&
+            allowDirectPlay &&
             !serverRequestsTranscode &&
-            (source.supportsDirectPlay || !source.directStreamUrl.isNullOrBlank())
+            (source.supportsDirectPlay || !source.directStreamUrl.isNullOrBlank()) &&
+            !errorResponse
 
         val streamUrl = if (isDirectPlay) {
-            resolveDirectStreamUrl(serverUrl, itemId, source, response.playSessionId)
+            resolveDirectStreamUrl(serverUrl, itemId, source!!, response.playSessionId)
         } else {
-            resolveTranscodeUrl(serverUrl, itemId, source, response.playSessionId)
+            resolveTranscodeUrl(serverUrl, itemId, source, response, response.playSessionId)
         }
         require(!hasSensitiveQuery(streamUrl)) { "Stream URL must not contain credentials" }
 
-        val audioStreams = source.mediaStreams
+        val audioStreams = source?.mediaStreams
+            .orEmpty()
             .filter { it.type.equals("Audio", ignoreCase = true) }
             .map { it.toPlaybackStream(serverUrl) }
-        val subtitleStreams = source.mediaStreams
+        val subtitleStreams = source?.mediaStreams
+            .orEmpty()
             .filter { it.type.equals("Subtitle", ignoreCase = true) }
             .map { it.toPlaybackStream(serverUrl) }
 
@@ -59,19 +69,21 @@ object PlaybackStreamResolver {
             streamUrl = streamUrl,
             isDirectPlay = isDirectPlay,
             playSessionId = response.playSessionId,
-            mediaSourceId = source.id,
-            container = source.container,
-            transcodingUrl = source.transcodingUrl?.takeIf(String::isNotBlank)
-                ?.let { resolveUrl(serverUrl, it) },
+            mediaSourceId = fallbackSourceId,
+            container = source?.container.orEmpty(),
+            transcodingUrl = source?.transcodingUrl
+                ?.takeIf(String::isNotBlank)
+                ?.let { resolveUrl(serverUrl, it) }
+                ?: if (isDirectPlay) null else streamUrl,
             audioStreams = audioStreams,
             subtitleStreams = subtitleStreams,
             defaultAudioStream = requestedAudioStreamIndex?.let { index ->
                 audioStreams.firstOrNull { it.embyIndex == index }
-            } ?: pickDefaultAudio(audioStreams, source),
+            } ?: source?.let { pickDefaultAudio(audioStreams, it) },
             defaultSubtitleStream = if (requestedSubtitleStreamIndex != null) {
                 subtitleStreams.firstOrNull { it.embyIndex == requestedSubtitleStreamIndex }
             } else {
-                pickDefaultSubtitle(subtitleStreams, source)
+                source?.let { pickDefaultSubtitle(subtitleStreams, it) }
             },
         )
     }
@@ -110,19 +122,48 @@ object PlaybackStreamResolver {
         return resolved
     }
 
+    /**
+     * Emby for Android is allowed to play without a resolved source: some servers (Jellyfin-based
+     * proxies, broken plugins, transient auth failures) answer PlaybackInfo with 200 OK but an
+     * `ErrorCode` and no `MediaSources`. For those cases we fall back to the server's generic
+     * static stream endpoints, which the players load with their normal request headers. A plain
+     * empty-source response without an error code still throws, so the UI can show
+     * "no playable media sources" instead of a misleading network error.
+     */
+    private fun resolveUrlWithStaticFallback(
+        serverUrl: String,
+        itemId: String,
+        sourceId: String,
+        playSessionId: String,
+        pathSegment: String,
+    ): String {
+        val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid Emby server URL: $serverUrl")
+        return base.newBuilder()
+            .addPathSegment("Videos")
+            .addPathSegment(itemId)
+            .addPathSegment(pathSegment)
+            .addQueryParameter("MediaSourceId", sourceId)
+            .addQueryParameter("PlaySessionId", playSessionId)
+            .build()
+            .toString()
+    }
+
     private fun selectSource(
         sources: List<MediaSourceDto>,
         preferredMediaSourceId: String?,
-    ): MediaSourceDto {
+    ): MediaSourceDto? {
         if (!preferredMediaSourceId.isNullOrBlank()) {
             sources.firstOrNull { it.id == preferredMediaSourceId }?.let { return it }
         }
-        return sources.firstOrNull { source ->
-            val hasVideo = source.mediaStreams.isEmpty() ||
-                source.mediaStreams.any { it.type.equals("Video", ignoreCase = true) }
-            hasVideo && (source.supportsDirectPlay || source.supportsTranscoding ||
-                !source.directStreamUrl.isNullOrBlank() || !source.transcodingUrl.isNullOrBlank())
-        } ?: sources.first()
+        return sources.firstOrNull { source -> hasPlayableStream(source) }
+    }
+
+    private fun hasPlayableStream(source: MediaSourceDto): Boolean {
+        val hasVideo = source.mediaStreams.isEmpty() ||
+            source.mediaStreams.any { it.type.equals("Video", ignoreCase = true) }
+        return hasVideo && (source.supportsDirectPlay || source.supportsTranscoding ||
+            !source.directStreamUrl.isNullOrBlank() || !source.transcodingUrl.isNullOrBlank())
     }
 
     private fun resolveDirectStreamUrl(
@@ -151,22 +192,26 @@ object PlaybackStreamResolver {
     private fun resolveTranscodeUrl(
         serverUrl: String,
         itemId: String,
-        source: MediaSourceDto,
+        source: MediaSourceDto?,
+        response: PlaybackInfoResponseDto,
         playSessionId: String,
     ): String {
-        if (!source.transcodingUrl.isNullOrBlank()) {
-            return resolveUrl(serverUrl, source.transcodingUrl)
+        val transcodingUrl = source?.transcodingUrl
+        if (!transcodingUrl.isNullOrBlank()) {
+            return resolveUrl(serverUrl, transcodingUrl)
         }
-        val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid Emby server URL: $serverUrl")
-        return base.newBuilder()
-            .addPathSegment("Videos")
-            .addPathSegment(itemId)
-            .addPathSegment("master.m3u8")
-            .addQueryParameter("MediaSourceId", source.id)
-            .addQueryParameter("PlaySessionId", playSessionId)
-            .build()
-            .toString()
+        val segment = if (source != null || !response.errorCode.isNullOrBlank()) {
+            "master.m3u8"
+        } else {
+            "stream"
+        }
+        return resolveUrlWithStaticFallback(
+            serverUrl = serverUrl,
+            itemId = itemId,
+            sourceId = source?.id ?: itemId,
+            playSessionId = playSessionId,
+            pathSegment = segment,
+        )
     }
 
     private fun MediaStreamDto.toPlaybackStream(serverUrl: String): PlaybackStream = PlaybackStream(
