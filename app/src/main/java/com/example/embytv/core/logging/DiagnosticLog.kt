@@ -45,6 +45,12 @@ object DiagnosticLog {
     fun e(tag: String, message: String, throwable: Throwable? = null) =
         record(DiagnosticLogLevel.ERROR, tag, message, throwable)
 
+    /** Public one-shot sanitization for messages that carry a redactable exception text. */
+    fun sanitize(message: String): String = LogRedactor.sanitizeText(message)
+        .replace("\r\n", " ")
+        .replace('\n', ' ')
+        .replace('\r', ' ')
+
     fun record(
         level: DiagnosticLogLevel,
         tag: String,
@@ -55,12 +61,7 @@ object DiagnosticLog {
         val safeMessage = buildString {
             // Sanitize and collapse the caller message first; otherwise an unredacted
             // "Authorization:" line could swallow the trailing exception class name.
-            append(
-                LogRedactor.sanitizeText(message)
-                    .replace("\r\n", " ")
-                    .replace('\n', ' ')
-                    .replace('\r', ' '),
-            )
+            append(sanitize(message))
             if (throwable != null) {
                 append(": ")
                 append(throwable.javaClass.simpleName)

@@ -234,6 +234,10 @@ class PlaybackController(
                 durationMs = 0L,
                 selectedAudioTrack = null,
                 selectedSubtitleTrack = null,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                playbackSpeed = 1.0f,
+                resizeMode = VideoResizeMode.FIT,
             )
         }
         prepare(enableDirectPlay = true, newSession = true)
@@ -351,7 +355,12 @@ class PlaybackController(
                 throw cancellation
             } catch (error: Exception) {
                 if (seq != prepareSeq.get() || destroyed) return@launch
-                DiagnosticLog.e(TAG, "Prepare failed: ${error.javaClass.simpleName}")
+                // Sanitized single-line message; never contains the URL, headers or token.
+                DiagnosticLog.e(
+                    TAG,
+                    "Prepare failed: ${error.javaClass.simpleName}: " +
+                        DiagnosticLog.sanitize(error.message.orEmpty()),
+                )
                 preparingFreshSession = false
                 retryInFlight.set(false)
                 progressReporter.cancelLoop()
@@ -359,16 +368,23 @@ class PlaybackController(
                     it.copy(
                         isPreparing = false,
                         isReloadingStream = false,
-                        error = if (error.message?.contains("no media sources", ignoreCase = true) == true) {
-                            PlayerErrorKind.NO_MEDIA_SOURCE
-                        } else {
-                            PlayerErrorKind.NETWORK
-                        },
+                        error = errorKindFor(error),
                     )
                 }
             }
         }
     }
+
+    /**
+     * Maps a prepare/switch failure to a user-visible error kind by redacted message content;
+     * the message never carries tokens or headers (resolver messages are static strings).
+     */
+    private fun errorKindFor(error: Exception): PlayerErrorKind =
+        if (error.message?.contains("no media sources", ignoreCase = true) == true) {
+            PlayerErrorKind.NO_MEDIA_SOURCE
+        } else {
+            PlayerErrorKind.NETWORK
+        }
 
     private fun configureInitialSubtitleSelection(plan: PlaybackSessionPlan) {
         val targetIndex: Int? = if (hasPreferredSubtitleSelection) {
@@ -686,8 +702,7 @@ class PlaybackController(
         }
         val seriesId = state.seriesId ?: return
         if (state.episodesLoading || seriesId !in seriesEpisodesRequestedIds) return
-        // List fetch has completed (even empty/failure): consume the one-shot check.
-        if (state.episodes.isEmpty() && state.episodesLoading) return
+        // List fetch has completed (even empty/failed): consume the one-shot check.
         nextEpisodeCheckedFor = itemId
         val episodes = state.episodes
         val index = episodes.indexOfFirst { it.id == itemId }
@@ -1190,16 +1205,16 @@ class PlaybackController(
                 finalizeFreshSession()
             } catch (error: Exception) {
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
-                DiagnosticLog.e(TAG, "Episode switch failed: ${error.javaClass.simpleName}")
+                DiagnosticLog.e(
+                    TAG,
+                    "Episode switch failed: ${error.javaClass.simpleName}: " +
+                        DiagnosticLog.sanitize(error.message.orEmpty()),
+                )
                 progressReporter.cancelLoop()
                 _state.update {
                     it.copy(
                         isPreparing = false,
-                        error = if (error.message?.contains("no media sources", ignoreCase = true) == true) {
-                            PlayerErrorKind.NO_MEDIA_SOURCE
-                        } else {
-                            PlayerErrorKind.NETWORK
-                        },
+                        error = errorKindFor(error),
                     )
                 }
             } finally {

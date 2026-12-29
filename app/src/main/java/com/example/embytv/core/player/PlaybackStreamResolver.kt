@@ -45,12 +45,13 @@ object PlaybackStreamResolver {
             (source.supportsDirectPlay || !source.directStreamUrl.isNullOrBlank()) &&
             !errorResponse
 
-        val streamUrl = if (isDirectPlay) {
+        val rawStreamUrl = if (isDirectPlay) {
             resolveDirectStreamUrl(serverUrl, itemId, source!!, response.playSessionId)
         } else {
             resolveTranscodeUrl(serverUrl, itemId, source, response, response.playSessionId)
         }
-        require(!hasSensitiveQuery(streamUrl)) { "Stream URL must not contain credentials" }
+        // Defense in depth: credentials never survive into the plan (never played, never logged).
+        val streamUrl = stripSensitiveQuery(rawStreamUrl)
 
         val audioStreams = source?.mediaStreams
             .orEmpty()
@@ -93,6 +94,23 @@ object PlaybackStreamResolver {
             it.lowercase() in SENSITIVE_QUERY_NAMES
         } ?: false
 
+    /**
+     * Removes credential query parameters (`api_key`, `token`, …) from a URL. Emby's own
+     * `TranscodingUrl` / `DeliveryUrl` responses commonly embed `api_key`; because playback and
+     * subtitle requests already authenticate via headers (OkHttp interceptor / mpv
+     * `http-header-fields`), stripping keeps the URL playable without ever persisting a token.
+     */
+    fun stripSensitiveQuery(url: String): String {
+        val parsed = url.toHttpUrlOrNull() ?: return url
+        val builder = parsed.newBuilder()
+        for (name in parsed.queryParameterNames) {
+            if (name.lowercase() in SENSITIVE_QUERY_NAMES) {
+                builder.removeAllQueryParameters(name)
+            }
+        }
+        return builder.build().toString()
+    }
+
     /** Resolves an absolute URL or a server-relative path (preserving any `/emby` base path). */
     fun resolveUrl(serverUrl: String, pathOrUrl: String): String {
         val raw = pathOrUrl.trim()
@@ -100,8 +118,7 @@ object PlaybackStreamResolver {
 
         val absolute = raw.toHttpUrlOrNull()
         if (absolute != null && (absolute.scheme == "http" || absolute.scheme == "https")) {
-            require(!hasSensitiveQuery(absolute.toString())) { "URL must not contain credentials" }
-            return absolute.toString()
+            return stripSensitiveQuery(absolute.toString())
         }
 
         val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
@@ -113,13 +130,12 @@ object PlaybackStreamResolver {
         relative.pathSegments.forEach(builder::addPathSegment)
         val queryNames = relative.queryParameterNames
         for (name in queryNames) {
+            if (name.lowercase() in SENSITIVE_QUERY_NAMES) continue
             relative.queryParameterValues(name).forEach { value ->
                 builder.addQueryParameter(name, value)
             }
         }
-        val resolved = builder.build().toString()
-        require(!hasSensitiveQuery(resolved)) { "URL must not contain credentials" }
-        return resolved
+        return builder.build().toString()
     }
 
     /**
@@ -175,13 +191,15 @@ object PlaybackStreamResolver {
         if (!source.directStreamUrl.isNullOrBlank()) {
             return resolveUrl(serverUrl, source.directStreamUrl)
         }
-        require(source.container.isNotBlank()) { "DirectPlay media source has no container" }
         val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Invalid Emby server URL: $serverUrl")
+        // Some proxies omit Container; the extension-less stream endpoint still serves the file.
+        val segment = source.container.trim().takeIf(String::isNotBlank)?.let { "stream.$it" }
+            ?: "stream"
         return base.newBuilder()
             .addPathSegment("Videos")
             .addPathSegment(itemId)
-            .addPathSegment("stream.${source.container}")
+            .addPathSegment(segment)
             .addQueryParameter("Static", "true")
             .addQueryParameter("MediaSourceId", source.id)
             .addQueryParameter("PlaySessionId", playSessionId)
@@ -200,6 +218,9 @@ object PlaybackStreamResolver {
         if (!transcodingUrl.isNullOrBlank()) {
             return resolveUrl(serverUrl, transcodingUrl)
         }
+        // A plain empty-source response without an error code never reaches this path (the caller
+        // throws earlier). With an error code the static file endpoint authenticates by headers
+        // alone, so prefer it over HLS which would additionally validate the (missing) session.
         val segment = if (source != null || !response.errorCode.isNullOrBlank()) {
             "master.m3u8"
         } else {

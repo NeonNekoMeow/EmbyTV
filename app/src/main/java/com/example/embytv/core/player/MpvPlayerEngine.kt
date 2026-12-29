@@ -21,9 +21,9 @@ import kotlinx.coroutines.flow.update
 /**
  * mpv / libmpv engine driven through [MpvBridge].
  *
- * Lifecycle order: bridge.create → setOptionString (auth headers + decoder options) → init →
- * addObserver/observeProperty → attachSurface → loadfile. Auth headers are passed via mpv's
- * `http-header-fields` option; the access token is never placed in a URL or log message.
+ * Lifecycle order: bridge.create → setOptionString (decoder/window options, once) → init →
+ * addObserver/observeProperty → per-prepare auth headers (`http-header-fields` property) →
+ * attachSurface → loadfile. The access token is never placed in a URL or log message.
  */
 class MpvPlayerEngine(
     private val context: Context,
@@ -137,24 +137,26 @@ class MpvPlayerEngine(
         eofReached = false
         trackMapping = MpvTrackMapping()
 
-        // Options must be applied before mpv_initialize(); headers are never logged.
-        DiagnosticLog.i(
-            TAG,
-            "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} externalSubs=${plan.externalSubtitles.size}",
-        )
-        setAuthHeaderOptions()
-        bridge.setOptionString("vo", "gpu")
-        bridge.setOptionString("ao", "audiotrack")
-        bridge.setOptionString("hwdec", "auto-safe")
-        bridge.setOptionString("keep-open", "no")
-        bridge.setOptionString("input-default-bindings", "no")
-        bridge.setOptionString("osc", "no")
-        bridge.setOptionString("msg-level", "all=warn")
-        bridge.setOptionString("terminal", "no")
-        bridge.setOptionString("force-window", "yes")
-        bridge.setOptionString("idle", "no")
-
+        // Init-only options must be applied exactly once, before mpv_initialize(); applying them
+        // again after init either fails silently or resets runtime state. Auth headers are
+        // refreshed per prepare() as a property so a new loadfile always carries fresh credentials;
+        // they are never logged.
         if (!initialized) {
+            DiagnosticLog.i(
+                TAG,
+                "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} " +
+                    "externalSubs=${plan.externalSubtitles.size}",
+            )
+            bridge.setOptionString("vo", "gpu")
+            bridge.setOptionString("ao", "audiotrack")
+            bridge.setOptionString("hwdec", "auto-safe")
+            bridge.setOptionString("keep-open", "no")
+            bridge.setOptionString("input-default-bindings", "no")
+            bridge.setOptionString("osc", "no")
+            bridge.setOptionString("msg-level", "all=warn")
+            bridge.setOptionString("terminal", "no")
+            bridge.setOptionString("force-window", "yes")
+            bridge.setOptionString("idle", "no")
             bridge.init()
             initialized = true
             bridge.addObserver(observer)
@@ -164,7 +166,14 @@ class MpvPlayerEngine(
             bridge.observeProperty("core-idle", MPV_FORMAT_FLAG)
             bridge.observeProperty("eof-reached", MPV_FORMAT_FLAG)
             bridge.observeProperty("track-list/count", MPV_FORMAT_INT64)
+        } else {
+            DiagnosticLog.i(
+                TAG,
+                "Re-prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} " +
+                    "externalSubs=${plan.externalSubtitles.size}",
+            )
         }
+        setAuthHeaderOptions()
         pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
         pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
         if (plan.defaultSubtitleStream == null) {
@@ -283,7 +292,9 @@ class MpvPlayerEngine(
             add("${EmbyDefaults.AUTHORIZATION_HEADER}: $authorization")
         }.joinToString("\r\n")
         // Never log [headers] or its value: it contains the access token.
-        bridge.setOptionString("http-header-fields", headers)
+        // Set as a property (not an option) so it also applies before re-prepared loadfiles;
+        // mpv applies http-header-fields at load time, so this update precedes the new loadfile.
+        bridge.setPropertyString("http-header-fields", headers)
     }
 
     private fun requestAudioFocus() {
