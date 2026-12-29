@@ -36,7 +36,7 @@
 - 网络：Retrofit + OkHttp + kotlinx.serialization（`Json { ignoreUnknownKeys = true }`，当前还开启 `coerceInputValues = true`、`encodeDefaults = true`，确保 Emby DeviceProfile 的默认值也显式写入 JSON）。
 - 持久化：DataStore Preferences（会话元数据、稳定的随机设备 UUID 与播放器默认内核偏好；**永远不持久化密码**；`allowBackup=false`）。
 - 图片：Coil 3（`coil-compose`）+ `coil-network-okhttp`，复用 Hilt 单例 `OkHttpClient`，并配置有界内存缓存与磁盘缓存。
-- 播放器依赖：Media3 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-datasource-okhttp`、`media3-ui` 实际用于 `Media3PlayerEngine`；mpv 使用 Maven Central 坐标 `dev.jdtech.mpv:libmpv:1.0.0`（AAR SHA-256 `df146592480fc8418415a06b1f1a1d6318b0088e21f52254b0e9a82b61ca8fa2`，来自 `jarnedemeulemeester/libmpv-android` v1.0.0；`minCompileSdk=36`，与本项目 compileSdk 36 一致；1.1.0 要求 compileSdk 37 故不采用；含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 且 `PT_LOAD Align=0x4000` 支持 16KB 页对齐；严禁运行时下载 so）。`MpvBridge` 隔离第三方绑定，JVM 单测不加载 native so。
+- 播放器依赖：Media3 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-datasource-okhttp`、`media3-ui` 实际用于 `Media3PlayerEngine`；mpv 使用 Maven Central 坐标 `dev.jdtech.mpv:libmpv:1.0.0`（AAR SHA-256 `df146592480fc8418415a06b1f1a1d6318b0088e21f52254b0e9a82b61ca8fa2`，来自 `jarnedemeulemeester/libmpv-android` v1.0.0；`minCompileSdk=36`，与本项目 compileSdk 36 一致；1.1.0 要求 compileSdk 37 故不采用；AAR 含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 且 `PT_LOAD Align=0x4000` 支持 16KB 页对齐；项目通过 `ndk.abiFilters` 仅打包 `arm64-v8a` 与 `armeabi-v7a`（裁剪模拟器用 x86/x86_64 以减小 APK）；严禁运行时下载 so）。`MpvBridge` 隔离第三方绑定，JVM 单测不加载 native so。
   - 四个 Media3 1.8.0 依赖都必须保留 `exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")`：`media3-common:1.8.0` 传递引入过时的 `kotlin-bom:1.8.0` 平台约束，与 Kotlin 2.2.21 stdlib 组合会在 Gradle 8.14.9 触发 `Corrupt serialized resolution result`，导致 `processDebugResources`/`dependencies` 失败。Kotlin stdlib 由 Kotlin 插件统一提供，排除该 BOM 不影响 Media3 功能；移除该排除前必须重新验证构建。
 - 测试依赖：JUnit 4、`kotlinx-coroutines-test`、`com.squareup.okhttp3:mockwebserver`。
 - 本地 HTTP：自建 Emby 服务器常用局域网明文 HTTP，因此 manifest 开启 `usesCleartextTraffic=true`；不要在任何地方记录密码/令牌。
@@ -489,7 +489,7 @@ com.example.embytv
 
 ## 19. Stage 5 播放核心验收与真机清单（强制）
 
-- 构建与单测：`.\gradlew.bat assembleDebug`、`.\gradlew.bat testDebugUnitTest`；同时确认 APK 内包含 `lib/<abi>/libmpv.so`（`unzip`/`jar tf` 或 apkanalyzer）。
+- 构建与单测：`.\gradlew.bat assembleDebug`、`.\gradlew.bat testDebugUnitTest`；同时确认 APK 内包含 `lib/arm64-v8a/libmpv.so` 与 `lib/armeabi-v7a/libmpv.so`，且不包含 `lib/x86/`、`lib/x86_64/`（`unzip`/`jar tf` 或 apkanalyzer）。
 - 真机手动验证清单：
   1. Media3 与 mpv 各自播放 MKV/H.264、H.265、DTS/TrueHD 音轨差异（Media3 DTS/TrueHD 转码，mpv 直放）。
   2. 外挂 srt/ass 字幕：Media3 跳过 ass/ssa，mpv 可加载渲染。

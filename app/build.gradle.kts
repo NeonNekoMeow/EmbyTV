@@ -19,6 +19,12 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+
+        ndk {
+            // TV boxes and Android TV devices are ARM; keep both 64-bit and 32-bit ARM.
+            // x86/x86_64 from the libmpv AAR are emulator-only and add ~55 MB to the APK.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
