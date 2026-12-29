@@ -14,6 +14,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import com.example.embytv.core.designsystem.theme.EmbyTvTheme
+import com.example.embytv.core.logging.DiagnosticLog
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -45,9 +46,11 @@ class PlayerActivity : ComponentActivity() {
         }
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
         if (itemId.isBlank()) {
+            DiagnosticLog.w("PlayerActivity", "Missing itemId extra; finishing")
             finish()
             return
         }
+        DiagnosticLog.i("PlayerActivity", "onCreate item=${itemId.take(64)}")
         viewModel.start(itemId, intent.getStringExtra(EXTRA_MEDIA_SOURCE_ID))
     }
 
@@ -75,11 +78,13 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        DiagnosticLog.d("PlayerActivity", "onStop")
         viewModel.onStop()
         super.onStop()
     }
 
     override fun onDestroy() {
+        DiagnosticLog.d("PlayerActivity", "onDestroy")
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!isChangingConfigurations) {
             viewModel.stopAndRelease()

@@ -15,6 +15,20 @@ internal object LogRedactor {
         "access_token",
         "password",
         "pw",
+        "x-emby-token",
+    )
+
+    private val AUTH_HEADER_REGEX = Regex(
+        pattern = "(?i)\\b(X-Emby-Token|Authorization|X-Emby-Authorization|Proxy-Authorization)\\s*:\\s*[^\\r\\n]+",
+    )
+    private val JSON_SECRET_REGEX = Regex(
+        pattern = "(?i)(\"(?:pw|password|token|access_token|accesstoken)\"\\s*:\\s*\")[^\"]*(\")",
+    )
+    private val KEY_VALUE_SECRET_REGEX = Regex(
+        pattern = "(?i)(\\b(?:token|access_token|api_key|apikey|password|pw|x-emby-token)\\s*=\\s*)([\"']?)([^&\\s\"'<>]+)\\2",
+    )
+    private val URL_USER_INFO_REGEX = Regex(
+        pattern = "(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@",
     )
 
     /** Masks a secret while keeping a short, non-reversible prefix for correlation. */
@@ -37,5 +51,27 @@ internal object LogRedactor {
             builder.setQueryParameter(name, "REDACTED")
         }
         return builder.build().toString()
+    }
+
+    /**
+     * Defense-in-depth redaction for log lines before they enter the diagnostic buffer and again
+     * before they are written to an exported file. Covers auth headers, Emby Authorization token
+     * fields, query/form credentials, JSON password/token fields and URL user-info.
+     */
+    fun sanitizeText(text: String): String {
+        var sanitized = AUTH_HEADER_REGEX.replace(text) { match ->
+            "${match.groupValues[1]}: REDACTED"
+        }
+        sanitized = JSON_SECRET_REGEX.replace(sanitized) { match ->
+            "${match.groupValues[1]}REDACTED${match.groupValues[2]}"
+        }
+        sanitized = KEY_VALUE_SECRET_REGEX.replace(sanitized) { match ->
+            val quote = match.groupValues[2]
+            "${match.groupValues[1]}$quote" + "REDACTED" + quote
+        }
+        sanitized = URL_USER_INFO_REGEX.replace(sanitized) { match ->
+            "${match.groupValues[1]}REDACTED@"
+        }
+        return sanitized
     }
 }

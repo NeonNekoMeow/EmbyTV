@@ -4,6 +4,7 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.example.embytv.core.auth.SessionManager
+import com.example.embytv.core.logging.DiagnosticLog
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -24,6 +25,7 @@ class EmbyTvApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        DiagnosticLog.i("App", "EmbyTV ${BuildConfig.VERSION_NAME} started (debug=${BuildConfig.DEBUG})")
         // Hilt field injection has completed by the time onCreate runs.
         SingletonImageLoader.setSafe { imageLoader }
         sessionManager.start()

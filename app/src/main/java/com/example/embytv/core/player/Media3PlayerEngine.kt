@@ -13,6 +13,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.example.embytv.core.logging.DiagnosticLog
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +49,7 @@ class Media3PlayerEngine(
     private var initialTracksApplied = false
     private var pendingAudioStreamIndex: Int? = null
     private var pendingSubtitleStreamIndex: Int? = null
+    private var lastLoggedPlaybackState: Int = Player.STATE_IDLE
 
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -62,6 +64,10 @@ class Media3PlayerEngine(
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != lastLoggedPlaybackState) {
+                lastLoggedPlaybackState = playbackState
+                DiagnosticLog.i(TAG, "Playback state -> ${playbackStateName(playbackState)}")
+            }
             _state.update {
                 it.copy(
                     isReady = playbackState == Player.STATE_READY,
@@ -87,6 +93,7 @@ class Media3PlayerEngine(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             // Never surface raw exception text: it may include URLs or headers.
+            DiagnosticLog.e(TAG, "Player error code=${error.errorCodeName} (${error.errorCode})")
             _errors.tryEmit(PlayerEngineError.Playback("Media3 playback failed"))
         }
     }
@@ -129,6 +136,10 @@ class Media3PlayerEngine(
             .setUri(plan.streamUrl)
             .setSubtitleConfigurations(subtitles)
             .build()
+        DiagnosticLog.i(
+            TAG,
+            "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} externalSubs=${subtitles.size}",
+        )
         player.setMediaItem(mediaItem)
         player.seekTo(startPositionMs.coerceAtLeast(0L))
         player.prepare()
@@ -188,9 +199,18 @@ class Media3PlayerEngine(
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        DiagnosticLog.i(TAG, "Release")
         stopProgressPolling()
         player.removeListener(listener)
         player.release()
+    }
+
+    private fun playbackStateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "IDLE"
+        Player.STATE_BUFFERING -> "BUFFERING"
+        Player.STATE_READY -> "READY"
+        Player.STATE_ENDED -> "ENDED"
+        else -> "UNKNOWN($state)"
     }
 
     private fun syncTracks() {
@@ -349,6 +369,7 @@ class Media3PlayerEngine(
     }
 
     private companion object {
+        const val TAG = "Media3"
         const val PROGRESS_POLL_INTERVAL_MS = 500L
     }
 }

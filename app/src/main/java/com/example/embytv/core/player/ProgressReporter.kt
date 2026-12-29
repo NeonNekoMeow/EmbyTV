@@ -1,6 +1,7 @@
 package com.example.embytv.core.player
 
 import com.example.embytv.core.common.MonotonicClock
+import com.example.embytv.core.logging.DiagnosticLog
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -101,6 +102,7 @@ class ProgressReporter(
         val plan = currentPlan ?: return
         val (audio, subtitle) = tracksSupplier()
         repository.reportPlaying(plan, positionSupplier(), audio, subtitle)
+            .logFailure("Playing")
         if (loopJob?.isActive != true) startLoop()
     }
 
@@ -146,7 +148,7 @@ class ProgressReporter(
         withContext(NonCancellable) {
             withTimeoutOrNull(stoppedTimeoutMillis) {
                 repository.reportStopped(plan, position)
-            }
+            }?.logFailure("Stopped")
         }
     }
 
@@ -176,6 +178,12 @@ class ProgressReporter(
         val (audio, subtitle) = tracksSupplier()
         // Progress POST failures are silently discarded: no retry, no playback interruption.
         repository.reportProgress(plan, positionSupplier(), audio, subtitle, eventName)
+            .logFailure("Progress($eventName)")
+    }
+
+    private fun Result<Unit>.logFailure(kind: String) {
+        val error = exceptionOrNull() ?: return
+        DiagnosticLog.w("Progress", "$kind report failed: ${error.javaClass.simpleName}")
     }
 
     companion object {

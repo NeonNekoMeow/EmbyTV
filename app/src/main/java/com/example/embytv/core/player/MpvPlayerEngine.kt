@@ -6,6 +6,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.view.Surface
 import com.example.embytv.core.datastore.SessionSnapshotProvider
+import com.example.embytv.core.logging.DiagnosticLog
 import com.example.embytv.core.network.EmbyAuthorization
 import com.example.embytv.core.network.EmbyDefaults
 import java.util.concurrent.atomic.AtomicBoolean
@@ -60,6 +61,7 @@ class MpvPlayerEngine(
         override fun event(eventId: Int) {
             if (released.get()) return
             if (eventId == MPV_EVENT_FILE_LOADED) {
+                DiagnosticLog.i(TAG, "File loaded")
                 _state.update { it.copy(isReady = true, isBuffering = false) }
                 // mpv resets properties for a new file; re-apply local playback preferences.
                 if (initialized && !released.get()) {
@@ -76,9 +78,11 @@ class MpvPlayerEngine(
                 // libmpv 1.0.0's EventObserver does not expose the end-file error code; use
                 // `eof-reached` to distinguish normal completion from a failed load.
                 if (eofReached) {
+                    DiagnosticLog.i(TAG, "End of file")
                     _state.update { it.copy(isPlaying = false, ended = true) }
                 } else {
                     // Redacted: no URL, headers or token in the error surfaced to the controller.
+                    DiagnosticLog.e(TAG, "Playback failed before EOF")
                     _errors.tryEmit(PlayerEngineError.Playback("mpv playback failed"))
                 }
             }
@@ -134,6 +138,10 @@ class MpvPlayerEngine(
         trackMapping = MpvTrackMapping()
 
         // Options must be applied before mpv_initialize(); headers are never logged.
+        DiagnosticLog.i(
+            TAG,
+            "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} externalSubs=${plan.externalSubtitles.size}",
+        )
         setAuthHeaderOptions()
         bridge.setOptionString("vo", "gpu")
         bridge.setOptionString("ao", "audiotrack")
@@ -254,6 +262,7 @@ class MpvPlayerEngine(
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        DiagnosticLog.i(TAG, "Release")
         if (initialized) {
             bridge.removeObserver(observer)
             bridge.detachSurface()
@@ -339,6 +348,7 @@ class MpvPlayerEngine(
     private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
 
     companion object {
+        private const val TAG = "Mpv"
         private const val MPV_FORMAT_FLAG = 3
         private const val MPV_FORMAT_INT64 = 4
         private const val MPV_FORMAT_DOUBLE = 5

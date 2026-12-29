@@ -4,6 +4,7 @@ import android.view.Surface
 import com.example.embytv.core.common.MonotonicClock
 import com.example.embytv.core.detail.ChapterInfo
 import com.example.embytv.core.detail.IntroSegment
+import com.example.embytv.core.logging.DiagnosticLog
 import com.example.embytv.core.settings.AppSettings
 import com.example.embytv.core.settings.SubtitlePreference
 import java.util.concurrent.atomic.AtomicBoolean
@@ -181,6 +182,10 @@ class PlaybackController(
     ) {
         if (itemId.isBlank()) return
         if (_state.value.isPreparing && !retryInFlight.get()) return
+        DiagnosticLog.i(
+            TAG,
+            "Start playback item=${itemId.take(64)} engine=${_state.value.engineType}",
+        )
         val request = PlaybackRequest(itemId, mediaSourceId, title)
         if (currentRequest == request &&
             (_state.value.plan != null || _state.value.isPreparing) &&
@@ -283,6 +288,11 @@ class PlaybackController(
                     subtitleStreamIndex = subtitleStreamIndex,
                 )
                 if (seq != prepareSeq.get() || destroyed) return@launch
+                DiagnosticLog.i(
+                    TAG,
+                    "Plan ready item=${plan.itemId.take(64)} method=${plan.playMethod} " +
+                        "playSessionId=${plan.playSessionId.take(64)} reload=$isReload",
+                )
 
                 if (isReload) {
                     // Same play session: reuse Playing/Stopped guards and the single reporting loop.
@@ -341,6 +351,7 @@ class PlaybackController(
                 throw cancellation
             } catch (error: Exception) {
                 if (seq != prepareSeq.get() || destroyed) return@launch
+                DiagnosticLog.e(TAG, "Prepare failed: ${error.javaClass.simpleName}")
                 preparingFreshSession = false
                 retryInFlight.set(false)
                 progressReporter.cancelLoop()
@@ -531,6 +542,7 @@ class PlaybackController(
     private fun showNextEpisodePrompt(episode: PlayerEpisode) {
         val itemId = _state.value.currentEpisodeId
         if (itemId.isBlank()) return
+        DiagnosticLog.i(TAG, "Next episode prompt for ${episode.id.take(64)}")
         nextEpisodePromptFor = itemId
         _state.update {
             it.copy(
@@ -568,6 +580,7 @@ class PlaybackController(
     }
 
     fun cancelNextEpisodePrompt() {
+        DiagnosticLog.i(TAG, "Next episode prompt cancelled")
         nextEpisodePromptDismissedFor = _state.value.currentEpisodeId
         nextEpisodePromptFor = null
         dismissNextEpisodePrompt()
@@ -585,6 +598,7 @@ class PlaybackController(
         if (state.isEpisodeSwitching || state.isPreparing) return
         if (state.currentEpisodeId == nextEpisodePromptDismissedFor) return
         val next = state.nextEpisode ?: return
+        DiagnosticLog.i(TAG, "Playback ended; auto-playing next episode")
         playEpisode(next.id, next.name)
     }
 
@@ -700,6 +714,10 @@ class PlaybackController(
         val plan = state.plan
         if (plan != null && plan.isDirectPlay && fallbackPolicy.tryConsume()) {
             val resumeFrom = state.positionMs.coerceAtLeast(0L)
+            DiagnosticLog.w(
+                TAG,
+                "DirectPlay failed; falling back to server transcode at ${resumeFrom}ms",
+            )
             _state.update {
                 it.copy(
                     error = null,
@@ -718,6 +736,7 @@ class PlaybackController(
                 subtitleStreamIndex = selectedSubtitleEmbyIndex(state),
             )
         } else {
+            DiagnosticLog.e(TAG, "Playback failed; showing error state")
             retryInFlight.set(false)
             progressReporter.cancelLoop()
             _state.update {
@@ -759,6 +778,10 @@ class PlaybackController(
                 val resize = _state.value.resizeMode
                 val savedAudio = _state.value.selectedAudioTrack?.embyIndex
                 val savedSubtitle = selectedSubtitleEmbyIndex(_state.value)
+                DiagnosticLog.i(
+                    TAG,
+                    "Switch engine ${_state.value.engineType} -> $target position=${savedPosition}ms",
+                )
 
                 releaseEngine()
                 try {
@@ -789,7 +812,9 @@ class PlaybackController(
                             error = null,
                         )
                     }
+                    DiagnosticLog.i(TAG, "Engine switch completed: $target")
                 } catch (error: Exception) {
+                    DiagnosticLog.e(TAG, "Engine switch failed: ${error.javaClass.simpleName}")
                     releaseEngine()
                     _state.update {
                         it.copy(isSwitchingEngine = false, error = PlayerErrorKind.PLAYBACK_FAILED)
@@ -923,6 +948,7 @@ class PlaybackController(
         if (state.isSwitchingEngine || state.isEpisodeSwitching) return
         if (state.plan?.isDirectPlay == true) {
             // DirectPlay: local ExoPlayer/mpv TrackSelectionOverride, zero network, no restart.
+            DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (local)")
             engine?.selectAudioTrack(track)
             _state.update { it.copy(selectedAudioTrack = track) }
             return
@@ -930,6 +956,7 @@ class PlaybackController(
         // Transcode: container must be remuxed with new AudioStreamIndex. Ignore a repeat click
         // for the same in-flight target; a different choice cancels the previous pending job.
         if (state.isTrackSwitching && pendingAudioSwitchTarget == track.embyIndex) return
+        DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (transcode reload)")
         pendingAudioSwitchTarget = track.embyIndex
         startTranscodeTrackReload(
             audioIndex = track.embyIndex,
@@ -952,11 +979,13 @@ class PlaybackController(
             state.engineType == PlayerEngineType.MEDIA3
         if (!needsReload) {
             // Off or embedded subtitles (and any DirectPlay/native mpv track): local selection.
+            DiagnosticLog.i(TAG, "Select subtitle index=${track?.embyIndex ?: "off"} (local)")
             engine?.selectSubtitleTrack(track)
             _state.update { it.copy(selectedSubtitleTrack = track) }
             return
         }
         if (state.isTrackSwitching && pendingSubtitleSwitchTarget == track.embyIndex) return
+        DiagnosticLog.i(TAG, "Select subtitle index=${track.embyIndex} (transcode reload)")
         pendingSubtitleSwitchTarget = track.embyIndex
         startTranscodeTrackReload(
             audioIndex = state.selectedAudioTrack?.embyIndex,
@@ -974,6 +1003,10 @@ class PlaybackController(
         val seq = trackSwitchSeq.incrementAndGet()
         val request = currentRequest ?: return
         val resumeFrom = currentPositionMs().coerceAtLeast(0L)
+        DiagnosticLog.i(
+            TAG,
+            "Reload transcode plan audio=${audioIndex ?: "-"} subtitle=${subtitleIndex ?: "off"} at ${resumeFrom}ms",
+        )
         _state.update { it.copy(isTrackSwitching = true, isReloadingStream = true) }
         trackSwitchJob = scope.launch {
             try {
@@ -1007,8 +1040,9 @@ class PlaybackController(
                 playingRequested = true
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (seq == trackSwitchSeq.get()) {
+                    DiagnosticLog.w(TAG, "Track reload failed: ${error.javaClass.simpleName}")
                     // Keep the previous stream; simply clear loading state.
                     _state.update { it.copy(isReloadingStream = false) }
                 }
@@ -1038,6 +1072,7 @@ class PlaybackController(
             episodeSwitchInFlight.set(false)
             return
         }
+        DiagnosticLog.i(TAG, "Switch episode to ${episodeId.take(64)}")
 
         // Snapshot fresh settings for the new episode (not a Flow observer).
         nextEpisodeCountdownJob?.cancel()
@@ -1116,6 +1151,11 @@ class PlaybackController(
                     itemTitle = episodeName,
                 )
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
+                DiagnosticLog.i(
+                    TAG,
+                    "Episode plan ready item=${plan.itemId.take(64)} method=${plan.playMethod} " +
+                        "playSessionId=${plan.playSessionId.take(64)}",
+                )
 
                 // 4. Reuse the single reporter class: resets Playing/Stopped guards and loop.
                 progressReporter.setReadinessCheck { isReadyForProgress() }
@@ -1150,6 +1190,7 @@ class PlaybackController(
                 finalizeFreshSession()
             } catch (error: Exception) {
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
+                DiagnosticLog.e(TAG, "Episode switch failed: ${error.javaClass.simpleName}")
                 progressReporter.cancelLoop()
                 _state.update {
                     it.copy(
@@ -1193,6 +1234,7 @@ class PlaybackController(
 
     /** Background transition: pause + one Progress, keeping the play session alive. */
     fun onStop() {
+        DiagnosticLog.d(TAG, "App backgrounded; pausing playback")
         wasPlayingBeforeBackground = _state.value.isPlaying
         engine?.pause()
         scope.launch { progressReporter.reportBackgroundPause() }
@@ -1201,6 +1243,7 @@ class PlaybackController(
     /** Foreground return: resume only if we were playing before background, no PlaybackInfo. */
     fun onStart() {
         if (destroyed || !wasPlayingBeforeBackground) return
+        DiagnosticLog.d(TAG, "App foregrounded; resuming playback")
         wasPlayingBeforeBackground = false
         progressReporter.resumeFromBackground()
         engine?.play()
@@ -1215,6 +1258,7 @@ class PlaybackController(
         val request = currentRequest ?: return
         if (_state.value.isEpisodeSwitching || _state.value.isPreparing) return
         if (!retryInFlight.compareAndSet(false, true)) return
+        DiagnosticLog.i(TAG, "Manual retry item=${request.itemId.take(64)}")
         prepareJob?.cancel()
         _state.update {
             it.copy(
@@ -1255,6 +1299,7 @@ class PlaybackController(
     fun stopAndRelease() {
         if (destroyed) return
         destroyed = true
+        DiagnosticLog.i(TAG, "Stop and release playback (item=${_state.value.itemId.take(64)})")
         nextEpisodeCountdownJob?.cancel()
         nextEpisodeCountdownJob = null
         trackSwitchJob?.cancel()
@@ -1302,6 +1347,7 @@ class PlaybackController(
     }
 
     companion object {
+        private const val TAG: String = "Playback"
         const val FALLBACK_NOTICE_MILLIS: Long = 3_000L
         const val SEEK_STEP_MILLIS: Long = 15_000L
         const val NEXT_EPISODE_PROMPT_SECONDS: Int = 10

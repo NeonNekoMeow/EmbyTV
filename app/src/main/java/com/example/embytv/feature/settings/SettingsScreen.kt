@@ -3,6 +3,7 @@
 package com.example.embytv.feature.settings
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import com.example.embytv.core.designsystem.modifier.tvFocusable
 import com.example.embytv.core.designsystem.theme.EmbyTvColors
 import com.example.embytv.core.settings.PlaybackQuality
 import com.example.embytv.core.settings.SubtitlePreference
+import java.util.Locale
 
 /** Stateful settings entry point wired from the authenticated NavHost. */
 @Composable
@@ -83,6 +85,8 @@ fun SettingsRoute(
         onSubtitlePreferenceSelected = viewModel::setSubtitlePreference,
         onRetrySystemInfo = viewModel::retrySystemInfo,
         onClearImageCache = viewModel::clearImageCache,
+        onExportLogs = viewModel::exportLogs,
+        onDismissLogExport = viewModel::dismissLogExportDialog,
         onRequestLogout = viewModel::requestLogout,
         onDismissLogout = viewModel::dismissLogoutConfirm,
         onConfirmLogout = viewModel::confirmLogout,
@@ -101,11 +105,17 @@ fun SettingsScreen(
     onSubtitlePreferenceSelected: (SubtitlePreference) -> Unit,
     onRetrySystemInfo: () -> Unit,
     onClearImageCache: () -> Unit,
+    onExportLogs: () -> Unit,
+    onDismissLogExport: () -> Unit,
     onRequestLogout: () -> Unit,
     onDismissLogout: () -> Unit,
     onConfirmLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // BACK closes the log export result dialog before leaving the settings page.
+    BackHandler(enabled = uiState.logExportDialog != null) {
+        onDismissLogExport()
+    }
     val backFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         try {
@@ -297,28 +307,46 @@ fun SettingsScreen(
                         SectionHeader(stringResource(R.string.settings_section_actions))
                     }
                     item(key = "actions") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            TvButton(
-                                text = stringResource(
-                                    if (uiState.isClearingImageCache) {
-                                        R.string.settings_clear_image_cache_busy
-                                    } else {
-                                        R.string.settings_clear_image_cache
-                                    },
-                                ),
-                                onClick = onClearImageCache,
-                                enabled = !uiState.isClearingImageCache,
-                            )
-                            TvButton(
-                                text = stringResource(
-                                    if (uiState.isLoggingOut) {
-                                        R.string.settings_logout_busy
-                                    } else {
-                                        R.string.settings_logout
-                                    },
-                                ),
-                                onClick = onRequestLogout,
-                                enabled = !uiState.isLoggingOut,
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                TvButton(
+                                    text = stringResource(
+                                        if (uiState.isExportingLogs) {
+                                            R.string.settings_export_logs_busy
+                                        } else {
+                                            R.string.settings_export_logs
+                                        },
+                                    ),
+                                    onClick = onExportLogs,
+                                    enabled = !uiState.isExportingLogs,
+                                )
+                                TvButton(
+                                    text = stringResource(
+                                        if (uiState.isClearingImageCache) {
+                                            R.string.settings_clear_image_cache_busy
+                                        } else {
+                                            R.string.settings_clear_image_cache
+                                        },
+                                    ),
+                                    onClick = onClearImageCache,
+                                    enabled = !uiState.isClearingImageCache,
+                                )
+                                TvButton(
+                                    text = stringResource(
+                                        if (uiState.isLoggingOut) {
+                                            R.string.settings_logout_busy
+                                        } else {
+                                            R.string.settings_logout
+                                        },
+                                    ),
+                                    onClick = onRequestLogout,
+                                    enabled = !uiState.isLoggingOut,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.settings_export_logs_hint),
+                                color = EmbyTvColors.OnSurfaceMuted,
+                                fontSize = 14.sp,
                             )
                         }
                     }
@@ -333,6 +361,13 @@ fun SettingsScreen(
             }
         }
 
+        uiState.logExportDialog?.let { dialog ->
+            LogExportResultDialog(
+                dialog = dialog,
+                onClose = onDismissLogExport,
+            )
+        }
+
         if (uiState.showLogoutConfirm) {
             LogoutConfirmDialog(
                 isLoggingOut = uiState.isLoggingOut,
@@ -341,6 +376,81 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+@Composable
+private fun LogExportResultDialog(
+    dialog: LogExportDialogState,
+    onClose: () -> Unit,
+) {
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        try {
+            closeFocus.requestFocus()
+        } catch (_: IllegalStateException) {
+            Unit
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xCC000000)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 460.dp, max = 760.dp)
+                .background(EmbyTvColors.SurfaceElevated, RoundedCornerShape(16.dp))
+                .border(1.dp, EmbyTvColors.Outline, RoundedCornerShape(16.dp))
+                .padding(24.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    when (dialog) {
+                        is LogExportDialogState.Success -> R.string.settings_log_export_title_success
+                        LogExportDialogState.Failure -> R.string.settings_log_export_title_failed
+                    },
+                ),
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = when (dialog) {
+                    is LogExportDialogState.Success -> stringResource(
+                        R.string.settings_log_export_success_message,
+                        dialog.lineCount,
+                        formatByteCount(dialog.byteCount),
+                        dialog.filePath,
+                    )
+                    LogExportDialogState.Failure -> stringResource(
+                        R.string.settings_log_export_failure_message,
+                    )
+                },
+                color = EmbyTvColors.OnSurfaceMuted,
+                fontSize = 16.sp,
+                lineHeight = 23.sp,
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TvButton(
+                    text = stringResource(R.string.settings_log_export_close),
+                    onClick = onClose,
+                    modifier = Modifier.focusRequester(closeFocus),
+                )
+            }
+        }
+    }
+}
+
+private fun formatByteCount(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 @Composable

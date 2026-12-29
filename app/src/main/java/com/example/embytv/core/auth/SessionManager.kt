@@ -2,6 +2,7 @@ package com.example.embytv.core.auth
 
 import com.example.embytv.core.datastore.AuthSession
 import com.example.embytv.core.datastore.SessionPersistence
+import com.example.embytv.core.logging.DiagnosticLog
 import com.example.embytv.core.network.cache.TtlCache
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -58,12 +59,14 @@ class SessionManager @Inject constructor(
     /** Called once from Application.onCreate. Recomposition/config changes never call this. */
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        DiagnosticLog.i(TAG, "Session restore start")
         scope.launch {
             if (!verifying.compareAndSet(false, true)) return@launch
             _restoreState.value = SessionRestoreState.Checking
             try {
                 val saved = sessionStore.loadSession()
                 if (saved == null) {
+                    DiagnosticLog.i(TAG, "No saved session; showing login")
                     _authState.value = AuthState.Unauthenticated
                     _restoreState.value = SessionRestoreState.Idle
                 } else {
@@ -72,7 +75,8 @@ class SessionManager @Inject constructor(
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                DiagnosticLog.w(TAG, "Session restore crashed: ${error.javaClass.simpleName}")
                 _restoreState.value = SessionRestoreState.Failed(AuthError.Unknown)
             } finally {
                 verifying.set(false)
@@ -87,6 +91,7 @@ class SessionManager @Inject constructor(
     fun retrySessionVerification() {
         if (_restoreState.value !is SessionRestoreState.Failed) return
         if (!verifying.compareAndSet(false, true)) return
+        DiagnosticLog.i(TAG, "Session restore manual retry")
         _restoreState.value = SessionRestoreState.Checking
 
         scope.launch {
@@ -117,10 +122,12 @@ class SessionManager @Inject constructor(
         val normalized = ServerUrlNormalizer.normalizeOrNull(rawInput)
             ?: return ServerConnectResult.Failure(AuthError.InvalidServerUrl)
         if (!connecting.compareAndSet(false, true)) return ServerConnectResult.Busy
+        DiagnosticLog.i(TAG, "Server probe start")
 
         return try {
             val previous = activeServerUrl ?: sessionStore.loadSession()?.serverUrl
             if (previous != null && previous != normalized) {
+                DiagnosticLog.i(TAG, "Server changed; clearing old session and cache")
                 sessionStore.clearSession()
                 cache.clear()
                 if (_authState.value is AuthState.Authenticated) {
@@ -132,12 +139,19 @@ class SessionManager @Inject constructor(
             activeServerUrl = normalized
 
             when (val result = repository.probeServer(normalized)) {
-                is ServerProbeResult.Success -> ServerConnectResult.Success(result.info)
-                is ServerProbeResult.Failure -> ServerConnectResult.Failure(result.error)
+                is ServerProbeResult.Success -> {
+                    DiagnosticLog.i(TAG, "Server probe succeeded: ${result.info.serverName} ${result.info.version}")
+                    ServerConnectResult.Success(result.info)
+                }
+                is ServerProbeResult.Failure -> {
+                    DiagnosticLog.w(TAG, "Server probe failed: ${result.error.logName()}")
+                    ServerConnectResult.Failure(result.error)
+                }
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            DiagnosticLog.w(TAG, "Server probe crashed: ${error.javaClass.simpleName}")
             ServerConnectResult.Failure(AuthError.Unknown)
         } finally {
             connecting.set(false)
@@ -161,11 +175,13 @@ class SessionManager @Inject constructor(
         }
         if (_authState.value is AuthState.Authenticated) return LoginResult.Busy
         if (!loggingIn.compareAndSet(false, true)) return LoginResult.Busy
+        DiagnosticLog.i(TAG, "Login start")
 
         _authState.value = AuthState.Authenticating
         return try {
             val previous = activeServerUrl ?: sessionStore.loadSession()?.serverUrl
             if (previous != null && previous != normalized) {
+                DiagnosticLog.i(TAG, "Login server changed; clearing old session and cache")
                 sessionStore.clearSession()
                 cache.clear()
             }
@@ -173,10 +189,12 @@ class SessionManager @Inject constructor(
 
             when (val result = repository.authenticate(normalized, username, password)) {
                 is AuthenticateResult.Failure -> {
+                    DiagnosticLog.w(TAG, "Login failed: ${result.error.logName()}")
                     _authState.value = AuthState.Unauthenticated
                     LoginResult.Failure(result.error)
                 }
                 is AuthenticateResult.Success -> {
+                    DiagnosticLog.i(TAG, "Login succeeded")
                     val session = AuthSession(
                         serverUrl = normalized,
                         serverName = serverName.trim(),
@@ -196,7 +214,8 @@ class SessionManager @Inject constructor(
         } catch (cancellation: CancellationException) {
             _authState.value = AuthState.Unauthenticated
             throw cancellation
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            DiagnosticLog.w(TAG, "Login crashed: ${error.javaClass.simpleName}")
             _authState.value = AuthState.Unauthenticated
             LoginResult.Failure(AuthError.Unknown)
         } finally {
@@ -211,6 +230,7 @@ class SessionManager @Inject constructor(
      */
     suspend fun logout(): Boolean {
         if (!loggingOut.compareAndSet(false, true)) return false
+        DiagnosticLog.i(TAG, "Logout start")
         return try {
             repository.logout()
             true
@@ -230,6 +250,7 @@ class SessionManager @Inject constructor(
                 // composition after logout already resets to step A.
                 _loginEpoch.update { it + 1 }
                 _authState.value = AuthState.Unauthenticated
+                DiagnosticLog.i(TAG, "Logout completed; local session and cache cleared")
             }
             loggingOut.set(false)
         }
@@ -238,10 +259,12 @@ class SessionManager @Inject constructor(
     private suspend fun performColdStartVerification(saved: AuthSession) {
         when (val result = repository.verifySession(saved.userId)) {
             SessionVerificationResult.Valid -> {
+                DiagnosticLog.i(TAG, "Session restore valid")
                 _authState.value = AuthState.Authenticated(saved)
                 _restoreState.value = SessionRestoreState.Idle
             }
             SessionVerificationResult.Unauthorized -> {
+                DiagnosticLog.w(TAG, "Session restore unauthorized; local session cleared")
                 sessionStore.clearSession()
                 cache.clear()
                 activeServerUrl = null
@@ -250,9 +273,16 @@ class SessionManager @Inject constructor(
                 _authState.value = AuthState.Unauthenticated
             }
             is SessionVerificationResult.Failure -> {
+                DiagnosticLog.w(TAG, "Session restore failed: ${result.error.logName()}")
                 _authState.value = AuthState.Unauthenticated
                 _restoreState.value = SessionRestoreState.Failed(result.error)
             }
         }
     }
+
+    private companion object {
+        const val TAG = "Session"
+    }
 }
+
+private fun AuthError.logName(): String = javaClass.simpleName.ifBlank { "Unknown" }

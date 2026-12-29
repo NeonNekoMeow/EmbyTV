@@ -6,7 +6,7 @@
 
 - 目标：使用 Kotlin + Jetpack Compose for TV 构建 Emby Android TV 客户端。
 - **当前阶段（Stage 6：设置中心、播放体验增强与发布收尾）在 Stage 5 基础上完成收尾交付。**
-  - 登录/会话、首页、详情、媒体库网格、搜索、双内核播放全屏与播放保护逻辑保持 Stage 5 行为；本阶段增量加入：播放控制菜单（音轨/字幕/倍速/画面比例/选集/章节/跳过片头）、自动连播下一集提示、设置中心（DataStore 持久化码率/DirectPlay/自动连播/字幕偏好/关于/清图片缓存/退出确认）、首页顶部栏搜索/设置入口与上下焦点往返、全局焦点与负载审计、release 构建（R8 + 资源压缩 + 本地 debug 签名）。
+  - 登录/会话、首页、详情、媒体库网格、搜索、双内核播放全屏与播放保护逻辑保持 Stage 5 行为；本阶段增量加入：播放控制菜单（音轨/字幕/倍速/画面比例/选集/章节/跳过片头）、自动连播下一集提示、设置中心（DataStore 持久化码率/DirectPlay/自动连播/字幕偏好/关于/脱敏日志导出/清图片缓存/退出确认）、首页顶部栏搜索/设置入口与上下焦点往返、全局焦点与负载审计、release 构建（R8 + 资源压缩 + 本地 debug 签名）。
   - 设置变更仅对下一次起播生效，不在设置页触发任何 PlaybackInfo 或重启当前播放；`PlayerPreferences` 与 `SettingsStore` 统一由 DataStore 提供。
   - 关键新增模块：`core/settings/`（SettingsModels/SettingsStore/SettingsRepository）、`feature/settings/`（SettingsViewModel/SettingsUiState/SettingsScreen）、`core/player/` 中 `PlayerExtrasSource`/`DefaultPlayerExtrasSource` 及增强后的 `PlaybackController`/`ProgressReporter`。
 - 单模块 `:app`，`namespace` / `applicationId` 为 `com.example.embytv`，源码根包 `com.example.embytv`，按功能/核心域分包隔离。
@@ -156,11 +156,16 @@ com.example.embytv
 
 - **日志绝不能打印完整密码、access token、Authorization 头、X-Emby-Token 或请求/响应体**。
 - **禁止把 token 放在明文 URL 查询参数中**发请求。
-- 调试日志拦截器 `EmbyNetworkLoggingInterceptor`：
-  - 仅 `BuildConfig.DEBUG` 生效，release 直接放行不记录。
-  - 只记录：HTTP 方法、脱敏后的 URL、响应码/`IO_FAILURE`、耗时（ms）。
-  - URL 脱敏由 `LogRedactor.redactUrl` 完成：对 `token`、`api_key`、`apikey`、`access_token`、`password`、`X-Emby-Token` 等敏感查询参数值替换为 `REDACTED`，保留 `tag`、`maxWidth` 等无害参数。
+- 诊断日志与日志导出（`core/logging/`）：
+  - `DiagnosticLog` 维护有界线程安全内存环形缓冲（默认 1200 条，单条最长 2000 字符，溢出丢弃最旧并记录 `droppedCount`）。所有构建都会写入缓冲以支持用户显式“导出日志”，但 logcat 输出仅 `BuildConfig.DEBUG` 生效（release 不写 logcat）。
+  - 写入时先经 `LogRedactor.sanitizeText` 脱敏并折叠换行；Throwable 只保留类名，不保存 message/stacktrace（可能含 URL/凭据）。
+  - `LogRedactor.sanitizeText` 在写入与导出时各执行一次（纵深防御）：脱敏 `Authorization`/`X-Emby-Token`/`X-Emby-Authorization`/`Proxy-Authorization` 头、Emby `Token="..."`、JSON `pw/password/token/access_token` 字段、`token=/pw=/api_key=/...` 键值参数（含带引号形式）与 URL user-info。
+  - 导出仅由用户在设置页显式触发：`DiagnosticLogFormatter` 生成带应用版本、Android 版本/API、设备型号、DeviceId、当前 serverUrl、条目数/丢弃数的 UTF-8 文本文件（`embytv-log-<时间戳>.txt`）。Android 10+ 通过 MediaStore 写入公共 `Download/EmbyTV/`（无需存储权限）；Android 8/9 写入应用专属外部 Downloads 目录。
+- 网络日志拦截器 `EmbyNetworkLoggingInterceptor`：
+  - 只记录：HTTP 方法、脱敏后的 URL（`LogRedactor.redactUrl`）、响应码/`IO_FAILURE`、异常类名、耗时（ms）；绝不记录请求/响应头或 body。记录进入 `DiagnosticLog` 缓冲（debug 同时镜像 logcat，release 不写 logcat）。
+  - URL 脱敏由 `LogRedactor.redactUrl` 完成：对 `token`、`api_key`、`apikey`、`access_token`、`password`、`pw`、`X-Emby-Token` 等敏感查询参数值替换为 `REDACTED`，保留 `tag`、`maxWidth` 等无害参数。
   - `LogRedactor.maskSecret`：长秘密仅暴露前 4 位并加 `****`，短秘密统一 `****`，空值 `<empty>`。
+- 认证/会话生命周期、播放起播/转码兜底/切内核/切轨/切集/错误/进度上报失败、设置缓存清理与日志导出等关键事件通过 `DiagnosticLog` 记录，日志中不得出现 token、密码、完整 Authorization 头或请求体。
 - 新增日志必须沿用脱敏规则，不得绕过。
 
 ### 6.4 API 骨架与错误约定
@@ -384,6 +389,7 @@ com.example.embytv
   - `core/player/DeviceProfilesTest.kt`：Media3 与 mpv DirectPlay/Subtitle 差异与相同 HLS ts h264 转码配置。
   - `core/player/PlaybackStreamResolverTest.kt`：DirectStreamUrl 绝对/相对与 `/emby` base path、无 DirectStreamUrl 拼流、TranscodingUrl、URL 无 token、默认音轨/中文字幕、Emby Index→mpv aid/sid 映射、Ticks 换算边界。
   - `core/player/PlaybackProtectionTest.kt`：500ms seek debounce（5 次方向键仅 1 次 seekTo 且 0 次 PlaybackInfo）、虚拟时间 25 秒 Progress ≤3 次、连续 5 次停止只发 1 次 Stopped、Media3/mpv 两种默认内核 DirectPlay 连续失败各最多 2 次 PlaybackInfo、播放中双向切内核 2 次仍 PlaybackInfo=1/Playing=1/单上报循环/Stopped≤1。
+  - `core/logging/DiagnosticLogTest.kt`：环形缓冲容量/淘汰/截断、`LogRedactor.sanitizeText` 脱敏（Authorization/X-Emby-Token/Token 字段/JSON/查询参数/URL user-info/良性行不误伤）、`DiagnosticLog` 写入脱敏与异常仅保留类名、导出文件头/条目单行化/文件名/行数统计；`SettingsTest` 覆盖日志导出成功/失败 Dialog、导出进行中锁（连按只触发一次、期间不可关闭）及导出失败不泄露异常消息。
 - 关键实现文件：
   - `core/network/cache/TtlCache.kt`、`EmbyCacheTtls.kt`
   - `core/network/EmbyImageUrlBuilder.kt`、`NetworkTimeouts.kt`、`NetworkModule.kt`、`EmbyApi.kt`、`EmbyDtos.kt`
@@ -395,6 +401,7 @@ com.example.embytv
   - `feature/detail/`、`feature/library/`、`feature/search/`
   - `core/network/NetworkRequestLimiter.kt`、`core/common/MonotonicClock.kt`
   - `core/network/EmbyAuthInterceptor.kt`、`EmbyBaseUrlInterceptor.kt`、`EmbyAuthorization.kt`、`LogRedactor.kt`、`EmbyNetworkLoggingInterceptor.kt`
+  - `core/logging/DiagnosticLog.kt`、`LogExportFormat.kt`、`AndroidLogExporter.kt`；`core/logging/DiagnosticLogTest.kt`
   - `core/player/...`、`feature/player/...`
   - `core/designsystem/...`、`feature/home/...`、`feature/login/...`、`navigation/...`、`MainActivity.kt`、`EmbyTvApplication.kt`
 - 真机手动验证步骤（写入交付说明并随阶段更新）：
@@ -465,6 +472,7 @@ com.example.embytv
   - 设置页面修改仅写 DataStore，不触发任何 PlaybackInfo/重启播放；`DefaultPlaybackRepository.fetchPlan()` 每次起播读一次快照。
 - 关于：`BuildConfig.VERSION_NAME`、DeviceId、当前 serverUrl；`GET System/Info` 经 `SettingsRepository` 缓存 120s（key `settings:system-info:{serverUrl}`），进入设置页不重复请求，失败仅手动重试。
 - 操作：
+  - “导出日志”：显式导出脱敏诊断日志（`LogExporter` → `AndroidLogExporter`），按钮进行中显示“正在导出日志…”并禁用 + 原子 in-flight 锁防连点；完成后弹出可 D-pad 聚焦的结果 Dialog（成功显示行数、大小、路径；失败显示中文错误），BACK 关闭 Dialog；导出文件写入 `Download/EmbyTV/embytv-log-<时间戳>.txt`（API 29+）或应用专属外部 Downloads 目录（API 26-28）。
   - “清除图片缓存”：清空 Coil memoryCache + diskCache，Toast 提示，单调时钟 3 秒冷却防连点。
   - “退出当前账号”：二次确认 Dialog（默认焦点在“取消”）→ `SessionManager.logout()`（清会话、清 TtlCache 全量）+ 清 Coil memoryCache → 返回登录页。
 - 首页顶部栏：左侧 App 标题/连接状态，右侧“刷新”“搜索”“设置”“退出登录”；海报行按上可到顶栏，顶栏按下去回上次聚焦的海报行（`topBarFocus` 状态 + 记住的 row/item/index + DOWN 拦截）。搜索页确认 IME 关闭后结果网格可聚焦；返回首页恢复原海报焦点。

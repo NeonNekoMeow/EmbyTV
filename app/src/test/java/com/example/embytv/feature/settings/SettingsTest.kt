@@ -6,6 +6,9 @@ import com.example.embytv.core.auth.SessionManager
 import com.example.embytv.core.datastore.AuthSession
 import com.example.embytv.core.datastore.SessionPersistence
 import com.example.embytv.core.datastore.SessionSnapshot
+import com.example.embytv.core.logging.DiagnosticLog
+import com.example.embytv.core.logging.LogExportResult
+import com.example.embytv.core.logging.LogExporter
 import com.example.embytv.core.network.EmbyApi
 import com.example.embytv.core.network.EmbyAuthInterceptor
 import com.example.embytv.core.network.EmbyBaseUrlInterceptor
@@ -20,8 +23,10 @@ import com.example.embytv.core.settings.PlaybackQuality
 import com.example.embytv.core.settings.SettingsRepository
 import com.example.embytv.core.settings.SettingsStore
 import com.example.embytv.core.settings.SubtitlePreference
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,6 +65,7 @@ class SettingsTest {
     private lateinit var settingsStore: SettingsStore
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var imageCacheCleaner: FakeImageCacheCleaner
+    private lateinit var logExporter: FakeLogExporter
     private lateinit var manager: SessionManager
     private var nowMs: Long = 1_000L
 
@@ -100,6 +106,7 @@ class SettingsTest {
         settingsStore = InMemorySettingsStore()
         settingsRepository = SettingsRepository(api, cache, limiter, store)
         imageCacheCleaner = FakeImageCacheCleaner()
+        logExporter = FakeLogExporter()
         val authRepository = AuthRepository(api = api, cache = cache, limiter = limiter)
         manager = SessionManager(authRepository, store, cache)
         manager.start()
@@ -120,6 +127,7 @@ class SettingsTest {
         sessionManager = manager,
         sessionProvider = store,
         imageCacheCleaner = imageCacheCleaner,
+        logExporter = logExporter,
         clock = { nowMs },
     )
 
@@ -211,6 +219,59 @@ class SettingsTest {
     }
 
     @Test
+    fun exportLogs_success_showsResultDialog_andInFlightGuardBlocksRapidRepeatPresses() = runBlocking {
+        DiagnosticLog.clear()
+        val viewModel = newViewModel()
+        viewModel.start()
+        logExporter.gate = CompletableDeferred()
+        logExporter.result = Result.success(
+            LogExportResult(filePath = "Download/EmbyTV/embytv-log-1.txt", lineCount = 42, byteCount = 2048L),
+        )
+
+        viewModel.exportLogs()
+        viewModel.exportLogs()
+        viewModel.exportLogs()
+        assertEquals(1, logExporter.calls)
+        assertTrue(viewModel.uiState.value.isExportingLogs)
+        assertNull(viewModel.uiState.value.logExportDialog)
+        // The dialog cannot be dismissed while the export is still running.
+        viewModel.dismissLogExportDialog()
+
+        logExporter.gate?.complete(Unit)
+        val state = viewModel.uiState.value
+        assertFalse(state.isExportingLogs)
+        val dialog = state.logExportDialog as LogExportDialogState.Success
+        assertEquals("Download/EmbyTV/embytv-log-1.txt", dialog.filePath)
+        assertEquals(42, dialog.lineCount)
+        assertEquals(2048L, dialog.byteCount)
+        assertTrue(DiagnosticLog.snapshot().any { it.message.contains("Logs exported") })
+
+        viewModel.dismissLogExportDialog()
+        assertNull(viewModel.uiState.value.logExportDialog)
+
+        // After completion a new explicit export is allowed again.
+        logExporter.gate = null
+        viewModel.exportLogs()
+        assertEquals(2, logExporter.calls)
+    }
+
+    @Test
+    fun exportLogs_failure_showsFailureDialog_andNoSecretsAreLogged() = runBlocking {
+        DiagnosticLog.clear()
+        val viewModel = newViewModel()
+        viewModel.start()
+        logExporter.result = Result.failure(IOException("disk full token=super-secret-token"))
+
+        viewModel.exportLogs()
+        val state = viewModel.uiState.value
+        assertFalse(state.isExportingLogs)
+        assertEquals(LogExportDialogState.Failure, state.logExportDialog)
+        val logged = DiagnosticLog.snapshot().joinToString("\n") { it.message }
+        assertTrue(logged.contains("Log export failed"))
+        assertFalse(logged.contains("super-secret-token"))
+    }
+
+    @Test
     fun changingSettings_writesToStore_withoutAnyPlaybackInfoOrServerRequest() = runBlocking {
         val viewModel = newViewModel()
         viewModel.start()
@@ -254,6 +315,20 @@ class SettingsTest {
         assertEquals(server.url("/").toString().trimEnd('/'), state.serverUrl)
         assertEquals("4.8.0.0", state.systemInfo?.version)
         assertEquals(1, dispatcher.count("/System/Info"))
+    }
+
+    private class FakeLogExporter : LogExporter {
+        var calls = 0
+        var gate: CompletableDeferred<Unit>? = null
+        var result: Result<LogExportResult> = Result.success(
+            LogExportResult("Download/EmbyTV/log.txt", 1, 16L),
+        )
+
+        override suspend fun export(): Result<LogExportResult> {
+            calls++
+            gate?.await()
+            return result
+        }
     }
 
     private class FakeImageCacheCleaner : ImageCacheCleaner {
