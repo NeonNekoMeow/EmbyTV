@@ -76,10 +76,19 @@
    - `Loading`（骨架/居中加载圈 + 文字）、`Error`（错误说明 + 可聚焦“重试”按钮，仅手动点击才重试）、空内容状态齐全；首页按返回键正常退出 Activity。
    - 全部可操作项必须可被 D-pad 聚焦并可用 OK 触发，初始焦点明确；按钮文案全部来自 `strings.xml`；首页只在已登录导航图内按需请求媒体库数据。
    - 退出登录：保留 Stage 2 规则（点击后立即加进行中锁，按钮显示“退出中…”且禁用，调用 `POST /Sessions/Logout`；即使请求失败也必须继续本地清理：清空 DataStore 会话、保留设备 UUID、`TtlCache.clear()` 全清，随后回到登录步骤 A）。
-6. 登录页（`feature/login`）必须使用 `TvScreen` 安全区，并提供：
-   - 步骤 A：服务器地址输入框（未填协议默认补 `http://`、去尾部 `/`）、`:8096` 端口快捷按钮、“连接”按钮（进行中显示“连接中…”并禁用，禁止重复请求）、错误中文提示。
-   - 步骤 B：用户名输入框、密码输入框（默认掩码，提供“显示密码/隐藏密码”可聚焦切换按钮）、“登录”按钮（进行中锁定，未完成前严禁并发第二个 POST，失败不自动重试）、“更换服务器”。
-   - 所有 TV 输入框必须基于 `TvFocusable.kt` 的统一焦点视觉：聚焦时清晰 2dp 纯白边框 + 1.05 倍缩放 + 轻微阴影，未聚焦无边框；点击/按 OK 弹系统 IME，D-pad 可在输入框与按钮间顺畅移动。
+6. 登录页（`feature/login`，Apple-TV 风格单页五步流）必须使用 `TvScreen` 安全区与 `#0F1115` 背景，并提供：
+   - 五个步骤状态 `LoginStep`：`SERVER`（地址+端口）、`USERS`（公开用户选择）、`MANUAL`（手动输入账号）、`PASSWORD`（选中用户输密码）、`SUCCESS`（欢迎过渡页）。一次只显示一个步骤面板；品牌行（28dp Emby 菱形 logo + "Emby" 22sp）固定在顶部，页脚显示版本号。
+   - `SERVER` 步骤：地址输入框（`weight(1f)`）+ 独立端口输入框（固定 160dp、数字键盘、最多 5 位数字、标签"端口"）；带协议的整段地址粘贴时自动把尾部 `:port` 拆分到端口字段（`ServerAddressPortParser.splitPortFromPastedValue`），纯键盘输入的冒号在失焦时拆分；端口字段优先、为空时回退地址内嵌端口、再回退 8096；端口非法（非 1–65535 数字）只显示错误绝不发请求。"连接"进行中显示"连接中…"但**保持可聚焦**（busy 时 `onClick=null`，不得 `enabled=false` 抢焦点）。已保存服务器列表（`SavedServerStore`，最多 8 条、最近优先）每行 64dp 高、状态点（仅本次会话成功连接显示绿色 `#36C95A`，**不得批量探测已存服务器**）、名称+地址+相对时间；点击行回填两字段并直接走连接流程。只有探测成功才写入已保存列表。
+   - `connect()` 是单一串行任务：探测 `/System/Info/Public` 成功后同一流内拉取 `/Users/Public` 并进入 `USERS`；用户列表失败**不阻塞**进入 `USERS`，显示错误行 + "重试" + "手动输入账号" + "返回"。连接成功 Toast"已连接：{serverName}"。
+   - `USERS` 步骤：公开用户卡片（136dp 宽、96dp 圆形头像、姓名 18sp），头像 `PrimaryImageTag` 存在时用 `EmbyImageUrlBuilder.userAvatar(maxWidth=300)` + Coil，缺失时渐变底+首字占位；卡片是单一焦点目标（`RoundedCornerShape(20.dp)`）。下方"手动输入账号"/"返回"按钮行。初始焦点按纯函数 `loginInitialFocus(step, uiState)` 决定（错误→重试按钮、空列表→手动输入、有用户→首张卡片）。
+   - `HasPassword=false` 的用户点击后**直接**以空密码登录（`allowEmptyPassword=true`）；失败则进入 `PASSWORD` 步骤并显示错误。
+   - `MANUAL` 步骤：账号+密码输入框、显示/隐藏密码按钮、"登录"/"返回"；手动模式禁止空密码。
+   - `PASSWORD` 步骤：大头像 88dp + 姓名 22sp、密码行 + 显隐按钮、自动登录行（52dp 高，**整行是唯一焦点目标**，OK 切换本地标志 + Toast，标题 17sp + 描述 14sp，开关胶囊 48×26dp、开启 `#36C95A`）、"登录"、"忘记密码？"（Toast 1600ms"请联系服务器管理员重置密码"）。同一会话内切换目标用户时重置为开启。
+   - `SUCCESS` 步骤：凭据在 `beforeAuthenticatedPublish` 回调中先行清空内存密码，显示 96dp 绿色对勾徽章 + "欢迎回来，{name}" 28sp + "正在进入首页…"，保持约 900ms（测试可注入）后由 `SessionManager` 发布 `Authenticated`；BACK 忽略。
+   - 返回键逐级导航（`BackHandler`）：`PASSWORD→USERS 或 MANUAL`（按 `passwordReturnStep`）、`MANUAL→USERS`、`USERS→SERVER`、`SUCCESS` 忽略、`SERVER` 仅 Toast"已在登录首页"不退出 Activity；连接/登录进行中按 BACK 取消在途 Job 并恢复步骤 UI。
+   - 密码只存在于 `LoginUiState` 内存中，成功/切步骤/返回/epoch 重置时立即清空；`loginEpoch` 变化重置回 `SERVER` 步骤并清空全部输入，同一 epoch 的配置变化保留输入。
+   - 所有 TV 输入框必须基于 `TvFocusable.kt` 的统一焦点视觉：聚焦时清晰 2dp 纯白边框 + 1.05 倍缩放 + 轻微阴影，未聚焦无边框；点击/按 OK 弹系统 IME，D-pad 可在输入框与按钮间顺畅移动；错误行预留固定 22dp 高度防止布局跳动。
+   - 退出登录：保留 Stage 2 规则（点击后立即加进行中锁，按钮显示"退出中…"且禁用，调用 `POST /Sessions/Logout`；即使请求失败也必须继续本地清理：清空 DataStore 会话、保留设备 UUID、`TtlCache.clear()` 全清，随后回到登录首页）。
 
 ## 5. 架构与包结构
 
@@ -197,8 +206,9 @@ com.example.embytv
 - `EmbyImageUrlBuilder` 是唯一构造 Emby 图片 URL 的入口，**禁止不带宽度加载原图**（`maxWidth` 必须 > 0）：
   - 主图/海报：`/Items/{id}/Images/Primary?tag={imageTags.Primary}&maxWidth={w}`，默认 `maxWidth = 350`。
   - 背景图：`/Items/{id}/Images/Backdrop/0?tag={tag}&maxWidth={w}`，默认 `maxWidth = 1280`。
+  - 用户头像（登录页公开用户）：`/Users/{userId}/Images/Primary?tag={tag}&maxWidth={w}`，默认 `maxWidth = 300`（`userAvatar(serverUrl, userId, imageTag?, maxWidth)`）。
   - `tag` 缺失、为 null 或空白时**省略整个 `tag` 参数**；有 tag 时查询参数顺序为 `tag` 在前、`maxWidth` 在后。
-  - 正确保留 `serverUrl` 的 base path（如 `https://host/emby`）并做 URL 编码；非法 URL / 空 itemId / 非正宽度抛 `IllegalArgumentException`。
+  - 正确保留 `serverUrl` 的 base path（如 `https://host/emby`）并做 URL 编码；非法 URL / 空 itemId（或空 userId）/ 非正宽度抛 `IllegalArgumentException`。
 - Coil `ImageLoader` 在 `NetworkModule.provideImageLoader` 中配置：
   - `OkHttpNetworkFetcherFactory(callFactory = okHttpClient)` 复用同一个单例 `OkHttpClient`（共享连接池并自动带 Emby 认证头）。
   - 内存缓存 `MemoryCache.Builder().maxSizePercent(context, 0.15f)`（可用内存约 15%）。
@@ -320,36 +330,43 @@ com.example.embytv
 
 ## 15. Stage 2 登录、会话与登出规则（强制）
 
-### 15.1 服务器地址与步骤 A
+### 15.1 服务器地址、端口与连接
 
 - `ServerUrlNormalizer` 是服务器地址规范化唯一入口：
   - `trim()`；未填协议时自动补 `http://`；仅允许 `http` / `https`；使用 OkHttp `HttpUrl` 校验并规范化 scheme/host（小写、默认端口省略）；去掉末尾所有 `/`（保留 base path，如 `https://host/emby/` → `https://host/emby`）。
   - 非法/空地址抛出 `IllegalArgumentException`；网络层不得自行拼接未校验地址。
-  - `:8096` 快捷按钮仅在地址末尾尚无 `:8096` 时追加，方便遥控器输入典型 Emby 端口。
-- 步骤 A 点击“连接”：规范化地址 → 若与已记录/已保存服务器地址不同，先清除旧会话与 `TtlCache` 全清 → 调用 `GET {serverUrl}/System/Info/Public`。
-  - 连接中按钮文案“连接中…”且禁用，逻辑层同时有进行中锁，重复按 OK 不得发第二个探测请求。
-  - 成功进入步骤 B，展示服务器名称与版本；结果在 `TtlCache` 内存缓存 120 秒；缓存命中不再请求。缓存 key 必须带服务器 URL，切换服务器清空缓存。
-  - 失败留在步骤 A 并显示明确中文错误：地址不可达 / 非 Emby 服务 / 超时（以及非法地址等），失败不写入缓存。
-- 步骤 B：用户输入非空用户名/密码后调用 `POST {serverUrl}/Users/AuthenticateByName`，JSON body 为 `{"Username":"...","Pw":"..."}`。
-  - 登录进行中时 `AuthState = Authenticating`，按钮显示“登录中…”且禁用；`SessionManager.login()` 内部用原子锁/互斥锁保证**前一个 POST 未完成前连续触发多次 login() 只发出 1 次 POST**。
+- `ServerAddressPortParser`（`core/auth`）是"地址 + 独立端口"双字段表单的唯一解析入口（纯 Kotlin，可单测）：
+  - `splitPortFromAddress`：失焦/回填时把地址尾部 `:port` 拆到端口字段；IPv6 仅支持 `[::1]:8096` 括号形式，裸 `host:port` 不误拆 IPv6。
+  - `splitPortFromPastedValue`：粘贴即时拆分，仅当输入带协议（`http(s)://`）且以数字端口结尾；逐字输入不拆，避免打断输入。
+  - `sanitizePortInput`：端口字段只保留数字、最多 5 位。
+  - `compose(address, port)`：端口字段非空时优先，为空回退地址内嵌端口，再回退 `DEFAULT_PORT=8096`；保留地址中的 scheme（http/https）；端口非法/地址缺失返回错误，**绝不发起网络请求**。
+- 连接（`SERVER` 步骤点"连接"）：`compose` 校验通过 → `SessionManager.connectServer` 规范化地址 → 若与已记录/已保存服务器地址不同，先清除旧会话与 `TtlCache` 全清 → 调用 `GET {serverUrl}/System/Info/Public`。
+  - 连接中按钮文案"连接中…"、busy 时 `onClick=null`（按钮仍可聚焦，不得 `enabled=false`），逻辑层同时有进行中原子锁，重复按 OK 不得发第二个探测请求。
+  - 成功展示服务器名称与版本并进入 `USERS`；结果在 `TtlCache` 内存缓存 120 秒（key `server:public:{url}`）；缓存命中不再请求。切换服务器清空缓存。
+  - 失败留在 `SERVER` 并显示明确中文错误：地址不可达 / 非 Emby 服务 / 超时（以及非法地址等），失败不写入缓存。
+- 公开用户列表：`GET {serverUrl}/Users/Public`（`EmbyApi.getPublicUsers(@Url)`，绝对 URL 由 `ServerUrlNormalizer.endpoint(serverUrl, "Users/Public")` 构造），经 `NetworkRequestLimiter`（Semaphore(4)）；结果 60s 缓存（key `login:publicUsers:{url}`），失败不缓存，手动重试绕过缓存。`PublicUserDto` 字段 `Id`/`Name`/`PrimaryImageTag`/`HasPassword`（默认 true 兜底），`ignoreUnknownKeys=true`。
+- 登录：`POST {serverUrl}/Users/AuthenticateByName`，JSON body 为 `{"Username":"...","Pw":"..."}`（`HasPassword=false` 的公开用户允许 `Pw=""`，仅在 `allowEmptyPassword=true` 时放行）。
+  - 登录进行中时 `AuthState = Authenticating`，按钮显示"登录中…"且 busy 时不可重复触发；`SessionManager.login()` 内部用原子锁保证**前一个 POST 未完成前连续触发多次 login() 只发出 1 次 POST**。
   - 登录 POST 失败绝不自动后台重试、不循环；仅显示错误（如用户名或密码错误、超时、地址不可达）由用户手动重试。
-  - 成功解析 `AccessToken`、`User.Id`、`User.Name`、`ServerId`、`SessionId`，连同规范化 `serverUrl`、`serverName`、持久化 `deviceId` 写入 `SessionStore`，随后 `AuthState = Authenticated(session)` 并进入主页。
+  - 成功解析 `AccessToken`、`User.Id`、`User.Name`、`ServerId`、`SessionId`。`SessionManager.login(...)` 新增参数：`autoLogin`（默认 true）、`allowEmptyPassword`（默认 false）、`beforeAuthenticatedPublish: suspend (userName: String) -> Unit`（认证成功后、发布 `Authenticated` 前调用；登录页用它显示 SUCCESS 过渡页；回调被取消则不落盘、状态回到 `Unauthenticated` 并重置锁）。
+  - `autoLogin=true` 时连同规范化 `serverUrl`、`serverName`、持久化 `deviceId` 走 `saveSession()`（DataStore 落盘）；`autoLogin=false` 时**先清除旧持久化会话**再走 `saveSessionInMemory()`（token 只进内存快照，重启必须重新登录），并把 `auto_login_enabled=false` 写入 SavedServerStore。
   - 密码只存在于登录页内存状态中，**禁止写入 DataStore、缓存、日志或 Session**。
+- 已保存服务器 `SavedServerStore`（DataStore `emby_saved_servers`，非敏感）：`SavedServer(serverUrl, name, lastConnectedAtEpochMs)` JSON 列表、最近优先、最多 8 条；**只有探测成功**（`connectServer` 成功）与**登录成功**才调用 `recordConnectedServer`；独立键 `auto_login_enabled` / `auto_login_user_id`；`clearSession()` 绝不清除已保存列表与设备 UUID；手动 `logout()` 与冷启动 401 都会 `setAutoLogin(enabled=false, userId="")`。
 
 ### 15.2 全局 SessionManager / AuthStateFlow
 
 - `core/auth/SessionManager` 为 Hilt 单例，暴露：
   - `authState: StateFlow<AuthState>`：`Unauthenticated` / `Authenticating` / `Authenticated(session)`（精确三类）。
   - `restoreState: StateFlow<SessionRestoreState>`：`Checking` / `Idle` / `Failed(error)`；冷启动校验与错误页使用，不污染三类 `AuthState`。
-  - `loginEpoch: StateFlow<Int>`：登出/401 清理时递增，登录页据此重置回步骤 A，但配置变化不得误清空输入。
+  - `loginEpoch: StateFlow<Int>`：登出/401 清理时递增，登录页据此重置回 `SERVER` 步骤，但配置变化不得误清空输入。
 - `EmbyTvApplication.onCreate` 调用 `SessionManager.start()` 且仅一次（`AtomicBoolean` 保护）；`start` 内完成首次读取与冷启动验证，Composable 重组/配置变化不得再次触发验证。
 
-### 15.3 冷启动会话校验
+### 15.3 冷启动会话校验与自动登录开关
 
-- 无保存的 accessToken：直接 `Unauthenticated`（`restoreState = Idle`），显示步骤 A。
+- 无保存的 accessToken：直接 `Unauthenticated`（`restoreState = Idle`），显示登录首页（`SERVER` 步骤）。
 - 有保存会话：整个冷启动流程只调用一次 `GET /Users/{userId}` 验证 token（`restoreState = Checking`）。
   - 成功（2xx）：`Authenticated(savedSession)`，进入主页，不再请求。
-  - HTTP 401：清除 DataStore 会话字段（保留 deviceId）、清空 `TtlCache`、回到 `Unauthenticated` / 步骤 A；不得自动登录或循环。
+  - HTTP 401：清除 DataStore 会话字段（保留 deviceId 与已保存服务器列表）、`SavedServerStore.setAutoLogin(false, "")`（被拒 token 下次启动也不得再自动尝试）、清空 `TtlCache`、`loginEpoch+1`、回到 `Unauthenticated` / 登录首页；不得自动登录或循环。
   - 超时 / 断网 / 其他网络失败：`restoreState = Failed(error)`，展示错误页与“重试”按钮；**绝不自动重连/自动重试**。仅在用户点击“重试”时再验证一次（进行中锁防连点）。
   - 403/404/5xx 等其他失败同样进入错误页等待手动重试，不静默清空 token，不循环请求。
 
@@ -360,7 +377,8 @@ com.example.embytv
   1. `SessionStore.clearSession()` 清除 serverUrl/serverName/serverId/sessionId/userId/userName/accessToken，保留随机 `device_id`；
   2. `TtlCache.clear()` 全清；
   3. `activeServerUrl` 清空，`AuthState = Unauthenticated`，`restoreState = Idle`；
-  4. 回到登录步骤 A，用户名/密码/连接信息重置。
+  4. `SavedServerStore.setAutoLogin(false, "")`（已保存服务器列表与设备 UUID 保留）；
+  5. 回到登录首页（`SERVER` 步骤），用户名/密码/连接信息重置。
 - 切换服务器（连接不同的规范化 serverUrl）时同样必须清除旧会话与 `TtlCache` 全部条目，禁止旧服务器 token/缓存跨服务器复用；单例 OkHttp/Retrofit/EmbyApi/ImageLoader 不重建。
 
 ### 15.5 TV 输入框
@@ -375,13 +393,14 @@ com.example.embytv
 - 单测：`.\gradlew.bat testDebugUnitTest`（报告位于 `app/build/reports/tests/testDebugUnitTest/index.html`）
 - 当前测试类：
   - `core/network/cache/TtlCacheTest.kt`：TTL、LRU 容量、精确单 key 与前缀失效、并发安全。
-  - `core/network/EmbyImageUrlBuilderTest.kt`：主图 350 / 背景 1280、省略 tag、自定义宽度、base path、非法参数。
+  - `core/network/EmbyImageUrlBuilderTest.kt`：主图 350 / 背景 1280 / 头像 300、省略 tag、自定义宽度、base path、非法参数。
   - `core/network/EmbyNetworkContractTest.kt`：Authorization 格式、URL 解析、日志脱敏、超时默认值、全局 TTL 常量。
   - `core/network/EmbyNetworkStackTest.kt`：MockWebServer + 真实拦截器/Retrofit 栈验证未登录/已登录/登出/切换服务器与重新登录时无需重建客户端即可动态生效，以及缺失 DeviceId 仅生成一次。
   - `core/auth/ServerUrlNormalizerTest.kt`：协议补全、尾部斜杠、IP:8096、https 域名、base path、快捷 `:8096` 与非法地址。
-  - `core/auth/SessionManagerTest.kt`：MockWebServer 上 3 次并发/连续登录仅 1 次 POST、公开信息 120s 缓存、冷启动 401 清理、断网错误页手动重试、登出失败也清会话与缓存、切换服务器清会话与缓存。
-  - `feature/login/LoginViewModelTest.kt`：连接/登录进行中连点仅发 1 次探测与 1 次登录 POST、成功后清理内存密码、同一 loginEpoch 配置变化保留输入而 epoch 变化重置回步骤 A。
-  - `core/auth/AuthRepositoryErrorMappingTest.kt`：用假 `EmbyApi` 覆盖探测/登录/校验的超时、不可达、非 Emby、401、5xx、序列化与缺失字段错误分类，并确认失败不写缓存、登录请求字段精确。
+  - `core/auth/ServerAddressPortParserTest.kt`：粘贴/失焦拆分 `host:port`、IPv6 括号、端口净化（5 位数字）、compose 端口优先级（端口字段 > 地址内嵌 > 8096）、https 保留、非法端口/缺地址不发请求。
+  - `core/auth/SessionManagerTest.kt`：MockWebServer 上 3 次并发/连续登录仅 1 次 POST、公开信息 120s 缓存、冷启动 401 清理并关闭自动登录、断网错误页手动重试、登出失败也清会话与缓存（保留已保存服务器）、切换服务器清会话与缓存。
+  - `core/auth/AuthRepositoryErrorMappingTest.kt`：用假 `EmbyApi` 覆盖探测/公开用户/登录/校验的超时、不可达、非 Emby、401、5xx、序列化与缺失字段错误分类，并确认失败不写缓存、登录请求字段精确。
+  - `feature/login/LoginViewModelTest.kt`：连接进行中连点仅 1 次探测、非法端口/缺地址零请求、保存服务器点击拆分端口并连接、登录进行中连点仅 1 次 POST、`HasPassword=false` 直接空密码登录、PASSWORD 步骤 SUCCESS 过渡（密码先清空、Authenticated 后发布）、逐级返回与 `SERVER` 步骤 Toast、同一 loginEpoch 配置变化保留输入而 epoch 变化重置回 `SERVER`、`autoLogin=false` 仅内存会话不落盘、自动登录开关本地切换 + Toast、初始焦点纯函数 `loginInitialFocus` 稳定性。
   - `feature/home/HomeViewModelTest.kt`：MockWebServer 上验证连续 3 次 `loadHome()` 在 TTL 内各首页接口只请求 1 次、查询参数精确；超过 5 个媒体库时首屏只请求前 5 个库且最大并发 <=4，第 6 个库仅在可见触发后请求；`refresh()` 3 秒冷却内连点只触发一轮刷新且只清首页相关缓存；失败/重试与 TTL 过期行为。
   - `feature/detail/DetailViewModelTest.kt`：详情/季/集接口与 60s 缓存、快速切季取消旧请求、标记已看/收藏本地更新且不重拉详情 GET、精确失效 Resume 缓存。
   - `feature/library/LibraryViewModelTest.kt`：空数组与 `<50` 条时多次 `loadMore()` 零请求、StartIndex 去重、乱序响应序列号守卫、首屏 30s 缓存。
@@ -393,8 +412,9 @@ com.example.embytv
 - 关键实现文件：
   - `core/network/cache/TtlCache.kt`、`EmbyCacheTtls.kt`
   - `core/network/EmbyImageUrlBuilder.kt`、`NetworkTimeouts.kt`、`NetworkModule.kt`、`EmbyApi.kt`、`EmbyDtos.kt`
-  - `core/datastore/SessionStore.kt`、`AuthSession.kt`、`SessionSnapshot.kt`、`SessionSnapshotProvider.kt`、`SessionPersistence.kt`、`SessionModule.kt`
-  - `core/auth/SessionManager.kt`、`AuthRepository.kt`、`AuthState.kt`、`ServerUrlNormalizer.kt`
+  - `core/datastore/SessionStore.kt`、`AuthSession.kt`、`SessionSnapshot.kt`、`SessionSnapshotProvider.kt`、`SessionPersistence.kt`（含 `saveSessionInMemory`）、`SessionModule.kt`
+  - `core/auth/SessionManager.kt`、`AuthRepository.kt`、`AuthState.kt`、`ServerUrlNormalizer.kt`、`ServerAddressPortParser.kt`、`SavedServerStore.kt`
+  - `feature/login/LoginViewModel.kt`、`LoginUiState.kt`、`LoginScreen.kt`、`LoginIcons.kt`
   - `core/home/HomeRepository.kt`、`HomeModels.kt`
   - `feature/home/HomeViewModel.kt`、`HomeUiState.kt`、`HomeScreen.kt`（海报卡片与焦点恢复逻辑均在 `HomeScreen.kt` 内）
   - `core/detail/DetailRepository.kt`、`DetailModels.kt`；`core/library/LibraryRepository.kt`、`LibraryModels.kt`；`core/common/FocusMemoryStore.kt`
@@ -405,16 +425,21 @@ com.example.embytv
   - `core/player/...`、`feature/player/...`
   - `core/designsystem/...`、`feature/home/...`、`feature/login/...`、`navigation/...`、`MainActivity.kt`、`EmbyTvApplication.kt`
 - 真机手动验证步骤（写入交付说明并随阶段更新）：
-  1. 错误地址：输入不存在 IP / 非 Emby HTTP 服务 / 不可达地址，分别确认中文错误、按钮恢复、无缓存写入。
-  2. 错误密码：输入错误密码确认页面报错且不自动重复请求；改对密码成功进入主页并显示“已连接 {serverName} - 用户 {userName}”。
-  3. 连按登录键：请求未完成时连续按 OK，确认只发出一次 `POST /Users/AuthenticateByName`，按钮不可重复触发。
-  4. 杀进程自动登录：登录成功后强制停止进程再启动，确认只发出一次 `GET /Users/{userId}` 并自动进入主页；旋转/配置变化不重复验证。
-  5. 断网冷启动：登录后停服务器或断网，杀进程重开，确认出现带“重试”的错误页且不会自动循环请求；恢复网络点“重试”可进入主页；401 场景清 token 回步骤 A。
-  6. 退出登录清缓存：主页点“退出登录”，确认发出 `POST /Sessions/Logout`（可验证失败时仍清理），DataStore 会话被清空、缓存全清、回到步骤 A，杀进程重开不再自动登录；切换服务器不串 token/缓存。
-  7. 首页首屏：登录后确认顶部显示“已连接 {serverName} - 用户 {userName}”、“刷新”“设置”“退出登录”；行顺序为继续观看 → 接下来看 → 最新添加 - {库名}，空行隐藏；海报带 `maxWidth=350`，已有缓存时不重复发图片请求。
-  8. 懒加载与并发：准备 >5 个媒体库，确认首屏只请求前 5 个库的 Items；向下滚动到第 6 个库的占位行时才发出它的 Items 请求；单库 500 只隐藏该行，其他行正常显示。
-  9. 刷新冷却：首屏加载完成后记录服务端日志，3 秒内连续按“刷新”多次，确认只触发一轮首页请求且按钮显示“刷新中…”；3 秒后再次按可刷新；无关缓存不受影响。
-  10. 卡片与焦点：D-pad 聚焦海报显示白色边框 + 1.05 缩放，OK 触发 `onItemClick(itemId)` Toast 占位而不进入详情页；进度条只在 `PlaybackPositionTicks>0` 时显示；进入“设置”再返回首页，焦点恢复到上次卡片。
+  1. 登录页五步流：输入地址+端口点“连接”，确认 Toast“已连接：{serverName}”、进入用户选择；带协议粘贴 `http://host:port` 确认端口自动拆分到端口字段；非法端口（0/70000/字母）只报错不发请求。
+  2. 公开用户：有公开用户时显示卡片（有头像加载头像、无头像渐变+首字）；`HasPassword=false` 点击直接进入主页；`HasPassword=true` 进入密码步骤；`/Users/Public` 失败显示错误行 + “重试” + “手动输入账号”，不阻塞流程；“忘记密码？”Toast 提示联系管理员。
+  3. 自动登录开关：密码步骤整行 OK 切换并 Toast；开启登录后杀进程重开自动进入主页；关闭登录后杀进程重开回到登录页（token 不落盘）；手动退出登录后再杀进程重开不自动登录（已保存服务器列表保留）。
+  4. 返回键：密码步骤→用户选择（或手动表单）、手动→用户选择、用户选择→服务器、服务器仅 Toast 不退出；连接/登录进行中按 BACK 取消请求且按钮恢复。
+  5. 已保存服务器：成功连接过的服务器出现在列表（最近优先、最多 8 条），行内绿色状态点仅本次会话连接的服务器显示；点击行直接重新连接；失败探测不写入列表。
+  6. 错误地址：输入不存在 IP / 非 Emby HTTP 服务 / 不可达地址，分别确认中文错误、按钮恢复、无缓存写入。
+  7. 错误密码：输入错误密码确认页面报错且不自动重复请求；改对密码成功进入主页并显示“已连接 {serverName} - 用户 {userName}”。
+  8. 连按登录键：请求未完成时连续按 OK，确认只发出一次 `POST /Users/AuthenticateByName`，按钮不可重复触发。
+  9. 杀进程自动登录：登录成功后强制停止进程再启动，确认只发出一次 `GET /Users/{userId}` 并自动进入主页；旋转/配置变化不重复验证。
+  10. 断网冷启动：登录后停服务器或断网，杀进程重开，确认出现带“重试”的错误页且不会自动循环请求；恢复网络点“重试”可进入主页；401 场景清 token 回登录页。
+  11. 退出登录清缓存：主页点“退出登录”，确认发出 `POST /Sessions/Logout`（可验证失败时仍清理），DataStore 会话被清空、缓存全清、回到登录页，杀进程重开不再自动登录；切换服务器不串 token/缓存。
+  12. 首页首屏：登录后确认顶部显示“已连接 {serverName} - 用户 {userName}”、“刷新”“设置”“退出登录”；行顺序为继续观看 → 接下来看 → 最新添加 - {库名}，空行隐藏；海报带 `maxWidth=350`，已有缓存时不重复发图片请求。
+  13. 懒加载与并发：准备 >5 个媒体库，确认首屏只请求前 5 个库的 Items；向下滚动到第 6 个库的占位行时才发出它的 Items 请求；单库 500 只隐藏该行，其他行正常显示。
+  14. 刷新冷却：首屏加载完成后记录服务端日志，3 秒内连续按“刷新”多次，确认只触发一轮首页请求且按钮显示“刷新中…”；3 秒后再次按可刷新；无关缓存不受影响。
+  15. 卡片与焦点：D-pad 聚焦海报显示白色边框 + 1.05 缩放，OK 触发 `onItemClick(itemId)` 进入详情页；进度条只在 `PlaybackPositionTicks>0` 时显示；进入“设置”再返回首页，焦点恢复到上次卡片。
 
 ## 17. Stage 3 首页规则（强制）
 

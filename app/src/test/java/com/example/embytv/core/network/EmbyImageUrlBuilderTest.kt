@@ -130,4 +130,68 @@ class EmbyImageUrlBuilderTest {
             EmbyImageUrlBuilder.primary(serverUrl = "https://emby.example.com", itemId = " ")
         }
     }
+
+    @Test
+    fun userAvatar_usesDefaultWidth300_andTag() {
+        val url = EmbyImageUrlBuilder.userAvatar(
+            serverUrl = "https://emby.example.com",
+            userId = "user-7",
+            imageTag = "abc123",
+        )
+
+        assertEquals(
+            "https://emby.example.com/Users/user-7/Images/Primary?tag=abc123&maxWidth=300",
+            url,
+        )
+        assertEquals(300, EmbyImageUrlBuilder.DEFAULT_AVATAR_MAX_WIDTH)
+    }
+
+    @Test
+    fun userAvatar_omitsTagParameter_whenTagIsMissingOrBlank() {
+        val withoutTag = EmbyImageUrlBuilder.userAvatar(
+            serverUrl = "https://emby.example.com",
+            userId = "user-7",
+            imageTag = null,
+        )
+        val blankTag = EmbyImageUrlBuilder.userAvatar(
+            serverUrl = "https://emby.example.com",
+            userId = "user-7",
+            imageTag = "   ",
+        )
+
+        assertEquals(
+            "https://emby.example.com/Users/user-7/Images/Primary?maxWidth=300",
+            withoutTag,
+        )
+        assertEquals(withoutTag, blankTag)
+    }
+
+    @Test
+    fun userAvatar_preservesBasePath_andCustomWidth() {
+        val url = EmbyImageUrlBuilder.userAvatar(
+            serverUrl = "http://192.168.1.10:8096/emby",
+            userId = "user-7",
+            imageTag = "tag",
+            maxWidth = 96,
+        )
+
+        assertEquals(
+            "http://192.168.1.10:8096/emby/Users/user-7/Images/Primary?tag=tag&maxWidth=96",
+            url,
+        )
+    }
+
+    @Test
+    fun userAvatar_invalidInputs_areRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.userAvatar(serverUrl = "https://emby.example.com", userId = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.userAvatar(
+                serverUrl = "https://emby.example.com",
+                userId = "u",
+                maxWidth = 0,
+            )
+        }
+    }
 }

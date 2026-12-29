@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -19,6 +21,9 @@ import com.example.embytv.core.designsystem.theme.EmbyTvColors
  *
  * Focused: 1.05x scale + 2dp white border + shadow. Unfocused: flat dark container, no border.
  * It is always a D-pad focus target; pressing DPAD_CENTER / Enter invokes [onClick].
+ *
+ * [minWidth] / [minHeight] / [shape] let specialized screens (login pill buttons) restyle the
+ * button without touching other pages, whose defaults remain unchanged.
  */
 @Composable
 fun TvButton(
@@ -26,12 +31,15 @@ fun TvButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    minWidth: Dp = 260.dp,
+    minHeight: Dp = 68.dp,
+    shape: Shape = TvFocusDefaults.SHAPE,
 ) {
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 260.dp, minHeight = 68.dp)
+            .defaultMinSize(minWidth = minWidth, minHeight = minHeight)
             .tvFocusable(
-                shape = TvFocusDefaults.SHAPE,
+                shape = shape,
                 onClick = onClick,
                 enabled = enabled,
                 containerColor = EmbyTvColors.ButtonContainer,

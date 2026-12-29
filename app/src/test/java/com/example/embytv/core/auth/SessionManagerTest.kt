@@ -416,6 +416,11 @@ class SessionManagerTest {
             if (deviceId == null) deviceId = session.deviceId
         }
 
+        override suspend fun saveSessionInMemory(session: AuthSession) {
+            this.session = session
+            if (deviceId == null) deviceId = session.deviceId
+        }
+
         override suspend fun clearSession() {
             session = null
             clearedCount += 1

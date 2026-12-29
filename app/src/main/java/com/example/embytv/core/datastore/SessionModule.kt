@@ -1,5 +1,7 @@
 package com.example.embytv.core.datastore
 
+import com.example.embytv.core.auth.DataStoreSavedServerStore
+import com.example.embytv.core.auth.SavedServerStore
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -18,4 +20,8 @@ abstract class SessionModule {
     @Binds
     @Singleton
     abstract fun bindSessionPersistence(impl: SessionStore): SessionPersistence
+
+    @Binds
+    @Singleton
+    abstract fun bindSavedServerStore(impl: DataStoreSavedServerStore): SavedServerStore
 }

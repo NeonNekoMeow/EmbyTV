@@ -12,6 +12,7 @@ import com.example.embytv.core.network.PlaybackInfoResponseDto
 import com.example.embytv.core.network.PlayingSessionRequestDto
 import com.example.embytv.core.network.PlayingStoppedRequestDto
 import com.example.embytv.core.network.PublicSystemInfoDto
+import com.example.embytv.core.network.PublicUserDto
 import com.example.embytv.core.network.SystemInfoDto
 import com.example.embytv.core.network.UserDto
 import com.example.embytv.core.network.cache.TtlCache
@@ -176,6 +177,7 @@ class AuthRepositoryErrorMappingTest {
 
     private class FakeEmbyApi : EmbyApi {
         var publicInfo: suspend () -> PublicSystemInfoDto = { error("publicInfo not configured") }
+        var publicUsers: suspend (String) -> List<PublicUserDto> = { error("publicUsers not configured") }
         var login: suspend (String, LoginRequestDto) -> LoginResponseDto = { _, _ ->
             error("login not configured")
         }
@@ -183,6 +185,8 @@ class AuthRepositoryErrorMappingTest {
         var logoutResponse: suspend () -> Response<Unit> = { Response.success(Unit) }
 
         override suspend fun getPublicSystemInfo(url: String): PublicSystemInfoDto = publicInfo()
+
+        override suspend fun getPublicUsers(url: String): List<PublicUserDto> = publicUsers(url)
 
         override suspend fun authenticateByName(
             url: String,

@@ -55,6 +55,38 @@ object EmbyImageUrlBuilder {
         maxWidth = maxWidth,
     )
 
+    const val DEFAULT_AVATAR_MAX_WIDTH: Int = 300
+
+    /**
+     * User avatar URL: `/Users/{userId}/Images/Primary?tag={tag}&maxWidth={maxWidth}`.
+     * Pre-login public user avatars use this endpoint; a missing/blank tag omits `tag`.
+     */
+    fun userAvatar(
+        serverUrl: String,
+        userId: String,
+        imageTag: String? = null,
+        maxWidth: Int = DEFAULT_AVATAR_MAX_WIDTH,
+    ): String {
+        require(maxWidth > 0) { "maxWidth must be > 0; original-size artwork is forbidden" }
+        require(userId.isNotBlank()) { "userId must not be blank" }
+
+        val normalizedServerUrl = serverUrl.trim().trimEnd('/')
+        val builder = normalizedServerUrl.toHttpUrlOrNull()?.newBuilder()
+            ?: throw IllegalArgumentException("Invalid Emby server URL: $serverUrl")
+
+        builder.addPathSegment("Users")
+        builder.addPathSegment(userId)
+        builder.addPathSegment("Images")
+        builder.addPathSegment("Primary")
+
+        imageTag?.takeIf(String::isNotBlank)?.let { tag ->
+            builder.addQueryParameter("tag", tag)
+        }
+        builder.addQueryParameter("maxWidth", maxWidth.toString())
+
+        return builder.build().toString()
+    }
+
     private fun build(
         serverUrl: String,
         itemId: String,

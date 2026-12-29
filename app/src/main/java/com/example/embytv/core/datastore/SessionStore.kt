@@ -145,6 +145,31 @@ class SessionStore @Inject constructor(
     }
 
     /**
+     * Publishes the session to the in-memory snapshot only. The token never reaches DataStore,
+     * so after a process restart [loadSession] returns null and the user must log in again.
+     * Used when auto login is disabled for the just-authenticated account.
+     */
+    override suspend fun saveSessionInMemory(session: AuthSession) {
+        ensureLoaded()
+        stateMutex.withLock {
+            val resolvedDeviceId = session.deviceId.trim().ifBlank {
+                _snapshot.value.deviceId ?: UUID.randomUUID().toString()
+            }
+            _snapshot.value = SessionSnapshot(
+                session = session.copy(deviceId = resolvedDeviceId),
+                deviceId = resolvedDeviceId,
+            )
+            // Also drop any stale persisted token so an old account cannot be restored later.
+            dataStore.edit { values ->
+                values.remove(Keys.ACCESS_TOKEN)
+                values.remove(Keys.USER_ID)
+                values.remove(Keys.USER_NAME)
+                values.remove(Keys.SESSION_ID)
+            }
+        }
+    }
+
+    /**
      * Clears the authenticated session while preserving the stable device id, then publishes
      * the logged-out snapshot before returning.
      */

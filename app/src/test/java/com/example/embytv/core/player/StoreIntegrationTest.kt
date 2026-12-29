@@ -298,6 +298,10 @@ class StoreIntegrationTest {
             this.session = session
         }
 
+        override suspend fun saveSessionInMemory(session: AuthSession) {
+            this.session = session
+        }
+
         override suspend fun clearSession() {
             session = null
         }

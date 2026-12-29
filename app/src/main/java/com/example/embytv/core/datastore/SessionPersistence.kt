@@ -12,6 +12,13 @@ interface SessionPersistence : SessionSnapshotProvider {
     /** Persists a complete authenticated session and publishes it before returning. */
     suspend fun saveSession(session: AuthSession)
 
+    /**
+     * Publishes a session into the in-memory snapshot only (interceptors see it immediately)
+     * without writing the token to DataStore; used when auto login is disabled so a restart
+     * never restores the session.
+     */
+    suspend fun saveSessionInMemory(session: AuthSession)
+
     /** Removes session fields but keeps the stable random device id. */
     suspend fun clearSession()
 }

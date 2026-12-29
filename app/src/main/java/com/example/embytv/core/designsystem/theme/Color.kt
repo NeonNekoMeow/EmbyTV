@@ -23,4 +23,15 @@ object EmbyTvColors {
     val Error = Color(0xFFF2B8B5)
     val OnError = Color(0xFF3B0907)
     val OnErrorContainer = Color(0xFFFFDAD6)
+
+    // Login-page tokens (Apple-TV style neutral surfaces on the shared dark background).
+    val LoginFieldContainer = Color(0x14FFFFFF)
+    val LoginFieldContainerSubtle = Color(0x12FFFFFF)
+    val LoginButtonPrimary = Color(0x3DFFFFFF)
+    val LoginButtonSecondary = Color(0x24FFFFFF)
+    val LoginDivider = Color(0x1FFFFFFF)
+    val LoginSuccess = Color(0xFF36C95A)
+    val LoginDanger = Color(0xFFFF5A52)
+    val LoginToastContainer = Color(0xEFF0F0F5)
+    val LoginToastText = Color(0xFF101014)
 }

@@ -4,6 +4,7 @@ import com.example.embytv.core.network.EmbyApi
 import com.example.embytv.core.network.LoginRequestDto
 import com.example.embytv.core.network.NetworkRequestLimiter
 import com.example.embytv.core.network.PublicSystemInfoDto
+import com.example.embytv.core.network.PublicUserDto
 import com.example.embytv.core.network.cache.EmbyCacheTtls
 import com.example.embytv.core.network.cache.TtlCache
 import java.io.IOException
@@ -132,6 +133,37 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    /**
+     * Fetches the pre-login public user list (`GET /Users/Public`). Results are cached in memory
+     * for 60 seconds keyed by the normalized server URL; failures are never cached. Callers that
+     * need a forced refresh pass [bypassCache] = true (manual retry only).
+     */
+    suspend fun getPublicUsers(
+        serverUrl: String,
+        bypassCache: Boolean = false,
+    ): PublicUsersResult {
+        val normalized = ServerUrlNormalizer.normalizeOrNull(serverUrl)
+            ?: return PublicUsersResult.Failure(AuthError.InvalidServerUrl)
+        val key = publicUsersCacheKey(normalized)
+        if (!bypassCache) {
+            (cache.get(key) as? List<*>)?.filterIsInstance<PublicUserDto>()?.let { cached ->
+                return PublicUsersResult.Success(cached)
+            }
+        }
+
+        return try {
+            val endpoint = ServerUrlNormalizer.endpoint(normalized, "Users/Public")
+            val users = limiter.withPermit { api.getPublicUsers(endpoint) }
+                .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+            cache.put(key, users, PUBLIC_USERS_TTL_MILLIS)
+            PublicUsersResult.Success(users)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            PublicUsersResult.Failure(mapProbeError(throwable))
+        }
+    }
+
     private fun PublicSystemInfoDto.toServerInfo(normalizedUrl: String) = ServerInfo(
         serverUrl = normalizedUrl,
         serverName = serverName,
@@ -190,5 +222,17 @@ class AuthRepository @Inject constructor(
     companion object {
         fun publicSystemInfoCacheKey(normalizedServerUrl: String): String =
             "server:public:$normalizedServerUrl"
+
+        fun publicUsersCacheKey(normalizedServerUrl: String): String =
+            "login:publicUsers:$normalizedServerUrl"
+
+        /** Per the login-flow contract the public user list is cached for 60 seconds. */
+        const val PUBLIC_USERS_TTL_MILLIS: Long = 60_000L
     }
+}
+
+/** Result of the pre-login `GET /Users/Public` call. */
+sealed interface PublicUsersResult {
+    data class Success(val users: List<PublicUserDto>) : PublicUsersResult
+    data class Failure(val error: AuthError) : PublicUsersResult
 }

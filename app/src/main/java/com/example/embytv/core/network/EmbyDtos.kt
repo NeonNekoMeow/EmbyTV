@@ -34,6 +34,18 @@ data class UserDto(
     @SerialName("Name") val name: String = "",
 )
 
+/**
+ * One entry of the pre-login `GET /Users/Public` response. `HasPassword` defaults to true so a
+ * sparse answer always falls back to the safe password flow; unknown fields are ignored.
+ */
+@Serializable
+data class PublicUserDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
+    @SerialName("HasPassword") val hasPassword: Boolean = true,
+)
+
 @Serializable
 data class SystemInfoDto(
     @SerialName("Id") val id: String = "",

@@ -35,6 +35,7 @@ class SessionManager @Inject constructor(
     private val repository: AuthRepository,
     private val sessionStore: SessionPersistence,
     private val cache: TtlCache<String, Any>,
+    private val savedServerStore: SavedServerStore? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -141,6 +142,12 @@ class SessionManager @Inject constructor(
             when (val result = repository.probeServer(normalized)) {
                 is ServerProbeResult.Success -> {
                     DiagnosticLog.i(TAG, "Server probe succeeded: ${result.info.serverName} ${result.info.version}")
+                    // Only a successful probe records a saved-server row; failures never do.
+                    savedServerStore?.recordConnectedServer(
+                        serverUrl = normalized,
+                        name = result.info.serverName.trim().ifBlank { normalized },
+                        connectedAtEpochMs = System.currentTimeMillis(),
+                    )
                     ServerConnectResult.Success(result.info)
                 }
                 is ServerProbeResult.Failure -> {
@@ -161,21 +168,32 @@ class SessionManager @Inject constructor(
     /**
      * Single-flight login. The first caller sends at most one POST; any concurrent or repeated
      * trigger while it is pending returns [LoginResult.Busy] without touching the network.
+     *
+     * - [autoLogin] = false keeps the new session in memory only: any previously persisted token
+     *   is cleared and the fresh one is never written to DataStore, so a restart lands on login.
+     * - [allowEmptyPassword] permits an empty password POST, used for public users whose
+     *   `HasPassword == false`.
+     * - [beforeAuthenticatedPublish] runs after a successful POST but before
+     *   [AuthState.Authenticated] is published (the login screen shows its welcome state there).
+     *   If it is cancelled, no session is persisted and the state resets to Unauthenticated.
      */
     suspend fun login(
         serverUrl: String,
         username: String,
         password: String,
         serverName: String,
+        autoLogin: Boolean = true,
+        allowEmptyPassword: Boolean = false,
+        beforeAuthenticatedPublish: suspend (userName: String) -> Unit = {},
     ): LoginResult {
         val normalized = ServerUrlNormalizer.normalizeOrNull(serverUrl)
             ?: return LoginResult.Failure(AuthError.InvalidServerUrl)
-        if (username.isBlank() || password.isEmpty()) {
+        if (username.isBlank() || password.isEmpty() && !allowEmptyPassword) {
             return LoginResult.Failure(AuthError.InvalidCredentials)
         }
         if (_authState.value is AuthState.Authenticated) return LoginResult.Busy
         if (!loggingIn.compareAndSet(false, true)) return LoginResult.Busy
-        DiagnosticLog.i(TAG, "Login start")
+        DiagnosticLog.i(TAG, "Login start (autoLogin=$autoLogin, emptyPassword=${password.isEmpty()})")
 
         _authState.value = AuthState.Authenticating
         return try {
@@ -184,6 +202,9 @@ class SessionManager @Inject constructor(
                 DiagnosticLog.i(TAG, "Login server changed; clearing old session and cache")
                 sessionStore.clearSession()
                 cache.clear()
+            } else if (!autoLogin) {
+                // The persisted token of any previous account must not survive an in-memory login.
+                sessionStore.clearSession()
             }
             activeServerUrl = normalized
 
@@ -194,6 +215,7 @@ class SessionManager @Inject constructor(
                     LoginResult.Failure(result.error)
                 }
                 is AuthenticateResult.Success -> {
+                    beforeAuthenticatedPublish(result.user.userName)
                     DiagnosticLog.i(TAG, "Login succeeded")
                     val session = AuthSession(
                         serverUrl = normalized,
@@ -205,7 +227,19 @@ class SessionManager @Inject constructor(
                         accessToken = result.user.accessToken,
                         deviceId = sessionStore.getOrCreateDeviceId(),
                     )
-                    sessionStore.saveSession(session)
+                    withContext(NonCancellable) {
+                        if (autoLogin) {
+                            sessionStore.saveSession(session)
+                        } else {
+                            sessionStore.saveSessionInMemory(session)
+                        }
+                        savedServerStore?.recordConnectedServer(
+                            serverUrl = normalized,
+                            name = serverName.trim().ifBlank { normalized },
+                            connectedAtEpochMs = System.currentTimeMillis(),
+                        )
+                        savedServerStore?.setAutoLogin(enabled = autoLogin, userId = session.userId)
+                    }
                     _restoreState.value = SessionRestoreState.Idle
                     _authState.value = AuthState.Authenticated(session)
                     LoginResult.Success
@@ -243,6 +277,9 @@ class SessionManager @Inject constructor(
                 } catch (_: Throwable) {
                     // State and cache are still cleared below.
                 }
+                // A manual logout must never be followed by an automatic token login on restart;
+                // the saved server list and device id are intentionally kept.
+                savedServerStore?.setAutoLogin(enabled = false, userId = "")
                 cache.clear()
                 activeServerUrl = null
                 _restoreState.value = SessionRestoreState.Idle
@@ -266,6 +303,8 @@ class SessionManager @Inject constructor(
             SessionVerificationResult.Unauthorized -> {
                 DiagnosticLog.w(TAG, "Session restore unauthorized; local session cleared")
                 sessionStore.clearSession()
+                // A rejected token must not be retried automatically on the next start either.
+                savedServerStore?.setAutoLogin(enabled = false, userId = "")
                 cache.clear()
                 activeServerUrl = null
                 _restoreState.value = SessionRestoreState.Idle

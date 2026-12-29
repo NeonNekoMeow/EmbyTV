@@ -24,6 +24,13 @@ interface EmbyApi {
     @GET
     suspend fun getPublicSystemInfo(@Url url: String): PublicSystemInfoDto
 
+    /**
+     * Public user list shown by the pre-login user picker; [url] must be the absolute endpoint
+     * URL (`ServerUrlNormalizer.endpoint(serverUrl, "Users/Public")`), never the placeholder base.
+     */
+    @GET
+    suspend fun getPublicUsers(@Url url: String): List<PublicUserDto>
+
     /** Username/password login; [url] must be the absolute endpoint URL. Never retried. */
     @POST
     suspend fun authenticateByName(
