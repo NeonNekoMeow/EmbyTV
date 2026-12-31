@@ -73,8 +73,14 @@ class MpvTrackMapperTest {
     fun matching_similarMultipleTracks_usesLanguageTitleCodecAndOrder() {
         val audio1 = PlaybackStream(0, "Audio", "aac", "English Stereo", "eng")
         val audio2 = PlaybackStream(1, "Audio", "ac3", "English 5.1", "eng")
-        val sub1 = PlaybackStream(2, "Subtitle", "srt", "English", "eng", isExternal = true)
-        val sub2 = PlaybackStream(3, "Subtitle", "ass", "English", "eng", isExternal = true)
+        val sub1 = PlaybackStream(
+            2, "Subtitle", "subrip", "English", "eng", isExternal = true,
+            deliveryUrl = "https://host/sub/a.srt?MediaSourceId=src-1",
+        )
+        val sub2 = PlaybackStream(
+            3, "Subtitle", "ass", "English", "eng", isExternal = true,
+            deliveryUrl = "https://host/sub/b.ass?MediaSourceId=src-1",
+        )
         val mapping = MpvTrackMapper.map(
             audioStreams = listOf(audio1, audio2),
             subtitleStreams = listOf(sub1, sub2),

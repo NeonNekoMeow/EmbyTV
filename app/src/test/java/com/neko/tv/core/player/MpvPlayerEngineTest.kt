@@ -709,7 +709,7 @@ class MpvPlayerEngineTest {
         // No default subtitle selected -> engine forces OFF; no first-track fallback.
         assertNull(engine.state.value.selectedAudioTrack)
         assertNull(engine.state.value.selectedSubtitleTrack)
-        assertEquals("no", bridge.sid)
+        assertNull(bridge.sid)
         assertTrue(bridge.setStringCalls.any { it == "sid" to "no" })
         engine.release()
     }
