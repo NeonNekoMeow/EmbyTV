@@ -21,7 +21,6 @@ class HomeDisplayPreferencesTest {
         placeholder: Boolean = false,
     ) = HomeRow(
         key = key,
-        titleRes = 0,
         type = type,
         items = items,
         isPlaceholder = placeholder,
