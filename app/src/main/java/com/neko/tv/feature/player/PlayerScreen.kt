@@ -575,6 +575,22 @@ fun PlayerScreen(
                 )
             }
 
+            val bufferingVisible = uiState.isBuffering || uiState.isPreparing ||
+                uiState.isReloadingStream || uiState.isTrackSwitching
+            val bufferingLabel = stringResource(
+                when {
+                    uiState.isReloadingStream || uiState.isTrackSwitching -> R.string.player_reloading_stream
+                    uiState.isPreparing -> R.string.player_preparing
+                    else -> R.string.player_buffering
+                },
+            )
+            // Prototype z-order: HUD < spinner (11) < info (12) < side mask (15) < side panel (20).
+            PlayerBufferingRing(
+                metrics = metrics,
+                visible = bufferingVisible,
+                label = bufferingLabel,
+            )
+
             PlayerInfoOverlay(
                 metrics = metrics,
                 uiState = uiState,
@@ -593,21 +609,6 @@ fun PlayerScreen(
                 onActivate = { key ->
                     if (panelOpen) activatePanelItem(uiState.openMenu, key)
                 },
-            )
-
-            val bufferingVisible = uiState.isBuffering || uiState.isPreparing ||
-                uiState.isReloadingStream || uiState.isTrackSwitching
-            val bufferingLabel = stringResource(
-                when {
-                    uiState.isReloadingStream || uiState.isTrackSwitching -> R.string.player_reloading_stream
-                    uiState.isPreparing -> R.string.player_preparing
-                    else -> R.string.player_buffering
-                },
-            )
-            PlayerBufferingRing(
-                metrics = metrics,
-                visible = bufferingVisible,
-                label = bufferingLabel,
             )
 
             if (uiState.nextEpisodePrompt != null) {
