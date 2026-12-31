@@ -289,7 +289,9 @@ class Media3PlayerEngine(
                 builder.setMaxAudioChannelCount(it)
             }
             if (cfg.passthroughEnabled) {
-                builder.setPreferredAudioMimeTypes(EngineConfigMappers.media3PassthroughMimeTypes())
+                builder.setPreferredAudioMimeTypes(
+                    *EngineConfigMappers.media3PassthroughMimeTypes().toTypedArray(),
+                )
             }
             builder.setAudioOffloadPreferences(
                 androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
