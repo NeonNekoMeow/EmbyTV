@@ -170,65 +170,12 @@ class OpenSubtitlesRepository(
 
         return withContext(Dispatchers.IO) {
             try {
-                val downloadRequest = Request.Builder()
-                    .url(link)
-                    .header("Api-Key", key)
-                    .header("User-Agent", userAgent)
-                    .header("Accept", "*/*")
-                    .get()
-                    .build()
-                downloadClient.newCall(downloadRequest).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext SubtitleResult.Failure(
-                            errorForCode(response.code, fallback = SubtitleError.DOWNLOAD_FAILED),
-                        )
-                    }
-                    val responseBody = response.body ?: return@withContext
-                        SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
-                    if (responseBody.contentLength() > maxSubtitleBytes) {
-                        return@withContext SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
-                    }
-                    cacheDir.mkdirs()
-                    val safeName = sanitizeFileName(parsed.fileName ?: result.fileName, result.format)
-                    val targetFile = File(cacheDir, "${result.fileId}-$safeName")
-                    val tempFile = File(cacheDir, "${targetFile.name}.part")
-                    var total = 0L
-                    responseBody.byteStream().use { input ->
-                        tempFile.outputStream().use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                total += read
-                                if (total > maxSubtitleBytes) {
-                                    tempFile.delete()
-                                    return@withContext SubtitleResult.Failure(
-                                        SubtitleError.FILE_TOO_LARGE,
-                                    )
-                                }
-                                output.write(buffer, 0, read)
-                            }
-                            output.flush()
-                        }
-                    }
-                    if (total <= 0L) {
-                        tempFile.delete()
-                        return@withContext SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
-                    }
-                    if (targetFile.exists()) targetFile.delete()
-                    if (!tempFile.renameTo(targetFile)) {
-                        tempFile.copyTo(targetFile, overwrite = true)
-                        tempFile.delete()
-                    }
-                    SubtitleResult.Success(
-                        DownloadedSubtitle(
-                            file = targetFile,
-                            fileName = safeName,
-                            format = extensionOrFallback(safeName, result.format),
-                            language = result.language,
-                        ),
-                    )
-                }
+                performFileDownload(
+                    link = link,
+                    key = key,
+                    result = result,
+                    responseFileName = parsed.fileName,
+                )
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (timeout: SocketTimeoutException) {
@@ -238,6 +185,76 @@ class OpenSubtitlesRepository(
             } catch (_: Throwable) {
                 SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
             }
+        }
+    }
+
+    private fun performFileDownload(
+        link: String,
+        key: String,
+        result: SubtitleSearchResult,
+        responseFileName: String?,
+    ): SubtitleResult<DownloadedSubtitle> {
+        val downloadRequest = Request.Builder()
+            .url(link)
+            .header("Api-Key", key)
+            .header("User-Agent", userAgent)
+            .header("Accept", "*/*")
+            .get()
+            .build()
+        downloadClient.newCall(downloadRequest).execute().use { response ->
+            if (!response.isSuccessful) {
+                return SubtitleResult.Failure(
+                    errorForCode(response.code, fallback = SubtitleError.DOWNLOAD_FAILED),
+                )
+            }
+            val responseBody = response.body
+                ?: return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
+            if (responseBody.contentLength() > maxSubtitleBytes) {
+                return SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
+            }
+            cacheDir.mkdirs()
+            val safeName = sanitizeFileName(responseFileName ?: result.fileName, result.format)
+            val targetFile = File(cacheDir, "${result.fileId}-$safeName")
+            val tempFile = File(cacheDir, "${targetFile.name}.part")
+            var total = 0L
+            var tooLarge = false
+            tempFile.outputStream().use { output ->
+                responseBody.byteStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > maxSubtitleBytes) {
+                            tooLarge = true
+                            break
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                }
+            }
+            if (tooLarge) {
+                tempFile.delete()
+                return SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
+            }
+            if (total <= 0L) {
+                tempFile.delete()
+                return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
+            }
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            return SubtitleResult.Success(
+                DownloadedSubtitle(
+                    file = targetFile,
+                    fileName = safeName,
+                    format = extensionOrFallback(safeName, result.format),
+                    language = result.language,
+                ),
+            )
         }
     }
 
