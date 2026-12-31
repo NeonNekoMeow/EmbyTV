@@ -272,9 +272,10 @@ internal fun Modifier.loginHtmlFocusCard(
                 val cornerPx = cornerRadius.toPx()
                 drawRoundRect(
                     color = ring,
-                    topLeft = Offset(-ringPx, -ringPx),
-                    size = Size(size.width + 2f * ringPx, size.height + 2f * ringPx),
-                    cornerRadius = CornerRadius(cornerPx + ringPx, cornerPx + ringPx),
+                    topLeft = Offset(-ringPx / 2f, -ringPx / 2f),
+                    size = Size(size.width + ringPx, size.height + ringPx),
+                    cornerRadius = CornerRadius(cornerPx + ringPx / 2f, cornerPx + ringPx / 2f),
+                    style = Stroke(width = ringPx),
                 )
             }
         }
