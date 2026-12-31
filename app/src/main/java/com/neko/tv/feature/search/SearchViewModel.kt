@@ -191,7 +191,7 @@ class SearchViewModel @Inject constructor(
         val query: String,
         val filter: SearchFilter,
         /** Changing this token forces a new request for the same query/filter (retry/history). */
-        val retryToken: Long = 0L,
+        val retryToken: Int = 0,
     )
 
     private sealed interface SearchOutcome {
