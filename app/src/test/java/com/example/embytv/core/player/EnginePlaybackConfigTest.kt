@@ -193,8 +193,9 @@ class EnginePlaybackConfigTest {
             listOf("c2.android.avc.decoder", "OMX.google.h264.decoder"),
             EngineConfigMappers.keepDecoderList(HwDecMode.SOFTWARE, decoders).map { it.first },
         )
-        // Never starve the player: empty filter falls back to the original list.
-        assertEquals(decoders, EngineConfigMappers.keepDecoderList(HwDecMode.FORCE_HW, listOf("c2.android.avc.decoder" to false)))
+        // Never starve the player: empty filter falls back to the original input list.
+        val softwareOnly = listOf("c2.android.avc.decoder" to false)
+        assertEquals(softwareOnly, EngineConfigMappers.keepDecoderList(HwDecMode.FORCE_HW, softwareOnly))
         assertEquals(emptyList<Pair<String, Boolean>>(), EngineConfigMappers.keepDecoderList(HwDecMode.FORCE_HW, emptyList()))
     }
 
@@ -222,8 +223,8 @@ class EnginePlaybackConfigTest {
         val zoom = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 150)
         assertEquals(2880f, zoom.first, 0.01f)
         assertEquals(1620f, zoom.second, 0.01f)
-        // Zero container stays unchanged (no division by zero).
-        assertEquals(0f to 0f, EngineConfigMappers.media3VideoContainerSize(0f, 1080f, AspectSetting.RATIO_16_9, 150))
+        // Zero-width container returns the container unchanged (no division by zero).
+        assertEquals(0f to 1080f, EngineConfigMappers.media3VideoContainerSize(0f, 1080f, AspectSetting.RATIO_16_9, 150))
 
         assertEquals(0f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.MATCH_SOURCE), 0.001f)
         assertEquals(60f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.FORCE_60), 0.001f)

@@ -221,16 +221,17 @@ class SettingsTest {
         viewModel.start()
         // Let the start() System/Info request settle so only the account call is measured.
         withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingSystemInfo } }
-        assertEquals(0, dispatcher.count("/Users/user-1"))
+        // SessionManager's cold-start verification already performed one GET /Users/user-1.
+        val baseline = dispatcher.count("/Users/user-1")
 
         viewModel.loadCurrentUserIfNeeded()
         withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingUser } }
-        assertEquals(1, dispatcher.count("/Users/user-1"))
+        assertEquals(baseline + 1, dispatcher.count("/Users/user-1"))
 
-        // Same userId within the 120s TTL window: no second GET.
+        // Same userId within the 120s TTL window: no second GET from the ViewModel.
         viewModel.loadCurrentUserIfNeeded()
         Thread.sleep(100)
-        assertEquals(1, dispatcher.count("/Users/user-1"))
+        assertEquals(baseline + 1, dispatcher.count("/Users/user-1"))
         assertEquals("Alice", viewModel.uiState.value.userName)
         assertFalse(viewModel.uiState.value.userLoadFailed)
     }
