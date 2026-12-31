@@ -20,6 +20,7 @@ import com.example.embytv.core.player.PlayerTrack
 import com.example.embytv.core.player.ProgressReporter
 import com.example.embytv.core.player.VideoResizeMode
 import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.KernelPreference
 import com.example.embytv.core.settings.SettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -84,7 +85,13 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session
             val settings = runCatching { settingsStore.snapshot() }.getOrDefault(AppSettings())
-            val engineType = preferences.defaultEngine()
+            // Single source of truth: SettingsStore.kernel; AUTO falls back to the legacy
+            // PlayerPreferences default (MEDIA3 unless the user changed it there).
+            val engineType = when (settings.kernel) {
+                KernelPreference.MEDIA3 -> PlayerEngineType.MEDIA3
+                KernelPreference.MPV -> PlayerEngineType.MPV
+                KernelPreference.AUTO -> preferences.defaultEngine()
+            }
             controller.setEngineType(engineType)
             controller.start(
                 itemId = itemId,

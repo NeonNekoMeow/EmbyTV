@@ -6,6 +6,7 @@ import com.example.embytv.core.detail.ChapterInfo
 import com.example.embytv.core.detail.IntroSegment
 import com.example.embytv.core.logging.DiagnosticLog
 import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.KernelPreference
 import com.example.embytv.core.settings.SubtitlePreference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -81,6 +82,11 @@ data class PlayerSessionState(
     val introSegment: IntroSegment? = null,
     val showSkipIntro: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
+    // --- Stage 6 appended fields (defaults keep old tests compiling) ---
+    val seekStepMs: Long = 10_000L,
+    val subtitleCues: List<String> = emptyList(),
+    val videoFrameRate: Float = 0f,
+    val videoSurfaceType: String = "surface_view",
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
 }
@@ -99,6 +105,7 @@ data class NextEpisodePrompt(
 class PlaybackController(
     private val repository: PlaybackRepository,
     private val engineFactory: PlayerEngineFactory,
+    @Suppress("unused")
     private val preferences: PlayerPreferencesStore,
     private val progressReporter: ProgressReporter,
     private val scope: CoroutineScope,
@@ -152,6 +159,14 @@ class PlaybackController(
     private var preferredSubtitleEmbyIndex: Int? = null
     private var initialSubtitlePreference: SubtitlePreference = SubtitlePreference.SERVER_DEFAULT
 
+    /**
+     * Settings snapshot taken once at session start (and per episode switch); playback changes
+     * never observe the settings Flow mid-session, so nothing here mutates while playing.
+     */
+    private var settingsCache: AppSettings = AppSettings()
+    private val autoSkippedIntros = HashSet<String>()
+    private var autoMpvFallbackUsed: Boolean = false
+
     // Pending local selection applied as soon as the engine publishes its track list.
     private var pendingAudioEmbyIndex: Int? = null
     private var pendingSubtitleApply: Boolean = false
@@ -203,7 +218,10 @@ class PlaybackController(
         hasPreferredSubtitleSelection = false
         preferredSubtitleEmbyIndex = null
         sessionSeriesId = null
+        autoSkippedIntros.clear()
+        autoMpvFallbackUsed = false
         subtitlePreference?.let { initialSubtitlePreference = it }
+        // Seed a fast snapshot; the fresh one is fetched inside prepare's coroutine.
         _state.update {
             it.copy(
                 itemId = itemId,
@@ -211,6 +229,8 @@ class PlaybackController(
                 title = title,
                 currentEpisodeId = itemId,
                 autoPlayNextEnabled = autoPlayNext ?: it.autoPlayNextEnabled,
+                seekStepMs = settingsCache.seekStepSeconds * 1000L,
+                playbackSpeed = settingsCache.defaultSpeed,
                 seekPreviewMs = null,
                 error = null,
                 fallbackNoticeActive = false,
@@ -236,7 +256,6 @@ class PlaybackController(
                 selectedSubtitleTrack = null,
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
-                playbackSpeed = 1.0f,
                 resizeMode = VideoResizeMode.FIT,
             )
         }
@@ -281,6 +300,11 @@ class PlaybackController(
         }
         prepareJob = scope.launch {
             try {
+                // Fresh one-shot settings snapshot for this new session; never observed mid-stream.
+                if (!isReload) {
+                    settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                    autoSkippedIntros.clear()
+                }
                 val engineType = _state.value.engineType
                 val plan = repository.fetchPlan(
                     itemId = request.itemId,
@@ -319,6 +343,7 @@ class PlaybackController(
                         isPreparing = false,
                         isReloadingStream = isReload,
                         transcodeFallbackUsed = fallbackPolicy.isUsed,
+                        seekStepMs = settingsCache.seekStepSeconds * 1000L,
                         unsupportedSubtitleHint = engineType == PlayerEngineType.MEDIA3 &&
                             plan.subtitleStreams.any { stream ->
                                 stream.format.equals("ass", ignoreCase = true) ||
@@ -394,9 +419,12 @@ class PlaybackController(
         } else {
             when (initialSubtitlePreference) {
                 SubtitlePreference.SERVER_DEFAULT -> plan.defaultSubtitleStream?.embyIndex
-                SubtitlePreference.PREFER_CHINESE -> pickChineseSubtitle(plan)?.embyIndex
-                    ?: plan.defaultSubtitleStream?.embyIndex
                 SubtitlePreference.OFF -> null
+                else -> pickPreferredLanguageSubtitle(plan)?.embyIndex
+                    ?: pickBackupLanguageSubtitle(plan)?.embyIndex
+                    ?: plan.defaultSubtitleStream?.embyIndex.takeIf {
+                        initialSubtitlePreference != SubtitlePreference.OFF
+                    }
             }
         }
         pendingSubtitleApply = true
@@ -406,13 +434,37 @@ class PlaybackController(
         }
     }
 
-    private fun pickChineseSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
-        plan.subtitleStreams.firstOrNull { stream ->
-            val lang = stream.language?.lowercase().orEmpty()
-            lang.startsWith("zh") || lang.startsWith("chi") || lang.startsWith("chs") ||
-                lang.startsWith("cht") || lang == "zho"
+    private fun pickPreferredLanguageSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
+        when (initialSubtitlePreference) {
+            SubtitlePreference.PREFER_CHINESE,
+            SubtitlePreference.PREFER_ZH_HANT,
+            -> pickSubtitleByLanguage(plan, listOf("zh", "chi", "chs", "cht", "zho"))
+            SubtitlePreference.PREFER_ENGLISH -> pickSubtitleByLanguage(plan, listOf("en", "eng"))
+            SubtitlePreference.PREFER_JAPANESE -> pickSubtitleByLanguage(plan, listOf("ja", "jpn"))
+            else -> null
         }
 
+    private fun pickBackupLanguageSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
+        when (settingsCache.subtitleLangBackup) {
+            com.example.embytv.core.settings.SubtitleLanguageBackup.ZH_HANS ->
+                pickSubtitleByLanguage(plan, listOf("zh", "chi", "chs", "zho"))
+            com.example.embytv.core.settings.SubtitleLanguageBackup.EN ->
+                pickSubtitleByLanguage(plan, listOf("en", "eng"))
+            com.example.embytv.core.settings.SubtitleLanguageBackup.OFF -> null
+        }
+
+    private fun pickSubtitleByLanguage(plan: PlaybackSessionPlan, prefixes: List<String>): PlaybackStream? =
+        plan.subtitleStreams
+            .asSequence()
+            .filter { stream -> !stream.isForced }
+            .filter { stream -> stream.language != null }
+            .sortedBy { it.embyIndex }
+            .firstOrNull { stream ->
+                val lang = stream.language?.lowercase().orEmpty()
+                prefixes.any { prefix -> lang.startsWith(prefix) }
+            }
+
+    /** Pure JVM subtitle pick shared with tests: preferred language, then backup, then default. */
     private fun selectedSubtitleEmbyIndex(
         state: PlayerSessionState,
         plan: PlaybackSessionPlan? = state.plan,
@@ -432,7 +484,7 @@ class PlaybackController(
         val existing = engine
         if (existing != null && existing.type == type) return existing
         releaseEngine()
-        val created = engineFactory.create(type)
+        val created = engineFactory.create(type, EnginePlaybackConfig.from(settingsCache, type))
         engine = created
         bindEngine(created)
         created.setPlaybackSpeed(_state.value.playbackSpeed)
@@ -460,11 +512,14 @@ class PlaybackController(
                         selectedAudioTrack = snapshot.selectedAudioTrack,
                         selectedSubtitleTrack = snapshot.selectedSubtitleTrack,
                         isReloadingStream = it.isReloadingStream && !snapshot.isReady,
+                        subtitleCues = snapshot.subtitleCues,
+                        videoFrameRate = snapshot.videoFrameRate,
                     )
                 }
                 if (snapshot.isReady) {
                     applyPendingSelections(created, snapshot)
                     evaluateIntroVisibility()
+                    maybeAutoSkipIntro()
                 }
                 onPositionOrStateChanged(previousSnapshot, snapshot)
                 previousSnapshot = snapshot
@@ -475,6 +530,25 @@ class PlaybackController(
                 if (engine === created) onEngineError()
             }
         }
+    }
+
+    /**
+     * Auto skip intro: pure in-memory decision over the resolved segment; the seek goes through
+     * the ordinary local seek channel, so zero PlaybackInfo calls are involved. `0` disables it.
+     */
+    private fun maybeAutoSkipIntro() {
+        val state = _state.value
+        val segment = state.introSegment ?: return
+        val threshold = settingsCache.skipIntroThresholdSeconds
+        if (threshold <= 0) return
+        val lengthMs = segment.endMs - segment.startMs
+        if (lengthMs <= 0L || lengthMs > threshold * 1000L) return
+        val position = state.positionMs
+        if (position < segment.startMs || position >= segment.endMs - INTRO_MIN_REMAINING_MS) return
+        val key = "${state.itemId}:${segment.startMs}"
+        if (!autoSkippedIntros.add(key)) return
+        DiagnosticLog.i(TAG, "Auto skip intro at ${position}ms -> ${segment.endMs}ms")
+        seekTo(segment.endMs)
     }
 
     private fun applyPendingSelections(engine: PlayerEngine, snapshot: PlayerEngineState) {
@@ -722,7 +796,7 @@ class PlaybackController(
         }
     }
 
-    /** Global DirectPlay -> Transcode fallback: at most once per play session. */
+    /** Global DirectPlay -> Transcode fallback, then a one-shot AUTO kernel mpv fallback. */
     private fun onEngineError() {
         val state = _state.value
         if (state.isEpisodeSwitching || state.isPreparing) return
@@ -750,17 +824,30 @@ class PlaybackController(
                 audioStreamIndex = state.selectedAudioTrack?.embyIndex,
                 subtitleStreamIndex = selectedSubtitleEmbyIndex(state),
             )
-        } else {
-            DiagnosticLog.e(TAG, "Playback failed; showing error state")
-            retryInFlight.set(false)
-            progressReporter.cancelLoop()
-            _state.update {
-                it.copy(
-                    isPlaying = false,
-                    isReloadingStream = false,
-                    error = PlayerErrorKind.PLAYBACK_FAILED,
-                )
-            }
+            return
+        }
+        // One-shot AUTO kernel fallback: Media3 exhausted its recoverable fallbacks and the user
+        // left the kernel on AUTO. Reuse the internal switch path (0 extra PlaybackInfo/Playing).
+        if (settingsCache.kernel == KernelPreference.AUTO &&
+            state.engineType == PlayerEngineType.MEDIA3 &&
+            !autoMpvFallbackUsed &&
+            !state.isSwitchingEngine
+        ) {
+            autoMpvFallbackUsed = true
+            val resumeFrom = state.positionMs.coerceAtLeast(0L)
+            DiagnosticLog.w(TAG, "AUTO kernel: switching to mpv once at ${resumeFrom}ms")
+            switchToEngineType(PlayerEngineType.MPV, resumeFrom)
+            return
+        }
+        DiagnosticLog.e(TAG, "Playback failed; showing error state")
+        retryInFlight.set(false)
+        progressReporter.cancelLoop()
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isReloadingStream = false,
+                error = PlayerErrorKind.PLAYBACK_FAILED,
+            )
         }
     }
 
@@ -772,14 +859,21 @@ class PlaybackController(
 
     /** Manual engine switching: reuses the current plan and position with zero PlaybackInfo calls. */
     fun switchEngine() {
+        switchToEngineType(_state.value.engineType.other, resumePositionMs = null)
+    }
+
+    /**
+     * Shared switch implementation for both the manual toggle and the one-shot AUTO kernel mpv
+     * fallback: reuses the current plan (0 PlaybackInfo) and position; [resumePositionMs] `null`
+     * means "read the live engine position".
+     */
+    private fun switchToEngineType(target: PlayerEngineType, resumePositionMs: Long?) {
         scope.launch {
             engineMutex.withLock {
                 if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return@withLock
-                val target = _state.value.engineType.other
                 val plan = _state.value.plan
                 if (plan == null) {
                     _state.update { it.copy(engineType = target) }
-                    preferences.setDefaultEngine(target)
                     fallbackPolicy = DirectPlayFallbackPolicy()
                     prepare(enableDirectPlay = true, newSession = true)
                     return@withLock
@@ -787,7 +881,7 @@ class PlaybackController(
 
                 _state.update { it.copy(isSwitchingEngine = true) }
                 prepareJob?.cancel()
-                val savedPosition = currentPositionMs()
+                val savedPosition = resumePositionMs?.coerceAtLeast(0L) ?: currentPositionMs()
                 val wasPlaying = _state.value.isPlaying || playingRequested
                 val speed = _state.value.playbackSpeed
                 val resize = _state.value.resizeMode
@@ -800,7 +894,7 @@ class PlaybackController(
 
                 releaseEngine()
                 try {
-                    val created = engineFactory.create(target)
+                    val created = engineFactory.create(target, EnginePlaybackConfig.from(settingsCache, target))
                     engine = created
                     bindEngine(created)
                     created.setPlaybackSpeed(speed)
@@ -818,7 +912,6 @@ class PlaybackController(
                         created.play()
                         playingRequested = true
                     }
-                    preferences.setDefaultEngine(target)
                     _state.update {
                         it.copy(
                             engineType = target,
@@ -1145,6 +1238,9 @@ class PlaybackController(
                 }
 
                 val settings = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                settingsCache = settings
+                autoMpvFallbackUsed = false
+                autoSkippedIntros.clear()
                 val request = PlaybackRequest(episodeId, null, episodeName)
                 currentRequest = request
                 _state.update {
@@ -1154,6 +1250,8 @@ class PlaybackController(
                         currentEpisodeId = episodeId,
                         title = episodeName.ifBlank { it.title },
                         autoPlayNextEnabled = settings.autoPlayNext,
+                        seekStepMs = settings.seekStepSeconds * 1000L,
+                        playbackSpeed = settings.defaultSpeed,
                     )
                 }
 

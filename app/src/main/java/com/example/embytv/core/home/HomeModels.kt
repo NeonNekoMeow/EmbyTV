@@ -24,6 +24,8 @@ data class HomeItem(
     val backdropTag: String? = null,
     val overview: String? = null,
     val primaryImageAspectRatio: Double? = null,
+    /** `UserData.Played`; drives the local `hideWatched` home filter (0 network). */
+    val isPlayed: Boolean = false,
 ) {
     val hasProgress: Boolean
         get() = playbackPositionTicks > 0L

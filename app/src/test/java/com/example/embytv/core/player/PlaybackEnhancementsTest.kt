@@ -79,7 +79,7 @@ class PlaybackEnhancementsTest {
         scope: CoroutineScope,
         defaultEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
         extrasSource: FakePlayerExtrasSource = FakePlayerExtrasSource(),
-        settings: AppSettings = AppSettings(),
+        settings: AppSettings = AppSettings(kernel = com.example.embytv.core.settings.KernelPreference.MEDIA3),
         directPlayRepository: Boolean = true,
         autoReady: Boolean = true,
         durationMs: Long = 600_000L,
@@ -716,5 +716,44 @@ class PlaybackEnhancementsTest {
         }
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    /**
+     * Stage 6 AUTO-kernel rule: with kernel=AUTO, after the DirectPlay→transcode fallback is
+     * exhausted the controller switches to mpv exactly once (0 extra PlaybackInfo/Playing) and
+     * only shows the terminal error when mpv also fails or the fallback was already used.
+     */
+    @Test
+    fun autoKernel_media3TranscodeExhausted_fallsBackToMpvOnceThenErrors() = runTest {
+        controller = createController(
+            scope = this,
+            settings = AppSettings(kernel = com.example.embytv.core.settings.KernelPreference.AUTO),
+        )
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("initial direct plan") { controller.state.value.plan?.isDirectPlay == true }
+        assertEquals(PlayerEngineType.MEDIA3, factory.latest().type)
+
+        // First failure: DirectPlay -> transcode (same kernel).
+        factory.latest().emitError()
+        waitFor("transcode plan") { controller.state.value.plan?.isDirectPlay == false }
+        assertEquals(2, repository.playbackInfoRequests.size)
+
+        // Second failure: AUTO one-shot mpv fallback, reusing the plan (no new PlaybackInfo).
+        factory.latest().emitError()
+        waitFor("mpv engine created") {
+            factory.latest().type == PlayerEngineType.MPV && !controller.state.value.isSwitchingEngine
+        }
+        runCurrent()
+        assertEquals(2, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+
+        // mpv failing too -> terminal error; the mpv fallback is never retried.
+        factory.latest().emitError()
+        waitFor("terminal error") {
+            controller.state.value.error == PlayerErrorKind.PLAYBACK_FAILED
+        }
+        assertEquals(2, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size >= 1 }
     }
 }

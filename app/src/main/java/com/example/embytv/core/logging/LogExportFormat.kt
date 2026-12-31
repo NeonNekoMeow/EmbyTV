@@ -58,13 +58,13 @@ object DiagnosticLogFormatter {
         return text.trimEnd('\n').count { it == '\n' } + 1
     }
 
-    private fun formatEntry(entry: DiagnosticLogEntry): String {
+    internal fun formatEntry(entry: DiagnosticLogEntry): String {
         val safeMessage = singleLine(LogRedactor.sanitizeText(entry.message))
         val safeTag = singleLine(entry.tag)
         return "${formatTimestamp(entry.timestampMillis)} ${entry.level.label}/$safeTag: $safeMessage"
     }
 
-    private fun singleLine(value: String): String = LogRedactor.sanitizeText(value)
+    internal fun singleLine(value: String): String = LogRedactor.sanitizeText(value)
         .replace("\r\n", " ")
         .replace('\n', ' ')
         .replace('\r', ' ')

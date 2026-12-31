@@ -16,6 +16,8 @@ data class PlayerEngineState(
     val subtitleTracks: List<PlayerTrack> = emptyList(),
     val selectedAudioTrack: PlayerTrack? = null,
     val selectedSubtitleTrack: PlayerTrack? = null,
+    val videoFrameRate: Float = 0f,
+    val subtitleCues: List<String> = emptyList(),
 )
 
 /** Local picture scaling mode; never triggers network traffic. */
@@ -40,10 +42,20 @@ interface PlayerEngine {
     fun selectSubtitleTrack(track: PlayerTrack?)
     fun setPlaybackSpeed(speed: Float) {}
     fun setResizeMode(mode: VideoResizeMode) {}
+
+    /**
+     * Applies settings-derived runtime parameters that are not fixed at construction time.
+     * Default no-op keeps existing fake engines compiling without changes.
+     */
+    fun applyPlaybackSettings(config: EnginePlaybackConfig) {}
+
     fun release()
 }
 
 /** Creates one engine at a time; injected into PlaybackController. */
 interface PlayerEngineFactory {
     fun create(type: PlayerEngineType): PlayerEngine
+
+    /** Optional config-aware overload; the default delegates to the single-arg factory. */
+    fun create(type: PlayerEngineType, config: EnginePlaybackConfig): PlayerEngine = create(type)
 }

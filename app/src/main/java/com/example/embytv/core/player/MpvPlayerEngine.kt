@@ -29,6 +29,7 @@ class MpvPlayerEngine(
     private val context: Context,
     bridgeFactory: MpvBridge.Factory,
     private val sessionProvider: SessionSnapshotProvider,
+    private val playbackConfig: EnginePlaybackConfig = EnginePlaybackConfig.DEFAULT,
 ) : PlayerEngine {
 
     override val type: PlayerEngineType = PlayerEngineType.MPV
@@ -67,6 +68,7 @@ class MpvPlayerEngine(
                 if (initialized && !released.get()) {
                     bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
                     applyResizeMode()
+                    applyMpvRuntimeProperties()
                 }
                 return
             }
@@ -96,6 +98,9 @@ class MpvPlayerEngine(
                 "time-pos" -> _state.update { it.copy(positionMs = (value * 1000.0).toLong().coerceAtLeast(0L)) }
                 "duration" -> _state.update {
                     if (value > 0) it.copy(durationMs = (value * 1000.0).toLong()) else it
+                }
+                "container-fps" -> _state.update {
+                    if (value > 0) it.copy(videoFrameRate = value.toFloat()) else it
                 }
             }
         }
@@ -147,9 +152,9 @@ class MpvPlayerEngine(
                 "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} " +
                     "externalSubs=${plan.externalSubtitles.size}",
             )
-            bridge.setOptionString("vo", "gpu")
+            bridge.setOptionString("vo", playbackConfig.mpvVideoOutput.mpvValue)
             bridge.setOptionString("ao", "audiotrack")
-            bridge.setOptionString("hwdec", "auto-safe")
+            bridge.setOptionString("hwdec", EngineConfigMappers.mpvHwdec(playbackConfig.hwDec))
             bridge.setOptionString("keep-open", "no")
             bridge.setOptionString("input-default-bindings", "no")
             bridge.setOptionString("osc", "no")
@@ -157,6 +162,16 @@ class MpvPlayerEngine(
             bridge.setOptionString("terminal", "no")
             bridge.setOptionString("force-window", "yes")
             bridge.setOptionString("idle", "no")
+            bridge.setOptionString("gpu-api", playbackConfig.mpvGpuApi.mpvValue)
+            bridge.setOptionString("scale", playbackConfig.mpvScaleAlgorithm.mpvValue)
+            bridge.setOptionString("tone-mapping", playbackConfig.mpvTonemap.mpvValue)
+            bridge.setOptionString("sub-ass-override", playbackConfig.assOverride.mpvValue)
+            bridge.setOptionString("cache-secs", EngineConfigMappers.mpvCacheSecs(playbackConfig.bufferStrategy))
+            if (playbackConfig.maxCacheMb > 0) {
+                val bytes = (playbackConfig.maxCacheMb.toLong() * 1024L * 1024L).toString()
+                bridge.setOptionString("demuxer-max-bytes", bytes)
+                bridge.setOptionString("demuxer-max-back-bytes", (bytes.toLong() / 2L).toString())
+            }
             bridge.init()
             initialized = true
             bridge.addObserver(observer)
@@ -166,6 +181,8 @@ class MpvPlayerEngine(
             bridge.observeProperty("core-idle", MPV_FORMAT_FLAG)
             bridge.observeProperty("eof-reached", MPV_FORMAT_FLAG)
             bridge.observeProperty("track-list/count", MPV_FORMAT_INT64)
+            bridge.observeProperty("container-fps", MPV_FORMAT_DOUBLE)
+            logEngineInfo()
         } else {
             DiagnosticLog.i(
                 TAG,
@@ -183,6 +200,7 @@ class MpvPlayerEngine(
         attachedSurface?.let(bridge::attachSurface)
         bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
         applyResizeMode()
+        applyMpvRuntimeProperties()
         requestAudioFocus()
 
         val startSeconds = startPositionMs.coerceAtLeast(0L) / 1000.0
@@ -256,6 +274,11 @@ class MpvPlayerEngine(
         if (!released.get() && initialized) applyResizeMode()
     }
 
+    /** Applies runtime-tunable settings; init-only options are fixed at first prepare. */
+    override fun applyPlaybackSettings(config: EnginePlaybackConfig) {
+        if (!released.get() && initialized) applyMpvRuntimeProperties()
+    }
+
     private fun applyResizeMode() {
         when (resizeMode) {
             VideoResizeMode.FIT -> {
@@ -266,6 +289,91 @@ class MpvPlayerEngine(
                 bridge.setPropertyString("video-unscaled", "no")
                 bridge.setPropertyString("panscan", "1.0")
             }
+        }
+        applyMpvVideoSync()
+    }
+
+    /**
+     * Settings-derived runtime properties, re-applied on file-loaded because mpv resets them
+     * per file. All values are machine strings/doubles derived in EngineConfigMappers.
+     */
+    private fun applyMpvRuntimeProperties() {
+        if (released.get() || !initialized) return
+        val config = playbackConfig
+        bridge.setPropertyDouble("video-zoom", EngineConfigMappers.mpvVideoZoom(config.zoomPercent))
+        bridge.setPropertyString(
+            "video-aspect-override",
+            EngineConfigMappers.mpvAspectOverride(config.aspect),
+        )
+        bridge.setPropertyString(
+            "audio-channels",
+            EngineConfigMappers.mpvAudioChannels(config.audioOutputChannels),
+        )
+        bridge.setPropertyString(
+            "audio-spdif",
+            if (config.passthroughEnabled) "ac3,dts,eac3" else "",
+        )
+        bridge.setPropertyString("af", if (config.nightMode) "loudnorm" else "")
+        bridge.setPropertyDouble("volume", config.defaultVolumePercent.toDouble())
+        bridge.setPropertyDouble("audio-delay", EngineConfigMappers.audioDelaySeconds(config.audioDelayMs))
+        applyMpvSubtitleProperties()
+        applyMpvVideoSync()
+    }
+
+    /** Subtitle style/size/position/delay via mpv sub-* properties. */
+    private fun applyMpvSubtitleProperties() {
+        val config = playbackConfig
+        bridge.setPropertyDouble("sub-scale", EngineConfigMappers.mpvSubScale(config.subtitleSizePercent))
+        bridge.setPropertyString("sub-pos", EngineConfigMappers.mpvSubPos(config.subtitlePosition))
+        bridge.setPropertyDouble("sub-delay", EngineConfigMappers.mpvSubDelaySeconds(config.subtitleDelayTenths))
+        when (config.subtitleStyle) {
+            com.example.embytv.core.settings.SubtitleStyleMode.DEFAULT -> {
+                bridge.setPropertyString("sub-border-size", "1.5")
+                bridge.setPropertyString("sub-border-color", "#FF000000")
+                bridge.setPropertyString("sub-back-color", "#00000000")
+                bridge.setPropertyString("sub-color", "#FFFFFFFF")
+                bridge.setPropertyString("sub-shadow-offset", "0")
+            }
+            com.example.embytv.core.settings.SubtitleStyleMode.OUTLINE -> {
+                bridge.setPropertyString("sub-border-size", "2.5")
+                bridge.setPropertyString("sub-border-color", "#FF000000")
+                bridge.setPropertyString("sub-back-color", "#00000000")
+                bridge.setPropertyString("sub-color", "#FFFFFFFF")
+            }
+            com.example.embytv.core.settings.SubtitleStyleMode.TRANSLUCENT_BG -> {
+                bridge.setPropertyString("sub-border-size", "0")
+                bridge.setPropertyString("sub-back-color", "#8C000000")
+                bridge.setPropertyString("sub-color", "#FFFFFFFF")
+            }
+            com.example.embytv.core.settings.SubtitleStyleMode.PURE_WHITE -> {
+                bridge.setPropertyString("sub-border-size", "0")
+                bridge.setPropertyString("sub-border-color", "#00000000")
+                bridge.setPropertyString("sub-back-color", "#00000000")
+                bridge.setPropertyString("sub-color", "#FFFFFFFF")
+                bridge.setPropertyString("sub-shadow-offset", "0")
+            }
+        }
+    }
+
+    /** Single convergence point for `video-sync` so writers never overwrite each other. */
+    private fun applyMpvVideoSync() {
+        val interpolation = playbackConfig.mpvMotionInterpolation
+        val matchSource = playbackConfig.refreshRateMode ==
+            com.example.embytv.core.settings.RefreshRateMode.MATCH_SOURCE
+        bridge.setPropertyString(
+            "video-sync",
+            if (interpolation || matchSource) "display-resample" else "audio",
+        )
+    }
+
+    /** One sanitized log line: mpv version string + hwdec option, never URLs or tokens. */
+    private fun logEngineInfo() {
+        runCatching { bridge.getPropertyString("mpv-version") }.getOrNull()?.let { version ->
+            DiagnosticLog.i(
+                TAG,
+                "Engine ready kernel=mpv hwdec=${EngineConfigMappers.mpvHwdec(playbackConfig.hwDec)} " +
+                    "version=${version.take(48)}",
+            )
         }
     }
 

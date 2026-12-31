@@ -5,174 +5,107 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * Hand-drawn local icons for the login flow (Emby double-diamond logo, server, user, lock,
- * check, warning). No new icon dependency; stroke styling mirrors the design prototype.
+ * Local icons rebuilt 1:1 from the HTML login prototype `I` map (`emby-login(1).html`),
+ * painted white so `Icon(tint = ...)` applies the component color.
  */
 object LoginIcons {
 
-    /** Emby double diamond: one translucent full shape + one solid inner shape. */
-    fun embyLogo(tint: Color): ImageVector = ImageVector.Builder(
-        name = "EmbyLogo",
-        defaultWidth = 28.dp,
-        defaultHeight = 28.dp,
+    private fun builder(name: String): ImageVector.Builder = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f,
-    ).apply {
-        path(fill = SolidColor(tint), fillAlpha = 0.35f) {
-            moveTo(12f, 3f)
-            lineTo(20.5f, 12f)
-            lineTo(12f, 21f)
-            lineTo(3.5f, 12f)
-            close()
-        }
-        path(fill = SolidColor(tint)) {
-            moveTo(12f, 7.2f)
-            lineTo(17.3f, 12f)
-            lineTo(12f, 16.8f)
-            lineTo(6.7f, 12f)
-            close()
-        }
+    )
+
+    /** Emby double diamond: outer shape at 35% opacity + solid inner diamond. */
+    val EmbyLogo: ImageVector = builder("LoginEmbyLogo").apply {
+        addPath(
+            pathData = addPathNodes("M12 3l8.5 9-8.5 9L3.5 12z"),
+            fill = SolidColor(Color.White),
+            fillAlpha = 0.35f,
+        )
+        addPath(
+            pathData = addPathNodes("M12 7.2l5.3 4.8-5.3 4.8L6.7 12z"),
+            fill = SolidColor(Color.White),
+        )
     }.build()
 
-    private const val STROKE = 2f
-
-    private fun stroked(builder: ImageVector.Builder.() -> Unit): ImageVector.Builder.() -> Unit =
-        builder
-
-    val Server: ImageVector = ImageVector.Builder(
-        name = "LoginServer",
-        defaultWidth = 20.dp,
-        defaultHeight = 20.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color(0xFFFFFFFF)),
-            strokeLineWidth = STROKE,
+    /** Two stacked server bays with status dots. */
+    val Server: ImageVector = builder("LoginServer").apply {
+        addPath(
+            pathData = addPathNodes(
+                "M5.2 4.4h13.6a2 2 0 0 1 2 2v2.4a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2V6.4a2 2 0 0 1 2-2z" +
+                    "M5.2 13.2h13.6a2 2 0 0 1 2 2v2.4a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2v-2.4a2 2 0 0 1 2-2z" +
+                    "M7 7.6h.01M7 16.4h.01",
+            ),
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(5.2f, 4.4f)
-            horizontalLineTo(18.8f)
-            arcTo(2f, 2f, 0f, false, true, 20.8f, 6.4f)
-            verticalLineTo(8.8f)
-            arcTo(2f, 2f, 0f, false, true, 18.8f, 10.8f)
-            horizontalLineTo(5.2f)
-            arcTo(2f, 2f, 0f, false, true, 3.2f, 8.8f)
-            verticalLineTo(6.4f)
-            arcTo(2f, 2f, 0f, false, true, 5.2f, 4.4f)
-            close()
-            moveTo(5.2f, 13.2f)
-            horizontalLineTo(18.8f)
-            arcTo(2f, 2f, 0f, false, true, 20.8f, 15.2f)
-            verticalLineTo(17.6f)
-            arcTo(2f, 2f, 0f, false, true, 18.8f, 19.6f)
-            horizontalLineTo(5.2f)
-            arcTo(2f, 2f, 0f, false, true, 3.2f, 17.6f)
-            verticalLineTo(15.2f)
-            arcTo(2f, 2f, 0f, false, true, 5.2f, 13.2f)
-            close()
-            moveTo(7f, 7.6f)
-            lineTo(7.01f, 7.6f)
-            moveTo(7f, 16.4f)
-            lineTo(7.01f, 16.4f)
-        }
+        )
     }.build()
 
-    val User: ImageVector = ImageVector.Builder(
-        name = "LoginUser",
-        defaultWidth = 20.dp,
-        defaultHeight = 20.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color(0xFFFFFFFF)),
-            strokeLineWidth = STROKE,
+    /** Account head + shoulders. */
+    val User: ImageVector = builder("LoginUser").apply {
+        addPath(
+            pathData = addPathNodes(
+                "M12 4.2a4 4 0 1 0 0 8a4 4 0 1 0 0-8z" +
+                    "M4.6 20.2a7.6 7.6 0 0 1 14.8 0",
+            ),
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
             strokeLineCap = StrokeCap.Round,
-        ) {
-            moveTo(12f, 4.2f)
-            arcTo(4f, 4f, 0f, true, true, 11.99f, 4.2f)
-            close()
-            moveTo(4.6f, 20.2f)
-            arcTo(7.6f, 7.6f, 0f, false, true, 19.4f, 20.2f)
-        }
+        )
     }.build()
 
-    val Lock: ImageVector = ImageVector.Builder(
-        name = "LoginLock",
-        defaultWidth = 20.dp,
-        defaultHeight = 20.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color(0xFFFFFFFF)),
-            strokeLineWidth = STROKE,
+    /** Padlock. */
+    val Lock: ImageVector = builder("LoginLock").apply {
+        addPath(
+            pathData = addPathNodes(
+                "M7 10.4h10a2.6 2.6 0 0 1 2.6 2.6v4.6a2.6 2.6 0 0 1-2.6 2.6H7a2.6 2.6 0 0 1-2.6-2.6V13A2.6 2.6 0 0 1 7 10.4z" +
+                    "M8.2 10.4V7.8a3.8 3.8 0 0 1 7.6 0v2.6",
+            ),
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(7f, 10.4f)
-            horizontalLineTo(17f)
-            arcTo(2.6f, 2.6f, 0f, false, true, 19.6f, 13f)
-            verticalLineTo(17.6f)
-            arcTo(2.6f, 2.6f, 0f, false, true, 17f, 20.2f)
-            horizontalLineTo(7f)
-            arcTo(2.6f, 2.6f, 0f, false, true, 4.4f, 17.6f)
-            verticalLineTo(13f)
-            arcTo(2.6f, 2.6f, 0f, false, true, 7f, 10.4f)
-            close()
-            moveTo(8.2f, 10.4f)
-            verticalLineTo(7.8f)
-            arcTo(3.8f, 3.8f, 0f, false, true, 15.8f, 7.8f)
-            verticalLineTo(10.4f)
-        }
+        )
     }.build()
 
-    val Check: ImageVector = ImageVector.Builder(
-        name = "LoginCheck",
-        defaultWidth = 48.dp,
-        defaultHeight = 48.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color(0xFFFFFFFF)),
+    /** Success checkmark. */
+    val Check: ImageVector = builder("LoginCheck").apply {
+        addPath(
+            pathData = addPathNodes("M4.5 12.5l5 5 10-11"),
+            fill = null,
+            stroke = SolidColor(Color.White),
             strokeLineWidth = 2.8f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(4.5f, 12.5f)
-            lineTo(9.5f, 17.5f)
-            lineTo(19.5f, 6.5f)
-        }
+        )
     }.build()
 
-    val Warning: ImageVector = ImageVector.Builder(
-        name = "LoginWarning",
-        defaultWidth = 16.dp,
-        defaultHeight = 16.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color(0xFFFFFFFF)),
+    /** Error row warning circle with exclamation mark. */
+    val Warning: ImageVector = builder("LoginWarning").apply {
+        addPath(
+            pathData = addPathNodes("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7.6v5.8"),
+            fill = null,
+            stroke = SolidColor(Color.White),
             strokeLineWidth = 2.2f,
             strokeLineCap = StrokeCap.Round,
-        ) {
-            moveTo(12f, 3f)
-            arcTo(9f, 9f, 0f, true, true, 11.99f, 3f)
-            close()
-            moveTo(12f, 7.6f)
-            lineTo(12f, 13.4f)
-        }
-        path(fill = SolidColor(Color(0xFFFFFFFF))) {
+        )
+        path(fill = SolidColor(Color.White)) {
             moveTo(12f, 15.5f)
-            arcTo(1.1f, 1.1f, 0f, true, true, 11.99f, 15.5f)
+            arcToRelative(1.1f, 1.1f, 0f, true, false, 0f, 2.2f)
+            arcToRelative(1.1f, 1.1f, 0f, true, false, 0f, -2.2f)
             close()
         }
     }.build()

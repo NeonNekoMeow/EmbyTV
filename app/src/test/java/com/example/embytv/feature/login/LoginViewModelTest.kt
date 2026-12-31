@@ -19,6 +19,7 @@ import com.example.embytv.core.network.NetworkRequestLimiter
 import com.example.embytv.core.network.cache.TtlCache
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -112,9 +113,11 @@ class LoginViewModelTest {
     fun connect_repeatedWhileInFlight_sendsOneProbe_andEntersUsersStep() = runBlocking {
         val requestReceived = CountDownLatch(1)
         val releaseResponse = CountDownLatch(1)
+        val probeRequests = AtomicInteger(0)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 if (request.method == "GET" && request.path == "/System/Info/Public") {
+                    probeRequests.incrementAndGet()
                     requestReceived.countDown()
                     releaseResponse.await(5, TimeUnit.SECONDS)
                     return publicInfoJson(serverName = "Living Room", version = "4.8.0.0")
@@ -143,7 +146,9 @@ class LoginViewModelTest {
             assertEquals(serverUrl, users.connectedServerUrl)
             assertEquals("Living Room", users.serverName)
             assertEquals("4.8.0.0", users.serverVersion)
-            assertEquals(1, server.requestCount)
+            // The follow-up GET /Users/Public may already be in flight; only the probe count
+            // matters for the in-flight lock assertion.
+            assertEquals(1, probeRequests.get())
         } finally {
             releaseResponse.countDown()
         }

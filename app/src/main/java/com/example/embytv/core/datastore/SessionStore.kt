@@ -92,6 +92,9 @@ class SessionStore @Inject constructor(
         return runBlocking { ensureLoaded() }
     }
 
+    /** Never blocks: returns the warmed snapshot or null if DataStore is still loading. */
+    override fun peekSnapshot(): SessionSnapshot? = if (loaded) _snapshot.value else null
+
     /**
      * Returns the persisted random device id, creating and storing a UUID on first use.
      * Safe to call concurrently: the DataStore edit lambda is the final authority.

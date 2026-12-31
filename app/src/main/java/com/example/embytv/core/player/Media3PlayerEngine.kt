@@ -10,10 +10,13 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.embytv.core.logging.DiagnosticLog
+import com.example.embytv.core.settings.HwDecMode
+import com.example.embytv.core.settings.ResolutionCap
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class Media3PlayerEngine(
     private val context: Context,
     okHttpClient: OkHttpClient,
+    private val playbackConfig: EnginePlaybackConfig = EnginePlaybackConfig.DEFAULT,
 ) : PlayerEngine {
 
     override val type: PlayerEngineType = PlayerEngineType.MEDIA3
@@ -50,17 +54,65 @@ class Media3PlayerEngine(
     private var pendingAudioStreamIndex: Int? = null
     private var pendingSubtitleStreamIndex: Int? = null
     private var lastLoggedPlaybackState: Int = Player.STATE_IDLE
+    private var nightCompressor: android.media.audiofx.DynamicsProcessing? = null
 
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .build()
 
-    private val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(okHttpClient)))
-        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-        .setHandleAudioBecomingNoisy(true)
-        .build()
+    private val player: ExoPlayer = buildPlayer(okHttpClient)
+
+    /**
+     * Builds ExoPlayer with settings applied at construction time: codec selection follows the
+     * hardware-decode preference and LoadControl follows the buffer strategy / cache budget.
+     */
+    private fun buildPlayer(okHttpClient: OkHttpClient): ExoPlayer {
+        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+        when (playbackConfig.hwDec) {
+            HwDecMode.AUTO -> Unit
+            HwDecMode.FORCE_HW, HwDecMode.SOFTWARE -> renderersFactory.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresHardwareAccelerated ->
+                val all = androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
+                    .getDecoderInfos(mimeType, requiresSecureDecoder, requiresHardwareAccelerated)
+                val filtered = all.filter { info ->
+                    EngineConfigMappers.keepDecoder(
+                        mode = playbackConfig.hwDec,
+                        name = info.name,
+                        isHwFlag = android.os.Build.VERSION.SDK_INT >= 29 && info.hardwareAccelerated,
+                    )
+                }
+                filtered.ifEmpty { all }
+            }
+        }
+        val builder = ExoPlayer.Builder(context)
+            .setRenderersFactory(renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(okHttpClient)))
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+        val bufferSpec = EngineConfigMappers.media3BufferSpec(
+            strategy = playbackConfig.bufferStrategy,
+            maxCacheMb = playbackConfig.maxCacheMb,
+        )
+        if (playbackConfig.bufferStrategy != com.example.embytv.core.settings.BufferStrategy.BALANCED ||
+            playbackConfig.maxCacheMb > 0
+        ) {
+            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    bufferSpec.minBufferMs,
+                    bufferSpec.maxBufferMs,
+                    bufferSpec.playbackStartMs,
+                    bufferSpec.rebufferStartMs,
+                )
+                .setPrioritizeTimeOverSizeThresholds(playbackConfig.maxCacheMb > 0)
+                .apply {
+                    bufferSpec.targetBufferBytes?.let { setTargetBufferBytes(it) }
+                }
+                .build()
+            builder.setLoadControl(loadControl)
+        }
+        return builder.build()
+    }
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -77,7 +129,10 @@ class Media3PlayerEngine(
                     durationMs = player.duration.takeIf { d -> d != C.TIME_UNSET } ?: 0L,
                 )
             }
-            if (playbackState == Player.STATE_READY) syncTracks()
+            if (playbackState == Player.STATE_READY) {
+                syncTracks()
+                logEngineAndTracksOnce()
+            }
             if (playbackState == Player.STATE_BUFFERING) {
                 _state.update { it.copy(isReady = false, isBuffering = true) }
             }
@@ -89,6 +144,20 @@ class Media3PlayerEngine(
 
         override fun onEvents(player: Player, events: Player.Events) {
             refreshPosition()
+            refreshVideoFrameRate()
+        }
+
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            refreshVideoFrameRate()
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            val cues = cueGroup.cues.mapNotNull { it.text?.toString() }.filter { it.isNotBlank() }
+            _state.update { it.copy(subtitleCues = cues) }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            bindNightCompressor(audioSessionId)
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -116,7 +185,9 @@ class Media3PlayerEngine(
         initialTracksApplied = false
         pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
         pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
-        player.trackSelectionParameters = TrackSelectionParameters.Builder().build()
+        // Clear any cue text from the previous item before the new stream starts.
+        _state.update { it.copy(subtitleCues = emptyList(), videoFrameRate = 0f) }
+        player.trackSelectionParameters = buildBaseTrackSelectionParameters()
         val subtitles = plan.externalSubtitles.mapNotNull { stream ->
             val extension = stream.format?.lowercase()
                 ?: stream.deliveryUrl?.substringAfterLast('.', "")?.lowercase()
@@ -142,6 +213,8 @@ class Media3PlayerEngine(
         )
         player.setMediaItem(mediaItem)
         player.seekTo(startPositionMs.coerceAtLeast(0L))
+        // Initial volume comes from the settings snapshot; changed settings apply next session.
+        player.volume = (playbackConfig.defaultVolumePercent / 100f).coerceIn(0f, 1f)
         player.prepare()
         startProgressPolling()
         _state.update {
@@ -189,6 +262,125 @@ class Media3PlayerEngine(
         if (!released.get()) player.setPlaybackSpeed(speed)
     }
 
+    /** Applies runtime-tunable settings; construction-time ones are fixed in buildPlayer. */
+    override fun applyPlaybackSettings(config: EnginePlaybackConfig) {
+        if (released.get()) return
+        player.trackSelectionParameters = buildBaseTrackSelectionParameters(config = config)
+        player.volume = (config.defaultVolumePercent / 100f).coerceIn(0f, 1f)
+        bindNightCompressor(player.audioSessionId, config.nightMode)
+    }
+
+    /**
+     * Base track-selection parameters rebuilt from the current player state so existing
+     * overrides survive: settings only add preferred sizes/languages, never wipe overrides.
+     */
+    private fun buildBaseTrackSelectionParameters(
+        config: EnginePlaybackConfig = playbackConfig,
+    ): TrackSelectionParameters {
+        val builder = player.trackSelectionParameters.buildUpon()
+        config.let { cfg ->
+            if (cfg.resolution != ResolutionCap.AUTO_4K) {
+                builder.setMaxVideoSize(cfg.resolution.maxWidth, cfg.resolution.maxHeight)
+            }
+            EngineConfigMappers.media3MaxAudioChannels(cfg.audioOutputChannels)?.let {
+                builder.setMaxAudioChannelCount(it)
+            }
+            builder.setAudioOffloadPreferences(
+                androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(
+                        if (cfg.audioOffload) {
+                            androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                        } else {
+                            androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+                        },
+                    )
+                    .build(),
+            )
+        }
+        return builder.build()
+    }
+
+    /** One sanitized log line about kernel/decoder/tracks; never contains URLs or tokens. */
+    private var engineInfoLogged = false
+    private fun logEngineAndTracksOnce() {
+        if (engineInfoLogged) return
+        engineInfoLogged = true
+        val state = _state.value
+        val audio = state.selectedAudioTrack
+        val subtitle = state.selectedSubtitleTrack
+        DiagnosticLog.i(
+            TAG,
+            "Engine ready kernel=Media3 hwDec=${playbackConfig.hwDec.preferenceValue} " +
+                "audio=${audio?.let { "${it.embyIndex}:${it.language ?: "-"}" } ?: "-"} " +
+                "subtitle=${subtitle?.let { "${it.embyIndex}:${it.language ?: "-"}" } ?: "off"}",
+        )
+    }
+
+    private fun refreshVideoFrameRate() {
+        if (released.get()) return
+        val fps = player.videoFormat?.frameRate ?: 0f
+        if (fps > 0f && fps != _state.value.videoFrameRate) {
+            _state.update { it.copy(videoFrameRate = fps) }
+        }
+    }
+
+    /**
+     * Night-mode dynamics compression via DynamicsProcessing (API 28+); failures are logged as
+     * class name only. A null effect means "not active".
+     */
+    private fun bindNightCompressor(audioSessionId: Int, enabled: Boolean = playbackConfig.nightMode) {
+        if (android.os.Build.VERSION.SDK_INT < 28) return
+        runCatching {
+            if (!enabled || audioSessionId == 0) {
+                nightCompressor?.release()
+                nightCompressor = null
+                return
+            }
+            nightCompressor?.let { return }
+            val bandCount = 1
+            val band = android.media.audiofx.DynamicsProcessing.MbcBand(
+                /* enabled = */ true,
+                /* cutoffFrequencyHz = */ 200f,
+                /* gainDb = */ -6f,
+                /* attackTime = */ 80f,
+                /* releaseTime = */ 400f,
+                /* thresholdDb = */ -30f,
+                /* kneeWidthDb = */ 6f,
+                /* noiseGateThresholdDb = */ -80f,
+                /* expanderRatio = */ 2f,
+                /* preGaintDb = */ 0f,
+                /* ratio = */ 3f,
+            )
+            val mbc = android.media.audiofx.DynamicsProcessing.Mbc(
+                /* inUse = */ true,
+                /* enabled = */ true,
+                bandCount,
+            )
+            mbc.setBand(0, band)
+            val config = android.media.audiofx.DynamicsProcessing.Config.Builder(
+                android.media.audiofx.DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                /* channelCount = */ 2,
+                /* preEqInUse = */ false,
+                /* preEqBandCount = */ 0,
+                /* postEqInUse = */ false,
+                /* postEqBandCount = */ 0,
+                /* mbcInUse = */ true,
+                /* mbcBandCount = */ bandCount,
+                /* limiterInUse = */ false,
+            ).build()
+            val dp = android.media.audiofx.DynamicsProcessing(
+                /* priority = */ 0,
+                audioSessionId,
+                config,
+            )
+            dp.setEnabled(true)
+            nightCompressor = dp
+        }.onFailure { error ->
+            DiagnosticLog.w(TAG, "DynamicsProcessing init failed: ${error.javaClass.simpleName}")
+            nightCompressor = null
+        }
+    }
+
     override fun setResizeMode(mode: VideoResizeMode) {
         if (released.get()) return
         player.videoScalingMode = when (mode) {
@@ -201,6 +393,10 @@ class Media3PlayerEngine(
         if (!released.compareAndSet(false, true)) return
         DiagnosticLog.i(TAG, "Release")
         stopProgressPolling()
+        runCatching {
+            nightCompressor?.release()
+            nightCompressor = null
+        }
         player.removeListener(listener)
         player.release()
     }

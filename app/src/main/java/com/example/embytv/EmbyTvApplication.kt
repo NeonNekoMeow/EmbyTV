@@ -4,6 +4,8 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.example.embytv.core.auth.SessionManager
+import com.example.embytv.core.datastore.SessionSnapshotProvider
+import com.example.embytv.core.logging.AndroidCrashLogging
 import com.example.embytv.core.logging.DiagnosticLog
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -23,8 +25,14 @@ class EmbyTvApplication : Application() {
     @Inject
     lateinit var sessionManager: SessionManager
 
+    @Inject
+    lateinit var sessionProvider: SessionSnapshotProvider
+
     override fun onCreate() {
         super.onCreate()
+        // Install as early as possible so even startup crashes leave a sanitized report in
+        // app-private files/crash_logs/. Saving is synchronous and never blocks the crash path.
+        AndroidCrashLogging.install(this, sessionProvider)
         DiagnosticLog.i("App", "EmbyTV ${BuildConfig.VERSION_NAME} started (debug=${BuildConfig.DEBUG})")
         // Hilt field injection has completed by the time onCreate runs.
         SingletonImageLoader.setSafe { imageLoader }

@@ -63,6 +63,7 @@ import com.example.embytv.core.designsystem.modifier.tvFocusable
 import com.example.embytv.core.designsystem.theme.EmbyTvColors
 import com.example.embytv.core.home.HomeItem
 import com.example.embytv.core.home.HomeLoadError
+import com.example.embytv.core.settings.HomeLayoutMode
 import com.example.embytv.core.network.EmbyImageUrlBuilder
 
 /**
@@ -79,6 +80,8 @@ fun HomeRoute(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val displayRows by viewModel.displayRows.collectAsStateWithLifecycle(initialValue = uiState.rows)
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val userId = uiState.userId
 
     // Stable primitive key: initial load and cache-hit refresh when returning from other pages.
@@ -89,7 +92,9 @@ fun HomeRoute(
     }
 
     HomeScreen(
-        uiState = uiState,
+        uiState = uiState.copy(rows = displayRows),
+        homeLayout = settings.homeLayout,
+        showItemTitles = settings.showItemTitles,
         onRefreshClick = viewModel::refresh,
         onRetryClick = viewModel::retry,
         onOpenSearch = onOpenSearch,
@@ -111,6 +116,8 @@ fun HomeRoute(
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
+    homeLayout: HomeLayoutMode = HomeLayoutMode.STANDARD,
+    showItemTitles: Boolean = true,
     onRefreshClick: () -> Unit,
     onRetryClick: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -315,6 +322,8 @@ fun HomeScreen(
                                 rowState = rowStates.getOrPut(row.key) { TvLazyListState() },
                                 cardFocusRequesters = cardFocusRequesters,
                                 pendingFocusRowKey = pendingFocusRowKey,
+                                compact = homeLayout == HomeLayoutMode.COMPACT,
+                                showTitleText = showItemTitles,
                                 onPlaceholderFocused = { rowKey -> pendingFocusRowKey = rowKey },
                                 onFocusHandoffDone = {
                                     if (pendingFocusRowKey != null) pendingFocusRowKey = null
@@ -555,6 +564,8 @@ private fun HomeRowSection(
     rowState: TvLazyListState,
     cardFocusRequesters: MutableMap<String, FocusRequester>,
     pendingFocusRowKey: String?,
+    compact: Boolean,
+    showTitleText: Boolean,
     onPlaceholderFocused: (rowKey: String) -> Unit,
     onFocusHandoffDone: () -> Unit,
     onItemClick: (String) -> Unit,
@@ -625,6 +636,8 @@ private fun HomeRowSection(
                             focusRequester = cardFocusRequesters.getOrPut(
                                 cardFocusKey(row.key, item.id),
                             ) { FocusRequester() },
+                            compact = compact,
+                            showTitleText = showTitleText,
                             onClick = { onItemClick(item.id) },
                             onFocused = { onItemFocused(row.key, item.id, index) },
                         )
@@ -695,13 +708,15 @@ private fun PosterCard(
     item: HomeItem,
     serverUrl: String,
     focusRequester: FocusRequester,
+    compact: Boolean,
+    showTitleText: Boolean,
     onClick: () -> Unit,
     onFocused: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = Modifier
-            .width(176.dp)
+            .width(if (compact) 148.dp else 176.dp)
             .focusRequester(focusRequester)
             .onFocusChanged { state ->
                 if (state.isFocused) onFocused()
@@ -767,22 +782,24 @@ private fun PosterCard(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = item.name,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = posterSubtitle(item),
-            color = EmbyTvColors.OnSurfaceMuted,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (showTitleText) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = item.name,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = posterSubtitle(item),
+                color = EmbyTvColors.OnSurfaceMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -3,6 +3,7 @@ package com.example.embytv.core.player
 import com.example.embytv.core.datastore.SessionSnapshotProvider
 import com.example.embytv.core.network.EmbyApi
 import com.example.embytv.core.network.NetworkRequestLimiter
+import com.example.embytv.core.network.NetworkTypeProvider
 import com.example.embytv.core.network.PlaybackInfoRequestDto
 import com.example.embytv.core.network.PlayingSessionRequestDto
 import com.example.embytv.core.network.PlayingStoppedRequestDto
@@ -60,6 +61,7 @@ class DefaultPlaybackRepository @Inject constructor(
     private val limiter: NetworkRequestLimiter,
     private val sessionProvider: SessionSnapshotProvider,
     private val settingsStore: SettingsStore,
+    private val networkTypeProvider: NetworkTypeProvider,
 ) : PlaybackRepository {
 
     override suspend fun fetchPlan(
@@ -78,7 +80,7 @@ class DefaultPlaybackRepository @Inject constructor(
         // playback never observes the Flow mid-session.
         val settings = settingsStore.snapshot()
         val effectiveDirectPlay = enableDirectPlay && settings.preferDirectPlay
-        val maxBitrate = settings.maxStreamingBitrate
+        val maxBitrate = effectiveBitrate(settings) { networkTypeProvider.isCellular() }
         val request = PlaybackInfoRequestDto(
             userId = session.userId,
             maxStreamingBitrate = maxBitrate,
@@ -168,6 +170,31 @@ class DefaultPlaybackRepository @Inject constructor(
                 error("Playback report HTTP ${response.code()}")
             }
         }
+
+    companion object {
+        /** Cellular high-def ceiling applied when `wifiOnlyHighDef` is enabled. */
+        const val CELLULAR_BITRATE_CEILING: Long = 8_000_000L
+
+        /**
+         * Pure bitrate resolution shared with tests: the quality preset capped by the resolution
+         * ceiling, and additionally by 8 Mbps on cellular when wifiOnlyHighDef is set. Network
+         * detection is injected via [networkIsCellularSupplier] so JVM tests stay deterministic.
+         */
+        fun effectiveBitrate(
+            settings: com.example.embytv.core.settings.AppSettings,
+            networkIsCellularSupplier: () -> Boolean = { false },
+        ): Long {
+            val base = minOf(
+                settings.playbackQuality.bitrate,
+                settings.resolution.bitrateCeiling,
+            )
+            return if (settings.wifiOnlyHighDef && networkIsCellularSupplier()) {
+                minOf(base, CELLULAR_BITRATE_CEILING)
+            } else {
+                base
+            }
+        }
+    }
 }
 
 @Module

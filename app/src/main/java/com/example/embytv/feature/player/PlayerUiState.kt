@@ -53,6 +53,11 @@ data class PlayerUiState(
     val showSkipIntro: Boolean = false,
     val isRetrying: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
+    // --- Stage 6 appended fields (defaults keep old tests compiling) ---
+    val subtitleCues: List<String> = emptyList(),
+    val videoFrameRate: Float = 0f,
+    val seekStepMs: Long = 10_000L,
+    val videoSurfaceType: String = "surface_view",
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
@@ -104,6 +109,10 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     showSkipIntro = showSkipIntro,
     isRetrying = isPreparing && error == null && previous.error != null,
     autoPlayNextEnabled = autoPlayNextEnabled,
+    subtitleCues = subtitleCues,
+    videoFrameRate = videoFrameRate,
+    seekStepMs = seekStepMs,
+    videoSurfaceType = videoSurfaceType,
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {

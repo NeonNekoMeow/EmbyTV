@@ -179,6 +179,7 @@ class HomeRepository @Inject constructor(
             backdropTag = backdropImageTags.firstOrNull { it.isNotBlank() },
             overview = overview,
             primaryImageAspectRatio = primaryImageAspectRatio,
+            isPlayed = userData?.played ?: false,
         )
     }
 }

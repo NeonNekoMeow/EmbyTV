@@ -40,6 +40,7 @@ class HomeViewModel @Inject constructor(
     private val homeRepository: HomeRepository,
     private val clock: MonotonicClock,
     private val focusMemoryStore: FocusMemoryStore,
+    private val settingsStore: com.example.embytv.core.settings.SettingsStore,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -571,6 +572,23 @@ class HomeViewModel @Inject constructor(
             .firstOrNull()
             ?.error
     }
+
+    private val displayRowsFlow = kotlinx.coroutines.flow.combine(
+        settingsStore.settings,
+        uiState,
+    ) { settings, state ->
+        applyHomeDisplayPreferences(
+            rows = state.rows,
+            layout = settings.homeLayout,
+            hideWatched = settings.hideWatched,
+        )
+    }
+
+    /** Downstream settings combine: layout/hideWatched re-filter locally, 0 network, no reload. */
+    val displayRows: kotlinx.coroutines.flow.Flow<List<HomeRow>> = displayRowsFlow
+
+    val settings: kotlinx.coroutines.flow.StateFlow<com.example.embytv.core.settings.AppSettings> =
+        settingsStore.settings
 
     private data class HomeFetch(
         val viewsResult: HomeResult<List<LibraryView>>,

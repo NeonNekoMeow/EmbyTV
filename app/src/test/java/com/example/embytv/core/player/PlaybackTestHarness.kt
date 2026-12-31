@@ -296,7 +296,13 @@ fun createPlaybackStack(
         .build()
     val api = retrofit.create(EmbyApi::class.java)
     return Triple(
-        DefaultPlaybackRepository(api, limiter, provider, InMemorySettingsStore()),
+        DefaultPlaybackRepository(
+            api = api,
+            limiter = limiter,
+            sessionProvider = provider,
+            settingsStore = InMemorySettingsStore(),
+            networkTypeProvider = com.example.embytv.core.network.NetworkTypeProvider.NONE,
+        ),
         api,
         limiter,
     )

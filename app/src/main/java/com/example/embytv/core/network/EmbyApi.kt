@@ -1,5 +1,6 @@
 package com.example.embytv.core.network
 
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -163,6 +164,24 @@ interface EmbyApi {
         @Path("userId") userId: String,
         @Path("itemId") itemId: String,
     ): Response<Unit>
+
+    /** Server liveness probe for the settings network section; latency measured by the caller. */
+    @GET("System/Ping")
+    suspend fun pingServer(): Response<ResponseBody>
+
+    /** Paged listing of played items used by the account "clear watch history" action. */
+    @GET("Users/{userId}/Items")
+    suspend fun getPlayedItems(
+        @Path("userId") userId: String,
+        @Query("Filters") filters: String = "IsPlayed",
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Episode",
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("SortBy") sortBy: String = "SortName",
+        @Query("SortOrder") sortOrder: String = "Ascending",
+        @Query("StartIndex") startIndex: Int,
+        @Query("Limit") limit: Int = 200,
+        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+    ): ItemsResultDto
 
     /** Adds an item to favorites. Never retried. */
     @POST("Users/{userId}/FavoriteItems/{itemId}")

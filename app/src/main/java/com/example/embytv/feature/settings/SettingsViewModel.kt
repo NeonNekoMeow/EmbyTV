@@ -6,8 +6,10 @@ import com.example.embytv.BuildConfig
 import com.example.embytv.core.auth.SessionManager
 import com.example.embytv.core.common.MonotonicClock
 import com.example.embytv.core.datastore.SessionSnapshotProvider
+import com.example.embytv.core.library.SearchHistoryStore
 import com.example.embytv.core.logging.DiagnosticLog
 import com.example.embytv.core.logging.LogExporter
+import com.example.embytv.core.network.NetworkTypeProvider
 import com.example.embytv.core.settings.AppSettings
 import com.example.embytv.core.settings.ImageCacheCleaner
 import com.example.embytv.core.settings.PlaybackQuality
@@ -17,26 +19,31 @@ import com.example.embytv.core.settings.SubtitlePreference
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Settings state holder.
  *
  * - Settings changes are written to DataStore through [SettingsStore] and never trigger any
- *   PlaybackInfo request or restart the active player.
+ *   PlaybackInfo request or restart the active player; every write is pure local persistence.
  * - `/System/Info` is served from the 120s TtlCache; repeated entries into this page never
  *   re-hit the server. Failures stay manual-retry only.
  * - "清除图片缓存" has an in-flight/3s cooldown guard.
  * - Logout double-confirms on the dialog, clears session + all TtlCache entries via
  *   [SessionManager.logout], and clears Coil memory cache.
+ * - The Account tab lazily loads the current user at most once per 120s; the Network tab probes
+ *   `/System/Ping` once per manual press and reports the real measured latency.
  */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -47,6 +54,8 @@ class SettingsViewModel @Inject constructor(
     private val imageCacheCleaner: ImageCacheCleaner,
     private val logExporter: LogExporter,
     private val clock: MonotonicClock,
+    private val networkTypeProvider: NetworkTypeProvider = NetworkTypeProvider.NONE,
+    private val searchHistoryStore: SearchHistoryStore = com.example.embytv.core.library.InMemorySearchHistoryStore(),
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -59,10 +68,18 @@ class SettingsViewModel @Inject constructor(
 
     private val logoutInFlight = AtomicBoolean(false)
     private val logExportInFlight = AtomicBoolean(false)
+    private val connectionTestInFlight = AtomicBoolean(false)
+    private val clearHistoryInFlight = AtomicBoolean(false)
     private var started = false
+    private var currentUserLoadedFor: String? = null
 
     @Volatile
     private var lastClearCacheAcceptedAt: Long? = null
+
+    @Volatile
+    private var lastConnectionTestAcceptedAt: Long? = null
+
+    private var toastSeq: Long = 0L
 
     fun start() {
         if (started) return
@@ -75,10 +92,42 @@ class SettingsViewModel @Inject constructor(
                 serverName = session?.serverName.orEmpty(),
                 serverUrl = session?.serverUrl.orEmpty(),
                 deviceId = snapshot.deviceId.orEmpty(),
+                userName = session?.userName.orEmpty(),
             )
         }
         loadSystemInfoIfNeeded()
+        observeSearchHistory(session?.userId.orEmpty())
+        refreshNetworkInfo()
     }
+
+    private fun observeSearchHistory(userId: String) {
+        if (userId.isBlank()) return
+        viewModelScope.launch {
+            searchHistoryStore.historyForUser(userId).collect { history ->
+                _uiState.update { it.copy(recentSearches = history) }
+            }
+        }
+    }
+
+    /** Pure system-API read (ConnectivityManager/NetworkInterface), zero HTTP. */
+    private fun refreshNetworkInfo() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val label = runCatching { networkTypeProvider.transportLabel() }.getOrDefault("none")
+            val ip = runCatching { queryLocalIpv4() }.getOrDefault("")
+            _uiState.update { it.copy(networkLabel = label, localIp = ip) }
+        }
+    }
+
+    private fun queryLocalIpv4(): String = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().asSequence()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.asSequence() }
+            .filterIsInstance<java.net.Inet4Address>()
+            .filter { !it.isLoopbackAddress }
+            .map { it.hostAddress.orEmpty() }
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+    }.getOrDefault("")
 
     fun retrySystemInfo() {
         if (_uiState.value.isLoadingSystemInfo) return
@@ -111,6 +160,84 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Lazy Account-tab user load: at most one GET per user per 120s cache window. */
+    fun loadCurrentUserIfNeeded(userId: String) {
+        if (userId.isBlank()) return
+        if (currentUserLoadedFor == userId && !_uiState.value.userLoadFailed) return
+        if (_uiState.value.isLoadingUser) return
+        currentUserLoadedFor = userId
+        _uiState.update { it.copy(isLoadingUser = true, userLoadFailed = false) }
+        viewModelScope.launch {
+            settingsRepository.getCurrentUser(userId)
+                .onSuccess { user ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingUser = false,
+                            userLoadFailed = false,
+                            userName = user.name.ifBlank { it.userName },
+                            isAdmin = user.policy?.isAdministrator == true,
+                        )
+                    }
+                }
+                .onFailure {
+                    DiagnosticLog.w(TAG, "User load failed: ${it.javaClass.simpleName}")
+                    _uiState.update { state ->
+                        state.copy(isLoadingUser = false, userLoadFailed = true)
+                    }
+                }
+        }
+    }
+
+    fun retryUserLoad() {
+        currentUserLoadedFor = null
+        val userId = sessionProvider.currentSnapshot().session?.userId.orEmpty()
+        _uiState.update { it.copy(userLoadFailed = false) }
+        loadCurrentUserIfNeeded(userId)
+    }
+
+    /**
+     * One manual `GET System/Ping` per accepted press: in-flight lock + 2s cooldown so rapid OK
+     * presses cannot flood the server. Reports the real measured latency; never fabricates one.
+     */
+    fun testConnection() {
+        if (_uiState.value.connectionTestInProgress) return
+        if (!connectionTestInFlight.compareAndSet(false, true)) return
+        val now = clock.nowMillis()
+        val last = lastConnectionTestAcceptedAt
+        if (last != null && now - last < CONNECTION_TEST_COOLDOWN_MILLIS) {
+            connectionTestInFlight.set(false)
+            return
+        }
+        lastConnectionTestAcceptedAt = now
+        _uiState.update {
+            it.copy(connectionTestInProgress = true, connectionTestFailed = false)
+        }
+        viewModelScope.launch {
+            settingsRepository.testConnection()
+                .onSuccess { latencyMs ->
+                    DiagnosticLog.i(TAG, "Connection test ok: ${latencyMs}ms")
+                    _uiState.update {
+                        it.copy(
+                            connectionTestInProgress = false,
+                            connectionTestFailed = false,
+                            connectionTestResult = latencyMs.toString(),
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    DiagnosticLog.w(TAG, "Connection test failed: ${error.javaClass.simpleName}")
+                    _uiState.update {
+                        it.copy(
+                            connectionTestInProgress = false,
+                            connectionTestFailed = true,
+                            connectionTestResult = "",
+                        )
+                    }
+                }
+            connectionTestInFlight.set(false)
+        }
+    }
+
     fun setPlaybackQuality(quality: PlaybackQuality) {
         viewModelScope.launch { settingsStore.setPlaybackQuality(quality) }
     }
@@ -133,6 +260,143 @@ class SettingsViewModel @Inject constructor(
 
     fun setSubtitlePreference(preference: SubtitlePreference) {
         viewModelScope.launch { settingsStore.setSubtitlePreference(preference) }
+    }
+
+    /** Generic single-write update used by all new rows; strictly zero network. */
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        viewModelScope.launch { settingsStore.update(transform) }
+    }
+
+    /** Clears the current user's local search history and reports the real removed count. */
+    fun clearSearchHistory() {
+        val userId = sessionProvider.currentSnapshot().session?.userId.orEmpty()
+        if (userId.isBlank()) return
+        viewModelScope.launch {
+            val outcome = searchHistoryStore.clearForUser(userId)
+            showToast(CLEAR_SEARCH_HISTORY_TOAST_PREFIX + outcome.clearedCount)
+        }
+    }
+
+    /** Dangerous watch-history wipe; double confirmation lives in the UI dialog. */
+    fun requestClearWatchHistory() {
+        if (_uiState.value.isClearingHistory) return
+        _uiState.update { it.copy(dialog = SettingsDialog.ClearHistoryConfirm) }
+    }
+
+    fun dismissClearWatchHistory() {
+        if (_uiState.value.isClearingHistory) return
+        _uiState.update { it.copy(dialog = null) }
+    }
+
+    fun confirmClearWatchHistory() {
+        val state = _uiState.value
+        if (state.isClearingHistory) return
+        if (state.dialog != SettingsDialog.ClearHistoryConfirm) return
+        if (!clearHistoryInFlight.compareAndSet(false, true)) return
+        val userId = sessionProvider.currentSnapshot().session?.userId.orEmpty()
+        if (userId.isBlank()) {
+            clearHistoryInFlight.set(false)
+            _uiState.update { it.copy(dialog = null) }
+            return
+        }
+        _uiState.update { it.copy(isClearingHistory = true) }
+        viewModelScope.launch {
+            try {
+                val result = settingsRepository.clearWatchHistory(userId)
+                DiagnosticLog.i(
+                    TAG,
+                    "Watch history cleared: ${result.clearedCount}, failed=${result.failedCount}" +
+                        if (result.truncated) " (truncated)" else "",
+                )
+                val message = when {
+                    result.clearedCount == 0 && result.failedCount > 0 ->
+                        CLEAR_HISTORY_ALL_FAILED_TOAST
+                    result.failedCount > 0 ->
+                        CLEAR_HISTORY_PARTIAL_TOAST_PREFIX + result.clearedCount +
+                            CLEAR_HISTORY_PARTIAL_TOAST_MIDDLE + result.failedCount
+                    result.truncated ->
+                        CLEAR_HISTORY_TRUNCATED_TOAST_PREFIX + result.clearedCount
+                    else ->
+                        CLEAR_HISTORY_TOAST_PREFIX + result.clearedCount
+                }
+                _uiState.update {
+                    it.copy(isClearingHistory = false, dialog = null, toast = SettingsToast(incrementToastId(), message))
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                DiagnosticLog.w(TAG, "Clear history failed: ${error.javaClass.simpleName}")
+                _uiState.update {
+                    it.copy(isClearingHistory = false, dialog = null, toast = SettingsToast(incrementToastId(), CLEAR_HISTORY_ALL_FAILED_TOAST))
+                }
+            } finally {
+                clearHistoryInFlight.set(false)
+            }
+        }
+    }
+
+    /** Pure local update-check dialog: real version, honest "no online update source" text. */
+    fun requestUpdateCheck() {
+        _uiState.update { it.copy(dialog = SettingsDialog.UpdateCheck) }
+    }
+
+    fun openLicenseDialog() {
+        _uiState.update { it.copy(dialog = SettingsDialog.Licenses) }
+    }
+
+    fun resetSettingsRequested() {
+        _uiState.update { it.copy(dialog = SettingsDialog.ResetSettingsConfirm) }
+    }
+
+    fun dismissResetSettings() {
+        _uiState.update { it.copy(dialog = null) }
+    }
+
+    fun confirmResetSettings() {
+        viewModelScope.launch {
+            settingsStore.resetToDefaults()
+            _uiState.update {
+                it.copy(dialog = null, toast = SettingsToast(incrementToastId(), RESET_TOAST))
+            }
+        }
+    }
+
+    fun switchUserRequested() {
+        _uiState.update { it.copy(dialog = SettingsDialog.SwitchUserConfirm) }
+    }
+
+    fun dismissSwitchUser() {
+        if (_uiState.value.isLoggingOut) return
+        _uiState.update { it.copy(dialog = null) }
+    }
+
+    /** Same logout path as sign-out; only the confirmation copy differs. */
+    fun confirmSwitchUser() {
+        val state = _uiState.value
+        if (state.isLoggingOut) return
+        if (state.dialog != SettingsDialog.SwitchUserConfirm) return
+        if (!logoutInFlight.compareAndSet(false, true)) return
+        _uiState.update { it.copy(isLoggingOut = true) }
+        viewModelScope.launch {
+            try {
+                sessionManager.logout()
+                imageCacheCleaner.clearMemory()
+            } finally {
+                logoutInFlight.set(false)
+                _uiState.update { it.copy(isLoggingOut = false, dialog = null) }
+            }
+        }
+    }
+
+    /** Clears the current toast without touching event flows. */
+    fun dismissToast() {
+        _uiState.update { it.copy(toast = null) }
+    }
+
+    private fun incrementToastId(): Long = ++toastSeq
+
+    private fun showToast(text: String) {
+        _uiState.update { it.copy(toast = SettingsToast(incrementToastId(), text)) }
     }
 
     /** Clears Coil memory + disk cache; guarded by a 3s monotonic cooldown against rapid OK. */
@@ -229,6 +493,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 sessionManager.logout()
+                // Local-only memory cleanup right after the session is dropped; failure of the
+                // network call above must not skip this.
                 imageCacheCleaner.clearMemory()
             } finally {
                 logoutInFlight.set(false)
@@ -239,6 +505,14 @@ class SettingsViewModel @Inject constructor(
 
     companion object {
         const val CLEAR_CACHE_COOLDOWN_MILLIS: Long = 3_000L
+        const val CONNECTION_TEST_COOLDOWN_MILLIS: Long = 2_000L
+        const val CLEAR_SEARCH_HISTORY_TOAST_PREFIX: String = "已清除 "
+        const val CLEAR_HISTORY_TOAST_PREFIX: String = "已清除 "
+        const val CLEAR_HISTORY_TRUNCATED_TOAST_PREFIX: String = "已清除（已达上限）"
+        const val CLEAR_HISTORY_PARTIAL_TOAST_PREFIX: String = "已清除 "
+        const val CLEAR_HISTORY_PARTIAL_TOAST_MIDDLE: String = " 条，失败 "
+        const val CLEAR_HISTORY_ALL_FAILED_TOAST: String = "清除失败，未删除任何记录"
+        const val RESET_TOAST: String = "已恢复默认设置"
         private const val TAG: String = "Settings"
     }
 }

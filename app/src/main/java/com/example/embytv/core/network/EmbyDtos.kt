@@ -32,6 +32,13 @@ data class LoginResponseDto(
 data class UserDto(
     @SerialName("Id") val id: String = "",
     @SerialName("Name") val name: String = "",
+    @SerialName("Policy") val policy: UserPolicyDto? = null,
+)
+
+/** Minimal Emby user policy subset; only flags the settings page displays are parsed. */
+@Serializable
+data class UserPolicyDto(
+    @SerialName("IsAdministrator") val isAdministrator: Boolean = false,
 )
 
 /**
@@ -169,6 +176,7 @@ data class MediaStreamDto(
     @SerialName("Format") val format: String? = null,
     @SerialName("Channels") val channels: Int? = null,
     @SerialName("BitRate") val bitRate: Int? = null,
+    @SerialName("IsForced") val isForced: Boolean = false,
 )
 
 // Stage 5: playback info, device profiles and session reporting.

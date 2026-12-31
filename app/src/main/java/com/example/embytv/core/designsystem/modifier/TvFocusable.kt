@@ -43,8 +43,11 @@ object TvFocusDefaults {
 /**
  * Shared animated TV focus chrome used by both [tvFocusable] and TV text inputs.
  *
- * Focused: 1.05x scale, 2dp pure white border, subtle elevation shadow.
+ * Focused: 1.05x scale, 2dp border ([borderColor]; default pure white), subtle elevation shadow.
  * Unfocused: 1.0x scale, no border, no shadow.
+ *
+ * Motion: when `LocalTvMotionEnabled` is false the animation duration is 0 so focus snaps
+ * immediately; border/background/shape visuals themselves are unchanged.
  */
 @Composable
 internal fun Modifier.tvFocusChrome(
@@ -52,21 +55,24 @@ internal fun Modifier.tvFocusChrome(
     shape: Shape,
     containerColor: Color,
     focusedContainerColor: Color,
+    borderColor: Color = TvFocusDefaults.FOCUSED_BORDER_COLOR,
 ): Modifier {
+    val motionEnabled = com.example.embytv.core.designsystem.theme.LocalTvMotionEnabled.current
+    val duration = if (motionEnabled) TvFocusDefaults.ANIMATION_DURATION_MILLIS else 0
     val scale by animateFloatAsState(
         targetValue = if (isFocused) TvFocusDefaults.FOCUSED_SCALE else 1f,
-        animationSpec = tween(durationMillis = TvFocusDefaults.ANIMATION_DURATION_MILLIS),
+        animationSpec = tween(durationMillis = duration),
         label = "tvFocusScale",
     )
     val shadowElevation by animateDpAsState(
         targetValue = if (isFocused) TvFocusDefaults.FOCUSED_SHADOW_ELEVATION else 0.dp,
-        animationSpec = tween(durationMillis = TvFocusDefaults.ANIMATION_DURATION_MILLIS),
+        animationSpec = tween(durationMillis = duration),
         label = "tvFocusShadow",
     )
 
     val resolvedContainerColor = if (isFocused) focusedContainerColor else containerColor
     val borderWidth = if (isFocused) TvFocusDefaults.BORDER_WIDTH else 0.dp
-    val borderColor = if (isFocused) TvFocusDefaults.FOCUSED_BORDER_COLOR else Color.Transparent
+    val resolvedBorderColor = if (isFocused) borderColor else Color.Transparent
 
     return this
         .graphicsLayer {
@@ -80,7 +86,7 @@ internal fun Modifier.tvFocusChrome(
         )
         .border(
             width = borderWidth,
-            color = borderColor,
+            color = resolvedBorderColor,
             shape = shape,
         )
         .clip(shape)
@@ -111,6 +117,8 @@ fun Modifier.tvFocusable(
     enabled: Boolean = true,
     containerColor: Color = Color.Transparent,
     focusedContainerColor: Color = containerColor,
+    /** Focus border color when focused; defaults to pure white (light surfaces pass dark gray). */
+    focusedBorderColor: Color = TvFocusDefaults.FOCUSED_BORDER_COLOR,
     onClickLabel: String? = null,
     role: Role = Role.Button,
 ): Modifier {
@@ -122,6 +130,7 @@ fun Modifier.tvFocusable(
         shape = shape,
         containerColor = containerColor,
         focusedContainerColor = focusedContainerColor,
+        borderColor = focusedBorderColor,
     )
 
     // clickable() installs its own focus target, handles DPAD_CENTER/Enter and merges

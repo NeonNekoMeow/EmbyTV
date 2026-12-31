@@ -1,91 +1,82 @@
 package com.example.embytv.feature.login
 
-import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
 import com.example.embytv.BuildConfig
 import com.example.embytv.R
-import com.example.embytv.core.designsystem.component.TvScreen
-import com.example.embytv.core.designsystem.component.TvTextField
-import com.example.embytv.core.designsystem.modifier.tvFocusable
-import com.example.embytv.core.designsystem.theme.EmbyTvColors
+import com.example.embytv.core.auth.SavedServer
+import com.example.embytv.core.designsystem.theme.LocalTvMotionEnabled
 import com.example.embytv.core.network.EmbyImageUrlBuilder
 
-/** Design tokens for the login page (no magic numbers inside composables). */
+/** Prototype geometry tokens still resolved by the step composables (CSS px * 0.5 = dp). */
 internal object LoginDefaults {
-    val FIELD_HEIGHT = 54.dp
-    val FIELD_CORNER = 14.dp
-    val PILL_CORNER = RoundedCornerShape(50)
-    val BUTTON_HEIGHT = 50.dp
-    val BUTTON_MIN_WIDTH = 180.dp
-    val SERVER_ROW_HEIGHT = 64.dp
-    val SERVER_ROW_CORNER = 14.dp
-    val USER_CARD_WIDTH = 136.dp
-    val AVATAR_SIZE = 96.dp
-    val PASSWORD_AVATAR_SIZE = 88.dp
-    val AUTO_LOGIN_ROW_HEIGHT = 52.dp
-    val SWITCH_WIDTH = 48.dp
-    val SWITCH_HEIGHT = 26.dp
-    val SWITCH_THUMB = 20.dp
-    val CONTENT_MAX_WIDTH = 760.dp
-    val ERROR_LINE_HEIGHT = 22.dp
-    val OK_BADGE_SIZE = 96.dp
+    val CONTENT_MAX_WIDTH = LoginHtmlMetrics.STEP_WIDTH
+    val OK_BADGE_SIZE = LoginHtmlMetrics.OK_BADGE
 }
 
 /** Pure focus routing for tests and the screen: initial target per step, only stable inputs. */
@@ -131,23 +122,19 @@ fun LoginRoute(
     viewModel: LoginViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     LaunchedEffect(loginEpoch) {
         viewModel.syncLoginEpoch(loginEpoch)
     }
 
+    // The ViewModel clears uiState.toast after ~1.6s; the in-page pill plays its own exit fade.
     val toast = uiState.toast
-    LaunchedEffect(toast?.id) {
-        if (toast != null) {
-            android.widget.Toast.makeText(
-                context,
-                toast.messageRes.let { res ->
-                    if (toast.formatArg == null) context.getString(res)
-                    else context.getString(res, toast.formatArg)
-                },
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
+    var lastToastText by remember { mutableStateOf("") }
+    if (toast != null) {
+        lastToastText = if (toast.formatArg == null) {
+            stringResource(toast.messageRes)
+        } else {
+            stringResource(toast.messageRes, toast.formatArg)
         }
     }
 
@@ -160,12 +147,12 @@ fun LoginRoute(
             LoginStep.SUCCESS -> Unit // success ignores back
         }
     }
-    // Busy back cancels the in-flight job; normal back walks the step machine above.
-    BackHandler(enabled = uiState.step != LoginStep.SUCCESS) {
-        if (uiState.isConnecting || uiState.isLoggingIn) {
-            viewModel.cancelBusyWork()
-        } else {
-            onBack()
+    // Busy back cancels the in-flight job; SUCCESS ignores back; otherwise walk the step machine.
+    BackHandler {
+        when {
+            uiState.step == LoginStep.SUCCESS -> Unit
+            uiState.isConnecting || uiState.isLoggingIn -> viewModel.cancelBusyWork()
+            else -> onBack()
         }
     }
 
@@ -190,14 +177,15 @@ fun LoginRoute(
         onManualLoginClick = viewModel::submitManualLogin,
         onPasswordLoginClick = viewModel::submitPasswordLogin,
         onForgotPassword = viewModel::showForgotPassword,
+        toastText = lastToastText.takeIf { toast != null },
         modifier = modifier,
     )
 }
 
 /**
- * Stateless Apple-TV style TV login: brand row, kicker/title/subtitle, per-step form, fixed
- * error placeholder lines and D-pad-only navigation. All styling goes through tvFocusable /
- * TvTextField so the unified 1.05x + 2dp white-border focus treatment applies everywhere.
+ * Stateless Apple-TV style TV login matching the HTML prototype: black stage with warm/cool
+ * radial ambient lights, 500dp centered column, per-step forms with fixed error placeholders,
+ * white-card focus treatments and an in-page toast pill. D-pad only navigation.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -223,6 +211,7 @@ fun LoginScreen(
     onPasswordLoginClick: () -> Unit,
     onForgotPassword: () -> Unit,
     modifier: Modifier = Modifier,
+    toastText: String? = null,
 ) {
     val addressFocus = remember { FocusRequester() }
     val portFocus = remember { FocusRequester() }
@@ -233,9 +222,21 @@ fun LoginScreen(
     val usernameFocus = remember { FocusRequester() }
     val manualPasswordFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
+    val motionEnabled = LocalTvMotionEnabled.current
+    // HTML toast hidden transform is translateY(-18px) = -9dp.
+    val toastOffsetPx = with(LocalDensity.current) { 9.dp.roundToPx() }
 
-    // Only a step change requests initial focus; errors/toasts never steal focus back.
-    LaunchedEffect(uiState.step) {
+    // Only a step change (or the USERS list resolving from loading/error/empty to cards)
+    // requests initial focus; errors/toasts never steal focus back. SUCCESS has no focus target
+    // (the prototype ignores all input during the transition).
+    val usersBranch = when {
+        uiState.step != LoginStep.USERS -> 0
+        uiState.usersErrorRes != null -> 1
+        uiState.publicUsers.isEmpty() -> 2
+        else -> 3
+    }
+    LaunchedEffect(uiState.step, usersBranch) {
+        if (uiState.step == LoginStep.SUCCESS) return@LaunchedEffect
         when (loginInitialFocus(uiState.step, uiState)) {
             LoginInitialFocus.ADDRESS_FIELD -> addressFocus.requestFocus()
             LoginInitialFocus.FIRST_USER_CARD -> firstUserFocus.requestFocus()
@@ -246,73 +247,225 @@ fun LoginScreen(
         }
     }
 
-    TvScreen(modifier = modifier) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    // Keep the last toast text while AnimatedVisibility plays its exit fade/slide.
+    var lastToastText by remember { mutableStateOf("") }
+    if (toastText != null) lastToastText = toastText
+    val toastVisible = toastText != null
+
+    // The prototype's body uses `line-height: normal` (and a white default color); the TV theme's
+    // bodyLarge provides a 24sp line height that would otherwise leak into every login label.
+    CompositionLocalProvider(
+        LocalTextStyle provides TextStyle(color = LoginHtmlColors.TEXT_WHITE),
+        LocalTextSelectionColors provides TextSelectionColors(
+            handleColor = LoginHtmlColors.TEXT_WHITE,
+            backgroundColor = Color(0x5CFFFFFF),
+        ),
+    ) {
+    Box(modifier = modifier.fillMaxSize().background(LoginHtmlColors.BG_STAGE)) {
+        LoginBackdrop()
+
+        // Scroll viewport is full-width so the focused field/card scale (1.02–1.08) and its outer
+        // focus ring are never clipped at the 500dp content column edges; the inner column keeps
+        // the prototype's 500dp layout width.
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .widthIn(max = LoginDefaults.CONTENT_MAX_WIDTH)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.width(LoginHtmlMetrics.STEP_WIDTH),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 BrandRow()
 
-                when (uiState.step) {
-                    LoginStep.SERVER -> ServerStep(
-                        uiState = uiState,
-                        onServerAddressChange = onServerAddressChange,
-                        onServerAddressFocusLost = onServerAddressFocusLost,
-                        onServerPortChange = onServerPortChange,
-                        onConnectClick = onConnectClick,
-                        onSavedServerClick = onSavedServerClick,
-                        addressFocus = addressFocus,
-                        portFocus = portFocus,
-                        connectFocus = connectFocus,
-                    )
-                    LoginStep.USERS -> UsersStep(
-                        uiState = uiState,
-                        onUserClick = onUserClick,
-                        onManualClick = onManualClick,
-                        onBackClick = onBackFromUsers,
-                        onRetryUsers = onRetryUsers,
-                        firstUserFocus = firstUserFocus,
-                        manualFocus = manualFocus,
-                        retryUsersFocus = retryUsersFocus,
-                    )
-                    LoginStep.MANUAL -> ManualStep(
-                        uiState = uiState,
-                        onUsernameChange = onUsernameChange,
-                        onPasswordChange = onPasswordChange,
-                        onTogglePasswordVisibility = onTogglePasswordVisibility,
-                        onLoginClick = onManualLoginClick,
-                        onBackClick = onBackFromManual,
-                        usernameFocus = usernameFocus,
-                        passwordFocus = manualPasswordFocus,
-                    )
-                    LoginStep.PASSWORD -> PasswordStep(
-                        uiState = uiState,
-                        onPasswordChange = onPasswordChange,
-                        onTogglePasswordVisibility = onTogglePasswordVisibility,
-                        onToggleAutoLogin = onToggleAutoLogin,
-                        onLoginClick = onPasswordLoginClick,
-                        onForgotPassword = onForgotPassword,
-                        passwordFocus = passwordFocus,
-                    )
-                    LoginStep.SUCCESS -> SuccessStep(uiState = uiState)
+                key(uiState.step) {
+                    val stepProgress = remember(uiState.step) { Animatable(0f) }
+                    LaunchedEffect(stepProgress) {
+                        stepProgress.animateTo(
+                            1f,
+                            tween(
+                                durationMillis = if (motionEnabled) 340 else 0,
+                                easing = LoginHtmlEase,
+                            ),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = stepProgress.value
+                            translationY = (1f - stepProgress.value) * 7.dp.toPx()
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        when (uiState.step) {
+                            LoginStep.SERVER -> ServerStep(
+                                uiState = uiState,
+                                onServerAddressChange = onServerAddressChange,
+                                onServerAddressFocusLost = onServerAddressFocusLost,
+                                onServerPortChange = onServerPortChange,
+                                onConnectClick = onConnectClick,
+                                onSavedServerClick = onSavedServerClick,
+                                addressFocus = addressFocus,
+                                portFocus = portFocus,
+                                connectFocus = connectFocus,
+                            )
+                            LoginStep.USERS -> UsersStep(
+                                uiState = uiState,
+                                onUserClick = onUserClick,
+                                onManualClick = onManualClick,
+                                onBackClick = onBackFromUsers,
+                                onRetryUsers = onRetryUsers,
+                                firstUserFocus = firstUserFocus,
+                                manualFocus = manualFocus,
+                                retryUsersFocus = retryUsersFocus,
+                            )
+                            LoginStep.MANUAL -> ManualStep(
+                                uiState = uiState,
+                                onUsernameChange = onUsernameChange,
+                                onPasswordChange = onPasswordChange,
+                                onLoginClick = onManualLoginClick,
+                                onBackClick = onBackFromManual,
+                                usernameFocus = usernameFocus,
+                                passwordFocus = manualPasswordFocus,
+                            )
+                            LoginStep.PASSWORD -> PasswordStep(
+                                uiState = uiState,
+                                onPasswordChange = onPasswordChange,
+                                onToggleAutoLogin = onToggleAutoLogin,
+                                onLoginClick = onPasswordLoginClick,
+                                onForgotPassword = onForgotPassword,
+                                passwordFocus = passwordFocus,
+                            )
+                            LoginStep.SUCCESS -> SuccessStep(uiState = uiState)
+                        }
+                    }
                 }
             }
+        }
 
+        // Prototype footer: bottom 48px = 24dp, 10sp, 30% white.
+        Text(
+            text = stringResource(R.string.login_footer_brand, BuildConfig.VERSION_NAME),
+            color = LoginHtmlColors.PLACEHOLDER,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = LoginHtmlMetrics.FOOTER_BOTTOM),
+        )
+
+        // In-page toast pill at top center (HTML left 960px / top 60px).
+        AnimatedVisibility(
+            visible = toastVisible,
+            enter = fadeIn(tween(if (motionEnabled) 250 else 0, easing = LoginHtmlEase)) +
+                slideInVertically(
+                    animationSpec = tween(if (motionEnabled) 300 else 0, easing = LoginHtmlEase),
+                ) { -toastOffsetPx },
+            exit = fadeOut(tween(if (motionEnabled) 250 else 0, easing = LoginHtmlEase)) +
+                slideOutVertically(
+                    animationSpec = tween(if (motionEnabled) 300 else 0, easing = LoginHtmlEase),
+                ) { -toastOffsetPx },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = LoginHtmlMetrics.TOAST_TOP),
+        ) {
             Text(
-                text = stringResource(R.string.login_footer_brand, BuildConfig.VERSION_NAME),
-                color = Color.White.copy(alpha = 0.3f),
+                text = lastToastText,
+                color = LoginHtmlColors.TOAST_TEXT,
                 fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp),
+                    .shadow(24.dp, CircleShape, clip = false)
+                    .background(LoginHtmlColors.TOAST_BG, RoundedCornerShape(percent = 50))
+                    .padding(horizontal = 17.dp, vertical = 9.dp),
             )
         }
+    }
+    }
+}
+
+/** Three-layer radial ambient light + top/bottom darkening mask, painted behind the stage. */
+@Composable
+private fun LoginBackdrop() {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth.toFloat()
+        val heightPx = constraints.maxHeight.toFloat()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    // CSS multi-layer backgrounds paint the LAST list entry first.
+                    // Elliptical radial gradients match `radial-gradient(rx% ry% at x% y%)`.
+                    fun drawEllipseLayer(
+                        center: Offset,
+                        radiusX: Float,
+                        radiusY: Float,
+                        stops: Array<Pair<Float, Color>>,
+                    ) {
+                        val sy = if (radiusX > 0f) radiusY / radiusX else 1f
+                        withTransform({ scale(scaleX = 1f, scaleY = sy, pivot = center) }) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colorStops = stops,
+                                    center = center,
+                                    radius = radiusX,
+                                ),
+                                radius = radiusX,
+                                center = center,
+                            )
+                        }
+                    }
+                    // Layer 3: wide center base glow (72% 78% at 50% 42%).
+                    drawEllipseLayer(
+                        center = Offset(widthPx * 0.50f, heightPx * 0.42f),
+                        radiusX = widthPx * 0.72f,
+                        radiusY = heightPx * 0.78f,
+                        stops = arrayOf(
+                            0.0f to Color(0xFF24263A),
+                            0.48f to Color(0xFF12131C),
+                            1.0f to Color(0xFF060609),
+                        ),
+                    )
+                    // Layer 2: cool blue-violet, bottom right (52% 60% at 82% 84%).
+                    drawEllipseLayer(
+                        center = Offset(widthPx * 0.82f, heightPx * 0.84f),
+                        radiusX = widthPx * 0.52f,
+                        radiusY = heightPx * 0.60f,
+                        stops = arrayOf(
+                            0.0f to Color(0x4D5868C4),
+                            0.48f to Color(0x1F2C346E),
+                            1.0f to Color(0x00000000),
+                        ),
+                    )
+                    // Layer 1: warm orange, top left (46% 54% at 22% 16%).
+                    drawEllipseLayer(
+                        center = Offset(widthPx * 0.22f, heightPx * 0.16f),
+                        radiusX = widthPx * 0.46f,
+                        radiusY = heightPx * 0.54f,
+                        stops = arrayOf(
+                            0.0f to Color(0x4DE9A45C),
+                            0.46f to Color(0x1FB5622A),
+                            1.0f to Color(0x00000000),
+                        ),
+                    )
+                    // Darkening mask.
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color(0x80000000),
+                                0.22f to Color(0x00000000),
+                                0.66f to Color(0x00000000),
+                                1.0f to Color(0x9E000000),
+                            ),
+                        ),
+                    )
+                },
+        )
     }
 }
 
@@ -321,20 +474,22 @@ private fun BrandRow() {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(bottom = 13.dp),
     ) {
         Icon(
-            imageVector = LoginIcons.embyLogo(Color(0xFF52B54B)),
+            imageVector = LoginIcons.EmbyLogo,
             contentDescription = null,
+            tint = LoginHtmlColors.LOGO_GREEN,
             modifier = Modifier.size(28.dp),
         )
         Text(
             text = "Emby",
-            color = EmbyTvColors.OnSurface,
-            fontSize = 22.sp,
+            color = LoginHtmlColors.TEXT_WHITE,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
         )
     }
-    Spacer(Modifier.height(10.dp))
 }
 
 @Composable
@@ -345,29 +500,34 @@ private fun StepHeading(
 ) {
     Text(
         text = kicker,
-        color = Color.White.copy(alpha = 0.38f),
-        fontSize = 14.sp,
+        color = LoginHtmlColors.TEXT_3,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.44.sp,
         maxLines = 1,
     )
-    Spacer(Modifier.height(6.dp))
     Text(
         text = title,
-        color = EmbyTvColors.OnSurface,
+        color = LoginHtmlColors.TEXT_WHITE,
         fontSize = 32.sp,
-        lineHeight = 38.sp,
+        lineHeight = 36.sp,
         fontWeight = FontWeight.Bold,
+        letterSpacing = 0.32.sp,
+        textAlign = TextAlign.Center,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 6.dp),
     )
-    Spacer(Modifier.height(6.dp))
     Text(
         text = subtitle,
-        color = Color.White.copy(alpha = 0.62f),
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        color = LoginHtmlColors.TEXT_2,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        textAlign = TextAlign.Center,
         maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 5.dp),
     )
-    Spacer(Modifier.height(16.dp))
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -384,6 +544,14 @@ private fun ServerStep(
     connectFocus: FocusRequester,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    var addressWasFocused by remember { mutableStateOf(false) }
+    // Prototype highlights only the offending field for validation errors; network failures
+    // highlight both address and port.
+    val connectError = uiState.connectErrorRes
+    val addressIsError = connectError != null && connectError != R.string.login_error_invalid_port
+    val portIsError = connectError != null &&
+        connectError != R.string.login_error_enter_address &&
+        connectError != R.string.login_error_invalid_server
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         StepHeading(
@@ -392,17 +560,26 @@ private fun ServerStep(
             subtitle = stringResource(R.string.login_subtitle_server),
         )
 
+        // Prototype form rhythm: form marginTop 16dp, elements spaced by explicit paddings.
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvTextField(
+            LoginHtmlField(
                 value = uiState.serverAddress,
                 onValueChange = onServerAddressChange,
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(addressFocus)
+                    .onFocusChanged { state ->
+                        if (addressWasFocused && !state.isFocused) {
+                            onServerAddressFocusLost()
+                        }
+                        addressWasFocused = state.isFocused
+                    }
                     .focusProperties {
                         right = portFocus
                         down = connectFocus
@@ -411,6 +588,7 @@ private fun ServerStep(
                 placeholder = stringResource(R.string.login_placeholder_server),
                 label = stringResource(R.string.login_label_server),
                 leadingIcon = LoginIcons.Server,
+                isError = addressIsError,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done,
@@ -423,11 +601,11 @@ private fun ServerStep(
                     },
                 ),
             )
-            TvTextField(
+            LoginHtmlField(
                 value = uiState.serverPort,
                 onValueChange = onServerPortChange,
                 modifier = Modifier
-                    .width(160.dp)
+                    .width(150.dp)
                     .focusRequester(portFocus)
                     .focusProperties {
                         left = addressFocus
@@ -436,6 +614,9 @@ private fun ServerStep(
                 enabled = !uiState.isConnecting,
                 placeholder = stringResource(R.string.login_placeholder_port),
                 label = stringResource(R.string.login_label_port),
+                labelWidth = LoginHtmlMetrics.LABEL_WIDTH_PORT,
+                isError = portIsError,
+                numericTabular = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Done,
@@ -449,28 +630,42 @@ private fun ServerStep(
             )
         }
 
-        FixedErrorLine(uiState.connectErrorRes)
-
-        LoginPillButton(
-            text = stringResource(
-                if (uiState.isConnecting) R.string.login_button_connecting
-                else R.string.login_button_connect,
-            ),
-            onClick = onConnectClick,
-            isBusy = uiState.isConnecting,
-            isPrimary = true,
-            modifier = Modifier
-                .focusRequester(connectFocus)
-                .focusProperties { up = addressFocus },
+        // Fixed-height error placeholder keeps the layout from jumping (HTML .err min-height).
+        LoginHtmlErrorLine(
+            errorRes = uiState.connectErrorRes,
+            modifier = Modifier.padding(top = 5.dp),
         )
 
-        Spacer(Modifier.height(14.dp))
-        DividerWithText(stringResource(R.string.login_saved_servers_divider))
-        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 7.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            LoginHtmlButton(
+                text = stringResource(
+                    if (uiState.isConnecting) R.string.login_button_connecting
+                    else R.string.login_button_connect,
+                ),
+                onClick = onConnectClick,
+                isBusy = uiState.isConnecting,
+                isPrimary = true,
+                focusRequester = connectFocus,
+                modifier = Modifier
+                    .focusProperties { up = addressFocus },
+            )
+        }
+
+        LoginHtmlDivider(
+            text = stringResource(R.string.login_saved_servers_divider),
+            modifier = Modifier.padding(top = 10.dp),
+        )
 
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             uiState.savedServers.forEach { saved ->
                 SavedServerRow(
@@ -485,57 +680,19 @@ private fun ServerStep(
 
 @Composable
 private fun SavedServerRow(
-    saved: com.example.embytv.core.auth.SavedServer,
+    saved: SavedServer,
     connectedThisSessionUrl: String,
     onClick: () -> Unit,
 ) {
-    val isOnline = saved.serverUrl == connectedThisSessionUrl
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(LoginDefaults.SERVER_ROW_HEIGHT)
-            .tvFocusable(
-                shape = RoundedCornerShape(LoginDefaults.SERVER_ROW_CORNER),
-                onClick = onClick,
-                containerColor = EmbyTvColors.LoginFieldContainerSubtle,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
-            )
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isOnline) EmbyTvColors.LoginSuccess else Color.White.copy(alpha = 0.28f),
-                ),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = saved.name,
-                color = EmbyTvColors.OnSurface,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = saved.serverUrl,
-                color = Color.White.copy(alpha = 0.62f),
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = stringResource(lastConnectedLabelRes(System.currentTimeMillis(), saved.lastConnectedAtEpochMs)),
-            color = Color.White.copy(alpha = 0.62f),
-            fontSize = 14.sp,
-            maxLines = 1,
-        )
-    }
+    LoginHtmlSavedServerRow(
+        name = saved.name,
+        address = saved.serverUrl,
+        rightText = stringResource(
+            lastConnectedLabelRes(System.currentTimeMillis(), saved.lastConnectedAtEpochMs),
+        ),
+        isOnline = saved.serverUrl == connectedThisSessionUrl,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -565,67 +722,96 @@ private fun UsersStep(
 
         when {
             uiState.usersErrorRes != null -> {
-                ErrorLine(uiState.usersErrorRes)
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LoginPillButton(
-                        text = stringResource(
-                            if (uiState.isLoadingUsers) R.string.login_users_retrying
-                            else R.string.login_users_retry,
-                        ),
-                        onClick = onRetryUsers,
-                        isBusy = uiState.isLoadingUsers,
-                        isPrimary = false,
-                        modifier = Modifier
-                            .focusRequester(retryUsersFocus)
-                            .focusProperties { up = manualFocus },
-                    )
-                    LoginPillButton(
-                        text = stringResource(R.string.login_button_manual),
-                        onClick = onManualClick,
-                        isBusy = false,
-                        isPrimary = false,
-                        modifier = Modifier
-                            .focusRequester(manualFocus)
-                            .focusProperties { up = retryUsersFocus },
-                    )
-                    LoginPillButton(
-                        text = stringResource(R.string.login_button_back),
-                        onClick = onBackClick,
-                        isBusy = false,
-                        isPrimary = false,
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    LoginHtmlErrorLine(errorRes = uiState.usersErrorRes)
+                    Row(
+                        modifier = Modifier.padding(top = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LoginHtmlButton(
+                            text = stringResource(
+                                if (uiState.isLoadingUsers) R.string.login_users_retrying
+                                else R.string.login_users_retry,
+                            ),
+                            onClick = onRetryUsers,
+                            isBusy = uiState.isLoadingUsers,
+                            focusRequester = retryUsersFocus,
+                        )
+                        LoginHtmlButton(
+                            text = stringResource(R.string.login_button_manual),
+                            onClick = onManualClick,
+                            modifier = Modifier.focusRequester(manualFocus),
+                        )
+                        LoginHtmlButton(
+                            text = stringResource(R.string.login_button_back),
+                            onClick = onBackClick,
+                        )
+                    }
                 }
             }
             uiState.publicUsers.isEmpty() -> {
-                Text(
-                    text = stringResource(R.string.login_users_empty),
-                    color = Color.White.copy(alpha = 0.62f),
-                    fontSize = 15.sp,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LoginPillButton(
-                        text = stringResource(R.string.login_button_manual),
-                        onClick = onManualClick,
-                        isBusy = false,
-                        isPrimary = true,
-                        modifier = Modifier
-                            .focusRequester(manualFocus)
-                            .focusProperties { up = manualFocus },
-                    )
-                    LoginPillButton(
-                        text = stringResource(R.string.login_button_back),
-                        onClick = onBackClick,
-                        isBusy = false,
-                        isPrimary = false,
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (uiState.isLoadingUsers) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            LoginBusySpinner(
+                                color = LoginHtmlColors.TEXT_2,
+                                trackColor = Color(0x4DFFFFFF),
+                            )
+                            Text(
+                                text = stringResource(R.string.login_users_loading),
+                                color = LoginHtmlColors.TEXT_2,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.login_users_empty),
+                            color = LoginHtmlColors.TEXT_2,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.padding(top = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LoginHtmlButton(
+                            text = stringResource(R.string.login_button_manual),
+                            onClick = onManualClick,
+                            isPrimary = true,
+                            modifier = Modifier.focusRequester(manualFocus),
+                        )
+                        LoginHtmlButton(
+                            text = stringResource(R.string.login_button_back),
+                            onClick = onBackClick,
+                        )
+                    }
                 }
             }
             else -> {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier
+                        .padding(top = 16.dp)
+                        // 4 prototype cards fit 500dp; a 5th card (616dp total) overflows
+                        // symmetrically into the full-width stage instead of being squished.
+                        .wrapContentWidth(Alignment.CenterHorizontally, unbounded = true),
                 ) {
                     uiState.publicUsers.take(5).forEachIndexed { index, user ->
                         UserCard(
@@ -636,22 +822,22 @@ private fun UsersStep(
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LoginPillButton(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                ) {
+                    LoginHtmlButton(
                         text = stringResource(R.string.login_button_manual),
                         onClick = onManualClick,
-                        isBusy = false,
-                        isPrimary = false,
                         modifier = Modifier
                             .focusRequester(manualFocus)
-                            .focusProperties { up = manualFocus },
+                            .focusProperties { up = firstUserFocus },
                     )
-                    LoginPillButton(
+                    LoginHtmlButton(
                         text = stringResource(R.string.login_button_back),
                         onClick = onBackClick,
-                        isBusy = false,
-                        isPrimary = false,
                     )
                 }
             }
@@ -666,87 +852,25 @@ private fun UserCard(
     onClick: () -> Unit,
     focusRequester: FocusRequester?,
 ) {
-    var modifier = Modifier
-        .width(LoginDefaults.USER_CARD_WIDTH)
-        .tvFocusable(
-            shape = RoundedCornerShape(20.dp),
-            onClick = onClick,
-            containerColor = Color.Transparent,
-            focusedContainerColor = Color.Transparent,
-        )
-    if (focusRequester != null) {
-        modifier = modifier.focusRequester(focusRequester)
-    }
-    Column(
-        modifier = modifier.padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Avatar(
-            serverUrl = serverUrl,
-            userId = user.id,
-            name = user.name,
-            imageTag = user.primaryImageTag,
-            size = LoginDefaults.AVATAR_SIZE,
-            textSize = 30.sp,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = user.name,
-            color = EmbyTvColors.OnSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    LoginHtmlUserCard(
+        name = user.name,
+        avatarUrl = avatarUrl(serverUrl, user.id, user.primaryImageTag),
+        onClick = onClick,
+        focusRequester = focusRequester,
+    )
 }
 
-/** Warm/neutral gradient placeholder with the first character; Coil for real avatar tags. */
-@Composable
-private fun Avatar(
-    serverUrl: String,
-    userId: String,
-    name: String,
-    imageTag: String?,
-    size: androidx.compose.ui.unit.Dp,
-    textSize: androidx.compose.ui.unit.TextUnit,
-) {
-    val gradients = remember {
-        listOf(
-            listOf(Color(0xFFB07A4A), Color(0xFF6E4A2A)),
-            listOf(Color(0xFF8A8F98), Color(0xFF4A4E56)),
-            listOf(Color(0xFF7FA36B), Color(0xFF3F5A37)),
-            listOf(Color(0xFF9A6E93), Color(0xFF573A52)),
+/** Emby avatar URL when an image tag exists; null falls back to the gradient + initial. */
+private fun avatarUrl(serverUrl: String, userId: String, imageTag: String?): String? =
+    if (serverUrl.isNotBlank() && !imageTag.isNullOrBlank()) {
+        EmbyImageUrlBuilder.userAvatar(
+            serverUrl = serverUrl,
+            userId = userId,
+            imageTag = imageTag,
         )
+    } else {
+        null
     }
-    val gradient = gradients[(name.hashCode().mod(gradients.size))]
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(gradient)),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (serverUrl.isNotBlank() && !imageTag.isNullOrBlank()) {
-            AsyncImage(
-                model = EmbyImageUrlBuilder.userAvatar(
-                    serverUrl = serverUrl,
-                    userId = userId,
-                    imageTag = imageTag,
-                ),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Text(
-                text = name.firstOrNull()?.toString().orEmpty(),
-                color = Color.White.copy(alpha = 0.94f),
-                fontSize = textSize,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -754,7 +878,6 @@ private fun ManualStep(
     uiState: LoginUiState,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
-    onTogglePasswordVisibility: () -> Unit,
     onLoginClick: () -> Unit,
     onBackClick: () -> Unit,
     usernameFocus: FocusRequester,
@@ -763,7 +886,9 @@ private fun ManualStep(
     val keyboardController = LocalSoftwareKeyboardController.current
     val loginFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
-    val toggleFocus = remember { FocusRequester() }
+    // Prototype: empty username marks the account field; any other error marks the password field.
+    val usernameIsError = uiState.loginErrorRes == R.string.login_error_enter_username
+    val passwordIsError = uiState.loginErrorRes != null && !usernameIsError
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -775,44 +900,47 @@ private fun ManualStep(
             subtitle = uiState.serverName.ifBlank { uiState.connectedServerUrl },
         )
 
-        TvTextField(
-            value = uiState.username,
-            onValueChange = onUsernameChange,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(usernameFocus)
-                .focusProperties { down = passwordFocus },
-            enabled = !uiState.isLoggingIn,
-            placeholder = stringResource(R.string.login_placeholder_username),
-            label = stringResource(R.string.login_label_username),
-            leadingIcon = LoginIcons.User,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                imeAction = ImeAction.Next,
-            ),
-            keyboardActions = KeyboardActions(
-                onNext = { passwordFocus.requestFocus() },
-            ),
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(top = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TvTextField(
+            LoginHtmlField(
+                value = uiState.username,
+                onValueChange = onUsernameChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(usernameFocus)
+                    .focusProperties { down = passwordFocus },
+                enabled = !uiState.isLoggingIn,
+                placeholder = stringResource(R.string.login_placeholder_username),
+                label = stringResource(R.string.login_label_username),
+                leadingIcon = LoginIcons.User,
+                isError = usernameIsError,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Next,
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { passwordFocus.requestFocus() },
+                ),
+            )
+            LoginHtmlField(
                 value = uiState.password,
                 onValueChange = onPasswordChange,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(top = 7.dp)
                     .focusRequester(passwordFocus)
-                    .focusProperties { right = toggleFocus },
+                    .focusProperties { down = loginFocus },
                 enabled = !uiState.isLoggingIn,
                 placeholder = stringResource(R.string.login_placeholder_password),
                 label = stringResource(R.string.login_label_password),
                 leadingIcon = LoginIcons.Lock,
                 isPassword = true,
                 passwordVisible = uiState.passwordVisible,
+                isError = passwordIsError,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done,
@@ -824,44 +952,36 @@ private fun ManualStep(
                     },
                 ),
             )
-            LoginPillButton(
-                text = stringResource(
-                    if (uiState.passwordVisible) R.string.login_button_hide_password
-                    else R.string.login_button_show_password,
-                ),
-                onClick = onTogglePasswordVisibility,
-                isBusy = false,
-                isPrimary = false,
-                modifier = Modifier
-                    .focusRequester(toggleFocus)
-                    .focusProperties { left = passwordFocus },
-            )
-        }
 
-        FixedErrorLine(uiState.loginErrorRes)
+            LoginHtmlErrorLine(
+                errorRes = uiState.loginErrorRes,
+                modifier = Modifier.padding(top = 5.dp),
+            )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LoginPillButton(
-                text = stringResource(
-                    if (uiState.isLoggingIn) R.string.login_button_logging_in
-                    else R.string.login_button_login,
-                ),
-                onClick = onLoginClick,
-                isBusy = uiState.isLoggingIn,
-                isPrimary = true,
-                modifier = Modifier
-                    .focusRequester(loginFocus)
-                    .focusProperties { right = backFocus },
-            )
-            LoginPillButton(
-                text = stringResource(R.string.login_button_back),
-                onClick = onBackClick,
-                isBusy = false,
-                isPrimary = false,
-                modifier = Modifier
-                    .focusRequester(backFocus)
-                    .focusProperties { left = loginFocus },
-            )
+            Row(
+                modifier = Modifier.padding(top = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LoginHtmlButton(
+                    text = stringResource(
+                        if (uiState.isLoggingIn) R.string.login_button_logging_in
+                        else R.string.login_button_login,
+                    ),
+                    onClick = onLoginClick,
+                    isBusy = uiState.isLoggingIn,
+                    isPrimary = true,
+                    focusRequester = loginFocus,
+                    modifier = Modifier
+                        .focusProperties { right = backFocus },
+                )
+                LoginHtmlButton(
+                    text = stringResource(R.string.login_button_back),
+                    onClick = onBackClick,
+                    modifier = Modifier
+                        .focusRequester(backFocus)
+                        .focusProperties { left = loginFocus },
+                )
+            }
         }
     }
 }
@@ -871,14 +991,12 @@ private fun ManualStep(
 private fun PasswordStep(
     uiState: LoginUiState,
     onPasswordChange: (String) -> Unit,
-    onTogglePasswordVisibility: () -> Unit,
     onToggleAutoLogin: () -> Unit,
     onLoginClick: () -> Unit,
     onForgotPassword: () -> Unit,
     passwordFocus: FocusRequester,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    val toggleFocus = remember { FocusRequester() }
     val autoLoginFocus = remember { FocusRequester() }
     val loginFocus = remember { FocusRequester() }
     val forgotFocus = remember { FocusRequester() }
@@ -888,50 +1006,66 @@ private fun PasswordStep(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // Prototype stepPass has no title/sub — only the kicker, avatar, field, switch, buttons.
         Text(
             text = stringResource(R.string.login_eyebrow_password),
-            color = Color.White.copy(alpha = 0.38f),
-            fontSize = 14.sp,
-        )
-        Spacer(Modifier.height(12.dp))
-
-        Avatar(
-            serverUrl = uiState.connectedServerUrl,
-            userId = selected?.id.orEmpty(),
-            name = selected?.name.orEmpty(),
-            imageTag = selected?.primaryImageTag,
-            size = LoginDefaults.PASSWORD_AVATAR_SIZE,
-            textSize = 28.sp,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = selected?.name.orEmpty(),
-            color = EmbyTvColors.OnSurface,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = LoginHtmlColors.TEXT_3,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.44.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(14.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 13.dp, bottom = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TvTextField(
+            LoginHtmlAvatar(
+                name = selected?.name.orEmpty(),
+                imageUrl = avatarUrl(
+                    uiState.connectedServerUrl,
+                    selected?.id.orEmpty(),
+                    selected?.primaryImageTag,
+                ),
+                size = LoginHtmlMetrics.ME_AVATAR_SIZE,
+                textSize = LoginHtmlMetrics.ME_AVATAR_TEXT,
+                ringWidth = 0.dp,
+                elevation = 12.dp,
+                textColor = LoginHtmlColors.TEXT_WHITE,
+            )
+            Text(
+                text = selected?.name.orEmpty(),
+                color = LoginHtmlColors.TEXT_WHITE,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 9.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 15.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            LoginHtmlField(
                 value = uiState.password,
                 onValueChange = onPasswordChange,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .focusRequester(passwordFocus)
-                    .focusProperties { right = toggleFocus },
+                    .focusProperties { down = autoLoginFocus },
                 enabled = !uiState.isLoggingIn,
-                placeholder = stringResource(R.string.login_placeholder_password),
+                placeholder = stringResource(R.string.login_placeholder_password_input),
                 label = stringResource(R.string.login_label_password),
                 leadingIcon = LoginIcons.Lock,
                 isPassword = true,
                 passwordVisible = uiState.passwordVisible,
+                isError = uiState.loginErrorRes != null,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done,
@@ -943,124 +1077,66 @@ private fun PasswordStep(
                     },
                 ),
             )
-            LoginPillButton(
-                text = stringResource(
-                    if (uiState.passwordVisible) R.string.login_button_hide_password
-                    else R.string.login_button_show_password,
-                ),
-                onClick = onTogglePasswordVisibility,
-                isBusy = false,
-                isPrimary = false,
-                modifier = Modifier
-                    .focusRequester(toggleFocus)
-                    .focusProperties { left = passwordFocus },
+
+            LoginHtmlErrorLine(
+                errorRes = uiState.loginErrorRes,
+                modifier = Modifier.padding(top = 5.dp),
             )
-        }
 
-        FixedErrorLine(uiState.loginErrorRes)
-
-        AutoLoginRow(
-            enabled = uiState.autoLogin,
-            userName = selected?.name.orEmpty(),
-            onClick = onToggleAutoLogin,
-            modifier = Modifier
-                .focusRequester(autoLoginFocus)
-                .focusProperties {
-                    up = passwordFocus
-                    down = loginFocus
-                },
-        )
-        Spacer(Modifier.height(12.dp))
-
-        LoginPillButton(
-            text = stringResource(
-                if (uiState.isLoggingIn) R.string.login_button_logging_in
-                else R.string.login_button_login,
-            ),
-            onClick = onLoginClick,
-            isBusy = uiState.isLoggingIn,
-            isPrimary = true,
-            modifier = Modifier
-                .focusRequester(loginFocus)
-                .focusProperties { up = autoLoginFocus },
-        )
-        Spacer(Modifier.height(8.dp))
-        LoginPillButton(
-            text = stringResource(R.string.login_forgot_password),
-            onClick = onForgotPassword,
-            isBusy = false,
-            isPrimary = false,
-            modifier = Modifier
-                .focusRequester(forgotFocus)
-                .focusProperties { up = loginFocus },
-        )
-    }
-}
-
-@Composable
-private fun AutoLoginRow(
-    enabled: Boolean,
-    userName: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(LoginDefaults.AUTO_LOGIN_ROW_HEIGHT)
-            .tvFocusable(
-                shape = RoundedCornerShape(LoginDefaults.SERVER_ROW_CORNER),
-                onClick = onClick,
-                containerColor = EmbyTvColors.LoginFieldContainerSubtle,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
-            )
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.login_autologin_title),
-                color = EmbyTvColors.OnSurface,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            Text(
-                text = stringResource(
-                    if (enabled) R.string.login_autologin_desc_on
+            LoginHtmlAutoLoginRow(
+                title = stringResource(R.string.login_autologin_title),
+                subtitle = stringResource(
+                    if (uiState.autoLogin) R.string.login_autologin_desc_on
                     else R.string.login_autologin_desc_off,
-                    userName,
+                    selected?.name.orEmpty(),
                 ),
-                color = Color.White.copy(alpha = 0.62f),
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                checked = uiState.autoLogin,
+                onClick = onToggleAutoLogin,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 7.dp)
+                    .focusRequester(autoLoginFocus)
+                    .focusProperties {
+                        up = passwordFocus
+                        down = loginFocus
+                    },
             )
-        }
-        SwitchPill(enabled = enabled)
-    }
-}
 
-@Composable
-private fun SwitchPill(enabled: Boolean) {
-    Box(
-        modifier = Modifier
-            .width(LoginDefaults.SWITCH_WIDTH)
-            .height(LoginDefaults.SWITCH_HEIGHT)
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (enabled) EmbyTvColors.LoginSuccess else Color.White.copy(alpha = 0.18f),
-            ),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(start = if (enabled) (LoginDefaults.SWITCH_WIDTH - LoginDefaults.SWITCH_THUMB - 3.dp) else 3.dp)
-                .size(LoginDefaults.SWITCH_THUMB)
-                .clip(CircleShape)
-                .background(Color.White),
-        )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 7.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                LoginHtmlButton(
+                    text = stringResource(
+                        if (uiState.isLoggingIn) R.string.login_button_logging_in
+                        else R.string.login_button_login,
+                    ),
+                    onClick = onLoginClick,
+                    isBusy = uiState.isLoggingIn,
+                    isPrimary = true,
+                    focusRequester = loginFocus,
+                    modifier = Modifier
+                        .focusProperties { up = autoLoginFocus },
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 7.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                LoginHtmlLink(
+                    text = stringResource(R.string.login_forgot_password),
+                    onClick = onForgotPassword,
+                    modifier = Modifier
+                        .focusRequester(forgotFocus)
+                        .focusProperties { up = loginFocus },
+                )
+            }
+        }
     }
 }
 
@@ -1070,163 +1146,38 @@ private fun SuccessStep(uiState: LoginUiState) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(24.dp))
+        // Prototype ok-badge: 64dp circle, green tint bg + 1dp inset green ring, 32dp check.
         Box(
             modifier = Modifier
+                .padding(top = 12.dp)
                 .size(LoginDefaults.OK_BADGE_SIZE)
-                .clip(CircleShape)
-                .background(Color(0x2E36C95A)),
+                .background(LoginHtmlColors.BADGE_GREEN_BG, CircleShape)
+                .border(1.dp, LoginHtmlColors.BADGE_GREEN_LINE, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = LoginIcons.Check,
                 contentDescription = null,
-                tint = EmbyTvColors.LoginSuccess,
-                modifier = Modifier.size(48.dp),
+                tint = LoginHtmlColors.GREEN,
+                modifier = Modifier.size(LoginHtmlMetrics.OK_BADGE_ICON),
             )
         }
-        Spacer(Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.login_success_title, uiState.welcomeUserName),
-            color = EmbyTvColors.OnSurface,
+            color = LoginHtmlColors.TEXT_WHITE,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 16.dp),
         )
-        Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.login_success_subtitle),
-            color = Color.White.copy(alpha = 0.62f),
-            fontSize = 16.sp,
-        )
-    }
-}
-
-@Composable
-private fun FixedErrorLine(errorRes: Int?) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(LoginDefaults.ERROR_LINE_HEIGHT),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (errorRes != null) {
-            ErrorLine(errorRes)
-        }
-    }
-}
-
-@Composable
-private fun ErrorLine(errorRes: Int) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = LoginIcons.Warning,
-            contentDescription = null,
-            tint = EmbyTvColors.LoginDanger,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = stringResource(errorRes),
-            color = EmbyTvColors.LoginDanger,
-            fontSize = 15.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun DividerWithText(text: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(1.dp)
-                .background(EmbyTvColors.LoginDivider),
-        )
-        Text(
-            text = text,
-            color = Color.White.copy(alpha = 0.38f),
-            fontSize = 14.sp,
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(1.dp)
-                .background(EmbyTvColors.LoginDivider),
-        )
-    }
-}
-
-/** Capsule button for the login flow; busy state keeps focusability (no enabled=false). */
-@Composable
-private fun LoginPillButton(
-    text: String,
-    onClick: () -> Unit,
-    isBusy: Boolean,
-    isPrimary: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .defaultMinSize(minWidth = LoginDefaults.BUTTON_MIN_WIDTH, minHeight = LoginDefaults.BUTTON_HEIGHT)
-            .tvFocusable(
-                shape = LoginDefaults.PILL_CORNER,
-                onClick = if (isBusy) null else onClick,
-                containerColor = if (isPrimary) EmbyTvColors.LoginButtonPrimary else EmbyTvColors.LoginButtonSecondary,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
-                onClickLabel = text,
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (isBusy) {
-                BusySpinner()
-            }
-            Text(
-                text = text,
-                color = EmbyTvColors.OnSurface,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** Small indeterminate spinner drawn with Canvas (tv-material has no CircularProgressIndicator). */
-@Composable
-private fun BusySpinner() {
-    val transition = rememberInfiniteTransition(label = "loginBusy")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-        ),
-        label = "loginBusyAngle",
-    )
-    Canvas(modifier = Modifier.size(20.dp)) {
-        val stroke = 2.4.dp.toPx()
-        drawArc(
-            color = EmbyTvColors.OnSurface,
-            startAngle = angle,
-            sweepAngle = 300f,
-            useCenter = false,
-            style = Stroke(width = stroke, cap = StrokeCap.Round),
+            color = LoginHtmlColors.TEXT_2,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }

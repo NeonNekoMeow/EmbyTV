@@ -39,6 +39,9 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <!-- Also expose a standard launcher icon so regular Android desktops / third-party
+                     TV boxes whose launcher reads CATEGORY_LAUNCHER can start the app. -->
+                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 

@@ -31,6 +31,8 @@ class PlaybackProtectionTest {
     private fun createController(
         scope: CoroutineScope,
         defaultEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
+        settings: com.example.embytv.core.settings.AppSettings =
+            com.example.embytv.core.settings.AppSettings(),
     ): PlaybackController {
         preferences.defaultEngineValue = defaultEngine
         val clock = MonotonicClock { clockMillis }
@@ -42,6 +44,7 @@ class PlaybackProtectionTest {
             progressReporter = reporter,
             scope = scope,
             clock = clock,
+            settingsSnapshot = { settings },
         ).also { it.setEngineType(defaultEngine) }
     }
 
@@ -129,7 +132,17 @@ class PlaybackProtectionTest {
         scope: CoroutineScope,
         defaultEngine: PlayerEngineType,
     ) {
-        controller = createController(scope, defaultEngine)
+        // Explicit kernel: the Stage 5 rule is at most one transcode fallback and then the
+        // terminal error; no cross-kernel auto switching ever happens for a fixed kernel.
+        controller = createController(
+            scope,
+            defaultEngine,
+            settings = com.example.embytv.core.settings.AppSettings(
+                kernel = com.example.embytv.core.settings.KernelPreference.valueOf(
+                    defaultEngine.name,
+                ),
+            ),
+        )
         controller.start("item-1", null)
         waitFor("initial DirectPlay plan") { controller.state.value.plan?.isDirectPlay == true }
         assertEquals(defaultEngine, factory.latest().type)

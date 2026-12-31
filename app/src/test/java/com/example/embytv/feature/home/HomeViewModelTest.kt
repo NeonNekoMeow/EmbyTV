@@ -627,6 +627,7 @@ class HomeViewModelTest {
             homeRepository = homeRepository,
             clock = MonotonicClock { nowMs },
             focusMemoryStore = FocusMemoryStore(),
+            settingsStore = com.example.embytv.core.settings.InMemorySettingsStore(),
         )
         assertEquals(USER_ID, viewModel.uiState.value.userId)
     }

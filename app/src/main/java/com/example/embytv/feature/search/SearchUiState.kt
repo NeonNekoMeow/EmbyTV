@@ -14,6 +14,8 @@ data class SearchUiState(
     val error: LibraryLoadError? = null,
     val serverUrl: String = "",
     val hasSearched: Boolean = false,
+    /** Local per-user MRU history; recorded on result clicks only. */
+    val recentSearches: List<String> = emptyList(),
 )
 
 @StringRes

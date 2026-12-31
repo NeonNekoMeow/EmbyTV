@@ -11,6 +11,7 @@ data class PlaybackStream(
     val isExternal: Boolean = false,
     val deliveryUrl: String? = null,
     val format: String? = null,
+    val isForced: Boolean = false,
 )
 
 /**
@@ -71,6 +72,7 @@ data class PlayerTrack(
     val title: String,
     val language: String? = null,
     val isExternal: Boolean = false,
+    val isForced: Boolean = false,
 )
 
 /** One episode shown in the player episode picker; also used for auto-next lookup. */

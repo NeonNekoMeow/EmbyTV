@@ -23,6 +23,12 @@ class DefaultPlayerEngineFactory @Inject constructor(
         PlayerEngineType.MEDIA3 -> Media3PlayerEngine(context, okHttpClient)
         PlayerEngineType.MPV -> MpvPlayerEngine(context, MpvLibBridge, sessionProvider)
     }
+
+    override fun create(type: PlayerEngineType, config: EnginePlaybackConfig): PlayerEngine =
+        when (type) {
+            PlayerEngineType.MEDIA3 -> Media3PlayerEngine(context, okHttpClient, config)
+            PlayerEngineType.MPV -> MpvPlayerEngine(context, MpvLibBridge, sessionProvider, config)
+        }
 }
 
 @Module

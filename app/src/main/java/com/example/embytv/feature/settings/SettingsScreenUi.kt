@@ -1,0 +1,1766 @@
+@file:Suppress("DEPRECATION")
+
+package com.example.embytv.feature.settings
+
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.foundation.lazy.list.TvLazyColumn
+import androidx.tv.foundation.lazy.list.TvLazyListState
+import androidx.tv.foundation.lazy.list.items
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import com.example.embytv.R
+import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.AppLanguage
+import com.example.embytv.core.settings.AssOverrideMode
+import com.example.embytv.core.settings.AudioOutputChannels
+import com.example.embytv.core.settings.BufferStrategy
+import com.example.embytv.core.settings.HdrOutputMode
+import com.example.embytv.core.settings.HomeLayoutMode
+import com.example.embytv.core.settings.HwDecMode
+import com.example.embytv.core.settings.KernelPreference
+import com.example.embytv.core.settings.MpvGpuApiMode
+import com.example.embytv.core.settings.MpvScaleAlgorithm
+import com.example.embytv.core.settings.MpvTonemapMode
+import com.example.embytv.core.settings.MpvVideoOutputMode
+import com.example.embytv.core.settings.PlaybackQuality
+import com.example.embytv.core.settings.RefreshRateMode
+import com.example.embytv.core.settings.ResolutionCap
+import com.example.embytv.core.settings.SubtitleLanguageBackup
+import com.example.embytv.core.settings.SubtitlePositionMode
+import com.example.embytv.core.settings.SubtitlePreference
+import com.example.embytv.core.settings.SubtitleStyleMode
+import com.example.embytv.core.settings.UiThemeSetting
+import com.example.embytv.core.settings.VideoRenderSurfaceMode
+import java.util.Locale
+
+/** Stateful settings entry point wired from the authenticated NavHost. */
+@Composable
+fun SettingsRoute(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    LaunchedEffect(viewModel) {
+        viewModel.start()
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            if (event == SettingsEvent.IMAGE_CACHE_CLEARED) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.settings_clear_image_cache_cleared),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    // Page-local toast pill: 1600ms keyed by the stable toast id.
+    LaunchedEffect(uiState.toast?.id) {
+        val toast = uiState.toast
+        if (toast != null) {
+            kotlinx.coroutines.delay(1_600L)
+            if (uiState.toast?.id == toast.id) viewModel.dismissToast()
+        }
+    }
+
+    SettingsScreen(
+        uiState = uiState,
+        settings = settings,
+        onBack = onBack,
+        onToggleRow = { rowKey -> viewModel.updateSettings { toggleRow(it, rowKey) } },
+        onSelectOption = { rowKey, optionValue ->
+            viewModel.updateSettings { applyOption(it, rowKey, optionValue) }
+        },
+        onSliderDelta = { rowKey, delta -> viewModel.updateSettings { applySliderDelta(it, rowKey, delta) } },
+        onRowAction = { rowKey -> handleRowAction(viewModel, rowKey) },
+        onRetrySystemInfo = viewModel::retrySystemInfo,
+        onClearImageCache = viewModel::clearImageCache,
+        onExportLogs = viewModel::exportLogs,
+        onDismissLogExport = viewModel::dismissLogExportDialog,
+        onRequestLogout = viewModel::requestLogout,
+        onDismissLogout = viewModel::dismissLogoutConfirm,
+        onConfirmLogout = viewModel::confirmLogout,
+        onDismissClearHistory = viewModel::dismissClearWatchHistory,
+        onConfirmClearHistory = viewModel::confirmClearWatchHistory,
+        onDismissReset = viewModel::dismissResetSettings,
+        onConfirmReset = viewModel::confirmResetSettings,
+        onDismissSwitchUser = viewModel::dismissSwitchUser,
+        onConfirmSwitchUser = viewModel::confirmSwitchUser,
+        modifier = modifier,
+    )
+}
+
+private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
+    when (key) {
+        "network/test" -> viewModel.testConnection()
+        "network/retry_info" -> viewModel.retrySystemInfo()
+        "network/retry_user" -> viewModel.retryUserLoad()
+        "account/clear_search" -> viewModel.clearSearchHistory()
+        "account/clear_history" -> viewModel.requestClearWatchHistory()
+        "account/reset" -> viewModel.resetSettingsRequested()
+        "account/switch_user" -> viewModel.switchUserRequested()
+        "about/check_update" -> viewModel.requestUpdateCheck()
+        "about/licenses" -> viewModel.openLicenseDialog()
+        "about/export_logs" -> viewModel.exportLogs()
+        "about/clear_image_cache" -> viewModel.clearImageCache()
+        "about/logout" -> viewModel.requestLogout()
+    }
+}
+
+/** Resolution of one select row: sheet open state plus the owning row key + its title. */
+private data class SheetState(
+    val rowKey: String,
+    val titleRes: Int,
+    val options: List<SettingsOption>,
+    val selectedValue: String,
+)
+
+@Composable
+fun SettingsScreen(
+    uiState: SettingsUiState,
+    settings: AppSettings,
+    onBack: () -> Unit,
+    onToggleRow: (String) -> Unit,
+    onSelectOption: (String, String) -> Unit,
+    onSliderDelta: (String, Int) -> Unit,
+    onRowAction: (String) -> Unit,
+    onRetrySystemInfo: () -> Unit,
+    onClearImageCache: () -> Unit,
+    onExportLogs: () -> Unit,
+    onDismissLogExport: () -> Unit,
+    onRequestLogout: () -> Unit,
+    onDismissLogout: () -> Unit,
+    onConfirmLogout: () -> Unit,
+    onDismissClearHistory: () -> Unit,
+    onConfirmClearHistory: () -> Unit,
+    onDismissReset: () -> Unit,
+    onConfirmReset: () -> Unit,
+    onDismissSwitchUser: () -> Unit,
+    onConfirmSwitchUser: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var selectedSection by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
+    var sheet by remember { mutableStateOf<SheetState?>(null) }
+    // Remembers the last-focused row per section so RIGHT from the sidebar restores it.
+    val lastRowKeyBySection = remember { mutableMapOf<SettingsSectionId, String>() }
+    // Focus target per rendered row key; the sidebar's RIGHT handler picks the remembered row.
+    val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    // Bumped when RIGHT arrives before the target row has composed; retried after composition.
+    var contentFocusTick by remember { mutableStateOf(0) }
+    var focusReturnTick by remember { mutableStateOf(0) }
+    val sidebarFocus = remember { FocusRequester() }
+
+    val groups = rememberSettingsGroups(uiState, settings, selectedSection)
+
+    // BACK priority: close sheet -> right column back to sidebar -> leave page.
+    BackHandler(enabled = sheet != null) { sheet = null }
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog != null) {
+        when (uiState.dialog) {
+            SettingsDialog.ClearHistoryConfirm -> onDismissClearHistory()
+            SettingsDialog.ResetSettingsConfirm -> onDismissReset()
+            SettingsDialog.SwitchUserConfirm -> onDismissSwitchUser()
+            SettingsDialog.UpdateCheck, SettingsDialog.Licenses, null -> Unit
+        }
+    }
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
+        selectedSection != SettingsSectionId.PLAYBACK) {
+        selectedSection = SettingsSectionId.PLAYBACK
+        focusReturnTick++
+    }
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
+        selectedSection == SettingsSectionId.PLAYBACK) {
+        onBack()
+    }
+
+    // The settings page always renders on the fixed HTML dark stage, even with the light theme.
+    Box(modifier = modifier.fillMaxSize().background(SettingsHtmlColors.STAGE_BG)) {
+        SettingsAmbientBackground(section = selectedSection)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 48.dp, top = 38.dp, end = 48.dp),
+        ) {
+            SettingsSidebar(
+                selectedSection = selectedSection,
+                networkOnline = uiState.networkLabel != "none",
+                focusRequester = sidebarFocus,
+                focusReturnTick = focusReturnTick,
+                onSelect = { section ->
+                    selectedSection = section
+                    focusReturnTick++
+                    if (section == SettingsSectionId.ACCOUNT) {
+                        onRowAction("account/load_user")
+                    }
+                },
+                onRight = {
+                    // Restore the section's last-focused row, else its first focusable row.
+                    val targetKey = lastRowKeyBySection[selectedSection]
+                        ?: firstFocusableRowKey(groups)
+                    val requester = targetKey?.let { rowFocusRequesters[it] }
+                    if (requester != null) {
+                        runCatching { requester.requestFocus() }
+                    } else {
+                        // Rows not composed yet; retry after the new section's composition.
+                        contentFocusTick++
+                    }
+                },
+            )
+
+            SettingsContent(
+                modifier = Modifier.weight(1f),
+                uiState = uiState,
+                settings = settings,
+                section = selectedSection,
+                groups = groups,
+                contentFocusTick = contentFocusTick,
+                lastRowKeyBySection = lastRowKeyBySection,
+                rowFocusRequesters = rowFocusRequesters,
+                focusReturnTick = focusReturnTick,
+                onToggleRow = onToggleRow,
+                onSelectRow = { row ->
+                    sheet = SheetState(row.key, row.titleRes, row.options, row.selectedValue)
+                },
+                onSliderDelta = onSliderDelta,
+                onRowAction = onRowAction,
+                onLeftToSidebar = {
+                    runCatching { sidebarFocus.requestFocus() }
+                },
+            )
+        }
+
+        // Bottom toast overlay, horizontally centred inside the content column (HTML .toast).
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .padding(start = 346.dp, end = 48.dp, bottom = 28.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            SettingsToastPill(toast = uiState.toast)
+        }
+    }
+
+    sheet?.let { state ->
+        SettingsSelectSheet(
+            state = state,
+            onDismiss = { sheet = null },
+            onPick = { optionValue ->
+                onSelectOption(state.rowKey, optionValue)
+                sheet = null
+            },
+        )
+    }
+
+    if (uiState.logExportDialog != null) {
+        LogExportResultDialog(
+            state = uiState.logExportDialog!!,
+            onDismiss = onDismissLogExport,
+        )
+    }
+    when (uiState.dialog) {
+        SettingsDialog.ClearHistoryConfirm -> ConfirmDialog(
+            titleRes = R.string.settings_clear_history_confirm_title,
+            bodyRes = R.string.settings_clear_history_confirm_body,
+            confirmRes = R.string.settings_clear_history_confirm_yes,
+            isDanger = true,
+            inProgress = uiState.isClearingHistory,
+            onDismiss = onDismissClearHistory,
+            onConfirm = onConfirmClearHistory,
+        )
+        SettingsDialog.ResetSettingsConfirm -> ConfirmDialog(
+            titleRes = R.string.settings_reset_confirm_title,
+            bodyRes = R.string.settings_reset_confirm_body,
+            confirmRes = R.string.settings_reset_confirm_yes,
+            isDanger = true,
+            inProgress = false,
+            onDismiss = onDismissReset,
+            onConfirm = onConfirmReset,
+        )
+        SettingsDialog.SwitchUserConfirm -> ConfirmDialog(
+            titleRes = R.string.settings_switch_user_confirm_title,
+            bodyRes = R.string.settings_switch_user_confirm_body,
+            confirmRes = R.string.settings_switch_user_confirm_yes,
+            isDanger = false,
+            inProgress = uiState.isLoggingOut,
+            onDismiss = onDismissSwitchUser,
+            onConfirm = onConfirmSwitchUser,
+        )
+        SettingsDialog.UpdateCheck -> UpdateCheckDialog(
+            appVersion = uiState.appVersion,
+            onDismiss = { },
+        )
+        SettingsDialog.Licenses -> LicenseDialog(onDismiss = { })
+        null -> Unit
+    }
+}
+
+/** LEFT column: brand line + 8 section tabs, 260dp wide incl. 12dp end padding. */
+@Composable
+private fun SettingsSidebar(
+    selectedSection: SettingsSectionId,
+    networkOnline: Boolean,
+    focusRequester: FocusRequester,
+    focusReturnTick: Int,
+    onSelect: (SettingsSectionId) -> Unit,
+    onRight: () -> Unit,
+) {
+    val listState = rememberTvLazyListState()
+    Column(modifier = Modifier.width(260.dp).padding(end = 12.dp).fillMaxHeight()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .drawBehind {
+                        // HTML `.brand .dot`: 14px dot with a soft 22px green glow.
+                        val glowRadius = 14.5.dp.toPx()
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    SettingsHtmlColors.EMBY_GREEN.copy(alpha = 0.55f),
+                                    SettingsHtmlColors.EMBY_GREEN.copy(alpha = 0f),
+                                ),
+                                center = center,
+                                radius = glowRadius,
+                            ),
+                            radius = glowRadius,
+                            center = center,
+                        )
+                        drawCircle(
+                            color = SettingsHtmlColors.EMBY_GREEN,
+                            radius = size.minDimension / 2f,
+                            center = center,
+                        )
+                    },
+            )
+            Text(
+                text = "EMBY",
+                color = SettingsHtmlColors.TEXT_2,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 2.42.sp,
+            )
+        }
+        Text(
+            text = stringResource(R.string.settings_title),
+            color = SettingsHtmlColors.TEXT,
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.72).sp,
+            modifier = Modifier.padding(top = 7.dp),
+        )
+        TvLazyColumn(
+            state = listState,
+            modifier = Modifier.padding(top = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            items(SettingsSectionsRuntime.SECTIONS, key = { it.id }) { section ->
+                val selected = section.id == selectedSection
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                val labelColor = when {
+                    focused -> SettingsHtmlColors.FOCUS_TEXT
+                    selected -> Color.White
+                    else -> SettingsHtmlColors.NAV_TEXT
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .settingsHtmlFocusCard(
+                            interactionSource = interaction,
+                            focused = focused,
+                            focusedScale = 1.035f,
+                            focusedElevation = 18.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            baseColor = if (selected) SettingsHtmlColors.NAV_ACTIVE_BG else Color.Transparent,
+                            focusedColor = SettingsHtmlColors.FOCUS_BG,
+                        )
+                        .onKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyUp && event.key == Key.DirectionRight) {
+                                onRight()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LaunchedEffect(focusReturnTick, focused) {
+                        if (focused && focusReturnTick > 0) listState.scrollToItem(indexOfSection(section.id))
+                    }
+                    if (focused) {
+                        LaunchedEffect(focused, section.id) {
+                            if (focused) onSelect(section.id)
+                        }
+                    }
+                    Icon(
+                        imageVector = sectionIcon(section.id),
+                        contentDescription = null,
+                        tint = labelColor,
+                        modifier = Modifier
+                            .padding(start = 13.dp)
+                            .size(18.dp)
+                            .alpha(if (selected || focused) 1f else 0.8f),
+                    )
+                    Spacer(Modifier.width(11.dp))
+                    Text(
+                        text = sectionLabel(section.id),
+                        color = labelColor,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (section.id == SettingsSectionId.NETWORK && networkOnline) {
+                        SettingsNetworkTag(rowFocused = focused)
+                        Spacer(Modifier.width(13.dp))
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+}
+
+/** The `已连接` pill in the network nav item (HTML `.tag`). */
+@Composable
+private fun SettingsNetworkTag(rowFocused: Boolean) {
+    val bg = htmlAnimatedColor(Color(0x24FFFFFF), Color(0x1A000000), rowFocused)
+    val fg = htmlAnimatedColor(Color(0xD9FFFFFF), Color(0xB3101014), rowFocused)
+    Text(
+        text = stringResource(R.string.settings_network_tag_connected),
+        color = fg,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(999.dp))
+            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+    )
+}
+
+@Composable
+private fun SettingsContent(
+    modifier: Modifier = Modifier,
+    uiState: SettingsUiState,
+    settings: AppSettings,
+    section: SettingsSectionId,
+    groups: List<SettingsGroup>,
+    contentFocusTick: Int,
+    lastRowKeyBySection: MutableMap<SettingsSectionId, String>,
+    rowFocusRequesters: MutableMap<String, FocusRequester>,
+    focusReturnTick: Int,
+    onToggleRow: (String) -> Unit,
+    onSelectRow: (SettingsRow.Select) -> Unit,
+    onSliderDelta: (String, Int) -> Unit,
+    onRowAction: (String) -> Unit,
+    onLeftToSidebar: () -> Unit,
+) {
+    val isMpv = settings.kernel == KernelPreference.MPV
+    // Track the currently focused row so LEFT-from-row and RIGHT-from-sidebar both work.
+    var focusedRowKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusedRowKey, section) {
+        if (focusedRowKey != null) lastRowKeyBySection[section] = focusedRowKey!!
+    }
+    // RIGHT arrived before the target row composed; retry once the rows are registered.
+    LaunchedEffect(contentFocusTick) {
+        if (contentFocusTick > 0) {
+            val targetKey = lastRowKeyBySection[section] ?: firstFocusableRowKey(groups)
+            targetKey?.let { key -> rowFocusRequesters[key]?.let { runCatching { it.requestFocus() } } }
+        }
+    }
+    // A new section starts with no recorded row focus.
+    LaunchedEffect(section) { focusedRowKey = null }
+    Column(modifier = modifier.fillMaxHeight().padding(start = 38.dp, bottom = 60.dp)) {
+        SettingsTopBar(uiState = uiState, settings = settings, section = section)
+        val listState = rememberTvLazyListState()
+        TvLazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    // HTML mask: transparent 0 -> #000 17dp -> #000 (100% - 24dp) -> transparent.
+                    val topFade = 17.dp.toPx()
+                    val bottomFade = 24.dp.toPx()
+                    val height = size.height
+                    val stops = if (height > topFade + bottomFade) {
+                        arrayOf(
+                            0f to Color.Transparent,
+                            topFade / height to Color.Black,
+                            (height - bottomFade) / height to Color.Black,
+                            1f to Color.Transparent,
+                        )
+                    } else {
+                        arrayOf(0f to Color.Transparent, 1f to Color.Transparent)
+                    }
+                    drawRect(
+                        brush = Brush.verticalGradient(colorStops = stops),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+            contentPadding = PaddingValues(top = 13.dp, end = 5.dp, bottom = 30.dp),
+        ) {
+            groups.forEachIndexed { groupIndex, group ->
+                val visibleRows = group.rows.filterNot { row ->
+                    row is SettingsRow.Info && (row.displayValue.isBlank() || row.key == "playback/direct_value")
+                }
+                if (visibleRows.isEmpty()) return@forEachIndexed
+                // Group spacing: title rows carry it; titleless groups put it on the first row.
+                val groupTopPadding = if (groupIndex == 0) 4.dp else 17.dp
+                if (group.titleRes != null) {
+                    item(key = "group_title_${groupIndex}") {
+                        Text(
+                            text = stringResource(group.titleRes),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.26.sp,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 15.dp, end = 15.dp, top = groupTopPadding, bottom = 7.dp),
+                        )
+                    }
+                }
+                visibleRows.forEachIndexed { rowIndex, row ->
+                    item(key = row.key) {
+                        val isFirst = rowIndex == 0
+                        val isLast = rowIndex == visibleRows.lastIndex
+                        val rowTopSpacing = if (group.titleRes == null && isFirst) groupTopPadding else 0.dp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = rowTopSpacing)
+                                .drawBehind {
+                                    // HTML `.card`: continuous glass card across the group's rows
+                                    // (15dp corner radius + 1px inset ring), each row inset by the
+                                    // card's 4dp padding with 2dp gaps between rows.
+                                    val cardCorner = 15.dp.toPx()
+                                    val radii = CornerRadius(if (isFirst) cardCorner else 0f)
+                                    val path = Path().apply {
+                                        addRoundRect(
+                                            RoundRect(
+                                                rect = Rect(0f, 0f, size.width, size.height),
+                                                topLeft = radii,
+                                                topRight = if (isFirst) radii else CornerRadius.Zero,
+                                                bottomRight = if (isLast) radii else CornerRadius.Zero,
+                                                bottomLeft = if (isLast) radii else CornerRadius.Zero,
+                                            ),
+                                        )
+                                    }
+                                    drawPath(path, SettingsHtmlColors.CARD_BG)
+                                    // 1px inset hairline that follows the card's rounded outline.
+                                    val stroke = 1f
+                                    val half = stroke / 2f
+                                    val ringCorner = (cardCorner - half).coerceAtLeast(0f)
+                                    val ringRadii = CornerRadius(if (isFirst) ringCorner else 0f)
+                                    val ring = Path().apply {
+                                        addRoundRect(
+                                            RoundRect(
+                                                rect = Rect(half, half, size.width - half, size.height - half),
+                                                topLeft = ringRadii,
+                                                topRight = if (isFirst) ringRadii else CornerRadius.Zero,
+                                                bottomRight = if (isLast) ringRadii else CornerRadius.Zero,
+                                                bottomLeft = if (isLast) ringRadii else CornerRadius.Zero,
+                                            ),
+                                        )
+                                    }
+                                    drawPath(
+                                        path = ring,
+                                        color = SettingsHtmlColors.CARD_LINE,
+                                        style = Stroke(width = stroke),
+                                    )
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 4.dp,
+                                        end = 4.dp,
+                                        top = if (isFirst) 4.dp else 2.dp,
+                                        bottom = if (isLast) 4.dp else 0.dp,
+                                    ),
+                            ) {
+                                val rowRequester = remember(row.key) { FocusRequester() }
+                                rowFocusRequesters[row.key] = rowRequester
+                                SettingsRowItem(
+                                    row = row,
+                                    isMpv = isMpv,
+                                    uiState = uiState,
+                                    focusRequester = rowRequester,
+                                    onFocused = { focusedRowKey = row.key },
+                                    onToggle = { onToggleRow(row.key) },
+                                    onSelect = { if (row is SettingsRow.Select) onSelectRow(row) },
+                                    onSliderDelta = { delta -> onSliderDelta(row.key, delta) },
+                                    onAction = { onRowAction(row.key) },
+                                    onLeft = onLeftToSidebar,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** First focusable row key of a section's groups; RIGHT from the sidebar lands here by default. */
+private fun firstFocusableRowKey(groups: List<SettingsGroup>): String? = groups.asSequence()
+    .flatMap { it.rows.asSequence() }
+    .filterNot { it is SettingsRow.Info }
+    .filterNot { it is SettingsRow.Info && it.key == "playback/direct_value" }
+    .map { it.key }
+    .firstOrNull()
+
+@Composable
+private fun SettingsTopBar(
+    uiState: SettingsUiState,
+    settings: AppSettings,
+    section: SettingsSectionId,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(86.dp).padding(bottom = 15.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = sectionLabel(section),
+                    color = SettingsHtmlColors.TEXT,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.48).sp,
+                    maxLines = 1,
+                )
+                KernelBadgeChip(kernelBadge = SettingsSectionsKernel.of(settings))
+            }
+            Text(
+                text = stringResource(sectionSubtitle(section)),
+                color = SettingsHtmlColors.TEXT_2,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 5.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+            Text(
+                text = rememberClockText(),
+                color = Color(0xD9FFFFFF),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.padding(end = 13.dp),
+            )
+            Column(horizontalAlignment = Alignment.End) {
+                val name = uiState.userName.ifBlank { uiState.serverName }
+                Text(
+                    text = name,
+                    color = SettingsHtmlColors.TEXT,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                val devText = when {
+                    name.isBlank() -> Build.MODEL + " · Android " + Build.VERSION.RELEASE
+                    uiState.serverName.isNotBlank() && uiState.serverName != name -> uiState.serverName
+                    else -> Build.MODEL + " · Android " + Build.VERSION.RELEASE
+                }
+                Text(
+                    text = devText,
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Spacer(Modifier.width(9.dp))
+            SettingsAvatar(
+                name = uiState.userName.ifBlank { uiState.serverName }.ifBlank { "E" },
+            )
+        }
+    }
+}
+
+/** 36dp blue-purple gradient avatar with the user's first character (HTML `.avatar`). */
+@Composable
+private fun SettingsAvatar(name: String) {
+    // CSS `linear-gradient(140deg, ...)`: project the gradient line onto the 36dp circle.
+    val sizePx = with(LocalDensity.current) { 36.dp.toPx() }
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFF5AD1FF),
+                        0.6f to Color(0xFF6A5BFF),
+                        1.0f to Color(0xFFB25BFF),
+                    ),
+                    start = Offset(sizePx * 0.047f, -sizePx * 0.040f),
+                    end = Offset(sizePx * 0.953f, sizePx * 1.040f),
+                ),
+            )
+            .border(0.5.dp, Color(0x2EFFFFFF), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = name.firstOrNull()?.toString() ?: "E",
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun KernelBadgeChip(kernelBadge: SettingsSectionsKernel.KernelBadge) {
+    val text = when (kernelBadge) {
+        SettingsSectionsKernel.KernelBadge.AUTO_MEDIA3 -> stringResource(R.string.settings_kernel_auto_media3)
+        SettingsSectionsKernel.KernelBadge.MEDIA3 -> stringResource(R.string.settings_kernel_media3)
+        SettingsSectionsKernel.KernelBadge.MPV -> stringResource(R.string.settings_kernel_mpv)
+    }
+    Text(
+        text = text,
+        color = Color(0xD1FFFFFF),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.11.sp,
+        maxLines = 1,
+        modifier = Modifier
+            .background(Color(0x1FFFFFFF), RoundedCornerShape(999.dp))
+            .border(0.5.dp, Color(0x14FFFFFF), RoundedCornerShape(999.dp))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsRowItem(
+    row: SettingsRow,
+    isMpv: Boolean,
+    uiState: SettingsUiState,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    onToggle: () -> Unit,
+    onSelect: () -> Unit,
+    onSliderDelta: (Int) -> Unit,
+    onAction: () -> Unit,
+    onLeft: () -> Unit,
+) {
+    when (row) {
+        is SettingsRow.Info -> InfoRowInternal(
+            title = stringResource(row.titleRes),
+            displayValue = row.displayValue,
+        )
+        is SettingsRow.Toggle -> SettingsActionRowBase(
+            title = stringResource(row.titleRes),
+            rowKey = row.key,
+            value = "",
+            isDanger = false,
+            enabled = true,
+            showsToggle = true,
+            toggleChecked = row.checked,
+            isMpv = isMpv,
+            focusRequester = focusRequester,
+            onFocused = onFocused,
+            onClick = onToggle,
+            onLeft = onLeft,
+        )
+        is SettingsRow.Select -> SettingsActionRowBase(
+            title = stringResource(row.titleRes),
+            rowKey = row.key,
+            value = row.displayValue,
+            isDanger = false,
+            enabled = true,
+            showsToggle = false,
+            toggleChecked = false,
+            isMpv = isMpv,
+            focusRequester = focusRequester,
+            onFocused = onFocused,
+            onClick = onSelect,
+            onLeft = onLeft,
+        )
+        is SettingsRow.Slider -> SliderRowInternal(
+            rowKey = row.key,
+            title = stringResource(row.titleRes),
+            min = row.min,
+            max = row.max,
+            current = row.current,
+            displayValue = row.displayValue,
+            isMpv = isMpv,
+            focusRequester = focusRequester,
+            onFocused = onFocused,
+            onDelta = onSliderDelta,
+        )
+        is SettingsRow.Action -> SettingsActionRowBase(
+            title = stringResource(row.titleRes),
+            rowKey = row.key,
+            value = row.displayValue,
+            isDanger = row.isDanger,
+            enabled = row.isEnabled,
+            showsToggle = false,
+            toggleChecked = false,
+            showsOnlineDot = row.showsOnlineDot,
+            busy = row.key == "network/test" && uiState.connectionTestInProgress,
+            isMpv = isMpv,
+            focusRequester = focusRequester,
+            onFocused = onFocused,
+            onClick = { if (row.isEnabled) onAction() },
+            onLeft = onLeft,
+        )
+    }
+}
+
+/** Static, non-focusable info row sharing the card row visuals (HTML `.row.static`). */
+@Composable
+private fun InfoRowInternal(title: String, displayValue: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 49.dp)
+            .padding(horizontal = 15.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            color = SettingsHtmlColors.TEXT,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.085).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 20.dp),
+        )
+        Text(
+            text = displayValue,
+            color = Color(0x9EFFFFFF),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRowBase(
+    title: String,
+    rowKey: String,
+    value: String,
+    isDanger: Boolean,
+    enabled: Boolean,
+    showsToggle: Boolean,
+    toggleChecked: Boolean,
+    isMpv: Boolean,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    showsOnlineDot: Boolean = false,
+    busy: Boolean = false,
+    onClick: () -> Unit,
+    onLeft: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocused() }
+    val paramText = remember(rowKey, isMpv) { settingsRowParam(rowKey, isMpv) }
+    val hintRes = remember(rowKey, isMpv) { settingsRowHintRes(rowKey, isMpv) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 49.dp)
+            .focusRequester(focusRequester)
+            .settingsHtmlFocusCard(
+                interactionSource = interaction,
+                focused = focused,
+                focusedScale = 1.014f,
+                focusedElevation = 20.dp,
+                shape = RoundedCornerShape(11.dp),
+                enabled = enabled,
+                onClick = if (enabled) onClick else null,
+            )
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyUp && event.key == Key.DirectionLeft) {
+                    onLeft()
+                    true
+                } else {
+                    false
+                }
+            }
+            .padding(horizontal = 15.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Left text column: label + param chip, optional hint underneath.
+        Column(Modifier.weight(1f).padding(end = 20.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = rowLabelColor(isDanger = isDanger, enabled = enabled, focused = focused),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = (-0.085).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                paramText?.let { param ->
+                    SettingsParamChip(text = param, focused = focused)
+                }
+            }
+            hintRes?.let { hint ->
+                Text(
+                    text = stringResource(hint),
+                    color = htmlAnimatedColor(SettingsHtmlColors.TEXT_2, SettingsHtmlColors.FOCUS_TEXT_2, focused),
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.5.dp),
+                )
+            }
+        }
+        // Right control column.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val busyText = if (busy) stringResource(R.string.settings_testing) else value
+            if (showsOnlineDot) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(
+                            htmlAnimatedColor(SettingsHtmlColors.GREEN, SettingsHtmlColors.GREEN_DARK, focused),
+                            CircleShape,
+                        ),
+                )
+            }
+            if (value.isNotBlank() && !showsToggle) {
+                Text(
+                    text = busyText,
+                    color = htmlAnimatedColor(Color(0x9EFFFFFF), Color(0x9E101014), focused),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showsToggle) {
+                SettingsHtmlToggle(checked = toggleChecked, rowFocused = focused)
+            } else {
+                Icon(
+                    imageVector = SettingsHtmlIcons.Chev,
+                    contentDescription = null,
+                    tint = htmlAnimatedColor(SettingsHtmlColors.TEXT_3, Color(0x73101014), focused),
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun rowLabelColor(isDanger: Boolean, enabled: Boolean, focused: Boolean): Color = when {
+    isDanger && focused -> SettingsHtmlColors.RED_ON_FOCUS
+    isDanger -> SettingsHtmlColors.RED
+    focused -> SettingsHtmlColors.FOCUS_TEXT
+    else -> SettingsHtmlColors.TEXT
+}
+
+/** Monospace parameter chip (HTML `.param`). */
+@Composable
+private fun SettingsParamChip(text: String, focused: Boolean) {
+    val bg = htmlAnimatedColor(Color(0x1AFFFFFF), Color(0x17101014), focused)
+    val fg = htmlAnimatedColor(Color(0xA8FFFFFF), Color(0x9E101014), focused)
+    Text(
+        text = text,
+        color = fg,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.sp,
+        lineHeight = 15.sp,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .padding(horizontal = 5.5.dp, vertical = 1.5.dp),
+    )
+}
+
+@Composable
+private fun SliderRowInternal(
+    rowKey: String,
+    title: String,
+    min: Int,
+    max: Int,
+    current: Int,
+    displayValue: String,
+    isMpv: Boolean,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    onDelta: (Int) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocused() }
+    val hintRes = remember(rowKey, isMpv) { settingsRowHintRes(rowKey, isMpv) }
+    val paramText = remember(rowKey, isMpv) { settingsRowParam(rowKey, isMpv) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 49.dp)
+            .focusRequester(focusRequester)
+            .settingsHtmlFocusCard(
+                interactionSource = interaction,
+                focused = focused,
+                focusedScale = 1.014f,
+                focusedElevation = 20.dp,
+                shape = RoundedCornerShape(11.dp),
+                onClick = null, // pure focus target; LEFT/RIGHT adjust the value below
+            )
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        onDelta(-1)
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onDelta(1)
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter -> true // OK presses announce value; no sheet.
+                    else -> false
+                }
+            }
+            .padding(horizontal = 15.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 20.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = rowLabelColor(isDanger = false, enabled = true, focused = focused),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = (-0.085).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                paramText?.let { param -> SettingsParamChip(text = param, focused = focused) }
+            }
+            hintRes?.let { hint ->
+                Text(
+                    text = stringResource(hint),
+                    color = htmlAnimatedColor(SettingsHtmlColors.TEXT_2, SettingsHtmlColors.FOCUS_TEXT_2, focused),
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.5.dp),
+                )
+            }
+        }
+        SettingsHtmlSlider(
+            min = min,
+            max = max,
+            current = current,
+            displayValue = displayValue,
+            focused = focused,
+        )
+    }
+}
+
+@Composable
+private fun SettingsSelectSheet(
+    state: SheetState,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    val maskColor by animateColorAsState(
+        targetValue = if (visible) SettingsHtmlColors.MASK_BG else Color.Transparent,
+        animationSpec = tween(durationMillis = 250, easing = SettingsHtmlEase),
+        label = "settingsSheetMask",
+    )
+    val panelScale by animateFloatAsState(
+        targetValue = if (visible) 1f else 0.9f,
+        animationSpec = tween(durationMillis = 300, easing = SettingsHtmlEase),
+        label = "settingsSheetPanel",
+    )
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        // The prototype dims the stage once via `.mask` (rgba(0,0,0,.55)); clear the
+        // platform dialog dim so the scrim matches the HTML exactly.
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(dialogWindow) { runCatching { dialogWindow?.setDimAmount(0f) } }
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(modifier = Modifier.matchParentSize().background(maskColor))
+            Column(
+                modifier = Modifier
+                    .width(470.dp)
+                    .graphicsLayer {
+                        scaleX = panelScale
+                        scaleY = panelScale
+                    }
+                    .shadow(elevation = 28.dp, shape = RoundedCornerShape(23.dp), clip = false)
+                    .background(SettingsHtmlColors.SHEET_BG, RoundedCornerShape(23.dp))
+                    .border(0.5.dp, SettingsHtmlColors.SHEET_LINE, RoundedCornerShape(23.dp))
+                    .padding(22.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 13.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = stringResource(state.titleRes),
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_sheet_options_count, state.options.size),
+                        color = SettingsHtmlColors.TEXT_2,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    )
+                }
+                TvLazyColumn(
+                    modifier = Modifier.heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(state.options, key = { it.value }) { option ->
+                        val selected = option.value == state.selectedValue
+                        val interaction = remember { MutableInteractionSource() }
+                        val focused by interaction.collectIsFocusedAsState()
+                        val requester = remember { FocusRequester() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .focusRequester(requester)
+                                .settingsHtmlFocusCard(
+                                    interactionSource = interaction,
+                                    focused = focused,
+                                    focusedScale = 1.02f,
+                                    focusedElevation = 18.dp,
+                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = { onPick(option.value) },
+                                )
+                                .padding(horizontal = 15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LaunchedEffect(Unit) {
+                                if (selected) runCatching { requester.requestFocus() }
+                            }
+                            Text(
+                                text = stringResource(option.labelRes),
+                                color = htmlAnimatedColor(Color(0xD9FFFFFF), SettingsHtmlColors.FOCUS_TEXT, focused),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // HTML `.check` always occupies 15dp and is only opacity 0/1.
+                            Box(Modifier.size(15.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = SettingsHtmlIcons.Check,
+                                    contentDescription = null,
+                                    tint = htmlAnimatedColor(
+                                        SettingsHtmlColors.GREEN,
+                                        SettingsHtmlColors.GREEN_CHECK_FOCUS,
+                                        focused,
+                                    ),
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .alpha(if (selected) 1f else 0f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogExportResultDialog(
+    state: LogExportDialogState,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(440.dp)
+                .settingsDialogShell(),
+        ) {
+            when (state) {
+                is LogExportDialogState.Success -> {
+                    SettingsDialogTitle(text = stringResource(R.string.settings_export_success_title), isDanger = false)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.settings_export_success_body,
+                            state.lineCount,
+                            formatByteCount(state.byteCount),
+                            state.filePath,
+                        ),
+                        color = SettingsHtmlColors.TEXT_2,
+                        fontSize = 13.sp,
+                    )
+                }
+                LogExportDialogState.Failure -> {
+                    SettingsDialogTitle(text = stringResource(R.string.settings_export_failed_title), isDanger = true)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_export_failed_body),
+                        color = SettingsHtmlColors.TEXT_2,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            SettingsDialogButton(
+                text = stringResource(R.string.action_close),
+                onClick = onDismiss,
+                isDanger = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDialog(
+    titleRes: Int,
+    bodyRes: Int,
+    confirmRes: Int,
+    isDanger: Boolean,
+    inProgress: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val cancelFocus = remember { FocusRequester() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(440.dp)
+                .settingsDialogShell(),
+        ) {
+            SettingsDialogTitle(text = stringResource(titleRes), isDanger = isDanger)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(bodyRes),
+                color = SettingsHtmlColors.TEXT_2,
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsDialogButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = onDismiss,
+                    isDanger = false,
+                    modifier = Modifier.weight(1f).focusRequester(cancelFocus),
+                )
+                SettingsDialogButton(
+                    text = stringResource(confirmRes) + if (inProgress) "…" else "",
+                    onClick = { if (!inProgress) onConfirm() },
+                    isDanger = isDanger,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+}
+
+@Composable
+private fun UpdateCheckDialog(
+    appVersion: String,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(440.dp)
+                .settingsDialogShell(),
+        ) {
+            SettingsDialogTitle(text = stringResource(R.string.settings_update_title), isDanger = false)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.settings_update_body, appVersion),
+                color = SettingsHtmlColors.TEXT_2,
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            SettingsDialogButton(
+                text = stringResource(R.string.action_close),
+                onClick = onDismiss,
+                isDanger = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LicenseDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(440.dp)
+                .settingsDialogShell(),
+        ) {
+            SettingsDialogTitle(text = stringResource(R.string.settings_licenses_title), isDanger = false)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.settings_licenses_body),
+                color = SettingsHtmlColors.TEXT_2,
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            SettingsDialogButton(
+                text = stringResource(R.string.action_close),
+                onClick = onDismiss,
+                isDanger = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** Shared dark-glass shell for the four non-sheet dialogs (HTML-consistent). */
+private fun Modifier.settingsDialogShell(): Modifier = this
+    .shadow(elevation = 28.dp, shape = RoundedCornerShape(23.dp), clip = false)
+    .background(SettingsHtmlColors.DIALOG_BG, RoundedCornerShape(23.dp))
+    .border(0.5.dp, SettingsHtmlColors.SHEET_LINE, RoundedCornerShape(23.dp))
+    .padding(22.dp)
+
+@Composable
+private fun SettingsDialogTitle(text: String, isDanger: Boolean) {
+    Text(
+        text = text,
+        color = if (isDanger) SettingsHtmlColors.RED else Color.White,
+        fontSize = 22.sp,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+/** Dialog pill button using the page's white-card focus visual (scale 1.04). */
+@Composable
+private fun SettingsDialogButton(
+    text: String,
+    onClick: () -> Unit,
+    isDanger: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val labelColor = when {
+        isDanger && focused -> SettingsHtmlColors.RED_ON_FOCUS
+        focused -> SettingsHtmlColors.FOCUS_TEXT
+        else -> SettingsHtmlColors.TEXT
+    }
+    Row(
+        modifier = modifier
+            .height(44.dp)
+            .settingsHtmlFocusCard(
+                interactionSource = interaction,
+                focused = focused,
+                focusedScale = 1.04f,
+                focusedElevation = 16.dp,
+                shape = RoundedCornerShape(12.dp),
+                baseColor = Color(0x1FFFFFFF),
+                focusedColor = SettingsHtmlColors.FOCUS_BG,
+                onClick = onClick,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = text,
+            color = labelColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Bottom toast pill (HTML `.toast`): light capsule, dark text. Text is cached between
+ * toasts so the exit fade does not flash an empty pill.
+ */
+@Composable
+private fun SettingsToastPill(toast: SettingsToast?, modifier: Modifier = Modifier) {
+    var lastToastText by remember { mutableStateOf("") }
+    LaunchedEffect(toast?.text) {
+        if (!toast?.text.isNullOrBlank()) lastToastText = toast!!.text
+    }
+    AnimatedVisibility(
+        visible = toast != null,
+        enter = fadeIn(tween(250, easing = SettingsHtmlEase)) +
+            slideInVertically(tween(300, easing = SettingsHtmlEase)) { (it * 0.3f).toInt() },
+        exit = fadeOut(tween(250, easing = SettingsHtmlEase)) +
+            slideOutVertically(tween(300, easing = SettingsHtmlEase)) { (it * 0.3f).toInt() },
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .shadow(elevation = 20.dp, shape = CircleShape, clip = false)
+                .background(SettingsHtmlColors.TOAST_BG, CircleShape)
+                .padding(horizontal = 17.dp, vertical = 9.dp),
+        ) {
+            Text(
+                text = lastToastText,
+                color = SettingsHtmlColors.TOAST_TEXT,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun sectionLabel(section: SettingsSectionId): String = stringResource(
+    when (section) {
+        SettingsSectionId.PLAYBACK -> R.string.settings_section_playback
+        SettingsSectionId.VIDEO -> R.string.settings_section_video
+        SettingsSectionId.AUDIO -> R.string.settings_section_audio
+        SettingsSectionId.SUBTITLE -> R.string.settings_section_subtitle
+        SettingsSectionId.INTERFACE -> R.string.settings_section_interface
+        SettingsSectionId.NETWORK -> R.string.settings_section_network
+        SettingsSectionId.ACCOUNT -> R.string.settings_section_account
+        SettingsSectionId.ABOUT -> R.string.settings_section_about
+    },
+)
+
+@Composable
+private fun sectionSubtitle(section: SettingsSectionId): Int = when (section) {
+    SettingsSectionId.PLAYBACK -> R.string.settings_section_playback_subtitle
+    SettingsSectionId.VIDEO -> R.string.settings_section_video_subtitle
+    SettingsSectionId.AUDIO -> R.string.settings_section_audio_subtitle
+    SettingsSectionId.SUBTITLE -> R.string.settings_section_subtitle_subtitle
+    SettingsSectionId.INTERFACE -> R.string.settings_section_interface_subtitle
+    SettingsSectionId.NETWORK -> R.string.settings_section_network_subtitle
+    SettingsSectionId.ACCOUNT -> R.string.settings_section_account_subtitle
+    SettingsSectionId.ABOUT -> R.string.settings_section_about_subtitle
+}
+
+@Composable
+private fun rememberClockText(): String {
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            tick++
+            kotlinx.coroutines.delay(30_000L)
+        }
+    }
+    val timeMillis = remember(tick) { System.currentTimeMillis() }
+    return remember(timeMillis) {
+        java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(timeMillis)
+    }
+}
+
+private fun formatByteCount(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(Locale.US, "%.0f KB", bytes / 1_024.0)
+    else -> "$bytes B"
+}
+
+private fun indexOfSection(id: SettingsSectionId): Int =
+    SettingsSectionsRuntime.SECTIONS.indexOfFirst { it.id == id }
+
+/** Runtime list of the 8 sections (kept out of composables so tests can assert ordering). */
+internal object SettingsSectionsRuntime {
+    val SECTIONS: List<SettingsSection> = listOf(
+        SettingsSection(
+            id = SettingsSectionId.PLAYBACK,
+            titleRes = R.string.settings_section_playback,
+            subtitleRes = R.string.settings_section_playback_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.VIDEO,
+            titleRes = R.string.settings_section_video,
+            subtitleRes = R.string.settings_section_video_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.AUDIO,
+            titleRes = R.string.settings_section_audio,
+            subtitleRes = R.string.settings_section_audio_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.SUBTITLE,
+            titleRes = R.string.settings_section_subtitle,
+            subtitleRes = R.string.settings_section_subtitle_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.INTERFACE,
+            titleRes = R.string.settings_section_interface,
+            subtitleRes = R.string.settings_section_interface_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.NETWORK,
+            titleRes = R.string.settings_section_network,
+            subtitleRes = R.string.settings_section_network_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.ACCOUNT,
+            titleRes = R.string.settings_section_account,
+            subtitleRes = R.string.settings_section_account_subtitle,
+        ),
+        SettingsSection(
+            id = SettingsSectionId.ABOUT,
+            titleRes = R.string.settings_section_about,
+            subtitleRes = R.string.settings_section_about_subtitle,
+        ),
+    )
+}
+
+// --- Label res mappings (Chinese labels live in strings.xml; DataStore stores machine values) ---
+
+internal fun qualityLabelRes(quality: PlaybackQuality): Int = when (quality) {
+    PlaybackQuality.AUTO -> R.string.settings_quality_auto
+    PlaybackQuality.MBPS_40 -> R.string.settings_quality_40
+    PlaybackQuality.MBPS_20 -> R.string.settings_quality_20
+    PlaybackQuality.MBPS_10 -> R.string.settings_quality_10
+    PlaybackQuality.MBPS_8 -> R.string.settings_quality_8
+}
+
+internal fun subtitleLabelRes(preference: SubtitlePreference): Int = when (preference) {
+    SubtitlePreference.SERVER_DEFAULT -> R.string.settings_sub_lang_server
+    SubtitlePreference.PREFER_CHINESE -> R.string.settings_sub_lang_zh
+    SubtitlePreference.PREFER_ZH_HANT -> R.string.settings_sub_lang_zh_hant
+    SubtitlePreference.PREFER_ENGLISH -> R.string.settings_sub_lang_en
+    SubtitlePreference.PREFER_JAPANESE -> R.string.settings_sub_lang_ja
+    SubtitlePreference.OFF -> R.string.settings_sub_lang_off
+}
+
+internal fun hwDecLabelRes(mode: HwDecMode): Int = when (mode) {
+    HwDecMode.AUTO -> R.string.settings_hwdec_auto
+    HwDecMode.FORCE_HW -> R.string.settings_hwdec_force
+    HwDecMode.SOFTWARE -> R.string.settings_hwdec_software
+}
+
+internal fun bufferLabelRes(strategy: BufferStrategy): Int = when (strategy) {
+    BufferStrategy.BALANCED -> R.string.settings_buffer_balanced
+    BufferStrategy.SMOOTH -> R.string.settings_buffer_smooth
+    BufferStrategy.LOW_MEMORY -> R.string.settings_buffer_low
+}
+
+internal fun resolutionLabelRes(cap: ResolutionCap): Int = when (cap) {
+    ResolutionCap.AUTO_4K -> R.string.settings_resolution_auto
+    ResolutionCap.P1080 -> R.string.settings_resolution_1080
+    ResolutionCap.P720 -> R.string.settings_resolution_720
+    ResolutionCap.P480 -> R.string.settings_resolution_480
+}
+
+internal fun refreshLabelRes(mode: RefreshRateMode): Int = when (mode) {
+    RefreshRateMode.MATCH_SOURCE -> R.string.settings_refresh_match
+    RefreshRateMode.FORCE_60 -> R.string.settings_refresh_60
+    RefreshRateMode.FORCE_50 -> R.string.settings_refresh_50
+}
+
+internal fun aspectLabelRes(mode: com.example.embytv.core.settings.AspectSetting): Int = when (mode) {
+    com.example.embytv.core.settings.AspectSetting.AUTO -> R.string.settings_aspect_auto
+    com.example.embytv.core.settings.AspectSetting.RATIO_16_9 -> R.string.settings_aspect_16_9
+    com.example.embytv.core.settings.AspectSetting.RATIO_4_3 -> R.string.settings_aspect_4_3
+    com.example.embytv.core.settings.AspectSetting.ORIGINAL -> R.string.settings_aspect_original
+}
+
+internal fun surfaceLabelRes(mode: VideoRenderSurfaceMode): Int = when (mode) {
+    VideoRenderSurfaceMode.SURFACE_VIEW -> R.string.settings_surface_surface
+    VideoRenderSurfaceMode.TEXTURE_VIEW -> R.string.settings_surface_texture
+}
+
+internal fun hdrLabelRes(mode: HdrOutputMode): Int = when (mode) {
+    HdrOutputMode.AUTO -> R.string.settings_hdr_auto
+    HdrOutputMode.ALWAYS_ON -> R.string.settings_hdr_always
+    HdrOutputMode.OFF -> R.string.settings_hdr_off
+}
+
+internal fun mpvVoLabelRes(mode: MpvVideoOutputMode): Int = when (mode) {
+    MpvVideoOutputMode.GPU -> R.string.settings_mpv_vo_gpu
+    MpvVideoOutputMode.GPU_NEXT -> R.string.settings_mpv_vo_gpu_next
+}
+
+internal fun mpvGpuLabelRes(mode: MpvGpuApiMode): Int = when (mode) {
+    MpvGpuApiMode.AUTO -> R.string.settings_mpv_gpu_auto
+    MpvGpuApiMode.VULKAN -> R.string.settings_mpv_gpu_vulkan
+    MpvGpuApiMode.OPENGL -> R.string.settings_mpv_gpu_opengl
+}
+
+internal fun tonemapLabelRes(mode: MpvTonemapMode): Int = when (mode) {
+    MpvTonemapMode.AUTO -> R.string.settings_tonemap_auto
+    MpvTonemapMode.BT_2390 -> R.string.settings_tonemap_bt2390
+    MpvTonemapMode.CLIP -> R.string.settings_tonemap_clip
+    MpvTonemapMode.LINEAR -> R.string.settings_tonemap_linear
+}
+
+internal fun scaleLabelRes(mode: MpvScaleAlgorithm): Int = when (mode) {
+    MpvScaleAlgorithm.BILINEAR -> R.string.settings_scale_bilinear
+    MpvScaleAlgorithm.LANCZOS -> R.string.settings_scale_lanczos
+    MpvScaleAlgorithm.SPLINE36 -> R.string.settings_scale_spline36
+    MpvScaleAlgorithm.NEAREST -> R.string.settings_scale_nearest
+}
+
+internal fun channelsLabelRes(mode: AudioOutputChannels): Int = when (mode) {
+    AudioOutputChannels.AUTO -> R.string.settings_channels_auto
+    AudioOutputChannels.STEREO -> R.string.settings_channels_stereo
+    AudioOutputChannels.SURROUND_5_1 -> R.string.settings_channels_5_1
+    AudioOutputChannels.SURROUND_7_1 -> R.string.settings_channels_7_1
+}
+
+internal fun backupLabelRes(mode: SubtitleLanguageBackup): Int = when (mode) {
+    SubtitleLanguageBackup.OFF -> R.string.settings_backup_off
+    SubtitleLanguageBackup.ZH_HANS -> R.string.settings_backup_zh
+    SubtitleLanguageBackup.EN -> R.string.settings_backup_en
+}
+
+internal fun styleLabelRes(mode: SubtitleStyleMode): Int = when (mode) {
+    SubtitleStyleMode.DEFAULT -> R.string.settings_style_default
+    SubtitleStyleMode.OUTLINE -> R.string.settings_style_outline
+    SubtitleStyleMode.TRANSLUCENT_BG -> R.string.settings_style_bg
+    SubtitleStyleMode.PURE_WHITE -> R.string.settings_style_white
+}
+
+internal fun positionLabelRes(mode: SubtitlePositionMode): Int = when (mode) {
+    SubtitlePositionMode.BOTTOM -> R.string.settings_position_bottom
+    SubtitlePositionMode.TOP -> R.string.settings_position_top
+}
+
+internal fun assLabelRes(mode: AssOverrideMode): Int = when (mode) {
+    AssOverrideMode.NO_OVERRIDE -> R.string.settings_ass_no
+    AssOverrideMode.SCALE -> R.string.settings_ass_scale
+    AssOverrideMode.FORCE -> R.string.settings_ass_force
+}
+
+internal fun themeLabelRes(mode: UiThemeSetting): Int = when (mode) {
+    UiThemeSetting.DARK -> R.string.settings_theme_dark
+    UiThemeSetting.SYSTEM -> R.string.settings_theme_system
+    UiThemeSetting.LIGHT -> R.string.settings_theme_light
+}
+
+internal fun languageLabelRes(mode: AppLanguage): Int = when (mode) {
+    AppLanguage.ZH_HANS -> R.string.settings_language_zh
+    AppLanguage.ZH_HANT -> R.string.settings_language_zh_hant
+    AppLanguage.EN -> R.string.settings_language_en
+    AppLanguage.JA -> R.string.settings_language_ja
+}
+
+internal fun layoutLabelRes(mode: HomeLayoutMode): Int = when (mode) {
+    HomeLayoutMode.STANDARD -> R.string.settings_layout_standard
+    HomeLayoutMode.COMPACT -> R.string.settings_layout_compact
+    HomeLayoutMode.LIBRARY_FIRST -> R.string.settings_layout_library_first
+}

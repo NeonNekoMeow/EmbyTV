@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,7 +67,8 @@ fun SearchRoute(
         onBack = onBack,
         onQueryChange = viewModel::onQueryChange,
         onFilterChange = viewModel::onFilterChange,
-        onOpenItem = onOpenItem,
+        onOpenItem = { itemId -> viewModel.onResultItemClick(itemId, onOpenItem) },
+        onRecentSearchClick = viewModel::onRecentSearchClick,
         onRetry = viewModel::retry,
         modifier = modifier,
     )
@@ -80,6 +82,7 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onFilterChange: (SearchFilter) -> Unit,
     onOpenItem: (String) -> Unit,
+    onRecentSearchClick: (String) -> Unit = {},
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -149,7 +152,44 @@ fun SearchScreen(
                 )
                 uiState.isSearching -> SearchMessageBody(stringResource(R.string.search_loading))
                 uiState.query.trim().isEmpty() -> {
-                    SearchMessageBody(stringResource(R.string.search_hint))
+                    if (uiState.recentSearches.isEmpty()) {
+                        SearchMessageBody(stringResource(R.string.search_hint))
+                    } else {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.search_recent_title),
+                                color = EmbyTvColors.OnSurfaceMuted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            ) {
+                                uiState.recentSearches.take(6).forEach { term ->
+                                    Box(
+                                        modifier = Modifier
+                                            .heightIn(min = 44.dp)
+                                            .tvFocusable(
+                                                shape = RoundedCornerShape(10.dp),
+                                                onClick = { onRecentSearchClick(term) },
+                                                containerColor = EmbyTvColors.LoginFieldContainer,
+                                                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                                            )
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = term,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 uiState.hasSearched && uiState.results.isEmpty() -> {
                     SearchMessageBody(stringResource(R.string.search_empty))

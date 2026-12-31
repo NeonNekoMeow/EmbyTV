@@ -40,7 +40,7 @@ class AndroidLogExporter @Inject constructor(
         try {
             val exportedAt = System.currentTimeMillis()
             val snapshot = sessionProvider.currentSnapshot()
-            val content = DiagnosticLogFormatter.format(
+            val diagnosticContent = DiagnosticLogFormatter.format(
                 exportedAtMillis = exportedAt,
                 appVersion = BuildConfig.VERSION_NAME,
                 androidRelease = Build.VERSION.RELEASE.orEmpty(),
@@ -50,6 +50,12 @@ class AndroidLogExporter @Inject constructor(
                 serverUrl = snapshot.session?.serverUrl.orEmpty(),
                 entries = DiagnosticLog.snapshot(),
                 droppedCount = DiagnosticLog.droppedCount(),
+            )
+            // Include the most recent auto-saved crash report (written by the uncaught exception
+            // handler) so users can share a crash with one explicit export.
+            val content = appendLatestCrashLog(
+                baseContent = diagnosticContent,
+                store = CrashLogStore.forFilesDir(context.filesDir),
             )
             val bytes = content.toByteArray(Charsets.UTF_8)
             val fileName = DiagnosticLogFormatter.fileName(exportedAt)

@@ -118,6 +118,7 @@ class StoreIntegrationTest {
             homeRepository = homeRepository,
             clock = MonotonicClock { now },
             focusMemoryStore = FocusMemoryStore(),
+            settingsStore = com.example.embytv.core.settings.InMemorySettingsStore(),
         )
         // Initial home load.
         homeViewModel.loadHome()
@@ -141,6 +142,7 @@ class StoreIntegrationTest {
                 homeRepository = homeRepository,
                 clock = MonotonicClock { now },
                 focusMemoryStore = FocusMemoryStore(),
+                settingsStore = com.example.embytv.core.settings.InMemorySettingsStore(),
             )
             returning.loadHome()
             awaitHome(returning) { it.rows.isNotEmpty() && !it.isLoading }
@@ -168,7 +170,13 @@ class StoreIntegrationTest {
         )
         sessionManager.start()
         withTimeout(5_000L) { sessionManager.authState.first { it is AuthState.Authenticated } }
-        val repository = DefaultPlaybackRepository(api, limiter, store, settingsStore)
+        val repository = DefaultPlaybackRepository(
+            api = api,
+            limiter = limiter,
+            sessionProvider = store,
+            settingsStore = settingsStore,
+            networkTypeProvider = com.example.embytv.core.network.NetworkTypeProvider.NONE,
+        )
 
         val plan = repository.fetchPlan(
             itemId = "item-1",

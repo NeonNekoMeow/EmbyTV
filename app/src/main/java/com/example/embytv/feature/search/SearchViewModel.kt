@@ -42,6 +42,8 @@ import kotlinx.coroutines.launch
 class SearchViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val libraryRepository: LibraryRepository,
+    private val searchHistoryStore: com.example.embytv.core.library.SearchHistoryStore =
+        com.example.embytv.core.library.InMemorySearchHistoryStore(),
 ) : ViewModel() {
 
     private val queryInput = MutableStateFlow("")
@@ -59,6 +61,13 @@ class SearchViewModel @Inject constructor(
         if (searchJob?.isActive == true) return
         _uiState.update { it.copy(serverUrl = session.serverUrl) }
         val userId = session.userId
+
+        // Local per-user history collection; only ever updates recentSearches (0 network).
+        viewModelScope.launch {
+            searchHistoryStore.historyForUser(userId).collect { history ->
+                _uiState.update { it.copy(recentSearches = history) }
+            }
+        }
 
         searchJob = viewModelScope.launch {
             combine(queryInput, filterInput, retryTick) { rawQuery, filter, _ ->
@@ -134,6 +143,36 @@ class SearchViewModel @Inject constructor(
     fun onQueryChange(value: String) {
         queryInput.value = value
         _uiState.update { it.copy(query = value, error = null) }
+    }
+
+    /**
+     * Records the query into the local per-user history (DataStore, 0 network) and forwards the
+     * click; called ONLY from result clicks, never from debounced text changes.
+     */
+    fun onResultItemClick(itemId: String, onOpenItem: (String) -> Unit) {
+        val query = _uiState.value.query.trim()
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session
+        if (query.isNotEmpty() && session != null) {
+            viewModelScope.launch {
+                searchHistoryStore.recordQuery(session.userId, query)
+            }
+        }
+        onOpenItem(itemId)
+    }
+
+    /** Fills the query box from a recent-search tag and runs the original search flow. */
+    fun onRecentSearchClick(query: String) {
+        onQueryChange(query)
+        retryTick.value += 1
+    }
+
+    /** Clears the current user's local search history; returns the real removed count via toast. */
+    fun clearHistory(onCleared: (Int) -> Unit) {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        viewModelScope.launch {
+            val outcome = searchHistoryStore.clearForUser(session.userId)
+            onCleared(outcome.clearedCount)
+        }
     }
 
     fun onFilterChange(filter: SearchFilter) {

@@ -245,6 +245,7 @@ object PlaybackStreamResolver {
         isExternal = isExternal,
         deliveryUrl = deliveryUrl?.takeIf(String::isNotBlank)?.let { resolveUrl(serverUrl, it) },
         format = format,
+        isForced = isForced,
     )
 
     private fun pickDefaultAudio(

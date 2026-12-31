@@ -199,6 +199,21 @@ class AuthRepositoryErrorMappingTest {
 
         override suspend fun getSystemInfo(): SystemInfoDto = SystemInfoDto()
 
+        override suspend fun pingServer(): Response<okhttp3.ResponseBody> =
+            Response.success(200, "PONG".toResponseBody("text/plain".toMediaType()))
+
+        override suspend fun getPlayedItems(
+            userId: String,
+            filters: String,
+            includeItemTypes: String,
+            recursive: Boolean,
+            sortBy: String,
+            sortOrder: String,
+            startIndex: Int,
+            limit: Int,
+            fields: String,
+        ): ItemsResultDto = error("getPlayedItems not configured")
+
         override suspend fun getLibraryViews(userId: String): ItemsResultDto =
             error("getLibraryViews not configured")
 

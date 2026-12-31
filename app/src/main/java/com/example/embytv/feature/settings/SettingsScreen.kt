@@ -5,666 +5,351 @@ package com.example.embytv.feature.settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.foundation.lazy.list.TvLazyColumn
+import androidx.tv.foundation.lazy.list.TvLazyListState
 import androidx.tv.foundation.lazy.list.items
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.example.embytv.R
-import com.example.embytv.core.designsystem.component.TvButton
 import com.example.embytv.core.designsystem.component.TvScreen
 import com.example.embytv.core.designsystem.modifier.tvFocusable
 import com.example.embytv.core.designsystem.theme.EmbyTvColors
+import com.example.embytv.core.settings.AppSettings
+import com.example.embytv.core.settings.AssOverrideMode
+import com.example.embytv.core.settings.AudioOutputChannels
+import com.example.embytv.core.settings.BufferStrategy
+import com.example.embytv.core.settings.HdrOutputMode
+import com.example.embytv.core.settings.HomeLayoutMode
+import com.example.embytv.core.settings.HwDecMode
+import com.example.embytv.core.settings.AppLanguage
+import com.example.embytv.core.settings.KernelPreference
+import com.example.embytv.core.settings.MpvGpuApiMode
+import com.example.embytv.core.settings.MpvScaleAlgorithm
+import com.example.embytv.core.settings.MpvTonemapMode
+import com.example.embytv.core.settings.MpvVideoOutputMode
 import com.example.embytv.core.settings.PlaybackQuality
+import com.example.embytv.core.settings.RefreshRateMode
+import com.example.embytv.core.settings.ResolutionCap
+import com.example.embytv.core.settings.SubtitleLanguageBackup
+import com.example.embytv.core.settings.SubtitlePositionMode
 import com.example.embytv.core.settings.SubtitlePreference
+import com.example.embytv.core.settings.SubtitleStyleMode
+import com.example.embytv.core.settings.UiThemeSetting
+import com.example.embytv.core.settings.VideoRenderSurfaceMode
 import java.util.Locale
 
-/** Stateful settings entry point wired from the authenticated NavHost. */
-@Composable
-fun SettingsRoute(
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = hiltViewModel(),
-) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+// ---------------------------------------------------------------------------
+// Row/section model + pure dispatchers (toggleRow / applyOption / applySliderDelta)
+// ---------------------------------------------------------------------------
 
-    LaunchedEffect(viewModel) {
-        viewModel.start()
-    }
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { event ->
-            if (event == SettingsEvent.IMAGE_CACHE_CLEARED) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_clear_image_cache_cleared),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
-
-    SettingsScreen(
-        uiState = uiState,
-        settings = settings,
-        onBack = onBack,
-        onQualitySelected = viewModel::setPlaybackQuality,
-        onTogglePreferDirectPlay = viewModel::togglePreferDirectPlay,
-        onToggleAutoPlayNext = viewModel::toggleAutoPlayNext,
-        onSubtitlePreferenceSelected = viewModel::setSubtitlePreference,
-        onRetrySystemInfo = viewModel::retrySystemInfo,
-        onClearImageCache = viewModel::clearImageCache,
-        onExportLogs = viewModel::exportLogs,
-        onDismissLogExport = viewModel::dismissLogExportDialog,
-        onRequestLogout = viewModel::requestLogout,
-        onDismissLogout = viewModel::dismissLogoutConfirm,
-        onConfirmLogout = viewModel::confirmLogout,
-        modifier = modifier,
-    )
+/** Stable section ids; order defines the sidebar order. */
+enum class SettingsSectionId {
+    PLAYBACK,
+    VIDEO,
+    AUDIO,
+    SUBTITLE,
+    INTERFACE,
+    NETWORK,
+    ACCOUNT,
+    ABOUT,
 }
 
-@Composable
-fun SettingsScreen(
-    uiState: SettingsUiState,
-    settings: com.example.embytv.core.settings.AppSettings,
-    onBack: () -> Unit,
-    onQualitySelected: (PlaybackQuality) -> Unit,
-    onTogglePreferDirectPlay: () -> Unit,
-    onToggleAutoPlayNext: () -> Unit,
-    onSubtitlePreferenceSelected: (SubtitlePreference) -> Unit,
-    onRetrySystemInfo: () -> Unit,
-    onClearImageCache: () -> Unit,
-    onExportLogs: () -> Unit,
-    onDismissLogExport: () -> Unit,
-    onRequestLogout: () -> Unit,
-    onDismissLogout: () -> Unit,
-    onConfirmLogout: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // BACK closes the log export result dialog before leaving the settings page.
-    BackHandler(enabled = uiState.logExportDialog != null) {
-        onDismissLogExport()
-    }
-    val backFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        try {
-            backFocus.requestFocus()
-        } catch (_: IllegalStateException) {
-            // Back button is attached in the same composition.
-        }
-    }
+data class SettingsSection(
+    val id: SettingsSectionId,
+    @Suppress("unused") val titleRes: Int,
+    @Suppress("unused") val subtitleRes: Int,
+)
 
-    Box(modifier = modifier.fillMaxSize()) {
-        TvScreen {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TvButton(
-                            text = stringResource(R.string.settings_back),
-                            onClick = onBack,
-                            modifier = Modifier
-                                .width(200.dp)
-                                .focusRequester(backFocus),
-                        )
-                        Spacer(Modifier.width(20.dp))
-                        Text(
-                            text = stringResource(R.string.settings_title),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.settings_saved_hint),
-                        color = EmbyTvColors.OnSurfaceMuted,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 16.dp),
-                    )
-                }
+/** One selectable value inside a select dialog. */
+data class SettingsOption(
+    /** Stable machine string passed to [applyOption]; never a localized label. */
+    val value: String,
+    val labelRes: Int,
+)
 
-                Spacer(Modifier.height(12.dp))
+/** Sealed row model rendered by the right-hand column. */
+sealed class SettingsRow {
+    abstract val key: String
 
-                TvLazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                ) {
-                    item(key = "playback-header") {
-                        SectionHeader(stringResource(R.string.settings_section_playback))
-                    }
-                    item(key = "quality") {
-                        SettingsBlock(
-                            title = stringResource(R.string.settings_quality_title),
-                            hint = stringResource(R.string.settings_quality_hint),
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PlaybackQuality.entries.forEach { quality ->
-                                    ChoiceChip(
-                                        label = stringResource(qualityLabelRes(quality)),
-                                        selected = settings.playbackQuality == quality,
-                                        onClick = { onQualitySelected(quality) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item(key = "toggles") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            SettingsBlock(
-                                title = stringResource(R.string.settings_prefer_direct_title),
-                                hint = stringResource(R.string.settings_prefer_direct_hint),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                ToggleChip(
-                                    label = if (settings.preferDirectPlay) {
-                                        stringResource(R.string.settings_prefer_direct_on)
-                                    } else {
-                                        stringResource(R.string.settings_prefer_direct_off)
-                                    },
-                                    enabled = settings.preferDirectPlay,
-                                    onClick = onTogglePreferDirectPlay,
-                                )
-                            }
-                            SettingsBlock(
-                                title = stringResource(R.string.settings_autoplay_title),
-                                hint = stringResource(R.string.settings_autoplay_hint),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                ToggleChip(
-                                    label = if (settings.autoPlayNext) {
-                                        stringResource(R.string.settings_autoplay_on)
-                                    } else {
-                                        stringResource(R.string.settings_autoplay_off)
-                                    },
-                                    enabled = settings.autoPlayNext,
-                                    onClick = onToggleAutoPlayNext,
-                                )
-                            }
-                        }
-                    }
-                    item(key = "subtitle") {
-                        SettingsBlock(
-                            title = stringResource(R.string.settings_subtitle_title),
-                            hint = stringResource(R.string.settings_subtitle_hint),
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SubtitlePreference.entries.forEach { preference ->
-                                    ChoiceChip(
-                                        label = stringResource(subtitleLabelRes(preference)),
-                                        selected = settings.subtitlePreference == preference,
-                                        onClick = { onSubtitlePreferenceSelected(preference) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item(key = "about-header") {
-                        SectionHeader(stringResource(R.string.settings_section_about))
-                    }
-                    item(key = "about") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(EmbyTvColors.Surface, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_about_version, uiState.appVersion),
-                                color = EmbyTvColors.OnSurface,
-                                fontSize = 16.sp,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_device_id, uiState.deviceId),
-                                color = EmbyTvColors.OnSurfaceMuted,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_server, uiState.serverUrl),
-                                color = EmbyTvColors.OnSurfaceMuted,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val serverInfo = uiState.systemInfo
-                            when {
-                                uiState.isLoadingSystemInfo -> Text(
-                                    text = stringResource(R.string.settings_about_server_loading),
-                                    color = EmbyTvColors.OnSurfaceMuted,
-                                    fontSize = 15.sp,
-                                )
-                                serverInfo != null -> Text(
-                                    text = stringResource(
-                                        R.string.settings_about_server_version,
-                                        serverInfo.version.ifBlank { "-" },
-                                    ),
-                                    color = EmbyTvColors.OnSurfaceMuted,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                uiState.systemInfoFailed -> Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_about_server_failed),
-                                        color = EmbyTvColors.OnSurfaceMuted,
-                                        fontSize = 15.sp,
-                                    )
-                                    SmallActionButton(
-                                        text = stringResource(R.string.settings_about_retry),
-                                        onClick = onRetrySystemInfo,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item(key = "actions-header") {
-                        SectionHeader(stringResource(R.string.settings_section_actions))
-                    }
-                    item(key = "actions") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                TvButton(
-                                    text = stringResource(
-                                        if (uiState.isExportingLogs) {
-                                            R.string.settings_export_logs_busy
-                                        } else {
-                                            R.string.settings_export_logs
-                                        },
-                                    ),
-                                    onClick = onExportLogs,
-                                    enabled = !uiState.isExportingLogs,
-                                )
-                                TvButton(
-                                    text = stringResource(
-                                        if (uiState.isClearingImageCache) {
-                                            R.string.settings_clear_image_cache_busy
-                                        } else {
-                                            R.string.settings_clear_image_cache
-                                        },
-                                    ),
-                                    onClick = onClearImageCache,
-                                    enabled = !uiState.isClearingImageCache,
-                                )
-                                TvButton(
-                                    text = stringResource(
-                                        if (uiState.isLoggingOut) {
-                                            R.string.settings_logout_busy
-                                        } else {
-                                            R.string.settings_logout
-                                        },
-                                    ),
-                                    onClick = onRequestLogout,
-                                    enabled = !uiState.isLoggingOut,
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.settings_export_logs_hint),
-                                color = EmbyTvColors.OnSurfaceMuted,
-                                fontSize = 14.sp,
-                            )
-                        }
-                    }
-                    item(key = "footer") {
-                        Text(
-                            text = stringResource(R.string.settings_footer_hint),
-                            color = EmbyTvColors.OnSurfaceMuted,
-                            fontSize = 14.sp,
-                        )
-                    }
-                }
-            }
-        }
+    /** Static, non-focusable line; [displayValue] is already formatted. */
+    data class Info(
+        override val key: String,
+        val titleRes: Int,
+        val displayValue: String,
+    ) : SettingsRow()
 
-        uiState.logExportDialog?.let { dialog ->
-            LogExportResultDialog(
-                dialog = dialog,
-                onClose = onDismissLogExport,
-            )
-        }
+    data class Toggle(
+        override val key: String,
+        val titleRes: Int,
+        val checked: Boolean,
+    ) : SettingsRow()
 
-        if (uiState.showLogoutConfirm) {
-            LogoutConfirmDialog(
-                isLoggingOut = uiState.isLoggingOut,
-                onCancel = onDismissLogout,
-                onConfirm = onConfirmLogout,
-            )
-        }
-    }
+    data class Select(
+        override val key: String,
+        val titleRes: Int,
+        val options: List<SettingsOption>,
+        /** Stable machine value of the currently selected option. */
+        val selectedValue: String,
+        val displayValue: String,
+    ) : SettingsRow()
+
+    /** Pre-formatted [displayValue]; the slider owns LEFT/RIGHT while focused. */
+    data class Slider(
+        override val key: String,
+        val titleRes: Int,
+        val min: Int,
+        val max: Int,
+        val current: Int,
+        val displayValue: String,
+    ) : SettingsRow()
+
+    data class Action(
+        override val key: String,
+        val titleRes: Int,
+        val displayValue: String = "",
+        val isDanger: Boolean = false,
+        val isEnabled: Boolean = true,
+        val showsOnlineDot: Boolean = false,
+    ) : SettingsRow()
 }
 
-@Composable
-private fun LogExportResultDialog(
-    dialog: LogExportDialogState,
-    onClose: () -> Unit,
-) {
-    val closeFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        try {
-            closeFocus.requestFocus()
-        } catch (_: IllegalStateException) {
-            Unit
-        }
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xCC000000)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = 460.dp, max = 760.dp)
-                .background(EmbyTvColors.SurfaceElevated, RoundedCornerShape(16.dp))
-                .border(1.dp, EmbyTvColors.Outline, RoundedCornerShape(16.dp))
-                .padding(24.dp),
-        ) {
-            Text(
-                text = stringResource(
-                    when (dialog) {
-                        is LogExportDialogState.Success -> R.string.settings_log_export_title_success
-                        LogExportDialogState.Failure -> R.string.settings_log_export_title_failed
-                    },
-                ),
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = when (dialog) {
-                    is LogExportDialogState.Success -> stringResource(
-                        R.string.settings_log_export_success_message,
-                        dialog.lineCount,
-                        formatByteCount(dialog.byteCount),
-                        dialog.filePath,
-                    )
-                    LogExportDialogState.Failure -> stringResource(
-                        R.string.settings_log_export_failure_message,
-                    )
-                },
-                color = EmbyTvColors.OnSurfaceMuted,
-                fontSize = 16.sp,
-                lineHeight = 23.sp,
-            )
-            Spacer(Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TvButton(
-                    text = stringResource(R.string.settings_log_export_close),
-                    onClick = onClose,
-                    modifier = Modifier.focusRequester(closeFocus),
-                )
-            }
-        }
-    }
+/** One titled group of rows inside a section column. */
+data class SettingsGroup(
+    val titleRes: Int? = null,
+    val rows: List<SettingsRow>,
+)
+
+/** Pure toggle dispatch: every key maps to exactly one persisted field; zero network. */
+internal fun toggleRow(settings: AppSettings, key: String): AppSettings = when (key) {
+    "playback/direct" -> settings.copy(preferDirectPlay = !settings.preferDirectPlay)
+    "playback/autoplay_next" -> settings.copy(autoPlayNext = !settings.autoPlayNext)
+    "playback/wifi_only" -> settings.copy(wifiOnlyHighDef = !settings.wifiOnlyHighDef)
+    "video/non_secure" -> settings.copy(allowNonSecureDecoder = !settings.allowNonSecureDecoder)
+    "video/tunnel" -> settings.copy(tunnelEnabled = !settings.tunnelEnabled)
+    "video/motion" -> settings.copy(mpvMotionInterpolation = !settings.mpvMotionInterpolation)
+    "audio/passthrough_media3" -> settings.copy(media3AudioPassthrough = !settings.media3AudioPassthrough)
+    "audio/passthrough_mpv" -> settings.copy(mpvAudioPassthrough = !settings.mpvAudioPassthrough)
+    "audio/offload" -> settings.copy(audioOffload = !settings.audioOffload)
+    "audio/night" -> settings.copy(nightMode = !settings.nightMode)
+    "subtitle/forced" -> settings.copy(showForcedSubtitles = !settings.showForcedSubtitles)
+    "subtitle/embedded_first" -> settings.copy(preferEmbeddedSubtitles = !settings.preferEmbeddedSubtitles)
+    "interface/motion" -> settings.copy(motionEnabled = !settings.motionEnabled)
+    "interface/titles" -> settings.copy(showItemTitles = !settings.showItemTitles)
+    "interface/hide_watched" -> settings.copy(hideWatched = !settings.hideWatched)
+    else -> settings
 }
 
-private fun formatByteCount(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-    else -> "$bytes B"
+// Option registries: stable `preferenceValue` strings <-> typed enums; never localized labels.
+internal object KernelPreferenceEntries {
+    fun from(value: String): KernelPreference =
+        KernelPreference.entries.firstOrNull { it.preferenceValue == value } ?: KernelPreference.AUTO
 }
 
-@Composable
-private fun LogoutConfirmDialog(
-    isLoggingOut: Boolean,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val cancelFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        try {
-            cancelFocus.requestFocus()
-        } catch (_: IllegalStateException) {
-            Unit
-        }
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xCC000000)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = 420.dp, max = 640.dp)
-                .background(EmbyTvColors.SurfaceElevated, RoundedCornerShape(16.dp))
-                .border(1.dp, EmbyTvColors.Outline, RoundedCornerShape(16.dp))
-                .padding(24.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.settings_logout_confirm_title),
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.settings_logout_confirm_message),
-                color = EmbyTvColors.OnSurfaceMuted,
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
-            )
-            Spacer(Modifier.height(22.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                TvButton(
-                    text = stringResource(R.string.settings_logout_confirm_cancel),
-                    onClick = onCancel,
-                    enabled = !isLoggingOut,
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(cancelFocus),
-                )
-                TvButton(
-                    text = stringResource(
-                        if (isLoggingOut) {
-                            R.string.settings_logout_busy
-                        } else {
-                            R.string.settings_logout_confirm_ok
-                        },
-                    ),
-                    onClick = onConfirm,
-                    enabled = !isLoggingOut,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
+internal object PlaybackQualityEntries {
+    fun from(value: String): PlaybackQuality =
+        PlaybackQuality.entries.firstOrNull { it.preferenceValue == value } ?: PlaybackQuality.AUTO
 }
 
-@Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text = text,
-        color = EmbyTvColors.OnSurface,
-        fontSize = 20.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 4.dp),
-    )
+internal object HwDecEntries {
+    fun from(value: String): HwDecMode =
+        HwDecMode.entries.firstOrNull { it.preferenceValue == value } ?: HwDecMode.AUTO
 }
 
-@Composable
-private fun SettingsBlock(
-    title: String,
-    hint: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(EmbyTvColors.Surface, RoundedCornerShape(12.dp))
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-    ) {
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
+internal object BufferEntries {
+    fun from(value: String): BufferStrategy =
+        BufferStrategy.entries.firstOrNull { it.preferenceValue == value } ?: BufferStrategy.BALANCED
+}
+
+internal object ResolutionEntries {
+    fun from(value: String): ResolutionCap =
+        ResolutionCap.entries.firstOrNull { it.preferenceValue == value } ?: ResolutionCap.AUTO_4K
+}
+
+internal object RefreshEntries {
+    fun from(value: String): RefreshRateMode =
+        RefreshRateMode.entries.firstOrNull { it.preferenceValue == value } ?: RefreshRateMode.MATCH_SOURCE
+}
+
+internal object AspectEntries {
+    fun from(value: String) = com.example.embytv.core.settings.AspectSetting.entries
+        .firstOrNull { it.preferenceValue == value }
+        ?: com.example.embytv.core.settings.AspectSetting.AUTO
+}
+
+internal object SurfaceEntries {
+    fun from(value: String): VideoRenderSurfaceMode =
+        VideoRenderSurfaceMode.entries.firstOrNull { it.preferenceValue == value }
+            ?: VideoRenderSurfaceMode.SURFACE_VIEW
+}
+
+internal object HdrEntries {
+    fun from(value: String): HdrOutputMode =
+        HdrOutputMode.entries.firstOrNull { it.preferenceValue == value } ?: HdrOutputMode.AUTO
+}
+
+internal object MpvVoEntries {
+    fun from(value: String): MpvVideoOutputMode =
+        MpvVideoOutputMode.entries.firstOrNull { it.preferenceValue == value } ?: MpvVideoOutputMode.GPU
+}
+
+internal object MpvGpuEntries {
+    fun from(value: String): MpvGpuApiMode =
+        MpvGpuApiMode.entries.firstOrNull { it.preferenceValue == value } ?: MpvGpuApiMode.AUTO
+}
+
+internal object TonemapEntries {
+    fun from(value: String): MpvTonemapMode =
+        MpvTonemapMode.entries.firstOrNull { it.preferenceValue == value } ?: MpvTonemapMode.AUTO
+}
+
+internal object ScaleEntries {
+    fun from(value: String): MpvScaleAlgorithm =
+        MpvScaleAlgorithm.entries.firstOrNull { it.preferenceValue == value } ?: MpvScaleAlgorithm.LANCZOS
+}
+
+internal object ChannelEntries {
+    fun from(value: String): AudioOutputChannels =
+        AudioOutputChannels.entries.firstOrNull { it.preferenceValue == value }
+            ?: AudioOutputChannels.AUTO
+}
+
+internal object SubtitleEntries {
+    fun from(value: String): SubtitlePreference =
+        SubtitlePreference.entries.firstOrNull { it.preferenceValue == value }
+            ?: SubtitlePreference.SERVER_DEFAULT
+}
+
+internal object BackupEntries {
+    fun from(value: String): SubtitleLanguageBackup =
+        SubtitleLanguageBackup.entries.firstOrNull { it.preferenceValue == value }
+            ?: SubtitleLanguageBackup.OFF
+}
+
+internal object StyleEntries {
+    fun from(value: String): SubtitleStyleMode =
+        SubtitleStyleMode.entries.firstOrNull { it.preferenceValue == value }
+            ?: SubtitleStyleMode.DEFAULT
+}
+
+internal object PositionEntries {
+    fun from(value: String): SubtitlePositionMode =
+        SubtitlePositionMode.entries.firstOrNull { it.preferenceValue == value }
+            ?: SubtitlePositionMode.BOTTOM
+}
+
+internal object AssEntries {
+    fun from(value: String): AssOverrideMode =
+        AssOverrideMode.entries.firstOrNull { it.preferenceValue == value }
+            ?: AssOverrideMode.NO_OVERRIDE
+}
+
+internal object ThemeEntries {
+    fun from(value: String): UiThemeSetting =
+        UiThemeSetting.entries.firstOrNull { it.preferenceValue == value } ?: UiThemeSetting.DARK
+}
+
+internal object LanguageEntries {
+    fun from(value: String): AppLanguage =
+        AppLanguage.entries.firstOrNull { it.preferenceValue == value } ?: AppLanguage.ZH_HANS
+}
+
+internal object LayoutEntries {
+    fun from(value: String): HomeLayoutMode =
+        HomeLayoutMode.entries.firstOrNull { it.preferenceValue == value } ?: HomeLayoutMode.STANDARD
+}
+
+/** Pure select dispatch: machine `preferenceValue` in, typed field out; zero network. */
+internal fun applyOption(settings: AppSettings, key: String, optionValue: String): AppSettings =
+    when (key) {
+        "playback/kernel" -> settings.copy(kernel = KernelPreferenceEntries.from(optionValue))
+        "playback/quality" -> settings.copy(playbackQuality = PlaybackQualityEntries.from(optionValue))
+        "playback/seek_step" -> settings.copy(
+            seekStepSeconds = optionValue.toIntOrNull() ?: settings.seekStepSeconds,
         )
-        Text(
-            text = hint,
-            color = EmbyTvColors.OnSurfaceMuted,
-            fontSize = 14.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(10.dp))
-        content()
+        "video/hwdec" -> settings.copy(hwDec = HwDecEntries.from(optionValue))
+        "video/buffer" -> settings.copy(bufferStrategy = BufferEntries.from(optionValue))
+        "video/resolution" -> settings.copy(resolution = ResolutionEntries.from(optionValue))
+        "video/refresh" -> settings.copy(refreshRateMode = RefreshEntries.from(optionValue))
+        "video/aspect" -> settings.copy(aspect = AspectEntries.from(optionValue))
+        "video/zoom" -> settings.copy(zoomPercent = optionValue.toIntOrNull() ?: settings.zoomPercent)
+        "video/surface" -> settings.copy(videoRenderSurface = SurfaceEntries.from(optionValue))
+        "video/hdr" -> settings.copy(hdrOutput = HdrEntries.from(optionValue))
+        "video/mpv_vo" -> settings.copy(mpvVideoOutput = MpvVoEntries.from(optionValue))
+        "video/mpv_gpu" -> settings.copy(mpvGpuApi = MpvGpuEntries.from(optionValue))
+        "video/mpv_tonemap" -> settings.copy(mpvTonemap = TonemapEntries.from(optionValue))
+        "video/mpv_scale" -> settings.copy(mpvScaleAlgorithm = ScaleEntries.from(optionValue))
+        "audio/channels" -> settings.copy(audioOutputChannels = ChannelEntries.from(optionValue))
+        "audio/volume" -> settings.copy(defaultVolumePercent = optionValue.toIntOrNull() ?: settings.defaultVolumePercent)
+        "audio/delay" -> settings.copy(audioDelayMs = optionValue.toIntOrNull() ?: settings.audioDelayMs)
+        "subtitle/lang" -> settings.copy(subtitlePreference = SubtitleEntries.from(optionValue))
+        "subtitle/backup" -> settings.copy(subtitleLangBackup = BackupEntries.from(optionValue))
+        "subtitle/style" -> settings.copy(subtitleStyle = StyleEntries.from(optionValue))
+        "subtitle/size" -> settings.copy(subtitleSizePercent = optionValue.toIntOrNull() ?: settings.subtitleSizePercent)
+        "subtitle/position" -> settings.copy(subtitlePosition = PositionEntries.from(optionValue))
+        "subtitle/ass_override" -> settings.copy(assOverride = AssEntries.from(optionValue))
+        "subtitle/delay" -> settings.copy(subtitleDelayTenths = optionValue.toIntOrNull() ?: settings.subtitleDelayTenths)
+        "interface/theme" -> settings.copy(theme = ThemeEntries.from(optionValue))
+        "interface/language" -> settings.copy(appLanguage = LanguageEntries.from(optionValue))
+        "interface/layout" -> settings.copy(homeLayout = LayoutEntries.from(optionValue))
+        "interface/saver" -> settings.copy(screenSaverMinutes = optionValue.toIntOrNull() ?: settings.screenSaverMinutes)
+        else -> settings
     }
-}
 
-@Composable
-private fun ChoiceChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .height(50.dp)
-            .tvFocusable(
-                shape = RoundedCornerShape(10.dp),
-                onClick = onClick,
-                containerColor = if (selected) {
-                    EmbyTvColors.ButtonContainerFocused
-                } else {
-                    EmbyTvColors.ButtonContainer
-                },
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
-                onClickLabel = label,
-            )
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
+/** Pure slider dispatch: delta in whole units clamped to the row's range; zero network. */
+internal fun applySliderDelta(settings: AppSettings, key: String, delta: Int): AppSettings =
+    when (key) {
+        "video/zoom_slider" -> settings.copy(
+            zoomPercent = (settings.zoomPercent + delta).coerceIn(50, 200),
         )
-    }
-}
-
-@Composable
-private fun ToggleChip(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .height(50.dp)
-            .tvFocusable(
-                shape = RoundedCornerShape(10.dp),
-                onClick = onClick,
-                containerColor = if (enabled) {
-                    EmbyTvColors.ButtonContainerFocused
-                } else {
-                    EmbyTvColors.ButtonContainer
-                },
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
-                onClickLabel = label,
-            )
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
+        "subtitle/size_slider" -> settings.copy(
+            subtitleSizePercent = (settings.subtitleSizePercent + delta).coerceIn(80, 200),
         )
-    }
-}
-
-@Composable
-private fun SmallActionButton(
-    text: String,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .height(40.dp)
-            .tvFocusable(
-                shape = RoundedCornerShape(8.dp),
-                onClick = onClick,
-                containerColor = EmbyTvColors.ButtonContainer,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
-                onClickLabel = text,
-            )
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+        "audio/volume_slider" -> settings.copy(
+            defaultVolumePercent = (settings.defaultVolumePercent + delta).coerceIn(0, 100),
         )
+        "subtitle/delay_slider" -> settings.copy(
+            subtitleDelayTenths = (settings.subtitleDelayTenths + delta).coerceIn(-50, 50),
+        )
+        else -> settings
     }
-}
-
-private fun qualityLabelRes(quality: PlaybackQuality): Int = when (quality) {
-    PlaybackQuality.AUTO -> R.string.settings_quality_auto
-    PlaybackQuality.MBPS_40 -> R.string.settings_quality_40
-    PlaybackQuality.MBPS_20 -> R.string.settings_quality_20
-    PlaybackQuality.MBPS_10 -> R.string.settings_quality_10
-    PlaybackQuality.MBPS_8 -> R.string.settings_quality_8
-}
-
-private fun subtitleLabelRes(preference: SubtitlePreference): Int = when (preference) {
-    SubtitlePreference.SERVER_DEFAULT -> R.string.settings_subtitle_server
-    SubtitlePreference.PREFER_CHINESE -> R.string.settings_subtitle_chinese
-    SubtitlePreference.OFF -> R.string.settings_subtitle_off
-}
