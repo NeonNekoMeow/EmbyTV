@@ -222,7 +222,8 @@ class CrashLogTest {
         val savedFallback = fallbackOnly.save("fallback report", base + 1_000L)
         assertNotNull(savedFallback)
         assertTrue(File(savedFallback!!.filePath).parentFile == fallbackDir)
-        assertEquals("primary report", fallbackOnly.latestCrash()!!.content)
+        assertEquals("fallback report", fallbackOnly.latestCrash()!!.content)
+        assertEquals("primary report", sink.latestCrash()!!.content)
     }
 
     @Test
