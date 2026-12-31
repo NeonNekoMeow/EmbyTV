@@ -193,7 +193,7 @@
 
     <string name="player_title">正在播放</string>
     <string name="player_fallback_notice">已切换服务端转码</string>
-    <string name="player_unsupported_ass_hint">当前内核暂不支持 ass/ssa 外挂字幕，可切换为 mpv 播放</string>
+    <string name="player_unsupported_ass_hint">当前内核暂不支持 ass/ssa 字幕，可切换为 mpv 播放</string>
     <string name="player_seek_preview">快进/快退预览</string>
     <string name="player_seek_bar_label">播放进度条，左右方向键快退或快进</string>
     <string name="player_rewind_15s">快退15s</string>

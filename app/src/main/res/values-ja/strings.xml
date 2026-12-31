@@ -194,7 +194,7 @@
 
     <string name="player_title">再生中</string>
     <string name="player_fallback_notice">サーバー側トランスコードに切り替えました</string>
-    <string name="player_unsupported_ass_hint">現在のコアは ass/ssa 外部字幕に対応していません。mpv に切り替えて再生できます</string>
+    <string name="player_unsupported_ass_hint">現在のコアは ass/ssa 字幕に対応していません。mpv に切り替えて再生できます</string>
     <string name="player_seek_preview">早送り/巻き戻しプレビュー</string>
     <string name="player_seek_bar_label">再生プログレスバー。左右キーで巻き戻し/早送り</string>
     <string name="player_rewind_15s">15秒戻る</string>

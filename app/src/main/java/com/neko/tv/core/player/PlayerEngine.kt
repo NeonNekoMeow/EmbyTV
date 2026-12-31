@@ -17,7 +17,7 @@ data class PlayerEngineState(
     val selectedAudioTrack: PlayerTrack? = null,
     val selectedSubtitleTrack: PlayerTrack? = null,
     val videoFrameRate: Float = 0f,
-    val subtitleCues: List<String> = emptyList(),
+    val subtitleCues: List<SubtitleCue> = emptyList(),
     /** Presentation time of the latest cue group in stream milliseconds (0 when unknown). */
     val subtitleCuePresentationMs: Long = 0L,
 )

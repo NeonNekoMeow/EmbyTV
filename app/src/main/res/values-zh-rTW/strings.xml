@@ -194,7 +194,7 @@
 
     <string name="player_title">正在播放</string>
     <string name="player_fallback_notice">已切換為伺服器轉碼</string>
-    <string name="player_unsupported_ass_hint">目前核心暫不支援 ass/ssa 外掛字幕，可切換為 mpv 播放</string>
+    <string name="player_unsupported_ass_hint">目前核心暫不支援 ass/ssa 字幕，可切換為 mpv 播放</string>
     <string name="player_seek_preview">快轉/倒轉預覽</string>
     <string name="player_seek_bar_label">播放進度條，左右方向鍵倒轉或快轉</string>
     <string name="player_rewind_15s">倒轉15秒</string>

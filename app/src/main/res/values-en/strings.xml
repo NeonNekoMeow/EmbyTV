@@ -194,7 +194,7 @@
 
     <string name="player_title">Now Playing</string>
     <string name="player_fallback_notice">Switched to server transcoding</string>
-    <string name="player_unsupported_ass_hint">This kernel does not support external ass/ssa subtitles. Switch to mpv to play.</string>
+    <string name="player_unsupported_ass_hint">This kernel does not support ass/ssa subtitles. Switch to mpv to play.</string>
     <string name="player_seek_preview">Seek preview</string>
     <string name="player_seek_bar_label">Playback progress. Left/Right to rewind or fast-forward</string>
     <string name="player_rewind_15s">Rewind 15s</string>

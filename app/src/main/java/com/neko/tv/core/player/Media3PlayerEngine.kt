@@ -10,6 +10,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -153,7 +154,9 @@ class Media3PlayerEngine(
         }
 
         override fun onCues(cueGroup: CueGroup) {
-            val cues = cueGroup.cues.mapNotNull { it.text?.toString() }.filter { it.isNotBlank() }
+            // Preserve the parsed CharSequence (Spanned styling such as <i>/<font>) and the cue's
+            // layout fields instead of flattening with toString().
+            val cues = cueGroup.cues.mapNotNull { cue -> cue.toSubtitleCue() }
             _state.update {
                 it.copy(
                     subtitleCues = cues,
@@ -175,6 +178,26 @@ class Media3PlayerEngine(
 
     init {
         player.addListener(listener)
+    }
+
+    /** Copies only explicitly set Media3 cue fields into the pure-Kotlin [SubtitleCue]. */
+    private fun Cue.toSubtitleCue(): SubtitleCue? {
+        val cueText = text
+        if (cueText == null || cueText.isBlank()) return null
+        return SubtitleCue(
+            text = cueText,
+            line = line.takeIf { it != Cue.DIMEN_UNSET },
+            lineType = lineType.takeIf { it != Cue.TYPE_UNSET },
+            lineAnchor = lineAnchor.takeIf { it != Cue.TYPE_UNSET },
+            position = position.takeIf { it != Cue.DIMEN_UNSET },
+            positionAnchor = positionAnchor.takeIf { it != Cue.TYPE_UNSET },
+            size = size.takeIf { it != Cue.DIMEN_UNSET },
+            textSize = textSize.takeIf { it != Cue.DIMEN_UNSET },
+            textSizeType = textSizeType.takeIf { it != Cue.TYPE_UNSET },
+            windowColor = if (windowColorSet) windowColor else null,
+            textAlignment = textAlignment?.name,
+            multiRowAlignment = multiRowAlignment?.name,
+        )
     }
 
     override fun attachSurface(surface: Surface) {

@@ -263,6 +263,33 @@ class PlayerPrototypeModelsTest {
     }
 
     @Test
+    fun assOverrideHint_requiresMedia3AssPlanAndNonNoOverride() {
+        val base = PlayerUiState(
+            engineType = PlayerEngineType.MEDIA3,
+            unsupportedSubtitleHint = true,
+            assOverride = "force",
+        )
+        assertTrue(shouldShowAssOverrideHint(base))
+        assertTrue(shouldShowAssOverrideHint(base.copy(assOverride = "scale")))
+        assertFalse(shouldShowAssOverrideHint(base.copy(assOverride = "no")))
+        assertFalse(shouldShowAssOverrideHint(base.copy(assOverride = "unknown")))
+        // Media3 with only srt/vtt (no ass/ssa in plan) must not show the ASS override hint,
+        // even if an external SRT track is selected.
+        assertFalse(
+            shouldShowAssOverrideHint(
+                base.copy(
+                    unsupportedSubtitleHint = false,
+                    selectedSubtitleTrack = PlayerTrack(1, 2, "English", "eng", isExternal = true),
+                ),
+            ),
+        )
+        // mpv renders ASS/SSA itself; the override hint is Media3-only.
+        assertFalse(shouldShowAssOverrideHint(base.copy(engineType = PlayerEngineType.MPV)))
+        // Both hint flags can be true simultaneously (unsupported + override hint); no merging.
+        assertTrue(base.unsupportedSubtitleHint && shouldShowAssOverrideHint(base))
+    }
+
+    @Test
     fun currentEpisodeRightLabel_prefersEpisodeBadgeThenTitle() {
         val episodes = listOf(
             PlayerEpisode("e1", "第一集", seasonNumber = 2, episodeNumber = 6),

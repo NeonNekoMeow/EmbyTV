@@ -84,6 +84,7 @@ import com.neko.tv.core.player.PlaybackController
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerTrack
+import com.neko.tv.core.player.SubtitleCue
 import com.neko.tv.core.settings.AspectSetting
 import com.neko.tv.core.settings.AssOverrideMode
 import com.neko.tv.core.settings.RefreshRateMode
@@ -781,7 +782,7 @@ private fun PlayerVideoLayer(
 private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
     val styleMode = SubtitleStyleMode.fromPreference(uiState.subtitleStyle)
     val positionMode = SubtitlePositionMode.fromPreference(uiState.subtitlePosition)
-    var displayedCues by remember { mutableStateOf<List<String>>(emptyList()) }
+    var displayedCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
     var lastPresentationMs by remember { mutableStateOf(0L) }
 
     LaunchedEffect(
@@ -841,20 +842,38 @@ private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
             view.setBottomPaddingFraction(
                 EngineConfigMappers.media3SubtitleBottomPadding(positionMode),
             )
-            view.setCues(
-                displayedCues.map { text ->
-                    Cue.Builder().setText(text).build()
-                },
-            )
+            view.setCues(displayedCues.map { cue -> cue.toMedia3Cue() })
         },
     )
 }
 
-/** True when Media3 is playing an external subtitle and ASS override cannot apply there. */
-internal fun shouldShowAssOverrideHint(uiState: PlayerUiState): Boolean =
-    uiState.engineType == PlayerEngineType.MEDIA3 &&
-        uiState.assOverride != AssOverrideMode.NO_OVERRIDE.preferenceValue &&
-        uiState.selectedSubtitleTrack?.isExternal == true
+/**
+ * Rebuilds a Media3 [Cue] from the pure [SubtitleCue], preserving the original CharSequence
+ * (Spanned styling survives) and applying only layout fields that were explicitly set.
+ */
+private fun SubtitleCue.toMedia3Cue(): Cue {
+    val builder = Cue.Builder().setText(text)
+    textAlignment?.let { name ->
+        runCatching { android.text.Layout.Alignment.valueOf(name) }.getOrNull()?.let { alignment ->
+            builder.setTextAlignment(alignment)
+        }
+    }
+    multiRowAlignment?.let { name ->
+        runCatching { android.text.Layout.Alignment.valueOf(name) }.getOrNull()?.let { alignment ->
+            builder.setMultiRowAlignment(alignment)
+        }
+    }
+    if (line != null && lineType != null) builder.setLine(line, lineType)
+    lineAnchor?.let { builder.setLineAnchor(it) }
+    position?.let { builder.setPosition(it) }
+    positionAnchor?.let { builder.setPositionAnchor(it) }
+    size?.let { builder.setSize(it) }
+    if (textSize != null && textSizeType != null) builder.setTextSize(textSize, textSizeType)
+    // Media3 1.8 Cue has no standalone background/foreground color builder fields; styled spans
+    // inside [text] carry them. windowColor is applied when explicitly set (null means unset).
+    windowColor?.let { builder.setWindowColor(it) }
+    return builder.build()
+}
 
 @Composable
 private fun NextEpisodeCard(

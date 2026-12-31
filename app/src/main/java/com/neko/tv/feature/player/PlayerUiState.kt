@@ -9,6 +9,7 @@ import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerErrorKind
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerSessionState
+import com.neko.tv.core.player.SubtitleCue
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.VideoResizeMode
 import java.util.Locale
@@ -56,7 +57,7 @@ data class PlayerUiState(
     val isRetrying: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---
-    val subtitleCues: List<String> = emptyList(),
+    val subtitleCues: List<SubtitleCue> = emptyList(),
     val subtitleCuePresentationMs: Long = 0L,
     val videoFrameRate: Float = 0f,
     val seekStepMs: Long = 10_000L,

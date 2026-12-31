@@ -3,6 +3,7 @@ package com.neko.tv.feature.player
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.VideoResizeMode
+import com.neko.tv.core.settings.AssOverrideMode
 import java.util.Locale
 
 /** Three explicit focus regions of the prototype player HUD. */
@@ -382,6 +383,16 @@ fun initialPlayerPanelKey(menu: com.neko.tv.core.player.PlayerMenu, uiState: Pla
             uiState.chapters.firstOrNull()?.let { "chapter:${it.startPositionTicks}" }
         else -> null
     }
+
+/**
+ * True when the Media3 session's plan contains an ASS/SSA stream (external or embedded) and the
+ * user requested an ASS override (force/scale). Media3 never loads ASS streams itself, so the old
+ * `selectedSubtitleTrack.isExternal` condition falsely fired for external SRT/VTT tracks.
+ */
+fun shouldShowAssOverrideHint(uiState: PlayerUiState): Boolean =
+    uiState.engineType == PlayerEngineType.MEDIA3 &&
+        uiState.unsupportedSubtitleHint &&
+        AssOverrideMode.fromPreference(uiState.assOverride) != AssOverrideMode.NO_OVERRIDE
 
 /** Current episode display label for the More panel right-hand value. */
 fun currentEpisodeRightLabel(uiState: PlayerUiState): String? {

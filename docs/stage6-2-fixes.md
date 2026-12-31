@@ -6,8 +6,8 @@
 ## P0 修复
 
 ### 1. Media3 字幕真实渲染
-- `Media3PlayerEngine.onCues` 将 cue 文本与 `cueGroup.presentationTimeUs / 1000` 写入
-  `PlayerEngineState.subtitleCues` / `subtitleCuePresentationMs`，并在 `prepare()` 时清空旧 cue。
+- `Media3PlayerEngine.onCues` 将每条 cue 的原始 `CharSequence`（保留 `Spanned` 内嵌样式）与布局字段（line/lineType/lineAnchor/position/positionAnchor/size/textSize/textSizeType/windowColor/textAlignment/multiRowAlignment）复制为纯 Kotlin `SubtitleCue`，连同 `cueGroup.presentationTimeUs / 1000` 写入 `PlayerEngineState.subtitleCues: List<SubtitleCue>` / `subtitleCuePresentationMs`，并在 `prepare()` 时清空旧 cue；`PlayerScreen.PlayerSubtitleOverlay` 用 `Cue.Builder().setText(cue.text)`（保留 span）并逐项还原非空布局字段，`CaptionStyleCompat`/字体参数/延迟调度不变（Media3 1.8 Cue 无独立背景/前景色 getter，颜色由 span 携带）。
+- `unsupportedSubtitleHint` 由 `SubtitleSupportPolicy.shouldShowUnsupportedAssHint` 判定：仅 Media3 且 plan 含任意 ass/ssa 流（含内嵌与外挂、大小写不敏感），四语言 `player_unsupported_ass_hint` 文案统一为“ass/ssa 字幕”；`shouldShowAssOverrideHint` 为纯函数：Media3 && plan 含 ass/ssa（`unsupportedSubtitleHint`）&& assOverride != NO_OVERRIDE，不再用 `selectedSubtitleTrack.isExternal`（避免在 srt/vtt 上误显示、mpv 上误显示），两条提示可同时显示；引擎切换时重算 `unsupportedSubtitleHint`。测试：`SubtitleSupportPolicyTest`、`PlayerPrototypeModelsTest.assOverrideHint_requiresMedia3AssPlanAndNonNoOverride`。
 - `PlayerScreen` 在视频层之上、控制层之下挂载不可聚焦的 `androidx.media3.ui.SubtitleView`
   （仅 Media3；mpv 由 libass 直绘）。样式全部取自起播快照：
   `subtitleStyle/subtitleSizePercent/subtitlePosition/subtitleDelayTenths/assOverride`。

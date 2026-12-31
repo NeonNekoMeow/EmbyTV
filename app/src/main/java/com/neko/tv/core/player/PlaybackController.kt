@@ -98,7 +98,7 @@ data class PlayerSessionState(
     val autoPlayNextEnabled: Boolean = true,
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---
     val seekStepMs: Long = 10_000L,
-    val subtitleCues: List<String> = emptyList(),
+    val subtitleCues: List<SubtitleCue> = emptyList(),
     val subtitleCuePresentationMs: Long = 0L,
     val videoFrameRate: Float = 0f,
     val videoSurfaceType: String = "surface_view",
@@ -408,11 +408,10 @@ class PlaybackController(
                         isReloadingStream = isReload,
                         transcodeFallbackUsed = fallbackPolicy.isUsed,
                         seekStepMs = settingsCache.seekStepSeconds * 1000L,
-                        unsupportedSubtitleHint = engineType == PlayerEngineType.MEDIA3 &&
-                            plan.subtitleStreams.any { stream ->
-                                stream.format.equals("ass", ignoreCase = true) ||
-                                    stream.format.equals("ssa", ignoreCase = true)
-                            },
+                        unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                            engineType = engineType,
+                            subtitleStreams = plan.subtitleStreams,
+                        ),
                     )
                 }
                 if (isReload) {
@@ -1065,6 +1064,10 @@ class PlaybackController(
                             isSwitchingEngine = false,
                             seekPreviewMs = null,
                             error = null,
+                            unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                                engineType = target,
+                                subtitleStreams = plan.subtitleStreams,
+                            ),
                         )
                     }
                     DiagnosticLog.i(TAG, "Engine switch completed: $target")
@@ -1453,11 +1456,10 @@ class PlaybackController(
                         plan = plan,
                         isPreparing = false,
                         transcodeFallbackUsed = false,
-                        unsupportedSubtitleHint = _state.value.engineType == PlayerEngineType.MEDIA3 &&
-                            plan.subtitleStreams.any { stream ->
-                                stream.format.equals("ass", ignoreCase = true) ||
-                                    stream.format.equals("ssa", ignoreCase = true)
-                            },
+                        unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                            engineType = _state.value.engineType,
+                            subtitleStreams = plan.subtitleStreams,
+                        ),
                     )
                 }
 
