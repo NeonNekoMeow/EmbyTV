@@ -74,7 +74,6 @@ internal object SettingsHtmlColors {
     val GREEN = Color(0xFF36C95A)
     val GREEN_DARK = Color(0xFF1FAE44)
     val GREEN_CHECK_FOCUS = Color(0xFF16A13A)
-    val EMBY_GREEN = Color(0xFF52B54B)
     val RED = Color(0xFFFF5A52)
     val RED_ON_FOCUS = Color(0xFFD92A22)
     val NAV_TEXT = Color(0xB8FFFFFF)

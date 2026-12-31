@@ -2,7 +2,11 @@
 
 package com.neko.tv.feature.settings
 
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -52,10 +56,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -394,7 +397,7 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
     SettingsDialog.SwitchUserConfirm -> "account/switch_user"
 }
 
-/** LEFT column: brand line + 8 section tabs, 260dp wide incl. 12dp end padding. */
+/** LEFT column: title + 8 section tabs, 260dp wide incl. 12dp end padding. */
 @Composable
 private fun SettingsSidebar(
     selectedSection: SettingsSectionId,
@@ -406,50 +409,14 @@ private fun SettingsSidebar(
 ) {
     val listState = rememberTvLazyListState()
     Column(modifier = Modifier.width(260.dp).padding(end = 12.dp).fillMaxHeight()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .drawBehind {
-                        // HTML `.brand .dot`: 14px dot with a soft 22px green glow.
-                        val glowRadius = 14.5.dp.toPx()
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    SettingsHtmlColors.EMBY_GREEN.copy(alpha = 0.55f),
-                                    SettingsHtmlColors.EMBY_GREEN.copy(alpha = 0f),
-                                ),
-                                center = center,
-                                radius = glowRadius,
-                            ),
-                            radius = glowRadius,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = SettingsHtmlColors.EMBY_GREEN,
-                            radius = size.minDimension / 2f,
-                            center = center,
-                        )
-                    },
-            )
-            Text(
-                text = "EMBY",
-                color = SettingsHtmlColors.TEXT_2,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 2.42.sp,
-            )
-        }
         Text(
             text = stringResource(R.string.settings_title),
             color = SettingsHtmlColors.TEXT,
             fontSize = 36.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.72).sp,
-            modifier = Modifier.padding(top = 7.dp),
+            // Aligns the 36sp title with the right column's 32sp section title top edge.
+            modifier = Modifier.padding(top = 12.dp),
         )
         TvLazyColumn(
             state = listState,
@@ -597,27 +564,35 @@ private fun SettingsContent(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    // HTML mask: transparent 0 -> #000 17dp -> #000 (100% - 24dp) -> transparent.
+                    // HTML edge mask: soft top 17dp / bottom 24dp fades matching the stage base.
+                    // Painted as overlay gradients instead of an Offscreen + DstIn layer, which
+                    // clipped the last card's rounded bottom corners and left hard-edged
+                    // rectangles on TV GPUs after dialog windows opened/closed.
                     val topFade = 17.dp.toPx()
                     val bottomFade = 24.dp.toPx()
                     val height = size.height
-                    val stops = if (height > topFade + bottomFade) {
-                        arrayOf(
-                            0f to Color.Transparent,
-                            topFade / height to Color.Black,
-                            (height - bottomFade) / height to Color.Black,
-                            1f to Color.Transparent,
+                    if (height > topFade + bottomFade) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(SettingsHtmlColors.STAGE_BG, Color.Transparent),
+                                startY = 0f,
+                                endY = topFade,
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, topFade),
                         )
-                    } else {
-                        arrayOf(0f to Color.Transparent, 1f to Color.Transparent)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, SettingsHtmlColors.STAGE_BG),
+                                startY = height - bottomFade,
+                                endY = height,
+                            ),
+                            topLeft = Offset(0f, height - bottomFade),
+                            size = Size(size.width, bottomFade),
+                        )
                     }
-                    drawRect(
-                        brush = Brush.verticalGradient(colorStops = stops),
-                        blendMode = BlendMode.DstIn,
-                    )
                 },
             contentPadding = PaddingValues(top = 13.dp, end = 5.dp, bottom = 30.dp),
         ) {
@@ -1249,12 +1224,11 @@ private fun SettingsSelectSheet(
     )
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = SettingsFullScreenDialogProperties,
     ) {
-        // The prototype dims the stage once via `.mask` (rgba(0,0,0,.55)); clear the
-        // platform dialog dim so the scrim matches the HTML exactly.
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        LaunchedEffect(dialogWindow) { runCatching { dialogWindow?.setDimAmount(0f) } }
+        // The prototype dims the stage once via `.mask` (rgba(0,0,0,.55)); configure the dialog
+        // window as full-screen transparent with no platform dim so the scrim matches HTML.
+        ConfigureSettingsDialogWindow()
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
@@ -1359,45 +1333,47 @@ private fun LogExportResultDialog(
     onDismiss: () -> Unit,
 ) {
     val closeFocus = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .width(440.dp)
-                .settingsDialogShell(),
-        ) {
-            when (state) {
-                is LogExportDialogState.Success -> {
-                    val sizeText = formatByteCount(state.byteCount)
-                    SettingsDialogTitle(text = stringResource(R.string.settings_export_success_title), isDanger = false)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.settings_export_success_body,
-                            state.lineCount,
-                            sizeText,
-                            state.filePath,
-                        ),
-                        color = SettingsHtmlColors.TEXT_2,
-                        fontSize = 13.sp,
-                    )
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(440.dp)
+                    .settingsDialogShell(),
+            ) {
+                when (state) {
+                    is LogExportDialogState.Success -> {
+                        val sizeText = formatByteCount(state.byteCount)
+                        SettingsDialogTitle(text = stringResource(R.string.settings_export_success_title), isDanger = false)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.settings_export_success_body,
+                                state.lineCount,
+                                sizeText,
+                                state.filePath,
+                            ),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    LogExportDialogState.Failure -> {
+                        SettingsDialogTitle(text = stringResource(R.string.settings_export_failed_title), isDanger = true)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_export_failed_body),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                    }
                 }
-                LogExportDialogState.Failure -> {
-                    SettingsDialogTitle(text = stringResource(R.string.settings_export_failed_title), isDanger = true)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.settings_export_failed_body),
-                        color = SettingsHtmlColors.TEXT_2,
-                        fontSize = 13.sp,
-                    )
-                }
+                Spacer(Modifier.height(16.dp))
+                SettingsDialogButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = onDismiss,
+                    isDanger = false,
+                    modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
+                )
             }
-            Spacer(Modifier.height(16.dp))
-            SettingsDialogButton(
-                text = stringResource(R.string.action_close),
-                onClick = onDismiss,
-                isDanger = false,
-                modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
-            )
         }
     }
     LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
@@ -1414,33 +1390,35 @@ private fun ConfirmDialog(
     onConfirm: () -> Unit,
 ) {
     val cancelFocus = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .width(440.dp)
-                .settingsDialogShell(),
-        ) {
-            SettingsDialogTitle(text = stringResource(titleRes), isDanger = isDanger)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(bodyRes),
-                color = SettingsHtmlColors.TEXT_2,
-                fontSize = 13.sp,
-            )
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SettingsDialogButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = onDismiss,
-                    isDanger = false,
-                    modifier = Modifier.weight(1f).focusRequester(cancelFocus),
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(440.dp)
+                    .settingsDialogShell(),
+            ) {
+                SettingsDialogTitle(text = stringResource(titleRes), isDanger = isDanger)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(bodyRes),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
                 )
-                SettingsDialogButton(
-                    text = stringResource(confirmRes) + if (inProgress) "…" else "",
-                    onClick = { if (!inProgress) onConfirm() },
-                    isDanger = isDanger,
-                    modifier = Modifier.weight(1f),
-                )
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsDialogButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = onDismiss,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f).focusRequester(cancelFocus),
+                    )
+                    SettingsDialogButton(
+                        text = stringResource(confirmRes) + if (inProgress) "…" else "",
+                        onClick = { if (!inProgress) onConfirm() },
+                        isDanger = isDanger,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -1453,26 +1431,28 @@ private fun UpdateCheckDialog(
     onDismiss: () -> Unit,
 ) {
     val closeFocus = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .width(440.dp)
-                .settingsDialogShell(),
-        ) {
-            SettingsDialogTitle(text = stringResource(R.string.settings_update_title), isDanger = false)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.settings_update_body, appVersion),
-                color = SettingsHtmlColors.TEXT_2,
-                fontSize = 13.sp,
-            )
-            Spacer(Modifier.height(16.dp))
-            SettingsDialogButton(
-                text = stringResource(R.string.action_close),
-                onClick = onDismiss,
-                isDanger = false,
-                modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
-            )
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(440.dp)
+                    .settingsDialogShell(),
+            ) {
+                SettingsDialogTitle(text = stringResource(R.string.settings_update_title), isDanger = false)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.settings_update_body, appVersion),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                SettingsDialogButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = onDismiss,
+                    isDanger = false,
+                    modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
+                )
+            }
         }
     }
     LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
@@ -1481,29 +1461,86 @@ private fun UpdateCheckDialog(
 @Composable
 private fun LicenseDialog(onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .width(440.dp)
-                .settingsDialogShell(),
-        ) {
-            SettingsDialogTitle(text = stringResource(R.string.settings_licenses_title), isDanger = false)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.settings_licenses_body),
-                color = SettingsHtmlColors.TEXT_2,
-                fontSize = 13.sp,
-            )
-            Spacer(Modifier.height(16.dp))
-            SettingsDialogButton(
-                text = stringResource(R.string.action_close),
-                onClick = onDismiss,
-                isDanger = false,
-                modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
-            )
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(440.dp)
+                    .settingsDialogShell(),
+            ) {
+                SettingsDialogTitle(text = stringResource(R.string.settings_licenses_title), isDanger = false)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.settings_licenses_body),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                SettingsDialogButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = onDismiss,
+                    isDanger = false,
+                    modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
+                )
+            }
         }
     }
     LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
+}
+
+private val SettingsFullScreenDialogProperties = DialogProperties(
+    usePlatformDefaultWidth = false,
+    decorFitsSystemWindows = false,
+)
+
+/**
+ * Forces every settings dialog window to be a full-screen transparent overlay with no platform
+ * dim or decor padding, so the Compose scrim covers the whole stage uniformly and closing the
+ * dialog leaves no residual window chrome/rectangle. Configured once per dialog window.
+ */
+@Composable
+private fun ConfigureSettingsDialogWindow() {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow) {
+        if (dialogWindow != null) {
+            runCatching {
+                dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                dialogWindow.decorView.setPadding(0, 0, 0, 0)
+                dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                dialogWindow.setDimAmount(0f)
+                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    dialogWindow.setDecorFitsSystemWindows(false)
+                } else {
+                    @Suppress("DEPRECATION")
+                    dialogWindow.decorView.systemUiVisibility =
+                        dialogWindow.decorView.systemUiVisibility or
+                            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                }
+                dialogWindow.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+        }
+        onDispose { }
+    }
+}
+
+/** Full-screen HTML mask + centered content for the four non-sheet dialogs. */
+@Composable
+private fun SettingsDialogScrim(content: @Composable () -> Unit) {
+    ConfigureSettingsDialogWindow()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SettingsHtmlColors.MASK_BG),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
 }
 
 /** Shared dark-glass shell for the four non-sheet dialogs (HTML-consistent). */
