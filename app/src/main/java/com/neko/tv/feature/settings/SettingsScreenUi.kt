@@ -89,6 +89,7 @@ import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.neko.tv.R
+import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.AppLanguage
 import com.neko.tv.core.settings.AssOverrideMode
@@ -427,11 +428,23 @@ private fun SettingsSidebar(
                 val selected = section.id == selectedSection
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
-                val labelColor = when {
-                    focused -> SettingsHtmlColors.FOCUS_TEXT
-                    selected -> Color.White
-                    else -> SettingsHtmlColors.NAV_TEXT
-                }
+                // Foreground and icon opacity animate on the exact same 200ms/SettingsHtmlEase
+                // timeline as the focus-card background so dark text never lands on a still-dark
+                // card (or white text on a white card) while focus moves.
+                val unfocusedLabelColor = if (selected) Color.White else SettingsHtmlColors.NAV_TEXT
+                val labelColor = htmlAnimatedColor(
+                    base = unfocusedLabelColor,
+                    focusedColor = SettingsHtmlColors.FOCUS_TEXT,
+                    focused = focused,
+                )
+                val iconAlpha by animateFloatAsState(
+                    targetValue = if (selected || focused) 1f else 0.8f,
+                    animationSpec = tween(
+                        durationMillis = if (LocalTvMotionEnabled.current) 200 else 0,
+                        easing = SettingsHtmlEase,
+                    ),
+                    label = "settingsNavIconAlpha",
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -471,7 +484,7 @@ private fun SettingsSidebar(
                         modifier = Modifier
                             .padding(start = 13.dp)
                             .size(18.dp)
-                            .alpha(if (selected || focused) 1f else 0.8f),
+                            .alpha(iconAlpha),
                     )
                     Spacer(Modifier.width(11.dp))
                     Text(
@@ -1028,7 +1041,7 @@ private fun SettingsActionRowBase(
             ) {
                 Text(
                     text = title,
-                    color = rowLabelColor(isDanger = isDanger, enabled = enabled, focused = focused),
+                    color = rowLabelColor(isDanger = isDanger, focused = focused),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.085).sp,
@@ -1089,11 +1102,15 @@ private fun SettingsActionRowBase(
     }
 }
 
-private fun rowLabelColor(isDanger: Boolean, enabled: Boolean, focused: Boolean): Color = when {
-    isDanger && focused -> SettingsHtmlColors.RED_ON_FOCUS
-    isDanger -> SettingsHtmlColors.RED
-    focused -> SettingsHtmlColors.FOCUS_TEXT
-    else -> SettingsHtmlColors.TEXT
+@Composable
+private fun rowLabelColor(isDanger: Boolean, focused: Boolean): Color {
+    val unfocusedColor = if (isDanger) SettingsHtmlColors.RED else SettingsHtmlColors.TEXT
+    val focusedColor = if (isDanger) SettingsHtmlColors.RED_ON_FOCUS else SettingsHtmlColors.FOCUS_TEXT
+    return htmlAnimatedColor(
+        base = unfocusedColor,
+        focusedColor = focusedColor,
+        focused = focused,
+    )
 }
 
 /** Monospace parameter chip (HTML `.param`). */
@@ -1172,7 +1189,7 @@ private fun SliderRowInternal(
             ) {
                 Text(
                     text = title,
-                    color = rowLabelColor(isDanger = false, enabled = true, focused = focused),
+                    color = rowLabelColor(isDanger = false, focused = focused),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.085).sp,
@@ -1570,11 +1587,11 @@ private fun SettingsDialogButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val labelColor = when {
-        isDanger && focused -> SettingsHtmlColors.RED_ON_FOCUS
-        focused -> SettingsHtmlColors.FOCUS_TEXT
-        else -> SettingsHtmlColors.TEXT
-    }
+    val labelColor = htmlAnimatedColor(
+        base = SettingsHtmlColors.TEXT,
+        focusedColor = if (isDanger) SettingsHtmlColors.RED_ON_FOCUS else SettingsHtmlColors.FOCUS_TEXT,
+        focused = focused,
+    )
     Row(
         modifier = modifier
             .height(44.dp)

@@ -218,7 +218,7 @@ internal fun SettingsHtmlToggle(
             rowFocused -> Color(0x38101014)
             else -> Color(0x33FFFFFF)
         },
-        animationSpec = tween(durationMillis = if (motion) 260 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = SettingsHtmlEase),
         label = "settingsToggleTrack",
     )
     val knobOffset by animateDpAsState(
