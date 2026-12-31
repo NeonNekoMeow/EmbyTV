@@ -1492,7 +1492,7 @@ private fun DetailPlayButton(
                 )
                 context.getString(R.string.detail_play_continue_episode, code)
             } else if (!playUi.versionName.isNullOrBlank()) {
-                context.getString(R.string.detail_play_continue_source, playUi.versionName)
+                context.getString(R.string.detail_play_continue_source, playUi.versionName.orEmpty())
             } else {
                 context.getString(R.string.detail_action_continue, "")
             }
