@@ -297,8 +297,8 @@ class SessionManager @Inject constructor(
         when (val result = repository.verifySession(saved.userId)) {
             SessionVerificationResult.Valid -> {
                 DiagnosticLog.i(TAG, "Session restore valid")
-                _authState.value = AuthState.Authenticated(saved)
                 _restoreState.value = SessionRestoreState.Idle
+                _authState.value = AuthState.Authenticated(saved)
             }
             SessionVerificationResult.Unauthorized -> {
                 DiagnosticLog.w(TAG, "Session restore unauthorized; local session cleared")
