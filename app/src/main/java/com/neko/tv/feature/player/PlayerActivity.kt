@@ -61,11 +61,24 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val state = viewModel.uiState.value
-        if (!state.controlsVisible && !state.hasBlockingOverlay) {
-            // Any remote key wakes the control layer; the key then keeps its normal semantics
-            // (play/pause toggles directly, OK only wakes, other keys dispatch normally).
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            // BACK with a hidden HUD exits playback (BackHandler only sees the key when no
+            // panel/prompt/info overlay claims it).
+            return super.onKeyDown(keyCode, event)
+        }
+        if (!state.controlsVisible && !state.hasBlockingOverlay && state.error == null) {
+            // Any remote key wakes the control layer. Direction keys / OK only wake and focus the
+            // progress bar (they must not also seek or toggle playback); media play/pause keeps
+            // its direct toggle semantics.
+            val wakeKey = keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+                keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
             viewModel.wakeControls()
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) return true
+            if (wakeKey) return true
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             viewModel.togglePlayPause()

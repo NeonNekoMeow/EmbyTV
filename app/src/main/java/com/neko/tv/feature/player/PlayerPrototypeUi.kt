@@ -1,0 +1,1622 @@
+@file:Suppress("DEPRECATION")
+
+package com.neko.tv.feature.player
+
+import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import com.neko.tv.R
+import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
+import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.player.PlayerEngineType
+import com.neko.tv.core.player.PlayerMenu
+import com.neko.tv.core.player.PlayerTrack
+import com.neko.tv.core.player.VideoResizeMode
+import com.neko.tv.core.settings.RefreshRateMode
+import com.neko.tv.core.settings.VideoRenderSurfaceMode
+import kotlin.math.roundToInt
+
+/** Screen-space scale derived from the 1920x1080 prototype canvas (dp ratio: 960dp width -> 0.5). */
+internal data class PlayerMetrics(val scale: Float) {
+    fun d(px: Float): Dp = (px * scale).dp
+    fun s(px: Float): TextUnit = (px * scale).sp
+    fun letter(px: Float): TextUnit = (px * scale).sp
+
+    val horizontalInset: Dp get() = maxOf(48.dp, d(88f))
+    val topInset: Dp get() = maxOf(32.dp, d(58f))
+    val bottomInset: Dp get() = maxOf(32.dp, d(56f))
+}
+
+internal object PlayerProtoColors {
+    val FocusBg = Color(0xFFF5F5F7)
+    val FocusText = Color(0xFF101014)
+    val Text2 = Color(0x9EFFFFFF)       // white 62%
+    val Text3 = Color(0x61FFFFFF)       // white 38%
+    val Glass = Color(0x61000000)       // black 38%
+    val GlassBorder = Color(0x1FFFFFFF) // white 12%
+    val Green = Color(0xFF36C95A)
+    val GreenFocus = Color(0xFF16A13A)
+    val Red = Color(0xFFFF5A52)
+    val RedOnFocus = Color(0xFFD92A22)
+    val PanelBg = Color(0xCC1A1A1F)     // rgba(26,26,31,.8)
+    val InfoBg = Color(0xC71A1A1F)      // rgba(26,26,31,.78)
+    val Mask = Color(0x61000000)        // black 38% scrim
+    val ToastBg = Color(0xF0F0F0F5)
+    val TagBg = Color(0x24FFFFFF)
+    val TagText = Color(0xD1FFFFFF)
+    val FocusDesc = Color(0x99101014)
+    val FocusTagBg = Color(0x1A101014)
+    val FocusTagText = Color(0xB8101014)
+    val CheckIdle = Color(0x00FFFFFF)
+}
+
+internal val PlayerProtoEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+
+private val TnumTextStyle = TextStyle(
+    fontFamily = HarmonyOsFontFamily,
+    fontFeatureSettings = "tnum",
+)
+
+@Composable
+internal fun playerMotionMillis(millis: Int): Int =
+    if (LocalTvMotionEnabled.current) millis else 0
+
+@Composable
+internal fun playerAnimatedColor(
+    base: Color,
+    focusedColor: Color,
+    focused: Boolean,
+    durationMillis: Int = 200,
+): Color = animateColorAsState(
+    targetValue = if (focused) focusedColor else base,
+    animationSpec = tween(
+        durationMillis = if (LocalTvMotionEnabled.current) durationMillis else 0,
+        easing = PlayerProtoEase,
+    ),
+    label = "playerProtoColor",
+).value
+
+/** Label for a track using the same external/unnamed resource rules as the legacy panel. */
+internal fun playerTrackDisplayName(context: Context, track: PlayerTrack): String {
+    val externalLabel = context.getString(R.string.player_track_external)
+    val unnamedLabel = context.getString(R.string.player_track_unnamed, track.embyIndex)
+    val title = track.title.ifBlank { track.language ?: "" }
+    val suffix = buildList {
+        if (track.language != null && !track.title.contains(track.language, ignoreCase = true)) {
+            add(track.language)
+        }
+        if (track.isExternal) add(externalLabel)
+    }.joinToString(" · ")
+    return if (suffix.isBlank()) title.ifBlank { unnamedLabel } else "$title ($suffix)"
+}
+
+internal fun playerKernelLabelRes(engine: PlayerEngineType): Int = when (engine) {
+    PlayerEngineType.MEDIA3 -> R.string.player_kernel_media3
+    PlayerEngineType.MPV -> R.string.player_kernel_mpv
+}
+
+internal fun playerSpeedLabel(context: Context, speed: Float): String =
+    if (speed == 1.0f) {
+        context.getString(R.string.player_speed_normal)
+    } else {
+        context.getString(R.string.player_speed_option, formatPlayerSpeedNumber(speed))
+    }
+
+internal fun playerResizeLabelRes(mode: VideoResizeMode): Int = when (mode) {
+    VideoResizeMode.FIT -> R.string.player_resize_fit
+    VideoResizeMode.ZOOM -> R.string.player_resize_zoom
+}
+
+internal fun playerRefreshLabelRes(preferenceValue: String): Int = when (RefreshRateMode.fromPreference(preferenceValue)) {
+    RefreshRateMode.MATCH_SOURCE -> R.string.settings_refresh_match
+    RefreshRateMode.FORCE_60 -> R.string.settings_refresh_60
+    RefreshRateMode.FORCE_50 -> R.string.settings_refresh_50
+}
+
+internal fun playerSurfaceLabelRes(preferenceValue: String): Int =
+    if (preferenceValue == VideoRenderSurfaceMode.TEXTURE_VIEW.preferenceValue) {
+        R.string.player_surface_texture_view
+    } else {
+        R.string.player_surface_surface_view
+    }
+
+internal fun playerTagLabelRes(tag: PlayerTrackTag): Int = when (tag) {
+    PlayerTrackTag.FORCED -> R.string.player_tag_forced
+    PlayerTrackTag.EXTERNAL -> R.string.player_track_external
+    PlayerTrackTag.SPEED -> R.string.player_tag_speed
+    PlayerTrackTag.PICTURE -> R.string.player_tag_picture
+}
+
+internal data class PlayerToast(val id: Long, val text: String)
+
+@Composable
+internal fun PlayerRoundButton(
+    metrics: PlayerMetrics,
+    icon: ImageVector,
+    contentDescription: String,
+    focusRequester: FocusRequester,
+    interactive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focusedRaw by interaction.collectIsFocusedAsState()
+    val focused = focusedRaw && interactive
+    val motion = LocalTvMotionEnabled.current
+    val bg = playerAnimatedColor(PlayerProtoColors.Glass, PlayerProtoColors.FocusBg, focused)
+    val tint = playerAnimatedColor(Color.White, PlayerProtoColors.FocusText, focused)
+    val borderColor = playerAnimatedColor(PlayerProtoColors.GlassBorder, Color.Transparent, focused)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "roundScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(24f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "roundElev",
+    )
+    Box(
+        modifier = modifier
+            .size(metrics.d(76f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = CircleShape,
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(bg, CircleShape)
+            .border(1.dp, borderColor, CircleShape)
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = interactive,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(metrics.d(34f)),
+        )
+    }
+}
+
+@Composable
+internal fun PlayerControlButton(
+    metrics: PlayerMetrics,
+    icon: ImageVector,
+    contentDescription: String,
+    primary: Boolean,
+    focusRequester: FocusRequester,
+    interactive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focusedRaw by interaction.collectIsFocusedAsState()
+    val focused = focusedRaw && interactive
+    val motion = LocalTvMotionEnabled.current
+    val buttonSize = metrics.d(if (primary) 108f else 88f)
+    val iconSize = metrics.d(if (primary) 46f else 36f)
+    val bg = playerAnimatedColor(PlayerProtoColors.Glass, PlayerProtoColors.FocusBg, focused)
+    val tint = playerAnimatedColor(Color.White, PlayerProtoColors.FocusText, focused)
+    val borderColor = playerAnimatedColor(PlayerProtoColors.GlassBorder, Color.Transparent, focused)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "controlScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(30f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "controlElev",
+    )
+    Box(
+        modifier = modifier
+            .size(buttonSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = CircleShape,
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(bg, CircleShape)
+            .border(1.dp, borderColor, CircleShape)
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = interactive,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
+internal fun PlayerHud(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    interactive: Boolean,
+    seekDeltaSeconds: Int?,
+    seekDeltaVisible: Boolean,
+    topBackFocus: FocusRequester,
+    topInfoFocus: FocusRequester,
+    barFocus: FocusRequester,
+    controlFocusers: List<FocusRequester>,
+    onBack: () -> Unit,
+    onToggleInfo: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onOpenPanel: (PlayerMenu) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Box(modifier = modifier.fillMaxSize()) {
+        // Top scrim: 360px, linear-gradient(to bottom, rgba(0,0,0,.78), transparent).
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(metrics.d(360f))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xC7000000), Color.Transparent),
+                    ),
+                ),
+        )
+        // Bottom scrim: 560px, linear-gradient(to top, rgba(0,0,0,.9), transparent).
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(metrics.d(560f))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0xE6000000)),
+                    ),
+                ),
+        )
+
+        PlayerTopBar(
+            metrics = metrics,
+            uiState = uiState,
+            interactive = interactive,
+            topBackFocus = topBackFocus,
+            topInfoFocus = topInfoFocus,
+            onBack = onBack,
+            onToggleInfo = onToggleInfo,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(
+                    start = metrics.horizontalInset,
+                    end = metrics.horizontalInset,
+                    top = metrics.topInset,
+                ),
+        )
+
+        PlayerBottomBar(
+            metrics = metrics,
+            uiState = uiState,
+            interactive = interactive,
+            seekDeltaSeconds = seekDeltaSeconds,
+            seekDeltaVisible = seekDeltaVisible,
+            barFocus = barFocus,
+            controlFocusers = controlFocusers,
+            onTogglePlay = onTogglePlay,
+            onOpenPanel = onOpenPanel,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(
+                    start = metrics.horizontalInset,
+                    end = metrics.horizontalInset,
+                    bottom = metrics.bottomInset,
+                ),
+        )
+    }
+}
+
+@Composable
+private fun PlayerTopBar(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    interactive: Boolean,
+    topBackFocus: FocusRequester,
+    topInfoFocus: FocusRequester,
+    onBack: () -> Unit,
+    onToggleInfo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(30f)),
+    ) {
+        PlayerRoundButton(
+            metrics = metrics,
+            icon = PhosphorBoldIcons.CaretLeft,
+            contentDescription = stringResource(R.string.player_back),
+            focusRequester = topBackFocus,
+            interactive = interactive,
+            onClick = onBack,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = uiState.title.ifBlank { context.getString(R.string.player_title) },
+                color = Color.White,
+                fontSize = metrics.s(46f),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = metrics.letter(-0.46f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            playerSubtitleText(metrics, uiState)?.let { subtitle ->
+                Text(
+                    text = subtitle,
+                    color = PlayerProtoColors.Text2,
+                    fontSize = metrics.s(26f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = metrics.d(7f)),
+                )
+            }
+            if (uiState.fallbackNoticeActive) {
+                PlayerTitleHint(metrics, context.getString(R.string.player_fallback_notice))
+            }
+            if (uiState.unsupportedSubtitleHint) {
+                PlayerTitleHint(metrics, context.getString(R.string.player_unsupported_ass_hint))
+            }
+            if (shouldShowAssOverrideHint(uiState)) {
+                PlayerTitleHint(metrics, context.getString(R.string.player_subtitle_ass_override_hint))
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
+        ) {
+            val audioBadge = uiState.selectedAudioTrack
+                ?.let { it.title.ifBlank { it.language.orEmpty() } }
+                ?.takeIf { it.isNotBlank() }
+            if (audioBadge != null) {
+                Text(
+                    text = audioBadge,
+                    color = Color.White,
+                    fontSize = metrics.s(22f),
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = metrics.letter(0.22f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(Color(0x29FFFFFF), RoundedCornerShape(999.dp))
+                        .padding(horizontal = metrics.d(17f), vertical = metrics.d(8f)),
+                )
+            }
+        }
+        PlayerRoundButton(
+            metrics = metrics,
+            icon = PhosphorBoldIcons.Info,
+            contentDescription = stringResource(R.string.player_hud_info),
+            focusRequester = topInfoFocus,
+            interactive = interactive,
+            onClick = onToggleInfo,
+        )
+    }
+}
+
+@Composable
+private fun PlayerTitleHint(metrics: PlayerMetrics, text: String) {
+    Text(
+        text = text,
+        color = Color(0xB8FFFFFF),
+        fontSize = metrics.s(18f),
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = metrics.d(4f)),
+    )
+}
+
+@Composable
+private fun playerSubtitleText(metrics: PlayerMetrics, uiState: PlayerUiState): String? {
+    val parts = playerSubtitleParts(uiState) ?: return null
+    val season = parts.seasonNumber
+    val episode = parts.episodeNumber
+    val name = parts.episodeName
+    return when {
+        season != null && episode != null && !name.isNullOrBlank() ->
+            stringResource(R.string.player_episode_subtitle_format, season, episode, name)
+        season != null && episode != null ->
+            stringResource(R.string.player_episode_subtitle_no_name, season, episode)
+        !parts.seriesName.isNullOrBlank() -> parts.seriesName
+        else -> null
+    }
+}
+
+@Composable
+private fun PlayerBottomBar(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    interactive: Boolean,
+    seekDeltaSeconds: Int?,
+    seekDeltaVisible: Boolean,
+    barFocus: FocusRequester,
+    controlFocusers: List<FocusRequester>,
+    onTogglePlay: () -> Unit,
+    onOpenPanel: (PlayerMenu) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val displayPositionMs = uiState.seekPreviewMs ?: uiState.positionMs
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val prefix = stringResource(
+                if (uiState.isPlaying) R.string.player_status_playing_prefix
+                else R.string.player_status_paused_prefix,
+            )
+            val episodeTitle = uiState.title.ifBlank { stringResource(R.string.player_title) }
+            val nowText = buildAnnotatedString {
+                append(prefix)
+                withStyle(
+                    TextStyle(
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = HarmonyOsFontFamily,
+                    ),
+                ) {
+                    append(episodeTitle)
+                }
+            }
+            Text(
+                text = nowText,
+                color = PlayerProtoColors.Text2,
+                fontSize = metrics.s(28f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).padding(end = metrics.d(20f)),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = formatPlaybackClock(displayPositionMs),
+                    color = Color.White,
+                    fontSize = metrics.s(32f),
+                    fontWeight = FontWeight.SemiBold,
+                    style = TnumTextStyle,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "/",
+                    color = PlayerProtoColors.Text3,
+                    fontSize = metrics.s(10f),
+                    fontWeight = FontWeight.Normal,
+                    modifier = Modifier.padding(horizontal = metrics.d(10f)),
+                )
+                Text(
+                    text = formatPlaybackClock(uiState.durationMs),
+                    color = PlayerProtoColors.Text2,
+                    fontSize = metrics.s(32f),
+                    fontWeight = FontWeight.SemiBold,
+                    style = TnumTextStyle,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.d(20f)))
+
+        PlayerProgressBar(
+            metrics = metrics,
+            uiState = uiState,
+            displayPositionMs = displayPositionMs,
+            interactive = interactive,
+            seekDeltaSeconds = seekDeltaSeconds,
+            seekDeltaVisible = seekDeltaVisible,
+            barFocus = barFocus,
+        )
+
+        Spacer(Modifier.height(metrics.d(100f)))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(
+                space = metrics.d(26f),
+                alignment = Alignment.CenterHorizontally,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlayerControlButton(
+                metrics = metrics,
+                icon = if (uiState.isPlaying) PhosphorBoldIcons.Pause else PhosphorBoldIcons.Play,
+                contentDescription = stringResource(
+                    if (uiState.isPlaying) R.string.player_pause else R.string.player_play,
+                ),
+                primary = true,
+                focusRequester = controlFocusers[0],
+                interactive = interactive,
+                onClick = onTogglePlay,
+            )
+            PlayerControlButton(
+                metrics = metrics,
+                icon = PhosphorBoldIcons.Subtitles,
+                contentDescription = stringResource(R.string.player_panel_subtitles_title),
+                primary = false,
+                focusRequester = controlFocusers[1],
+                interactive = interactive,
+                onClick = { onOpenPanel(PlayerMenu.SUBTITLES) },
+            )
+            PlayerControlButton(
+                metrics = metrics,
+                icon = PhosphorBoldIcons.SpeakerHigh,
+                contentDescription = stringResource(R.string.player_panel_audio_title),
+                primary = false,
+                focusRequester = controlFocusers[2],
+                interactive = interactive,
+                onClick = { onOpenPanel(PlayerMenu.AUDIO) },
+            )
+            PlayerControlButton(
+                metrics = metrics,
+                icon = PhosphorBoldIcons.Monitor,
+                contentDescription = stringResource(R.string.player_panel_av_title),
+                primary = false,
+                focusRequester = controlFocusers[3],
+                interactive = interactive,
+                onClick = { onOpenPanel(PlayerMenu.AV) },
+            )
+            PlayerControlButton(
+                metrics = metrics,
+                icon = PhosphorBoldIcons.DotsThree,
+                contentDescription = stringResource(R.string.player_panel_more_title),
+                primary = false,
+                focusRequester = controlFocusers[4],
+                interactive = interactive,
+                onClick = { onOpenPanel(PlayerMenu.MORE) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerProgressBar(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    displayPositionMs: Long,
+    interactive: Boolean,
+    seekDeltaSeconds: Int?,
+    seekDeltaVisible: Boolean,
+    barFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focusedRaw by interaction.collectIsFocusedAsState()
+    val focused = focusedRaw && interactive
+    val motion = LocalTvMotionEnabled.current
+    val barShape = RoundedCornerShape(metrics.d(18f))
+
+    val barBg = playerAnimatedColor(Color.Transparent, Color(0x14FFFFFF), focused)
+    val trackColor = playerAnimatedColor(Color(0x3DFFFFFF), Color(0x57FFFFFF), focused)
+    val trackHeight by animateDpAsState(
+        targetValue = metrics.d(if (focused) 14f else 10f),
+        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        label = "seekTrackHeight",
+    )
+    val knobScale by animateFloatAsState(
+        targetValue = if (focused) 1.3f else 1f,
+        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        label = "seekKnobScale",
+    )
+    val knobElevation by animateDpAsState(
+        targetValue = metrics.d(if (focused) 8f else 4f),
+        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        label = "seekKnobElev",
+    )
+    val haloAlpha by animateFloatAsState(
+        targetValue = if (focused) 0.18f else 0f,
+        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        label = "seekHalo",
+    )
+    val bubbleAlpha by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        label = "seekBubbleAlpha",
+    )
+    val bubbleScale by animateFloatAsState(
+        targetValue = if (focused) 1f else 0.85f,
+        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        label = "seekBubbleScale",
+    )
+    val deltaAlpha by animateFloatAsState(
+        targetValue = if (seekDeltaVisible) 1f else 0f,
+        animationSpec = tween(if (motion) 250 else 0, easing = PlayerProtoEase),
+        label = "seekDeltaAlpha",
+    )
+    val fraction = if (uiState.durationMs > 0L) {
+        (displayPositionMs.toFloat() / uiState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val knobSize = metrics.d(26f)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val barDescription = stringResource(R.string.player_seek_bar_label)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(metrics.d(60f))
+            .focusRequester(barFocus)
+            .background(barBg, barShape)
+            .focusable(interactionSource = interaction, enabled = interactive)
+            .semantics { contentDescription = barDescription },
+    ) {
+        val density = LocalDensity.current
+        val barWidthPx = with(density) { maxWidth.toPx() }
+        val bubbleTopPx = with(density) { metrics.d(76f).roundToPx() }
+        var bubbleWidthPx by remember { mutableIntStateOf(0) }
+        val bubbleAnchor = fraction.coerceIn(0.08f, 0.92f)
+        val bubbleX = (barWidthPx * bubbleAnchor - bubbleWidthPx / 2f)
+            .coerceIn(0f, (barWidthPx - bubbleWidthPx).coerceAtLeast(0f))
+            .roundToInt()
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = metrics.d(13f))
+                .align(Alignment.CenterStart),
+        ) {
+            val trackWidth = maxWidth
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .background(trackColor, RoundedCornerShape(999.dp)),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(trackWidth * fraction)
+                    .height(trackHeight)
+                    .background(Color.White, RoundedCornerShape(999.dp)),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (trackWidth - knobSize) * fraction)
+                    .size(knobSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = knobScale * 2.05f
+                            scaleY = knobScale * 2.05f
+                        }
+                        .background(Color.White.copy(alpha = haloAlpha), CircleShape),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = knobScale
+                            scaleY = knobScale
+                        }
+                        .shadow(
+                            elevation = knobElevation,
+                            shape = CircleShape,
+                            clip = false,
+                            ambientColor = Color.Black,
+                            spotColor = Color.Black,
+                        )
+                        .background(Color.White, CircleShape),
+                )
+            }
+        }
+
+        // Seek preview bubble: HTML `.bubble` sits at top:76px in the gap between the bar and
+        // the controls row (top: 76px relative to the bar container).
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(bubbleX, bubbleTopPx) }
+                .onSizeChanged { bubbleWidthPx = it.width }
+                .graphicsLayer {
+                    alpha = bubbleAlpha
+                    scaleX = bubbleScale
+                    scaleY = bubbleScale
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
+                .shadow(
+                    elevation = metrics.d(16f),
+                    shape = RoundedCornerShape(999.dp),
+                    clip = false,
+                    ambientColor = Color.Black,
+                    spotColor = Color.Black,
+                )
+                .background(PlayerProtoColors.FocusBg, RoundedCornerShape(999.dp))
+                .padding(horizontal = metrics.d(22f), vertical = metrics.d(12f)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+        ) {
+            Text(
+                text = formatPlaybackClock(displayPositionMs),
+                color = PlayerProtoColors.FocusText,
+                fontSize = metrics.s(26f),
+                fontWeight = FontWeight.SemiBold,
+                style = TnumTextStyle,
+                maxLines = 1,
+            )
+            val deltaText = seekDeltaSeconds?.let { seconds ->
+                val count = kotlin.math.abs(seconds)
+                if (seconds > 0) {
+                    context.getString(R.string.player_seek_delta_plus, count)
+                } else {
+                    context.getString(R.string.player_seek_delta_minus, count)
+                }
+            }
+            if (deltaText != null) {
+                Text(
+                    text = deltaText,
+                    color = PlayerProtoColors.FocusText.copy(alpha = 0.55f),
+                    fontSize = metrics.s(22f),
+                    fontWeight = FontWeight.Bold,
+                    style = TnumTextStyle,
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer { alpha = deltaAlpha },
+                )
+            }
+        }
+    }
+}
+
+/** Full-screen mask + right-side sliding panel shell. */
+@Composable
+internal fun PlayerSidePanelOverlay(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    menu: PlayerMenu,
+    panelOpen: Boolean,
+    infoOpen: Boolean,
+    focusKey: String?,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onActivate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = panelOpen,
+            enter = fadeIn(tween(playerMotionMillis(300), easing = PlayerProtoEase)),
+            exit = fadeOut(tween(playerMotionMillis(300), easing = PlayerProtoEase)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PlayerProtoColors.Mask),
+            )
+        }
+        AnimatedVisibility(
+            visible = panelOpen,
+            enter = slideInHorizontally(
+                animationSpec = tween(playerMotionMillis(380), easing = PlayerProtoEase),
+                initialOffsetX = { (it * 1.04f).toInt() },
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = tween(playerMotionMillis(380), easing = PlayerProtoEase),
+                targetOffsetX = { (it * 1.04f).toInt() },
+            ),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            PlayerSidePanelContent(
+                metrics = metrics,
+                uiState = uiState,
+                menu = menu,
+                panelOpen = panelOpen,
+                infoOpen = infoOpen,
+                focusKey = focusKey,
+                focusRequesters = focusRequesters,
+                onActivate = onActivate,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerSidePanelContent(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    menu: PlayerMenu,
+    panelOpen: Boolean,
+    infoOpen: Boolean,
+    focusKey: String?,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onActivate: (String) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val (titleRes, subtitleText) = panelHeader(context, menu, uiState)
+    Column(
+        modifier = Modifier
+            .width(metrics.d(800f))
+            .fillMaxHeight()
+            .shadow(
+                elevation = metrics.d(30f),
+                shape = RoundedCornerShape(0.dp),
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(PlayerProtoColors.PanelBg)
+            .drawBehind {
+                drawLine(
+                    color = Color(0x1AFFFFFF),
+                    start = Offset(0f, 0f),
+                    end = Offset(0f, size.height),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
+            .padding(
+                start = metrics.d(60f),
+                end = metrics.d(60f),
+                top = metrics.d(70f),
+                bottom = metrics.d(60f),
+            ),
+    ) {
+        Text(
+            text = context.getString(titleRes),
+            color = Color.White,
+            fontSize = metrics.s(44f),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = subtitleText,
+            color = PlayerProtoColors.Text2,
+            fontSize = metrics.s(24f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = metrics.d(8f), bottom = metrics.d(26f)),
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(metrics.d(4f)),
+        ) {
+            when (menu) {
+                PlayerMenu.SUBTITLES -> {
+                    val choices = buildSubtitleChoices(uiState)
+                    choices.forEach { choice ->
+                        val label = choice.track?.let { playerTrackDisplayName(context, it) }
+                            ?: context.getString(R.string.player_subtitle_off)
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = choice.key,
+                            title = label,
+                            tags = choice.tags.map { context.getString(playerTagLabelRes(it)) },
+                            desc = null,
+                            rightValue = null,
+                            selected = choice.selected,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(choice.key) },
+                        )
+                    }
+                }
+                PlayerMenu.AUDIO -> {
+                    buildAudioChoices(uiState).forEach { choice ->
+                        val label = choice.track?.let { playerTrackDisplayName(context, it) }.orEmpty()
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = choice.key,
+                            title = label,
+                            tags = choice.tags.map { context.getString(playerTagLabelRes(it)) },
+                            desc = null,
+                            rightValue = null,
+                            selected = choice.selected,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(choice.key) },
+                        )
+                    }
+                }
+                PlayerMenu.AV -> {
+                    buildAvChoices(uiState).forEach { choice ->
+                        val label = choice.speed?.let { playerSpeedLabel(context, it) }
+                            ?: choice.resizeMode?.let { context.getString(playerResizeLabelRes(it)) }
+                            ?: ""
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = choice.key,
+                            title = label,
+                            tags = listOf(context.getString(playerTagLabelRes(choice.tag))),
+                            desc = null,
+                            rightValue = null,
+                            selected = choice.selected,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(choice.key) },
+                        )
+                    }
+                }
+                PlayerMenu.MORE -> {
+                    val choices = moreChoiceWithInfoState(buildMoreChoices(uiState), infoOpen)
+                    choices.forEach { choice ->
+                        val labelRes = when (choice.kind) {
+                            PlayerMoreKind.INFO -> R.string.player_hud_info
+                            PlayerMoreKind.KERNEL -> R.string.player_more_kernel
+                            PlayerMoreKind.EPISODES -> R.string.player_panel_episodes_title
+                            PlayerMoreKind.CHAPTERS -> R.string.player_panel_chapters_title
+                            PlayerMoreKind.EXIT -> R.string.player_more_exit
+                        }
+                        val right = when (val right = choice.right) {
+                            is PlayerMoreRight.InfoVisible -> context.getString(
+                                if (right.shown) R.string.player_info_shown else R.string.player_info_hidden,
+                            )
+                            is PlayerMoreRight.Kernel -> context.getString(playerKernelLabelRes(right.engine))
+                            PlayerMoreRight.CurrentEpisode -> currentEpisodeRightLabel(uiState)
+                            is PlayerMoreRight.ChapterCount ->
+                                context.getString(R.string.player_panel_chapter_count, right.count)
+                            PlayerMoreRight.None -> null
+                        }
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = choice.key,
+                            title = context.getString(labelRes),
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = right,
+                            selected = false,
+                            danger = choice.danger,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(choice.key) },
+                        )
+                    }
+                }
+                PlayerMenu.EPISODES -> {
+                    if (uiState.episodesLoading && uiState.episodes.isEmpty()) {
+                        PanelMessage(metrics, stringResource(R.string.player_episodes_loading))
+                    } else if (uiState.episodes.isEmpty()) {
+                        PanelMessage(metrics, stringResource(R.string.player_episodes_empty))
+                    } else {
+                        uiState.episodes.forEachIndexed { index, episode ->
+                            val key = "episode:${episode.id}"
+                            val isCurrent = episode.id == uiState.currentEpisodeId
+                            PanelOptionRow(
+                                metrics = metrics,
+                                key = key,
+                                title = episodeLabel(context, episode, index),
+                                tags = emptyList(),
+                                desc = null,
+                                rightValue = null,
+                                selected = isCurrent,
+                                danger = false,
+                                enabled = panelOpen && !uiState.isEpisodeSwitching,
+                                focusKey = focusKey,
+                                focusRequesters = focusRequesters,
+                                onClick = { onActivate(key) },
+                            )
+                        }
+                    }
+                }
+                PlayerMenu.CHAPTERS -> {
+                    if (uiState.chapters.isEmpty()) {
+                        PanelMessage(metrics, stringResource(R.string.player_chapters_empty))
+                    } else {
+                        uiState.chapters.forEach { chapter ->
+                            val key = "chapter:${chapter.startPositionTicks}"
+                            val label = "${formatPlaybackClock(chapter.startMs)} · " +
+                                chapter.name.ifBlank { stringResource(R.string.player_chapter_unnamed) }
+                            PanelOptionRow(
+                                metrics = metrics,
+                                key = key,
+                                title = label,
+                                tags = emptyList(),
+                                desc = null,
+                                rightValue = null,
+                                selected = false,
+                                danger = false,
+                                enabled = panelOpen && !uiState.isBusyReloading,
+                                focusKey = focusKey,
+                                focusRequesters = focusRequesters,
+                                onClick = { onActivate(key) },
+                            )
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+private fun panelHeader(context: Context, menu: PlayerMenu, uiState: PlayerUiState): Pair<Int, String> =
+    when (menu) {
+        PlayerMenu.SUBTITLES -> R.string.player_panel_subtitles_title to
+            context.getString(R.string.player_panel_track_count, uiState.subtitleTracks.size)
+        PlayerMenu.AUDIO -> R.string.player_panel_audio_title to
+            context.getString(R.string.player_panel_track_count, uiState.audioTracks.size)
+        PlayerMenu.AV -> R.string.player_panel_av_title to
+            context.getString(R.string.player_panel_av_subtitle)
+        PlayerMenu.MORE -> R.string.player_panel_more_title to
+            context.getString(R.string.player_panel_more_subtitle)
+        PlayerMenu.EPISODES -> R.string.player_panel_episodes_title to
+            context.getString(R.string.player_panel_episode_count, uiState.episodes.size)
+        PlayerMenu.CHAPTERS -> R.string.player_panel_chapters_title to
+            context.getString(R.string.player_panel_chapter_count, uiState.chapters.size)
+        else -> R.string.player_panel_more_title to ""
+    }
+
+private fun episodeLabel(context: Context, episode: com.neko.tv.core.player.PlayerEpisode, ordinal: Int): String {
+    val badge = buildString {
+        episode.seasonNumber?.let { append("S$it") }
+        episode.episodeNumber?.let { append(" E$it") }
+    }.trim()
+    val prefix = if (badge.isNotBlank()) "$badge · " else "${ordinal + 1}. "
+    return prefix + episode.name
+}
+
+@Composable
+private fun PanelMessage(metrics: PlayerMetrics, text: String) {
+    Text(
+        text = text,
+        color = PlayerProtoColors.Text2,
+        fontSize = metrics.s(26f),
+        modifier = Modifier.padding(horizontal = metrics.d(28f), vertical = metrics.d(28f)),
+    )
+}
+
+@Composable
+private fun PanelOptionRow(
+    metrics: PlayerMetrics,
+    key: String,
+    title: String,
+    tags: List<String>,
+    desc: String?,
+    rightValue: String?,
+    selected: Boolean,
+    danger: Boolean,
+    enabled: Boolean,
+    focusKey: String?,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onClick: () -> Unit,
+) {
+    val interaction = remember(key) { MutableInteractionSource() }
+    val focusedRaw by interaction.collectIsFocusedAsState()
+    val focused = focusedRaw && enabled
+    val motion = LocalTvMotionEnabled.current
+    val requester = remember(key) { FocusRequester() }
+    DisposableEffect(key, requester) {
+        focusRequesters[key] = requester
+        onDispose {
+            if (focusRequesters[key] === requester) focusRequesters.remove(key)
+        }
+    }
+    val bg = playerAnimatedColor(Color.Transparent, PlayerProtoColors.FocusBg, focused)
+    val baseText = if (danger) PlayerProtoColors.Red else Color(0xE0FFFFFF)
+    val focusText = if (danger) PlayerProtoColors.RedOnFocus else PlayerProtoColors.FocusText
+    val textColor = playerAnimatedColor(baseText, focusText, focused)
+    val descColor = playerAnimatedColor(PlayerProtoColors.Text2, PlayerProtoColors.FocusDesc, focused)
+    val tagBg = playerAnimatedColor(PlayerProtoColors.TagBg, PlayerProtoColors.FocusTagBg, focused)
+    val tagText = playerAnimatedColor(PlayerProtoColors.TagText, PlayerProtoColors.FocusTagText, focused)
+    val checkColor = playerAnimatedColor(PlayerProtoColors.Green, PlayerProtoColors.GreenFocus, focused)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.015f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "panelOptScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(28f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "panelOptElev",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = metrics.d(92f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = RoundedCornerShape(metrics.d(24f)),
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(bg, RoundedCornerShape(metrics.d(24f)))
+            .focusRequester(requester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = metrics.d(28f), vertical = metrics.d(14f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+            ) {
+                Text(
+                    text = title,
+                    color = textColor,
+                    fontSize = metrics.s(32f),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                tags.forEach { tag ->
+                    Text(
+                        text = tag,
+                        color = tagText,
+                        fontSize = metrics.s(19f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .background(tagBg, RoundedCornerShape(metrics.d(8f)))
+                            .padding(horizontal = metrics.d(12f), vertical = metrics.d(4f)),
+                    )
+                }
+            }
+            if (!desc.isNullOrBlank()) {
+                Text(
+                    text = desc,
+                    color = descColor,
+                    fontSize = metrics.s(23f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = metrics.d(6f)),
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+        ) {
+            if (!rightValue.isNullOrBlank()) {
+                Text(
+                    text = rightValue,
+                    color = descColor,
+                    fontSize = metrics.s(26f),
+                    style = TnumTextStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.wrapContentWidth(align = Alignment.End),
+                )
+            }
+            Icon(
+                imageVector = PhosphorBoldIcons.Check,
+                contentDescription = null,
+                tint = checkColor,
+                modifier = Modifier
+                    .size(metrics.d(30f))
+                    .alpha(if (selected) 1f else 0f),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlayerInfoOverlay(
+    metrics: PlayerMetrics,
+    uiState: PlayerUiState,
+    infoOpen: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val motion = LocalTvMotionEnabled.current
+    val alpha by animateFloatAsState(
+        targetValue = if (infoOpen) 1f else 0f,
+        animationSpec = tween(if (motion) 260 else 0, easing = PlayerProtoEase),
+        label = "infoAlpha",
+    )
+    val offsetY by animateDpAsState(
+        targetValue = if (infoOpen) 0.dp else -metrics.d(12f),
+        animationSpec = tween(if (motion) 300 else 0, easing = PlayerProtoEase),
+        label = "infoOffset",
+    )
+    val entries = buildPlayerInfoEntries(uiState)
+    val density = LocalDensity.current
+    val offsetYPx = with(density) { offsetY.toPx() }
+    Box(
+        modifier = modifier
+            .padding(top = maxOf(32.dp, metrics.d(152f)), end = metrics.horizontalInset)
+            .width(metrics.d(640f))
+            .graphicsLayer {
+                this.alpha = alpha
+                translationY = offsetYPx
+            }
+            .shadow(
+                elevation = metrics.d(28f),
+                shape = RoundedCornerShape(metrics.d(30f)),
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(PlayerProtoColors.InfoBg, RoundedCornerShape(metrics.d(30f)))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(metrics.d(30f)))
+            .padding(horizontal = metrics.d(34f), vertical = metrics.d(30f)),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = metrics.d(18f)),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.player_hud_info),
+                    color = Color.White,
+                    fontSize = metrics.s(28f),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = stringResource(playerKernelLabelRes(uiState.engineType)),
+                    color = Color.White,
+                    fontSize = metrics.s(20f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                        .padding(horizontal = metrics.d(13f), vertical = metrics.d(5f)),
+                )
+            }
+            entries.forEach { entry ->
+                val labelRes = when (entry.field) {
+                    PlayerInfoField.KERNEL -> R.string.player_info_kernel
+                    PlayerInfoField.DECODE -> R.string.player_info_decode
+                    PlayerInfoField.SPEED -> R.string.player_info_speed
+                    PlayerInfoField.ASPECT -> R.string.player_info_aspect
+                    PlayerInfoField.AUDIO -> R.string.player_info_audio
+                    PlayerInfoField.SUBTITLE -> R.string.player_info_subtitle
+                    PlayerInfoField.FPS -> R.string.player_info_fps
+                    PlayerInfoField.PROGRESS -> R.string.player_info_progress
+                    PlayerInfoField.SURFACE -> R.string.player_info_surface
+                    PlayerInfoField.REFRESH -> R.string.player_info_refresh
+                }
+                val valueText = when (val value = entry.value) {
+                    is PlayerInfoValue.Kernel -> context.getString(playerKernelLabelRes(value.engine))
+                    is PlayerInfoValue.Decode -> context.getString(
+                        if (value.directPlay) R.string.player_decode_direct
+                        else R.string.player_decode_transcode,
+                    )
+                    is PlayerInfoValue.Speed -> context.getString(
+                        R.string.player_speed_option,
+                        formatPlayerSpeedNumber(value.speed),
+                    )
+                    is PlayerInfoValue.Resize -> context.getString(playerResizeLabelRes(value.mode))
+                    is PlayerInfoValue.Audio -> playerTrackDisplayName(context, value.track)
+                    is PlayerInfoValue.Subtitle -> value.track?.let { playerTrackDisplayName(context, it) }
+                        ?: context.getString(R.string.player_subtitle_off)
+                    is PlayerInfoValue.FrameRate ->
+                        context.getString(R.string.player_info_fps_value, formatPlayerFrameRate(value.fps))
+                    is PlayerInfoValue.Progress ->
+                        "${formatPlaybackClock(value.positionMs)} / ${formatPlaybackClock(value.durationMs)}"
+                    is PlayerInfoValue.Surface -> context.getString(playerSurfaceLabelRes(value.preferenceValue))
+                    is PlayerInfoValue.Refresh -> context.getString(playerRefreshLabelRes(value.preferenceValue))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = metrics.d(8f)),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.d(24f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = context.getString(labelRes),
+                        color = PlayerProtoColors.Text2,
+                        fontSize = metrics.s(23f),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = valueText,
+                        color = Color.White,
+                        fontSize = metrics.s(23f),
+                        style = TnumTextStyle,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlayerBufferingRing(
+    metrics: PlayerMetrics,
+    visible: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(playerMotionMillis(200), easing = PlayerProtoEase)),
+        exit = fadeOut(tween(playerMotionMillis(200), easing = PlayerProtoEase)),
+        modifier = modifier.fillMaxSize(),
+    ) {
+        val transition = rememberInfiniteTransition(label = "playerBuffering")
+        val rotation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "playerBufferingRotation",
+        )
+        Box(
+            modifier = Modifier.fillMaxSize().semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(metrics.d(96f))) {
+                val stroke = metrics.d(8f).toPx()
+                val inset = stroke / 2f
+                val arcSize = Size(size.width - stroke, size.height - stroke)
+                drawArc(
+                    color = Color(0x33FFFFFF),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                rotate(rotation) {
+                    drawArc(
+                        color = Color.White,
+                        startAngle = -90f,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlayerToastHost(
+    metrics: PlayerMetrics,
+    toast: PlayerToast?,
+    modifier: Modifier = Modifier,
+) {
+    var lastText by remember { mutableStateOf("") }
+    LaunchedEffect(toast?.id) {
+        if (!toast?.text.isNullOrBlank()) lastText = toast!!.text
+    }
+    val offsetPx = with(LocalDensity.current) { metrics.d(18f).roundToPx() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = maxOf(32.dp, metrics.d(60f))),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        AnimatedVisibility(
+            visible = toast != null,
+            enter = fadeIn(tween(playerMotionMillis(250), easing = PlayerProtoEase)) +
+                slideInVertically(
+                    animationSpec = tween(playerMotionMillis(300), easing = PlayerProtoEase),
+                    initialOffsetY = { -offsetPx },
+                ),
+            exit = fadeOut(tween(playerMotionMillis(250), easing = PlayerProtoEase)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .shadow(
+                        elevation = metrics.d(24f),
+                        shape = RoundedCornerShape(999.dp),
+                        clip = false,
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black,
+                    )
+                    .background(PlayerProtoColors.ToastBg, RoundedCornerShape(999.dp))
+                    .padding(horizontal = metrics.d(34f), vertical = metrics.d(18f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = lastText,
+                    color = PlayerProtoColors.FocusText,
+                    fontSize = metrics.s(26f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+/** Glass capsule skip-intro action; white-card focus treatment per the player prototype exception. */
+@Composable
+internal fun PlayerSkipIntroButton(
+    metrics: PlayerMetrics,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val motion = LocalTvMotionEnabled.current
+    val bg = playerAnimatedColor(PlayerProtoColors.Glass, PlayerProtoColors.FocusBg, focused)
+    val fg = playerAnimatedColor(Color.White, PlayerProtoColors.FocusText, focused)
+    val border = playerAnimatedColor(PlayerProtoColors.GlassBorder, Color.Transparent, focused)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "skipIntroScale",
+    )
+    Row(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = if (focused) metrics.d(18f) else 0.dp,
+                shape = RoundedCornerShape(999.dp),
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(bg, RoundedCornerShape(999.dp))
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = metrics.d(28f), vertical = metrics.d(14f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+    ) {
+        Icon(
+            imageVector = PhosphorBoldIcons.SkipForward,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(metrics.d(26f)),
+        )
+        Text(
+            text = stringResource(R.string.player_skip_intro),
+            color = fg,
+            fontSize = metrics.s(24f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}

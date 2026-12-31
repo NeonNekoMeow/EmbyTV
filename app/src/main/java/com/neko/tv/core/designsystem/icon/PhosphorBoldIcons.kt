@@ -92,4 +92,48 @@ object PhosphorBoldIcons {
     val Check: ImageVector = builder("PhosphorBoldCheck").apply {
         fill("M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z")
     }.build()
+
+    private fun ImageVector.Builder.stroke(d: String, width: Float = 20f) {
+        addPath(
+            pathData = addPathNodes(d),
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = width,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+    }
+
+    /** Caret-left chevron (back button). */
+    val CaretLeft: ImageVector = builder("PhosphorBoldCaretLeft").apply {
+        stroke("M160,48,80,128l80,80", width = 28f)
+    }.build()
+
+    /** Information glyph (playback info button). */
+    val Info: ImageVector = builder("PhosphorBoldInfo").apply {
+        stroke("M128,128m-96,0a96,96 0 1,0 192,0a96,96 0 1,0 -192,0", width = 24f)
+        stroke("M128,120v56", width = 24f)
+        fill("M128,80m-16,0a16,16 0 1,0 32,0a16,16 0 1,0 -32,0")
+    }.build()
+
+    /** Speaker with sound waves (audio panel). */
+    val SpeakerHigh: ImageVector = builder("PhosphorBoldSpeakerHigh").apply {
+        fill("M152,32a16,16,0,0,0-16.84,3.11L77.38,76H52A28,28,0,0,0,24,104v48a28,28,0,0,0,28,28H77.38l57.78,40.89A16,16,0,0,0,164,208V48A16,16,0,0,0,152,32Zm-12,152.89L96,154.44V101.56l44-30.45ZM140,48Z")
+        stroke("M196,100a40,40,0,0,1,0,56", width = 22f)
+        stroke("M224,72a76,76,0,0,1,0,112", width = 22f)
+    }.build()
+
+    /** Display monitor (picture & speed panel). */
+    val Monitor: ImageVector = builder("PhosphorBoldMonitor").apply {
+        stroke("M40,40H216a16,16,0,0,1,16,16V168a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V56A16,16,0,0,1,40,40Z", width = 22f)
+        stroke("M128,184v32", width = 22f)
+        stroke("M88,220h80", width = 22f)
+    }.build()
+
+    /** Horizontal three-dot overflow (more panel). */
+    val DotsThree: ImageVector = builder("PhosphorBoldDotsThree").apply {
+        fill("M64,128m-20,0a20,20 0 1,0 40,0a20,20 0 1,0 -40,0")
+        fill("M128,128m-20,0a20,20 0 1,0 40,0a20,20 0 1,0 -40,0")
+        fill("M192,128m-20,0a20,20 0 1,0 40,0a20,20 0 1,0 -40,0")
+    }.build()
 }

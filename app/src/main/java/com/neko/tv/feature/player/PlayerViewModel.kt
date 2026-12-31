@@ -120,6 +120,13 @@ class PlayerViewModel @Inject constructor(
         if (_uiState.value.isPlaying) scheduleAutoHide()
     }
 
+    /** Manual BACK from the focused progress bar hides the HUD without leaving playback. */
+    fun hideControls() {
+        autoHideJob?.cancel()
+        autoHideJob = null
+        _uiState.update { it.copy(controlsVisible = false) }
+    }
+
     fun togglePlayPause() {
         wakeControls()
         controller.togglePlayPause()

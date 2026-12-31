@@ -34,10 +34,16 @@ enum class PlayerErrorKind {
 /** Active in-player panel; only one modal panel is open at a time. */
 enum class PlayerMenu {
     NONE,
+    // Legacy combined track/speed panels kept for compatibility; the prototype HUD opens the
+    // dedicated panels below instead.
     TRACKS,
     SPEED_RESIZE,
     EPISODES,
     CHAPTERS,
+    SUBTITLES,
+    AUDIO,
+    AV,
+    MORE,
 }
 
 /** Immutable session state consumed by PlayerViewModel / PlayerScreen. */
@@ -74,6 +80,8 @@ data class PlayerSessionState(
     val isEpisode: Boolean = false,
     val seriesId: String? = null,
     val seriesName: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
     val chapters: List<ChapterInfo> = emptyList(),
     val episodes: List<PlayerEpisode> = emptyList(),
     val episodesLoading: Boolean = false,
@@ -267,6 +275,8 @@ class PlaybackController(
                 isEpisode = false,
                 seriesId = null,
                 seriesName = null,
+                seasonNumber = null,
+                episodeNumber = null,
                 episodes = emptyList(),
                 episodesLoading = false,
                 isReady = false,
@@ -812,6 +822,8 @@ class PlaybackController(
                     isEpisode = context.isEpisode,
                     seriesId = seriesId,
                     seriesName = context.seriesName,
+                    seasonNumber = context.seasonNumber,
+                    episodeNumber = context.episodeNumber,
                     chapters = context.chapters,
                     currentEpisodeId = itemId,
                 )
