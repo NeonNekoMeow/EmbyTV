@@ -24,15 +24,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
-          echo "sdkmanager=$SDKMANAGER"
-          (yes | "$SDKMANAGER" --licenses >/dev/null 2>&1) || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          MISSING=()
+          [ -d "$SDK_ROOT/platform-tools" ] || MISSING+=("platform-tools")
+          [ -d "$SDK_ROOT/platforms/android-36" ] || MISSING+=("platforms;android-36")
+          [ -d "$SDK_ROOT/build-tools/36.0.0" ] || MISSING+=("build-tools;36.0.0")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+            echo "Installing missing Android SDK packages: ${MISSING[*]}"
+            (yes | "$SDKMANAGER" --licenses >/dev/null 2>&1) || true
+            "$SDKMANAGER" "${MISSING[@]}" >/dev/null
+          else
+            echo "Android SDK packages already present; skipping sdkmanager"
+          fi
 
       - name: Make gradlew executable
         run: chmod +x gradlew
