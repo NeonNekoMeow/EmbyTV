@@ -101,12 +101,31 @@ internal fun loginInitialFocus(step: LoginStep, uiState: LoginUiState): LoginIni
         LoginStep.PASSWORD -> LoginInitialFocus.PASSWORD_FIELD
         LoginStep.SUCCESS -> LoginInitialFocus.ADDRESS_FIELD // never focused; SUCCESS ignores input
     }
-/** Days-ago text for saved server rows; pure so it can be unit tested. */
-internal fun lastConnectedLabelRes(nowEpochMs: Long, connectedAtEpochMs: Long): Int {
-    if (connectedAtEpochMs <= 0L) return R.string.login_saved_server_last_today
-    val days = (nowEpochMs - connectedAtEpochMs) / DAY_MILLIS
-    return if (days < 1L) R.string.login_saved_server_last_today
-    else R.string.login_saved_server_last_days
+/** Whole days elapsed since the last connection; 0 for same-day or unset timestamps. */
+internal fun lastConnectedDayCount(nowEpochMs: Long, connectedAtEpochMs: Long): Long {
+    if (connectedAtEpochMs <= 0L) return 0L
+    return ((nowEpochMs - connectedAtEpochMs) / DAY_MILLIS).coerceAtLeast(0L)
+}
+
+/** Days-ago label for saved server rows; pure so it can be unit tested. */
+internal fun lastConnectedLabelRes(nowEpochMs: Long, connectedAtEpochMs: Long): Int =
+    when (lastConnectedDayCount(nowEpochMs, connectedAtEpochMs)) {
+        0L -> R.string.login_saved_server_last_today
+        1L -> R.string.login_saved_server_last_yesterday
+        else -> R.string.login_saved_server_last_days
+    }
+
+/** Formats the saved server "last connected" label, substituting the day count only for N days. */
+internal fun lastConnectedLabelText(
+    nowEpochMs: Long,
+    connectedAtEpochMs: Long,
+    today: String,
+    yesterday: String,
+    formatDays: (Int) -> String,
+): String = when (lastConnectedLabelRes(nowEpochMs, connectedAtEpochMs)) {
+    R.string.login_saved_server_last_today -> today
+    R.string.login_saved_server_last_yesterday -> yesterday
+    else -> formatDays(lastConnectedDayCount(nowEpochMs, connectedAtEpochMs).toInt())
 }
 
 internal const val DAY_MILLIS: Long = 24L * 60L * 60L * 1000L
@@ -684,12 +703,21 @@ private fun SavedServerRow(
     connectedThisSessionUrl: String,
     onClick: () -> Unit,
 ) {
+    val now = System.currentTimeMillis()
+    val todayText = stringResource(R.string.login_saved_server_last_today)
+    val yesterdayText = stringResource(R.string.login_saved_server_last_yesterday)
+    val rightText = when (lastConnectedLabelRes(now, saved.lastConnectedAtEpochMs)) {
+        R.string.login_saved_server_last_today -> todayText
+        R.string.login_saved_server_last_yesterday -> yesterdayText
+        else -> stringResource(
+            R.string.login_saved_server_last_days,
+            lastConnectedDayCount(now, saved.lastConnectedAtEpochMs).toInt(),
+        )
+    }
     LoginHtmlSavedServerRow(
         name = saved.name,
         address = saved.serverUrl,
-        rightText = stringResource(
-            lastConnectedLabelRes(System.currentTimeMillis(), saved.lastConnectedAtEpochMs),
-        ),
+        rightText = rightText,
         isOnline = saved.serverUrl == connectedThisSessionUrl,
         onClick = onClick,
     )

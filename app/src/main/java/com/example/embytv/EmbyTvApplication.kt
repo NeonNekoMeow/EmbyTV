@@ -1,12 +1,14 @@
 package com.example.embytv
 
 import android.app.Application
+import android.content.Context
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.example.embytv.core.auth.SessionManager
 import com.example.embytv.core.datastore.SessionSnapshotProvider
 import com.example.embytv.core.logging.AndroidCrashLogging
 import com.example.embytv.core.logging.DiagnosticLog
+import com.example.embytv.core.settings.AppLocale
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -27,6 +29,10 @@ class EmbyTvApplication : Application() {
 
     @Inject
     lateinit var sessionProvider: SessionSnapshotProvider
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(AppLocale.wrap(base))
+    }
 
     override fun onCreate() {
         super.onCreate()

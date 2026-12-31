@@ -2,7 +2,6 @@
 
 package com.example.embytv.feature.settings
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -142,6 +141,8 @@ sealed class SettingsRow {
         val max: Int,
         val current: Int,
         val displayValue: String,
+        /** Value delta applied per LEFT/RIGHT press (e.g. 5 for percent, 50 for ms). */
+        val step: Int = 1,
     ) : SettingsRow()
 
     data class Action(
@@ -347,6 +348,9 @@ internal fun applySliderDelta(settings: AppSettings, key: String, delta: Int): A
         )
         "audio/volume_slider" -> settings.copy(
             defaultVolumePercent = (settings.defaultVolumePercent + delta).coerceIn(0, 100),
+        )
+        "audio/delay_slider" -> settings.copy(
+            audioDelayMs = (settings.audioDelayMs + delta).coerceIn(-500, 500),
         )
         "subtitle/delay_slider" -> settings.copy(
             subtitleDelayTenths = (settings.subtitleDelayTenths + delta).coerceIn(-50, 50),

@@ -85,8 +85,18 @@ data class PlayerSessionState(
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---
     val seekStepMs: Long = 10_000L,
     val subtitleCues: List<String> = emptyList(),
+    val subtitleCuePresentationMs: Long = 0L,
     val videoFrameRate: Float = 0f,
     val videoSurfaceType: String = "surface_view",
+    // --- Settings snapshot fields exposed to the UI layer (read once at playback start) ---
+    val refreshRateMode: String = "match_source",
+    val subtitleStyle: String = "default",
+    val subtitleSizePercent: Int = 100,
+    val subtitlePosition: String = "bottom",
+    val subtitleDelayTenths: Int = 0,
+    val assOverride: String = "no",
+    val videoAspect: String = "auto",
+    val videoZoomPercent: Int = 100,
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
 }
@@ -304,6 +314,21 @@ class PlaybackController(
                 if (!isReload) {
                     settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
                     autoSkippedIntros.clear()
+                    _state.update {
+                        it.copy(
+                            videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
+                            refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
+                            subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
+                            subtitleSizePercent = settingsCache.subtitleSizePercent,
+                            subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
+                            subtitleDelayTenths = settingsCache.subtitleDelayTenths,
+                            assOverride = settingsCache.assOverride.preferenceValue,
+                            videoAspect = settingsCache.aspect.preferenceValue,
+                            videoZoomPercent = settingsCache.zoomPercent,
+                            seekStepMs = settingsCache.seekStepSeconds * 1000L,
+                            playbackSpeed = settingsCache.defaultSpeed,
+                        )
+                    }
                 }
                 val engineType = _state.value.engineType
                 val plan = repository.fetchPlan(
@@ -456,9 +481,14 @@ class PlaybackController(
     private fun pickSubtitleByLanguage(plan: PlaybackSessionPlan, prefixes: List<String>): PlaybackStream? =
         plan.subtitleStreams
             .asSequence()
-            .filter { stream -> !stream.isForced }
+            .filter { stream -> !stream.isForced || settingsCache.showForcedSubtitles }
             .filter { stream -> stream.language != null }
-            .sortedBy { it.embyIndex }
+            .sortedWith(
+                compareBy<PlaybackStream> { stream ->
+                    // Prefer embedded (default) or external tracks per the playback snapshot.
+                    if (settingsCache.preferEmbeddedSubtitles) stream.isExternal else !stream.isExternal
+                }.thenBy { it.embyIndex },
+            )
             .firstOrNull { stream ->
                 val lang = stream.language?.lowercase().orEmpty()
                 prefixes.any { prefix -> lang.startsWith(prefix) }
@@ -513,6 +543,7 @@ class PlaybackController(
                         selectedSubtitleTrack = snapshot.selectedSubtitleTrack,
                         isReloadingStream = it.isReloadingStream && !snapshot.isReady,
                         subtitleCues = snapshot.subtitleCues,
+                        subtitleCuePresentationMs = snapshot.subtitleCuePresentationMs,
                         videoFrameRate = snapshot.videoFrameRate,
                     )
                 }
@@ -1252,6 +1283,15 @@ class PlaybackController(
                         autoPlayNextEnabled = settings.autoPlayNext,
                         seekStepMs = settings.seekStepSeconds * 1000L,
                         playbackSpeed = settings.defaultSpeed,
+                        videoSurfaceType = settings.videoRenderSurface.preferenceValue,
+                        refreshRateMode = settings.refreshRateMode.preferenceValue,
+                        subtitleStyle = settings.subtitleStyle.preferenceValue,
+                        subtitleSizePercent = settings.subtitleSizePercent,
+                        subtitlePosition = settings.subtitlePosition.preferenceValue,
+                        subtitleDelayTenths = settings.subtitleDelayTenths,
+                        assOverride = settings.assOverride.preferenceValue,
+                        videoAspect = settings.aspect.preferenceValue,
+                        videoZoomPercent = settings.zoomPercent,
                     )
                 }
 

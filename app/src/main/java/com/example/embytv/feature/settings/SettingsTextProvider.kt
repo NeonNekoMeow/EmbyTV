@@ -1,0 +1,83 @@
+package com.example.embytv.feature.settings
+
+import android.content.Context
+import com.example.embytv.R
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+
+/**
+ * Resolves user-facing settings toast messages from Android string resources so the ViewModel
+ * never hardcodes Chinese text and locale switches apply without recreating the ViewModel.
+ * The default implementation is a plain-English fallback for pure JVM tests.
+ */
+interface SettingsTextProvider {
+    fun clearSearchHistory(clearedCount: Int): String
+    fun clearHistory(clearedCount: Int): String
+    fun clearHistoryTruncated(clearedCount: Int): String
+    fun clearHistoryPartial(clearedCount: Int, failedCount: Int): String
+    fun clearHistoryAllFailed(): String
+    fun resetSettings(): String
+    fun imageCacheCleared(): String
+
+    companion object {
+        val DEFAULT: SettingsTextProvider = object : SettingsTextProvider {
+            override fun clearSearchHistory(clearedCount: Int) =
+                "Cleared $clearedCount search history entries"
+            override fun clearHistory(clearedCount: Int) =
+                "Cleared $clearedCount watch history entries"
+            override fun clearHistoryTruncated(clearedCount: Int) =
+                "Cleared $clearedCount watch history entries (limit reached)"
+            override fun clearHistoryPartial(clearedCount: Int, failedCount: Int) =
+                "Cleared $clearedCount entries, $failedCount failed"
+            override fun clearHistoryAllFailed() = "Clear failed; nothing was deleted"
+            override fun resetSettings() = "Settings restored to defaults"
+            override fun imageCacheCleared() = "Image cache cleared"
+        }
+    }
+}
+
+class AndroidSettingsTextProvider(
+    @ApplicationContext private val context: Context,
+) : SettingsTextProvider {
+    override fun clearSearchHistory(clearedCount: Int): String =
+        context.getString(R.string.settings_toast_clear_search_history, clearedCount)
+
+    override fun clearHistory(clearedCount: Int): String =
+        context.getString(R.string.settings_toast_clear_history, clearedCount)
+
+    override fun clearHistoryTruncated(clearedCount: Int): String =
+        context.getString(R.string.settings_toast_clear_history_truncated, clearedCount)
+
+    override fun clearHistoryPartial(clearedCount: Int, failedCount: Int): String =
+        context.getString(R.string.settings_toast_clear_history_partial, clearedCount, failedCount)
+
+    override fun clearHistoryAllFailed(): String =
+        context.getString(R.string.settings_toast_clear_history_all_failed)
+
+    override fun resetSettings(): String =
+        context.getString(R.string.settings_toast_reset_settings)
+
+    override fun imageCacheCleared(): String =
+        context.getString(R.string.settings_clear_image_cache_cleared)
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object SettingsTextModule {
+    @Provides
+    @Singleton
+    fun provideSettingsTextProvider(
+        @ApplicationContext context: Context,
+    ): SettingsTextProvider = AndroidSettingsTextProvider(context)
+
+    /** IO dispatcher used for cache clearing; injectable in tests via the ViewModel constructor. */
+    @Provides
+    @Singleton
+    fun provideSettingsIoDispatcher(): CoroutineDispatcher = Dispatchers.IO
+}

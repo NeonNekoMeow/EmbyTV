@@ -3,7 +3,6 @@
 package com.example.embytv.feature.settings
 
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -64,7 +63,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -120,21 +118,9 @@ fun SettingsRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     LaunchedEffect(viewModel) {
         viewModel.start()
-    }
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { event ->
-            if (event == SettingsEvent.IMAGE_CACHE_CLEARED) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_clear_image_cache_cleared),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
     }
     // Page-local toast pill: 1600ms keyed by the stable toast id.
     LaunchedEffect(uiState.toast?.id) {
@@ -155,10 +141,11 @@ fun SettingsRoute(
         },
         onSliderDelta = { rowKey, delta -> viewModel.updateSettings { applySliderDelta(it, rowKey, delta) } },
         onRowAction = { rowKey -> handleRowAction(viewModel, rowKey) },
-        onRetrySystemInfo = viewModel::retrySystemInfo,
         onClearImageCache = viewModel::clearImageCache,
         onExportLogs = viewModel::exportLogs,
         onDismissLogExport = viewModel::dismissLogExportDialog,
+        onDismissUpdateCheck = viewModel::dismissUpdateCheck,
+        onDismissLicenses = viewModel::dismissLicenses,
         onRequestLogout = viewModel::requestLogout,
         onDismissLogout = viewModel::dismissLogoutConfirm,
         onConfirmLogout = viewModel::confirmLogout,
@@ -177,6 +164,7 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "network/test" -> viewModel.testConnection()
         "network/retry_info" -> viewModel.retrySystemInfo()
         "network/retry_user" -> viewModel.retryUserLoad()
+        "account/load_user" -> viewModel.loadCurrentUserIfNeeded()
         "account/clear_search" -> viewModel.clearSearchHistory()
         "account/clear_history" -> viewModel.requestClearWatchHistory()
         "account/reset" -> viewModel.resetSettingsRequested()
@@ -206,10 +194,11 @@ fun SettingsScreen(
     onSelectOption: (String, String) -> Unit,
     onSliderDelta: (String, Int) -> Unit,
     onRowAction: (String) -> Unit,
-    onRetrySystemInfo: () -> Unit,
     onClearImageCache: () -> Unit,
     onExportLogs: () -> Unit,
     onDismissLogExport: () -> Unit,
+    onDismissUpdateCheck: () -> Unit,
+    onDismissLicenses: () -> Unit,
     onRequestLogout: () -> Unit,
     onDismissLogout: () -> Unit,
     onConfirmLogout: () -> Unit,
@@ -234,6 +223,25 @@ fun SettingsScreen(
 
     val groups = rememberSettingsGroups(uiState, settings, selectedSection)
 
+    // Restore focus to the row that opened a local dialog once it closes.
+    var lastOpenDialog by remember { mutableStateOf<SettingsDialog?>(null) }
+    LaunchedEffect(uiState.dialog) {
+        val previous = lastOpenDialog
+        if (previous != null && uiState.dialog == null) {
+            val returnKey = dialogReturnRowKey(previous)
+            if (returnKey != null) {
+                lastRowKeyBySection[selectedSection] = returnKey
+                val requester = rowFocusRequesters[returnKey]
+                if (requester != null) {
+                    runCatching { requester.requestFocus() }
+                } else {
+                    contentFocusTick++
+                }
+            }
+        }
+        lastOpenDialog = uiState.dialog
+    }
+
     // BACK priority: close sheet -> right column back to sidebar -> leave page.
     BackHandler(enabled = sheet != null) { sheet = null }
     BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog != null) {
@@ -241,7 +249,9 @@ fun SettingsScreen(
             SettingsDialog.ClearHistoryConfirm -> onDismissClearHistory()
             SettingsDialog.ResetSettingsConfirm -> onDismissReset()
             SettingsDialog.SwitchUserConfirm -> onDismissSwitchUser()
-            SettingsDialog.UpdateCheck, SettingsDialog.Licenses, null -> Unit
+            SettingsDialog.UpdateCheck -> onDismissUpdateCheck()
+            SettingsDialog.Licenses -> onDismissLicenses()
+            null -> Unit
         }
     }
     BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
@@ -368,11 +378,20 @@ fun SettingsScreen(
         )
         SettingsDialog.UpdateCheck -> UpdateCheckDialog(
             appVersion = uiState.appVersion,
-            onDismiss = { },
+            onDismiss = onDismissUpdateCheck,
         )
-        SettingsDialog.Licenses -> LicenseDialog(onDismiss = { })
+        SettingsDialog.Licenses -> LicenseDialog(onDismiss = onDismissLicenses)
         null -> Unit
     }
+}
+
+/** Row key that should regain focus when a local dialog closes; pure and testable. */
+internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog) {
+    SettingsDialog.UpdateCheck -> "about/check_update"
+    SettingsDialog.Licenses -> "about/licenses"
+    SettingsDialog.ClearHistoryConfirm -> "account/clear_history"
+    SettingsDialog.ResetSettingsConfirm -> "account/reset"
+    SettingsDialog.SwitchUserConfirm -> "account/switch_user"
 }
 
 /** LEFT column: brand line + 8 section tabs, 260dp wide incl. 12dp end padding. */
@@ -882,27 +901,40 @@ private fun SettingsRowItem(
             max = row.max,
             current = row.current,
             displayValue = row.displayValue,
+            step = row.step,
             isMpv = isMpv,
             focusRequester = focusRequester,
             onFocused = onFocused,
             onDelta = onSliderDelta,
         )
-        is SettingsRow.Action -> SettingsActionRowBase(
-            title = stringResource(row.titleRes),
-            rowKey = row.key,
-            value = row.displayValue,
-            isDanger = row.isDanger,
-            enabled = row.isEnabled,
-            showsToggle = false,
-            toggleChecked = false,
-            showsOnlineDot = row.showsOnlineDot,
-            busy = row.key == "network/test" && uiState.connectionTestInProgress,
-            isMpv = isMpv,
-            focusRequester = focusRequester,
-            onFocused = onFocused,
-            onClick = { if (row.isEnabled) onAction() },
-            onLeft = onLeft,
-        )
+        is SettingsRow.Action -> {
+            val actionBusy = when (row.key) {
+                "network/test" -> uiState.connectionTestInProgress
+                "about/clear_image_cache" -> uiState.isClearingImageCache
+                else -> false
+            }
+            val actionBusyRes = when (row.key) {
+                "about/clear_image_cache" -> R.string.settings_clear_image_cache_busy
+                else -> R.string.settings_testing
+            }
+            SettingsActionRowBase(
+                title = stringResource(row.titleRes),
+                rowKey = row.key,
+                value = row.displayValue,
+                isDanger = row.isDanger,
+                enabled = row.isEnabled,
+                showsToggle = false,
+                toggleChecked = false,
+                showsOnlineDot = row.showsOnlineDot,
+                busy = actionBusy,
+                busyTextRes = actionBusyRes,
+                isMpv = isMpv,
+                focusRequester = focusRequester,
+                onFocused = onFocused,
+                onClick = { if (row.isEnabled && !actionBusy) onAction() },
+                onLeft = onLeft,
+            )
+        }
     }
 }
 
@@ -952,6 +984,7 @@ private fun SettingsActionRowBase(
     onFocused: () -> Unit,
     showsOnlineDot: Boolean = false,
     busy: Boolean = false,
+    busyTextRes: Int = R.string.settings_testing,
     onClick: () -> Unit,
     onLeft: () -> Unit,
 ) {
@@ -1019,7 +1052,7 @@ private fun SettingsActionRowBase(
         }
         // Right control column.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val busyText = if (busy) stringResource(R.string.settings_testing) else value
+            val busyText = if (busy) stringResource(busyTextRes) else value
             if (showsOnlineDot) {
                 Box(
                     modifier = Modifier
@@ -1030,7 +1063,7 @@ private fun SettingsActionRowBase(
                         ),
                 )
             }
-            if (value.isNotBlank() && !showsToggle) {
+            if ((value.isNotBlank() || busy) && !showsToggle) {
                 Text(
                     text = busyText,
                     color = htmlAnimatedColor(Color(0x9EFFFFFF), Color(0x9E101014), focused),
@@ -1088,6 +1121,7 @@ private fun SliderRowInternal(
     max: Int,
     current: Int,
     displayValue: String,
+    step: Int,
     isMpv: Boolean,
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
@@ -1115,11 +1149,11 @@ private fun SliderRowInternal(
                 if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
                 when (event.key) {
                     Key.DirectionLeft -> {
-                        onDelta(-1)
+                        onDelta(-step)
                         true
                     }
                     Key.DirectionRight -> {
-                        onDelta(1)
+                        onDelta(step)
                         true
                     }
                     Key.DirectionCenter, Key.Enter -> true // OK presses announce value; no sheet.

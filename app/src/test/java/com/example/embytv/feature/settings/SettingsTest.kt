@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -129,6 +130,7 @@ class SettingsTest {
         imageCacheCleaner = imageCacheCleaner,
         logExporter = logExporter,
         clock = { nowMs },
+        ioDispatcher = Dispatchers.Unconfined,
     )
 
     @Test
@@ -176,6 +178,10 @@ class SettingsTest {
             viewModel.clearImageCache()
             assertEquals(1, imageCacheCleaner.clearAllCalls)
             assertTrue(events.contains(SettingsEvent.IMAGE_CACHE_CLEARED))
+            assertEquals(
+                SettingsTextProvider.DEFAULT.imageCacheCleared(),
+                viewModel.uiState.value.toast?.text,
+            )
             // Cooldown still active: repeated calls are ignored.
             nowMs += 2_000L
             viewModel.clearImageCache()
@@ -191,6 +197,42 @@ class SettingsTest {
         } finally {
             collectorScope.cancel()
         }
+    }
+
+    @Test
+    fun updateCheckAndLicenseDialogs_canBeDismissed() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.start()
+        withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingSystemInfo } }
+        viewModel.requestUpdateCheck()
+        assertEquals(SettingsDialog.UpdateCheck, viewModel.uiState.value.dialog)
+        viewModel.dismissUpdateCheck()
+        assertNull(viewModel.uiState.value.dialog)
+
+        viewModel.openLicenseDialog()
+        assertEquals(SettingsDialog.Licenses, viewModel.uiState.value.dialog)
+        viewModel.dismissLicenses()
+        assertNull(viewModel.uiState.value.dialog)
+    }
+
+    @Test
+    fun accountLoadCurrentUser_usesSessionUserId_andHitsServerAtMostOnce() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.start()
+        // Let the start() System/Info request settle so only the account call is measured.
+        withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingSystemInfo } }
+        assertEquals(0, dispatcher.count("/Users/user-1"))
+
+        viewModel.loadCurrentUserIfNeeded()
+        withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingUser } }
+        assertEquals(1, dispatcher.count("/Users/user-1"))
+
+        // Same userId within the 120s TTL window: no second GET.
+        viewModel.loadCurrentUserIfNeeded()
+        Thread.sleep(100)
+        assertEquals(1, dispatcher.count("/Users/user-1"))
+        assertEquals("Alice", viewModel.uiState.value.userName)
+        assertFalse(viewModel.uiState.value.userLoadFailed)
     }
 
     @Test

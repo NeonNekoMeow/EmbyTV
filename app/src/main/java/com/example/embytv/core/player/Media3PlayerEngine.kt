@@ -75,14 +75,14 @@ class Media3PlayerEngine(
             HwDecMode.FORCE_HW, HwDecMode.SOFTWARE -> renderersFactory.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresHardwareAccelerated ->
                 val all = androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
                     .getDecoderInfos(mimeType, requiresSecureDecoder, requiresHardwareAccelerated)
-                val filtered = all.filter { info ->
-                    EngineConfigMappers.keepDecoder(
-                        mode = playbackConfig.hwDec,
-                        name = info.name,
-                        isHwFlag = android.os.Build.VERSION.SDK_INT >= 29 && info.hardwareAccelerated,
-                    )
-                }
-                filtered.ifEmpty { all }
+                val kept = EngineConfigMappers.keepDecoderList(
+                    mode = playbackConfig.hwDec,
+                    decoders = all.map { info ->
+                        info.name to (android.os.Build.VERSION.SDK_INT >= 29 && info.hardwareAccelerated)
+                    },
+                )
+                val keptNames = kept.map { it.first }.toSet()
+                all.filter { it.name in keptNames }
             }
         }
         val builder = ExoPlayer.Builder(context)
@@ -104,7 +104,7 @@ class Media3PlayerEngine(
                     bufferSpec.playbackStartMs,
                     bufferSpec.rebufferStartMs,
                 )
-                .setPrioritizeTimeOverSizeThresholds(playbackConfig.maxCacheMb > 0)
+                .setPrioritizeTimeOverSizeThresholds(playbackConfig.maxCacheMb <= 0)
                 .apply {
                     bufferSpec.targetBufferBytes?.let { setTargetBufferBytes(it) }
                 }
@@ -153,7 +153,12 @@ class Media3PlayerEngine(
 
         override fun onCues(cueGroup: CueGroup) {
             val cues = cueGroup.cues.mapNotNull { it.text?.toString() }.filter { it.isNotBlank() }
-            _state.update { it.copy(subtitleCues = cues) }
+            _state.update {
+                it.copy(
+                    subtitleCues = cues,
+                    subtitleCuePresentationMs = cueGroup.presentationTimeUs.coerceAtLeast(0L) / 1_000L,
+                )
+            }
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -186,7 +191,13 @@ class Media3PlayerEngine(
         pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
         pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
         // Clear any cue text from the previous item before the new stream starts.
-        _state.update { it.copy(subtitleCues = emptyList(), videoFrameRate = 0f) }
+        _state.update {
+            it.copy(
+                subtitleCues = emptyList(),
+                subtitleCuePresentationMs = 0L,
+                videoFrameRate = 0f,
+            )
+        }
         player.trackSelectionParameters = buildBaseTrackSelectionParameters()
         val subtitles = plan.externalSubtitles.mapNotNull { stream ->
             val extension = stream.format?.lowercase()
@@ -262,14 +273,6 @@ class Media3PlayerEngine(
         if (!released.get()) player.setPlaybackSpeed(speed)
     }
 
-    /** Applies runtime-tunable settings; construction-time ones are fixed in buildPlayer. */
-    override fun applyPlaybackSettings(config: EnginePlaybackConfig) {
-        if (released.get()) return
-        player.trackSelectionParameters = buildBaseTrackSelectionParameters(config = config)
-        player.volume = (config.defaultVolumePercent / 100f).coerceIn(0f, 1f)
-        bindNightCompressor(player.audioSessionId, config.nightMode)
-    }
-
     /**
      * Base track-selection parameters rebuilt from the current player state so existing
      * overrides survive: settings only add preferred sizes/languages, never wipe overrides.
@@ -284,6 +287,9 @@ class Media3PlayerEngine(
             }
             EngineConfigMappers.media3MaxAudioChannels(cfg.audioOutputChannels)?.let {
                 builder.setMaxAudioChannelCount(it)
+            }
+            if (cfg.passthroughEnabled) {
+                builder.setPreferredAudioMimeTypes(EngineConfigMappers.media3PassthroughMimeTypes())
             }
             builder.setAudioOffloadPreferences(
                 androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()

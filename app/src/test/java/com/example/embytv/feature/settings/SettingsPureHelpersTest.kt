@@ -1,0 +1,88 @@
+package com.example.embytv.feature.settings
+
+import com.example.embytv.core.settings.AppSettings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SettingsPureHelpersTest {
+
+    @Test
+    fun sliderDelta_appliesPerRowStepsAndClampsToRange() {
+        val base = AppSettings()
+        // Zoom: 50..200, step 5
+        assertEquals(105, applySliderDelta(base, "video/zoom_slider", 5).zoomPercent)
+        assertEquals(50, applySliderDelta(base.copy(zoomPercent = 52), "video/zoom_slider", -5).zoomPercent)
+        assertEquals(200, applySliderDelta(base.copy(zoomPercent = 198), "video/zoom_slider", 5).zoomPercent)
+        // Subtitle size: 80..200, step 5
+        assertEquals(95, applySliderDelta(base, "subtitle/size_slider", -5).subtitleSizePercent)
+        assertEquals(80, applySliderDelta(base.copy(subtitleSizePercent = 82), "subtitle/size_slider", -5).subtitleSizePercent)
+        assertEquals(200, applySliderDelta(base.copy(subtitleSizePercent = 198), "subtitle/size_slider", 5).subtitleSizePercent)
+        // Volume: 0..100, step 5
+        assertEquals(85, applySliderDelta(base, "audio/volume_slider", 5).defaultVolumePercent)
+        assertEquals(0, applySliderDelta(base.copy(defaultVolumePercent = 3), "audio/volume_slider", -5).defaultVolumePercent)
+        assertEquals(100, applySliderDelta(base.copy(defaultVolumePercent = 98), "audio/volume_slider", 5).defaultVolumePercent)
+        // Audio delay: -500..500 ms, step 50
+        assertEquals(50, applySliderDelta(base, "audio/delay_slider", 50).audioDelayMs)
+        assertEquals(-50, applySliderDelta(base, "audio/delay_slider", -50).audioDelayMs)
+        assertEquals(-500, applySliderDelta(base.copy(audioDelayMs = -480), "audio/delay_slider", -50).audioDelayMs)
+        assertEquals(500, applySliderDelta(base.copy(audioDelayMs = 480), "audio/delay_slider", 50).audioDelayMs)
+        // Subtitle delay: -50..50 tenths, step 5
+        assertEquals(5, applySliderDelta(base, "subtitle/delay_slider", 5).subtitleDelayTenths)
+        assertEquals(50, applySliderDelta(base.copy(subtitleDelayTenths = 48), "subtitle/delay_slider", 5).subtitleDelayTenths)
+        assertEquals(-50, applySliderDelta(base.copy(subtitleDelayTenths = -48), "subtitle/delay_slider", -5).subtitleDelayTenths)
+        // Unknown key leaves settings untouched.
+        assertEquals(base, applySliderDelta(base, "unknown", 5))
+    }
+
+    @Test
+    fun sliderStepDefaultsAndRowModel() {
+        val row = SettingsRow.Slider(
+            key = "audio/delay_slider",
+            titleRes = 0,
+            min = -500,
+            max = 500,
+            current = 0,
+            displayValue = "0 ms",
+        )
+        assertEquals(1, row.step)
+    }
+
+    @Test
+    fun dialogReturnRowKey_mapsEveryLocalDialog() {
+        assertEquals("about/check_update", dialogReturnRowKey(SettingsDialog.UpdateCheck))
+        assertEquals("about/licenses", dialogReturnRowKey(SettingsDialog.Licenses))
+        assertEquals("account/clear_history", dialogReturnRowKey(SettingsDialog.ClearHistoryConfirm))
+        assertEquals("account/reset", dialogReturnRowKey(SettingsDialog.ResetSettingsConfirm))
+        assertEquals("account/switch_user", dialogReturnRowKey(SettingsDialog.SwitchUserConfirm))
+    }
+
+    @Test
+    fun deadOrHonestSettings_haveExplicitHintsAndParams() {
+        assertNotNull(settingsRowHintRes("video/hdr", false))
+        assertNotNull(settingsRowHintRes("video/tunnel", false))
+        assertNotNull(settingsRowHintRes("video/non_secure", false))
+        assertNotNull(settingsRowHintRes("audio/delay_slider", false))
+        assertNotNull(settingsRowHintRes("audio/delay_slider", true))
+        assertEquals("mpv only", settingsRowParam("audio/delay_slider", false))
+        assertEquals("--audio-delay", settingsRowParam("audio/delay_slider", true))
+        assertEquals("MediaCodecSelector", settingsRowParam("video/hwdec", false))
+        assertNotNull(settingsRowParam("subtitle/style", false))
+        assertNull(settingsRowParam("playback/kernel", false))
+    }
+
+    @Test
+    fun togglesAndOptions_persistMachineValues() {
+        val base = AppSettings()
+        assertEquals(false, toggleRow(base, "video/tunnel").tunnelEnabled)
+        assertEquals(true, toggleRow(base, "audio/night").nightMode)
+        val mpv = applyOption(base, "playback/kernel", "mpv")
+        assertEquals(com.example.embytv.core.settings.KernelPreference.MPV, mpv.kernel)
+        val surface = applyOption(base, "video/surface", "texture_view")
+        assertEquals(com.example.embytv.core.settings.VideoRenderSurfaceMode.TEXTURE_VIEW, surface.videoRenderSurface)
+        assertEquals(200, applyOption(base, "video/zoom", "200").zoomPercent)
+        assertEquals(30, applyOption(base, "interface/saver", "30").screenSaverMinutes)
+        assertEquals(com.example.embytv.core.settings.AppLanguage.JA, applyOption(base, "interface/language", "ja").appLanguage)
+    }
+}

@@ -47,6 +47,7 @@
     <string name="login_button_connecting">正在连接…</string>
     <string name="login_saved_servers_divider">已保存的服务器</string>
     <string name="login_saved_server_last_today">上次连接 · 今天</string>
+    <string name="login_saved_server_last_yesterday">上次连接 · 1 天前</string>
     <string name="login_saved_server_last_days">上次连接 · %1$d 天前</string>
     <string name="login_footer_brand">Emby for Android TV · %1$s</string>
 
@@ -240,6 +241,9 @@
     <string name="player_next_episode_cancel">取消</string>
     <string name="player_audio_tracks_title">音轨</string>
     <string name="player_subtitle_tracks_title">字幕</string>
+    <string name="player_track_external">外挂</string>
+    <string name="player_track_unnamed">音轨 %1$d</string>
+    <string name="player_subtitle_ass_override_hint">Media3 不会应用 ASS/SSA 样式覆盖，仅 mpv 内核支持；当前字幕按默认样式显示</string>
 
     <string name="settings_title">设置</string>
     <string name="settings_back">返回</string>
@@ -323,8 +327,10 @@
     <string name="settings_hint_resolution">“自动”会按片源与电视能力选择最高输出</string>
     <string name="settings_hint_refresh">匹配片源帧率可消除 24p 影片的抖动</string>
     <string name="settings_hint_surface">TextureView 画面变换更灵活，功耗略高</string>
-    <string name="settings_hint_non_secure">DRM 内容要求安全解码器，仅在播放黑屏或报错时临时开启</string>
-    <string name="settings_hint_tunnel">Android TV 12 及以上可降低延迟并降低功耗</string>
+    <string name="settings_hint_non_secure">系统限制：Media3 未提供非安全解码器开关，仅保存偏好，不改变实际解码</string>
+    <string name="settings_hint_tunnel">系统限制：当前未开放隧道播放接口，仅保存偏好，不影响播放</string>
+    <string name="settings_hint_hdr">系统限制：未开放强制 HDR 切换接口，仅保存偏好，不改变实际输出</string>
+    <string name="settings_hint_audio_delay">仅 mpv 内核下发音频延迟；Media3 暂不支持，仅保存偏好</string>
     <string name="settings_hint_motion_interp">低帧率内容插帧更流畅，可能产生拖影</string>
     <string name="settings_hint_mpv_vo">gpu-next 画质更好，部分电视盒子可能不稳定</string>
     <string name="settings_hint_mpv_gpu">Android 上通常使用 OpenGL，部分设备支持 Vulkan</string>
@@ -332,17 +338,17 @@
     <string name="settings_hint_channels">需要功放或回音壁支持对应声道数</string>
     <string name="settings_hint_passthrough_media3">把 Dolby / DTS 原始码流交给功放解码</string>
     <string name="settings_hint_passthrough_mpv">多数 Android TV 设备不支持原始码流输出</string>
-    <string name="settings_hint_offload">Android TV 12 及以上，播放时让音频 DSP 休眠以省电</string>
+    <string name="settings_hint_offload">仅 Media3 生效（Android TV 12 及以上），让音频 DSP 休眠以省电</string>
     <string name="settings_hint_night">压缩动态范围，缩小爆炸声与对白音量差</string>
     <string name="settings_hint_night_mpv">使用 loudnorm 压缩动态范围</string>
     <string name="settings_hint_sub_lang">片源包含该语言字幕时自动开启</string>
     <string name="settings_hint_sub_forced">显示片源内标记为强制显示的字幕</string>
     <string name="settings_hint_sub_embedded">封装内嵌字幕优先于同名的外挂字幕文件</string>
-    <string name="settings_hint_sub_ass">控制是否保留动画字幕自带的字体与特效</string>
+    <string name="settings_hint_sub_ass">控制 mpv/libass 是否保留动画字幕样式；Media3 下不生效并显示提示</string>
     <string name="settings_hint_sub_delay">字幕比声音慢时调正值</string>
     <string name="settings_hint_interface_motion">首页与页面切换时的过渡动画</string>
     <string name="settings_hint_interface_titles">在海报下方显示标题和剧情简介</string>
-    <string name="settings_hint_network_test">检测到服务器的延迟与可用带宽</string>
+    <string name="settings_hint_network_test">检测服务器连通性与真实延迟</string>
     <string name="settings_hint_export_logs">包含内核版本、轨道选择与解码器信息，便于排查问题</string>
     <string name="settings_test_ok">连接正常 · 延迟 %1$s ms</string>
     <string name="settings_test_failed">连接失败</string>
@@ -412,7 +418,7 @@
     <string name="settings_surface_title">渲染表面</string>
     <string name="settings_surface_surface">SurfaceView（默认）</string>
     <string name="settings_surface_texture">TextureView</string>
-    <string name="settings_hdr_title">HDR 输出</string>
+    <string name="settings_hdr_title">HDR 输出（仅保存偏好）</string>
     <string name="settings_hdr_auto">自动</string>
     <string name="settings_hdr_always">始终开启</string>
     <string name="settings_hdr_off">关闭</string>
@@ -446,7 +452,7 @@
     <string name="settings_passthrough_mpv_title">音频直通（mpv）</string>
     <string name="settings_offload_title">音频离线渲染（Offload）</string>
     <string name="settings_default_volume_title">默认音量</string>
-    <string name="settings_audio_delay_title">音频延迟</string>
+    <string name="settings_audio_delay_title">音频延迟（仅 mpv 生效）</string>
     <string name="settings_night_title">夜间压缩模式</string>
     <string name="settings_sub_lang_title">字幕语言偏好</string>
     <string name="settings_sub_lang_server">跟随服务器默认</string>
@@ -545,4 +551,13 @@
 
     <string name="home_top_bar_focus_hint">顶部栏</string>
     <string name="home_item_detail_open_failed">无法打开详情</string>
+
+    <!-- Stage 6 P0/P1 fixes: user info retry + resource-backed settings toasts -->
+    <string name="settings_user_load_failed_title">用户信息获取失败</string>
+    <string name="settings_toast_clear_search_history">已清除 %1$d 条搜索历史</string>
+    <string name="settings_toast_clear_history">已清除 %1$d 条观看历史</string>
+    <string name="settings_toast_clear_history_truncated">已清除（已达上限）%1$d 条观看历史</string>
+    <string name="settings_toast_clear_history_partial">已清除 %1$d 条，失败 %2$d 条</string>
+    <string name="settings_toast_clear_history_all_failed">清除失败，未删除任何记录</string>
+    <string name="settings_toast_reset_settings">已恢复默认设置</string>
 </resources>

@@ -15,16 +15,33 @@
 
 ### 验收命令（每一阶段都必须通过）
 
-```powershell
-.\gradlew.bat assembleDebug
-.\gradlew.bat assembleRelease
-.\gradlew.bat testDebugUnitTest
+**构建与单元测试只在 GitHub Actions 上运行，禁止在本地执行 Gradle 或修改本地工具链。** 工作流为 `.github/workflows/ci.yml`（`ubuntu-latest`、JDK 17 Temurin、Android SDK），等价命令：
+
+```bash
+./gradlew --no-daemon --stacktrace assembleDebug assembleRelease testDebugUnitTest
 ```
 
-- 完成标准（Stage 6）：三条命令全部通过；release 使用 `minifyEnabled=true` / `shrinkResources=true` 与 `app/proguard-rules.pro`，由本地 debug keystore 签名（不提交生产密钥），APK 位于 `app/build/outputs/apk/release/app-release.apk`，可用 `adb install -r` 侧载。
+- 推送后通过 `GET https://tmdbneko.dpdns.org/gh/api.github.com/repos/NeonNekoMeow/EmbyTV/actions/runs?per_page=1` 核对最新一次运行：`head_sha` 必须等于当前提交、`status=completed`，且只有 `conclusion=success` 才算通过；失败时读取日志修复并重新推送，直到成功。
+- 若该代理接口返回 API `error`（例如白名单仅允许 NeonNekoMeow/Tapir），必须原样报告错误文本并暂停，不得回退本地 Gradle 或伪造结果。
+- 交付报告必须包含最新运行 `head_sha`、`conclusion`、`html_url`；本地静态检查只能描述为静态检查，不能写成“已验证通过”。
 
-- 环境：Windows，`JAVA_HOME=C:\Android\jdk\temurin-17`，`ANDROID_HOME=C:\Android\sdk`。
-- 每完成一个阶段都要实际运行以上两条命令并修复所有编译/测试失败，不能只凭“看起来能编译”就宣称完成。
+### Stage 6 P0/P1 修复补充（强制）
+
+- **Media3 字幕真实渲染**：`Media3PlayerEngine.onCues` 将 cue 文本与 `presentationTimeUs/1000` 写入 `PlayerEngineState.subtitleCues`/`subtitleCuePresentationMs`；`PlayerScreen` 在视频层之上、控制层之下用不可聚焦的 `androidx.media3.ui.SubtitleView` 渲染，全部参数来自起播 `SettingsStore.snapshot()`（`subtitleStyle/subtitleSizePercent/subtitlePosition/subtitleDelayTenths/assOverride`），使用 `CaptionStyleCompat`、`setFractionalTextSize(DEFAULT_TEXT_SIZE_FRACTION * size%)`、`setBottomPaddingFraction(0.08 底 / 0.80 顶)`、`setApplyEmbeddedStyles`；正字幕延迟延迟显示与清除 cue，负延迟即时显示。Media3 无法应用 ASS/SSA 样式覆盖时显示 `player_subtitle_ass_override_hint` 诚实提示；mpv 继续由 libass 直绘。轨道名称（含“外挂”与未命名音轨）全部来自 `strings.xml`。
+- **首页显示偏好**：`applyHomeDisplayPreferences(rows, layout, hideWatched)` 为纯函数；`LIBRARY_FIRST` 仅把非空 `latest:*` 行移到继续观看/接下来看之前并保留未知行相对顺序，行 key 与 `HomeItem.id` 不变；`hideWatched` 本地过滤 `isPlayed` 并隐藏过滤后为空的行（占位行保留）。
+- **设置弹窗与焦点**：`UpdateCheckDialog`/`LicenseDialog` 的 Close、BACK 与外部点击均调用 `SettingsViewModel.dismissUpdateCheck()`/`dismissLicenses()`；弹窗关闭后焦点回到触发它的行（`dialogReturnRowKey`），`lastRowKeyBySection` 同步更新。设置页无 `android.widget.Toast`，清除图片缓存成功走页内 `SettingsToastPill`（`SettingsEvent.IMAGE_CACHE_CLEARED` 仍单次发出以兼容测试）。
+- **应用内语言**：`AppLocale` 持有 `@Volatile` 内存语言，`EmbyTvApplication`/`MainActivity`/`PlayerActivity` 的 `attachBaseContext` 均经 `AppLocale.wrap(base)`（不 `runBlocking`）；`MainActivity` 观察 `SettingsStore.settings.appLanguage`，与当前 holder 不一致时 `AppLocale.apply(application, lang)` 并仅 `recreate()` 一次，不清 `TtlCache`、不重发请求。`values/`、`values-en/`、`values-zh-rTW/`、`values-ja/` 四套 `strings.xml` 键集合与占位符必须完全一致（`ResourceStringsCompletenessTest` 静态校验），设置页 toast 文案经 `SettingsTextProvider` 从资源解析，不保留硬编码中文。
+- **死设置处置（如实生效或明确标注仅保存偏好）**：
+  - 真实生效：`videoRenderSurface` → `PlayerScreen` 按起播快照切换 `SurfaceView`/`TextureView`；`aspect`/`zoomPercent` → Media3 画面容器尺寸 + mpv `video-aspect-override`/`video-zoom`；`refreshRateMode` → `PlayerScreen` 按 `videoFrameRate` 调用 `Display.Mode.preferredDisplayModeId` 并在离开时恢复，mpv `video-sync`；`audioDelayMs` → mpv `--audio-delay`；`nightMode` → Media3 `Compressor`/mpv `loudnorm`；`media3AudioPassthrough`/`mpvAudioPassthrough`/`audioOffload`/`subtitle*`/`showForcedSubtitles`/`preferEmbeddedSubtitles`/`assOverride`/`screenSaverMinutes` 均已接入对应内核或 `IdleSaverController` 屏保。
+  - 明确标注仅保存偏好（系统/Media3 无公开接口，绝不伪造生效）：Media3 下 `audioDelayMs`、`hdrOutput`、`tunnelEnabled`、`allowNonSecureDecoder`；对应标题/`settingsRowHintRes`/`settingsRowParam` 均写明“仅保存偏好/仅 mpv 生效/系统限制”，`AGENTS.md` 与 `docs/stage6-2-fixes.md` 同步记录。`mpvVideoOutput` 不提供 `sdl`。
+  - `EnginePlaybackConfig` 是起播一次性快照契约；`PlayerEngine.applyPlaybackSettings` 已删除（无运行时重下发调用方），`selectDisplayMode`/`keepDecoderList` 均已接线并通过纯 JVM 测试覆盖。
+- **P1 设置项**：切换/聚焦“账户”页签触发 `account/load_user` → `SettingsViewModel.loadCurrentUserIfNeeded()`（使用当前会话 userId，120s 缓存内最多一次 `GET Users/{id}`）；网络/账户分区展示加载中与失败行及可聚焦 `network/retry_info`/`network/retry_user` 重试行；`audio/delay_slider` 补齐 `applySliderDelta` 与步长（音量/缩放/字幕大小/字幕延迟 5，音频延迟 50ms），`SettingsRow.Slider.step` 驱动 LEFT/RIGHT 单次增量并保持区间夹紧。
+- **屏保**：`core/settings/IdleSaverController` 使用注入时钟与单协程 Job，`0` 分钟永不启动，`notifyInteraction()` 重置，`onStop` 暂停隐藏、`onStart` 重置；`MainActivity` 根层 `dispatchKeyEvent` 刷新交互并在屏保显示时消费按键；屏保为纯黑全屏 + 本地 `HH:mm` 时钟（每分钟刷新，无网络、无蓝色），`PlayerActivity` 不启用。
+- **已保存服务器时间文案**：`lastConnectedLabelRes` 区分今天/1 天前/N 天前（`login_saved_server_last_yesterday`），`SavedServerRow` 按 `%1$d` 传入真实天数，不再显示原始占位符。
+- 完成标准（Stage 6）：CI 三条命令全部通过；release 使用 `minifyEnabled=true` / `shrinkResources=true` 与 `app/proguard-rules.pro`，由本地 debug keystore 签名（不提交生产密钥），APK 位于 `app/build/outputs/apk/release/app-release.apk`，可用 `adb install -r` 侧载。
+
+- 环境：Windows 仅用于编辑源码；`JAVA_HOME=C:\Android\jdk\temurin-17`，`ANDROID_HOME=C:\Android\sdk` 仅作参考，不触发本地 Gradle。
+- 每完成一个阶段都要以 GitHub Actions 的实际结果为准并修复所有编译/测试失败，不能只凭“看起来能编译”就宣称完成。
 
 ## 2. 依赖与技术栈约束
 

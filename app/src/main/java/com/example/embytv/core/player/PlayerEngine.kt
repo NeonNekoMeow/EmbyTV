@@ -18,6 +18,8 @@ data class PlayerEngineState(
     val selectedSubtitleTrack: PlayerTrack? = null,
     val videoFrameRate: Float = 0f,
     val subtitleCues: List<String> = emptyList(),
+    /** Presentation time of the latest cue group in stream milliseconds (0 when unknown). */
+    val subtitleCuePresentationMs: Long = 0L,
 )
 
 /** Local picture scaling mode; never triggers network traffic. */
@@ -42,12 +44,6 @@ interface PlayerEngine {
     fun selectSubtitleTrack(track: PlayerTrack?)
     fun setPlaybackSpeed(speed: Float) {}
     fun setResizeMode(mode: VideoResizeMode) {}
-
-    /**
-     * Applies settings-derived runtime parameters that are not fixed at construction time.
-     * Default no-op keeps existing fake engines compiling without changes.
-     */
-    fun applyPlaybackSettings(config: EnginePlaybackConfig) {}
 
     fun release()
 }

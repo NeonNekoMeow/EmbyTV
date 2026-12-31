@@ -55,9 +55,18 @@ data class PlayerUiState(
     val autoPlayNextEnabled: Boolean = true,
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---
     val subtitleCues: List<String> = emptyList(),
+    val subtitleCuePresentationMs: Long = 0L,
     val videoFrameRate: Float = 0f,
     val seekStepMs: Long = 10_000L,
     val videoSurfaceType: String = "surface_view",
+    val refreshRateMode: String = "match_source",
+    val subtitleStyle: String = "default",
+    val subtitleSizePercent: Int = 100,
+    val subtitlePosition: String = "bottom",
+    val subtitleDelayTenths: Int = 0,
+    val assOverride: String = "no",
+    val videoAspect: String = "auto",
+    val videoZoomPercent: Int = 100,
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
@@ -110,9 +119,18 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     isRetrying = isPreparing && error == null && previous.error != null,
     autoPlayNextEnabled = autoPlayNextEnabled,
     subtitleCues = subtitleCues,
+    subtitleCuePresentationMs = subtitleCuePresentationMs,
     videoFrameRate = videoFrameRate,
     seekStepMs = seekStepMs,
     videoSurfaceType = videoSurfaceType,
+    refreshRateMode = refreshRateMode,
+    subtitleStyle = subtitleStyle,
+    subtitleSizePercent = subtitleSizePercent,
+    subtitlePosition = subtitlePosition,
+    subtitleDelayTenths = subtitleDelayTenths,
+    assOverride = assOverride,
+    videoAspect = videoAspect,
+    videoZoomPercent = videoZoomPercent,
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {

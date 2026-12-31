@@ -574,35 +574,35 @@ internal object SettingsHtmlIcons {
  */
 internal fun settingsRowParam(key: String, isMpv: Boolean): String? = when (key) {
     "playback/kernel" -> null
-    "playback/seek_step" -> if (isMpv) "--hr-seek" else "seekForwardIncrementMs"
-    "video/hwdec" -> if (isMpv) "hwdec=mediacodec" else "MediaCodec · c2.*"
+    "playback/seek_step" -> "seekStepMs"
+    "video/hwdec" -> if (isMpv) "hwdec=mediacodec" else "MediaCodecSelector"
     "video/buffer" -> if (isMpv) "cache-secs · demuxer-max-bytes" else "LoadControl · bufferForPlaybackMs"
-    "video/non_secure" -> "setForceAllowNonSecureDecoder"
-    "video/tunnel" -> "setTunnelingEnabled"
+    "video/non_secure" -> "saved-only (OS limit)"
+    "video/tunnel" -> "saved-only (OS limit)"
     "video/motion" -> "--interpolation"
     "video/mpv_vo" -> "--vo"
     "video/mpv_gpu" -> "--gpu-api"
     "video/mpv_tonemap" -> "--tone-mapping"
     "video/mpv_scale" -> "--scale"
-    "video/surface" -> "setVideoSurfaceView"
-    "video/hdr" -> "HDRCapabilities"
-    "video/refresh" -> if (isMpv) "--video-sync=display-resample" else "Display.Mode"
-    "video/aspect" -> if (isMpv) "--video-aspect-override" else "RESIZE_MODE_FIT / ZOOM / FILL"
-    "video/zoom_slider" -> if (isMpv) "--panscan" else "videoScalingMode"
-    "audio/channels" -> if (isMpv) "--audio-channels" else "AudioTrack"
-    "audio/delay_slider" -> if (isMpv) "--audio-delay" else "audioDelayMs"
-    "audio/passthrough_media3" -> "setAudioOffloadPreferences"
-    "audio/passthrough_mpv" -> "--audio-passthrough=dac"
-    "audio/offload" -> "AudioOffloadMode"
-    "audio/night" -> "--af=loudnorm"
-    "subtitle/lang" -> if (isMpv) "--slang" else "TrackSelectionParameters"
+    "video/surface" -> if (isMpv) "libmpv external surface" else "SurfaceView / TextureView"
+    "video/hdr" -> "saved-only (OS limit)"
+    "video/refresh" -> if (isMpv) "--video-sync=display-resample" else "Display.Mode.preferredDisplayModeId"
+    "video/aspect" -> if (isMpv) "--video-aspect-override" else "Media3 container aspect"
+    "video/zoom_slider" -> if (isMpv) "--video-zoom" else "media3VideoContainerSize"
+    "audio/channels" -> if (isMpv) "--audio-channels" else "setMaxAudioChannelCount"
+    "audio/delay_slider" -> if (isMpv) "--audio-delay" else "mpv only"
+    "audio/passthrough_media3" -> "setPreferredAudioMimeTypes"
+    "audio/passthrough_mpv" -> "--audio-spdif"
+    "audio/offload" -> if (isMpv) "media3 only" else "setAudioOffloadPreferences"
+    "audio/night" -> if (isMpv) "--af=loudnorm" else "Compressor"
+    "subtitle/lang" -> "pickSubtitleByLanguage"
     "subtitle/style" -> if (isMpv) "--sub-border-color / --sub-back-color" else "CaptionStyleCompat"
-    "subtitle/size_slider" -> if (isMpv) "--sub-font-size" else "setFractionalTextSize"
+    "subtitle/size_slider" -> if (isMpv) "--sub-scale" else "setFractionalTextSize"
     "subtitle/position" -> if (isMpv) "--sub-pos" else "SubtitleView"
-    "subtitle/forced" -> "C.ROLE_FLAG_FORCED"
-    "subtitle/embedded_first" -> "--subs-with-matching-audio"
-    "subtitle/delay_slider" -> "--sub-delay"
-    "subtitle/ass_override" -> "--sub-ass-override"
+    "subtitle/forced" -> "stream.isForced"
+    "subtitle/embedded_first" -> "isExternal"
+    "subtitle/delay_slider" -> if (isMpv) "--sub-delay" else "cue delay scheduler"
+    "subtitle/ass_override" -> if (isMpv) "--sub-ass-override" else "mpv only"
     else -> null
 }
 
@@ -623,6 +623,7 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "video/surface" -> R.string.settings_hint_surface
     "video/non_secure" -> R.string.settings_hint_non_secure
     "video/tunnel" -> R.string.settings_hint_tunnel
+    "video/hdr" -> R.string.settings_hint_hdr
     "video/motion" -> R.string.settings_hint_motion_interp
     "video/mpv_vo" -> R.string.settings_hint_mpv_vo
     "video/mpv_gpu" -> R.string.settings_hint_mpv_gpu
@@ -632,6 +633,7 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "audio/passthrough_mpv" -> R.string.settings_hint_passthrough_mpv
     "audio/offload" -> R.string.settings_hint_offload
     "audio/night" -> if (isMpv) R.string.settings_hint_night_mpv else R.string.settings_hint_night
+    "audio/delay_slider" -> R.string.settings_hint_audio_delay
     "subtitle/lang" -> R.string.settings_hint_sub_lang
     "subtitle/forced" -> R.string.settings_hint_sub_forced
     "subtitle/embedded_first" -> R.string.settings_hint_sub_embedded

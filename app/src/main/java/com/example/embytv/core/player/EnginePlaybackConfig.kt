@@ -133,6 +133,90 @@ object EngineConfigMappers {
     /** Audio/video sync offset in seconds; 40ms -> 0.04, -40ms -> -0.04. */
     fun audioDelaySeconds(audioDelayMs: Int): Double = audioDelayMs / 1000.0
 
+    /**
+     * Preferred compressed-audio MIME types when Media3 passthrough is enabled. Media3 still
+     * falls back to PCM decoding when the device cannot pass through a codec.
+     */
+    fun media3PassthroughMimeTypes(): List<String> = listOf(
+        "audio/ac3",
+        "audio/eac3",
+        "audio/eac3-joc",
+        "audio/vnd.dts",
+        "audio/vnd.dts.hd",
+        "audio/true-hd",
+    )
+
+    /** Media3 subtitle caption style mapping input (pure, testable). */
+    enum class Media3CaptionStyle { DEFAULT, OUTLINE, TRANSLUCENT_BG, PURE_WHITE }
+
+    fun media3CaptionStyle(mode: SubtitleStyleMode): Media3CaptionStyle = when (mode) {
+        SubtitleStyleMode.DEFAULT -> Media3CaptionStyle.DEFAULT
+        SubtitleStyleMode.OUTLINE -> Media3CaptionStyle.OUTLINE
+        SubtitleStyleMode.TRANSLUCENT_BG -> Media3CaptionStyle.TRANSLUCENT_BG
+        SubtitleStyleMode.PURE_WHITE -> Media3CaptionStyle.PURE_WHITE
+    }
+
+    /**
+     * Platform-neutral CaptionStyleCompat arguments. Edge types match Media3's
+     * CaptionStyleCompat constants: 0 NONE, 1 OUTLINE, 2 DROP_SHADOW, 3 RAISED, 4 DEPRESSED.
+     */
+    data class Media3CaptionStyleSpec(
+        val foregroundArgb: Int,
+        val backgroundArgb: Int,
+        val windowArgb: Int,
+        val edgeType: Int,
+        val edgeColorArgb: Int,
+    )
+
+    fun media3CaptionStyleSpec(mode: SubtitleStyleMode): Media3CaptionStyleSpec = when (mode) {
+        SubtitleStyleMode.DEFAULT -> Media3CaptionStyleSpec(
+            foregroundArgb = 0xFFFFFFFF.toInt(),
+            backgroundArgb = 0x00000000,
+            windowArgb = 0x00000000,
+            edgeType = 1,
+            edgeColorArgb = 0xFF000000.toInt(),
+        )
+        SubtitleStyleMode.OUTLINE -> Media3CaptionStyleSpec(
+            foregroundArgb = 0xFFFFFFFF.toInt(),
+            backgroundArgb = 0x00000000,
+            windowArgb = 0x00000000,
+            edgeType = 1,
+            edgeColorArgb = 0xFF000000.toInt(),
+        )
+        SubtitleStyleMode.TRANSLUCENT_BG -> Media3CaptionStyleSpec(
+            foregroundArgb = 0xFFFFFFFF.toInt(),
+            backgroundArgb = 0x8C000000.toInt(),
+            windowArgb = 0x8C000000.toInt(),
+            edgeType = 0,
+            edgeColorArgb = 0xFF000000.toInt(),
+        )
+        SubtitleStyleMode.PURE_WHITE -> Media3CaptionStyleSpec(
+            foregroundArgb = 0xFFFFFFFF.toInt(),
+            backgroundArgb = 0x00000000,
+            windowArgb = 0x00000000,
+            edgeType = 0,
+            edgeColorArgb = 0xFF000000.toInt(),
+        )
+    }
+
+    /** Fractional text size for SubtitleView; 100% -> 1.0 (clamped to 80..200%). */
+    fun media3SubtitleFraction(subtitleSizePercent: Int): Float =
+        subtitleSizePercent.coerceIn(80, 200) / 100f
+
+    /** Bottom padding fraction for SubtitleView; BOTTOM sits low, TOP pushed down. */
+    fun media3SubtitleBottomPadding(position: SubtitlePositionMode): Float = when (position) {
+        SubtitlePositionMode.BOTTOM -> 0.08f
+        SubtitlePositionMode.TOP -> 0.80f
+    }
+
+    /** Whether embedded cue styling is kept (DEFAULT) or overridden by the caption style. */
+    fun media3ApplyEmbeddedStyles(mode: SubtitleStyleMode): Boolean =
+        mode == SubtitleStyleMode.DEFAULT
+
+    /** Subtitle cue display delay in milliseconds from tenths of a second. */
+    fun subtitleDelayMs(subtitleDelayTenths: Int): Long =
+        subtitleDelayTenths.coerceIn(-50, 50) * 100L
+
     /** mpv `video-zoom`: 100% is exactly mpv's no-zoom default 0.0. */
     fun mpvVideoZoom(zoomPercent: Int): Double = (zoomPercent - 100) / 100.0
 
@@ -216,6 +300,76 @@ object EngineConfigMappers {
         return softwarePrefixes.none { lower.startsWith(it) || lower.contains(it) }
     }
 
+    /**
+     * Remaining wait before a newly arrived cue group should be shown, applying the user's
+     * subtitle delay. Positive delay holds the group (and its clear event) for the configured
+     * milliseconds; negative delay cannot reveal text earlier than the stream emits it, so it
+     * applies immediately (returns 0). Never returns a negative value or more than the delay.
+     */
+    fun subtitleCueDisplayDelayMs(
+        cuePresentationMs: Long,
+        currentPositionMs: Long,
+        subtitleDelayTenths: Int,
+    ): Long {
+        val delayMs = subtitleDelayTenths.coerceIn(-50, 50) * 100L
+        if (delayMs <= 0L) return 0L
+        val target = cuePresentationMs.coerceAtLeast(0L) + delayMs
+        return (target - currentPositionMs.coerceAtLeast(0L)).coerceIn(0L, delayMs)
+    }
+
+    /**
+     * Remaining hold for clearing a cue group after its last presentation time when a positive
+     * subtitle delay is active. Negative or zero delay clears immediately.
+     */
+    fun subtitleCueClearDelayMs(
+        lastPresentationMs: Long,
+        currentPositionMs: Long,
+        subtitleDelayTenths: Int,
+    ): Long {
+        val delayMs = subtitleDelayTenths.coerceIn(-50, 50) * 100L
+        if (delayMs <= 0L || lastPresentationMs <= 0L) return 0L
+        val target = lastPresentationMs + delayMs
+        return (target - currentPositionMs.coerceAtLeast(0L)).coerceIn(0L, delayMs)
+    }
+
+    /**
+     * Media3 video container size (in the same unit as the inputs) for the configured picture
+     * aspect and zoom. AUTO/ORIGINAL keep the full container; 16:9 / 4:3 are fit inside the
+     * container (letterbox/pillarbox) and then scaled by zoomPercent. Pure and testable.
+     */
+    fun media3VideoContainerSize(
+        containerWidth: Float,
+        containerHeight: Float,
+        aspect: AspectSetting,
+        zoomPercent: Int,
+    ): Pair<Float, Float> {
+        if (containerWidth <= 0f || containerHeight <= 0f) return containerWidth to containerHeight
+        val targetAspect = when (aspect) {
+            AspectSetting.RATIO_16_9 -> 16f / 9f
+            AspectSetting.RATIO_4_3 -> 4f / 3f
+            AspectSetting.AUTO, AspectSetting.ORIGINAL -> null
+        }
+        val zoom = zoomPercent.coerceIn(50, 200) / 100f
+        val fitted = if (targetAspect == null) {
+            containerWidth to containerHeight
+        } else {
+            val screenAspect = containerWidth / containerHeight
+            if (screenAspect > targetAspect) {
+                (containerHeight * targetAspect) to containerHeight
+            } else {
+                containerWidth to (containerWidth / targetAspect)
+            }
+        }
+        return (fitted.first * zoom) to (fitted.second * zoom)
+    }
+
+    /** Fixed refresh-rate target for FORCE_60/FORCE_50; 0 means "match the source frame rate". */
+    fun refreshTargetHz(mode: RefreshRateMode): Float = when (mode) {
+        RefreshRateMode.MATCH_SOURCE -> 0f
+        RefreshRateMode.FORCE_60 -> 60f
+        RefreshRateMode.FORCE_50 -> 50f
+    }
+
     /** Display refresh mode selection among supported display modes. */
     data class DisplayModeCandidate(
         val modeId: Int,
@@ -235,23 +389,39 @@ object EngineConfigMappers {
         sourceFps: Float = 0f,
     ): Int? {
         if (candidates.isEmpty()) return null
-        val resolvedTarget = when {
-            targetHz > 0f -> targetHz
-            sourceFps > 0f -> {
-                val multiples = listOf(sourceFps, sourceFps * 2f, sourceFps * 3f)
-                candidates
-                    .flatMap { candidate ->
-                        multiples.map { multiple -> candidate to kotlin.math.abs(candidate.refreshRate - multiple) }
-                    }
-                    .filter { (_, distance) -> distance <= 0.5f }
-                    .minByOrNull { (_, distance) -> distance }
-                    ?.let { (candidate, _) -> return candidate.modeId }
-                    ?: sourceFps
-            }
-            else -> 60f
+        if (targetHz > 0f) {
+            return candidates
+                .minByOrNull { kotlin.math.abs(it.refreshRate - targetHz) }
+                ?.modeId
+        }
+        if (sourceFps > 0f) {
+            val multiples = listOf(sourceFps, sourceFps * 2f, sourceFps * 3f)
+            val best = candidates
+                .flatMap { candidate ->
+                    multiples.map { multiple -> candidate to kotlin.math.abs(candidate.refreshRate - multiple) }
+                }
+                .filter { (_, distance) -> distance <= 0.5f }
+                .minByOrNull { (_, distance) -> distance }
+            if (best != null) return best.first.modeId
         }
         return candidates
-            .minByOrNull { kotlin.math.abs(it.refreshRate - resolvedTarget) }
+            .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
             ?.modeId
+    }
+
+    /** Resolves the display mode id for a refresh-rate preference; null leaves the mode alone. */
+    fun selectDisplayModeForPreference(
+        candidates: List<DisplayModeCandidate>,
+        mode: RefreshRateMode,
+        sourceFps: Float,
+    ): Int? {
+        if (candidates.isEmpty()) return null
+        val targetHz = refreshTargetHz(mode)
+        if (mode == RefreshRateMode.MATCH_SOURCE && sourceFps <= 0f) return null
+        return selectDisplayMode(
+            candidates = candidates,
+            targetHz = targetHz,
+            sourceFps = if (mode == RefreshRateMode.MATCH_SOURCE) sourceFps else 0f,
+        )
     }
 }

@@ -2,8 +2,16 @@
 
 package com.example.embytv.feature.player
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,12 +34,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.text.Cue
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.items
 import androidx.tv.foundation.lazy.list.rememberTvLazyListState
@@ -66,13 +83,22 @@ import com.example.embytv.core.designsystem.component.TvOverscan
 import com.example.embytv.core.designsystem.component.TvScreen
 import com.example.embytv.core.designsystem.modifier.tvFocusable
 import com.example.embytv.core.designsystem.theme.EmbyTvColors
+import com.example.embytv.core.player.EngineConfigMappers
 import com.example.embytv.core.player.PlaybackController
+import com.example.embytv.core.player.PlayerEngineType
 import com.example.embytv.core.player.PlayerEpisode
 import com.example.embytv.core.player.PlayerMenu
 import com.example.embytv.core.player.PlayerTrack
 import com.example.embytv.core.player.VideoResizeMode
 import com.example.embytv.core.detail.ChapterInfo
+import com.example.embytv.core.settings.AspectSetting
+import com.example.embytv.core.settings.AssOverrideMode
+import com.example.embytv.core.settings.RefreshRateMode
+import com.example.embytv.core.settings.SubtitlePositionMode
+import com.example.embytv.core.settings.SubtitleStyleMode
+import com.example.embytv.core.settings.VideoRenderSurfaceMode
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /**
  * Full-screen player UI.
@@ -99,6 +125,50 @@ fun PlayerScreen(
         }
     }
 
+    // Display refresh rate selection from the start-of-playback snapshot; restored on leave.
+    val context = LocalContext.current
+    DisposableEffect(uiState.refreshRateMode, uiState.videoFrameRate) {
+        val activity = context.findActivity()
+        var originalModeId: Int? = null
+        if (activity != null) {
+            runCatching {
+                val display = activity.windowManager.defaultDisplay
+                val candidates = display.supportedModes.map { mode ->
+                    EngineConfigMappers.DisplayModeCandidate(
+                        modeId = mode.modeId,
+                        refreshRate = mode.refreshRate,
+                        width = mode.physicalWidth,
+                        height = mode.physicalHeight,
+                    )
+                }
+                val preference = RefreshRateMode.fromPreference(uiState.refreshRateMode)
+                val modeId = EngineConfigMappers.selectDisplayModeForPreference(
+                    candidates = candidates,
+                    mode = preference,
+                    sourceFps = uiState.videoFrameRate,
+                )
+                if (modeId != null) {
+                    val attrs = activity.window.attributes
+                    originalModeId = attrs.preferredDisplayModeId
+                    if (attrs.preferredDisplayModeId != modeId) {
+                        attrs.preferredDisplayModeId = modeId
+                        activity.window.attributes = attrs
+                    }
+                }
+            }
+        }
+        onDispose {
+            val restore = originalModeId
+            if (activity != null && restore != null) {
+                runCatching {
+                    val attrs = activity.window.attributes
+                    attrs.preferredDisplayModeId = restore
+                    activity.window.attributes = attrs
+                }
+            }
+        }
+    }
+
     // Back closes an open panel/prompt first; only exits the player when nothing is open.
     BackHandler(enabled = uiState.openMenu != PlayerMenu.NONE || uiState.nextEpisodePrompt != null) {
         if (uiState.nextEpisodePrompt != null) {
@@ -113,31 +183,16 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(EmbyTvColors.Background),
     ) {
-        // One persistent SurfaceView is shared by the active engine; switching engines only
-        // rebinds the engine to this surface, so no second surface is ever mounted.
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                SurfaceView(context).apply {
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) {
-                            viewModel.attachSurface(holder.surface)
-                        }
+        // One persistent video surface (SurfaceView or TextureView per start-of-playback
+        // snapshot) is shared by the active engine; switching engines only rebinds the engine.
+        PlayerVideoLayer(uiState = uiState, viewModel = viewModel)
 
-                        override fun surfaceChanged(
-                            holder: SurfaceHolder,
-                            format: Int,
-                            width: Int,
-                            height: Int,
-                        ) = Unit
-
-                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            viewModel.onSurfaceDestroyed()
-                        }
-                    })
-                }
-            },
-        )
+        // Media3 subtitle cues rendered by androidx.media3.ui.SubtitleView above the video and
+        // below the controls; non-focusable and key-transparent so D-pad/menu focus is untouched.
+        // mpv draws subtitles itself via libass and emits no cue list.
+        if (uiState.engineType == PlayerEngineType.MEDIA3) {
+            PlayerSubtitleOverlay(uiState = uiState)
+        }
 
         val showPrimaryControls = uiState.openMenu == PlayerMenu.NONE &&
             uiState.nextEpisodePrompt == null &&
@@ -218,6 +273,175 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
+/**
+ * Video surface: SurfaceView (default) or TextureView per the start-of-playback snapshot.
+ * The render surface is sized for Media3 aspect/zoom; mpv applies aspect/zoom itself.
+ */
+@Composable
+private fun PlayerVideoLayer(
+    uiState: PlayerUiState,
+    viewModel: PlayerViewModel,
+) {
+    val useTextureView = uiState.videoSurfaceType == VideoRenderSurfaceMode.TEXTURE_VIEW.preferenceValue
+    val aspect = AspectSetting.fromPreference(uiState.videoAspect)
+    val applyContainer = uiState.engineType == PlayerEngineType.MEDIA3 &&
+        (aspect != AspectSetting.AUTO || uiState.videoZoomPercent != 100)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val videoModifier = if (applyContainer) {
+            val (w, h) = EngineConfigMappers.media3VideoContainerSize(
+                containerWidth = maxWidth.value,
+                containerHeight = maxHeight.value,
+                aspect = aspect,
+                zoomPercent = uiState.videoZoomPercent,
+            )
+            Modifier.requiredSize(w.coerceAtLeast(1f).dp, h.coerceAtLeast(1f).dp)
+        } else {
+            Modifier.fillMaxSize()
+        }
+        key(uiState.videoSurfaceType) {
+            if (useTextureView) {
+                AndroidView(
+                    modifier = videoModifier,
+                    factory = { context ->
+                        var surface: Surface? = null
+                        TextureView(context).apply {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surfaceTexture: SurfaceTexture,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    val created = Surface(surfaceTexture)
+                                    surface = created
+                                    viewModel.attachSurface(created)
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    surfaceTexture: SurfaceTexture,
+                                    width: Int,
+                                    height: Int,
+                                ) = Unit
+
+                                override fun onSurfaceTextureDestroyed(
+                                    surfaceTexture: SurfaceTexture,
+                                ): Boolean {
+                                    viewModel.onSurfaceDestroyed()
+                                    surface?.release()
+                                    surface = null
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+                            }
+                        }
+                    },
+                    onRelease = { view ->
+                        viewModel.onSurfaceDestroyed()
+                        view.surfaceTextureListener = null
+                    },
+                )
+            } else {
+                AndroidView(
+                    modifier = videoModifier,
+                    factory = { context ->
+                        SurfaceView(context).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    viewModel.attachSurface(holder.surface)
+                                }
+
+                                override fun surfaceChanged(
+                                    holder: SurfaceHolder,
+                                    format: Int,
+                                    width: Int,
+                                    height: Int,
+                                ) = Unit
+
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    viewModel.onSurfaceDestroyed()
+                                }
+                            })
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Media3 subtitle cue overlay. Cues come from the playback-start snapshot; positive subtitle
+ * delay schedules cue/clear updates, negative/zero show immediately. Non-focusable.
+ */
+@Composable
+private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
+    val styleMode = SubtitleStyleMode.fromPreference(uiState.subtitleStyle)
+    val positionMode = SubtitlePositionMode.fromPreference(uiState.subtitlePosition)
+    val delayMs = EngineConfigMappers.subtitleDelayMs(uiState.subtitleDelayTenths)
+    var displayedCues by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    LaunchedEffect(uiState.subtitleCues, uiState.subtitleCuePresentationMs, delayMs) {
+        val incoming = uiState.subtitleCues
+        if (delayMs > 0L && incoming != displayedCues) {
+            delay(delayMs)
+        }
+        displayedCues = incoming
+    }
+
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            SubtitleView(context).apply {
+                setViewType(SubtitleView.VIEW_TYPE_CANVAS)
+                isFocusable = false
+                isClickable = false
+                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        },
+        update = { view ->
+            val spec = EngineConfigMappers.media3CaptionStyleSpec(styleMode)
+            view.setStyle(
+                CaptionStyleCompat(
+                    spec.foregroundArgb,
+                    spec.backgroundArgb,
+                    spec.windowArgb,
+                    spec.edgeType,
+                    spec.edgeColorArgb,
+                    Typeface.DEFAULT,
+                ),
+            )
+            view.setApplyEmbeddedStyles(EngineConfigMappers.media3ApplyEmbeddedStyles(styleMode))
+            view.setFractionalTextSize(
+                SubtitleView.DEFAULT_TEXT_SIZE_FRACTION *
+                    EngineConfigMappers.media3SubtitleFraction(uiState.subtitleSizePercent),
+            )
+            view.setBottomPaddingFraction(
+                EngineConfigMappers.media3SubtitleBottomPadding(positionMode),
+            )
+            view.setCues(
+                displayedCues.map { text ->
+                    Cue.Builder().setText(text).build()
+                },
+            )
+        },
+    )
 }
 
 @Composable
@@ -327,6 +551,13 @@ private fun PlayerControls(
                     color = Color.White.copy(alpha = 0.8f),
                 )
             }
+            if (shouldShowAssOverrideHint(uiState)) {
+                Text(
+                    text = stringResource(R.string.player_subtitle_ass_override_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.8f),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.weight(1f))
@@ -402,7 +633,7 @@ private fun PlayerControls(
                     focusedContainerColor = Color(0x33FFFFFF),
                     onClickLabel = stringResource(R.string.player_seek_bar_label),
                 )
-                .onKeyEvent { event -> handleSeekKey(event, viewModel) },
+                .onKeyEvent { event -> handleSeekKey(event, viewModel, uiState.seekStepMs) },
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
@@ -422,7 +653,7 @@ private fun PlayerControls(
         ) {
             TvButton(
                 text = stringResource(R.string.player_rewind_15s),
-                onClick = { viewModel.previewSeekBy(-PlaybackController.SEEK_STEP_MILLIS) },
+                onClick = { viewModel.previewSeekBy(-uiState.seekStepMs) },
                 enabled = uiState.seekEnabled,
             )
             TvButton(
@@ -437,7 +668,7 @@ private fun PlayerControls(
             )
             TvButton(
                 text = stringResource(R.string.player_forward_15s),
-                onClick = { viewModel.previewSeekBy(PlaybackController.SEEK_STEP_MILLIS) },
+                onClick = { viewModel.previewSeekBy(uiState.seekStepMs) },
                 enabled = uiState.seekEnabled,
             )
             TvButton(
@@ -778,15 +1009,24 @@ private fun TracksPanelBody(
     }
 }
 
+/** True when Media3 is playing an external subtitle and ASS override cannot apply there. */
+internal fun shouldShowAssOverrideHint(uiState: PlayerUiState): Boolean =
+    uiState.engineType == PlayerEngineType.MEDIA3 &&
+        uiState.assOverride != AssOverrideMode.NO_OVERRIDE.preferenceValue &&
+        uiState.selectedSubtitleTrack?.isExternal == true
+
+@Composable
 private fun trackDisplayName(track: PlayerTrack): String {
+    val externalLabel = stringResource(R.string.player_track_external)
+    val unnamedLabel = stringResource(R.string.player_track_unnamed, track.embyIndex)
     val title = track.title.ifBlank { track.language ?: "" }
     val suffix = buildList {
         if (track.language != null && !track.title.contains(track.language, ignoreCase = true)) {
             add(track.language)
         }
-        if (track.isExternal) add("外挂")
+        if (track.isExternal) add(externalLabel)
     }.joinToString(" · ")
-    return if (suffix.isBlank()) title.ifBlank { "音轨 ${track.embyIndex}" } else "$title ($suffix)"
+    return if (suffix.isBlank()) title.ifBlank { unnamedLabel } else "$title ($suffix)"
 }
 
 @Composable
@@ -1128,17 +1368,18 @@ private fun PlayerErrorState(
 private fun handleSeekKey(
     event: KeyEvent,
     viewModel: PlayerViewModel,
+    seekStepMs: Long,
 ): Boolean = when (event.nativeKeyEvent.keyCode) {
     android.view.KeyEvent.KEYCODE_DPAD_LEFT,
     android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
     -> {
-        viewModel.previewSeekBy(-PlaybackController.SEEK_STEP_MILLIS)
+        viewModel.previewSeekBy(-seekStepMs)
         true
     }
     android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
     android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
     -> {
-        viewModel.previewSeekBy(PlaybackController.SEEK_STEP_MILLIS)
+        viewModel.previewSeekBy(seekStepMs)
         true
     }
     else -> false

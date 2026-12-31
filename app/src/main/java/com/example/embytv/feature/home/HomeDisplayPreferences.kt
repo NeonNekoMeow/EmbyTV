@@ -37,12 +37,11 @@ fun applyHomeDisplayPreferences(
     }
     return when (layout) {
         HomeLayoutMode.LIBRARY_FIRST -> {
+            // Move non-empty LATEST library rows ahead of everything else (resume/next-up and
+            // any future/unrecognized row type stay in their original relative order).
             val latestRows = filtered.filter { it.type == HomeRowType.LATEST }
-            val leadingRows = filtered.filterNot { it.type == HomeRowType.LATEST }
-            // Keep resume/next-up before latest inside the leading group; library rows move up.
-            val resume = leadingRows.filter { it.type == HomeRowType.RESUME }
-            val nextUp = leadingRows.filter { it.type == HomeRowType.NEXT_UP }
-            resume + nextUp + latestRows
+            val otherRows = filtered.filterNot { it.type == HomeRowType.LATEST }
+            latestRows + otherRows
         }
         HomeLayoutMode.STANDARD, HomeLayoutMode.COMPACT -> filtered
     }

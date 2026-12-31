@@ -20,6 +20,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,8 @@ class SettingsViewModel @Inject constructor(
     private val clock: MonotonicClock,
     private val networkTypeProvider: NetworkTypeProvider = NetworkTypeProvider.NONE,
     private val searchHistoryStore: SearchHistoryStore = com.example.embytv.core.library.InMemorySearchHistoryStore(),
+    private val textProvider: SettingsTextProvider = SettingsTextProvider.DEFAULT,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -70,6 +73,7 @@ class SettingsViewModel @Inject constructor(
     private val logExportInFlight = AtomicBoolean(false)
     private val connectionTestInFlight = AtomicBoolean(false)
     private val clearHistoryInFlight = AtomicBoolean(false)
+    private val clearImageCacheInFlight = AtomicBoolean(false)
     private var started = false
     private var currentUserLoadedFor: String? = null
 
@@ -160,10 +164,17 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Lazy Account-tab user load using the current persisted session's userId. */
+    fun loadCurrentUserIfNeeded() {
+        loadCurrentUserIfNeeded(sessionProvider.currentSnapshot().session?.userId.orEmpty())
+    }
+
     /** Lazy Account-tab user load: at most one GET per user per 120s cache window. */
     fun loadCurrentUserIfNeeded(userId: String) {
         if (userId.isBlank()) return
-        if (currentUserLoadedFor == userId && !_uiState.value.userLoadFailed) return
+        // One request per user per page lifetime (within the 120s cache window); a failure is
+        // retried only via retryUserLoad(), which clears this marker explicitly.
+        if (currentUserLoadedFor == userId) return
         if (_uiState.value.isLoadingUser) return
         currentUserLoadedFor = userId
         _uiState.update { it.copy(isLoadingUser = true, userLoadFailed = false) }
@@ -273,7 +284,7 @@ class SettingsViewModel @Inject constructor(
         if (userId.isBlank()) return
         viewModelScope.launch {
             val outcome = searchHistoryStore.clearForUser(userId)
-            showToast(CLEAR_SEARCH_HISTORY_TOAST_PREFIX + outcome.clearedCount)
+            showToast(textProvider.clearSearchHistory(outcome.clearedCount))
         }
     }
 
@@ -310,14 +321,13 @@ class SettingsViewModel @Inject constructor(
                 )
                 val message = when {
                     result.clearedCount == 0 && result.failedCount > 0 ->
-                        CLEAR_HISTORY_ALL_FAILED_TOAST
+                        textProvider.clearHistoryAllFailed()
                     result.failedCount > 0 ->
-                        CLEAR_HISTORY_PARTIAL_TOAST_PREFIX + result.clearedCount +
-                            CLEAR_HISTORY_PARTIAL_TOAST_MIDDLE + result.failedCount
+                        textProvider.clearHistoryPartial(result.clearedCount, result.failedCount)
                     result.truncated ->
-                        CLEAR_HISTORY_TRUNCATED_TOAST_PREFIX + result.clearedCount
+                        textProvider.clearHistoryTruncated(result.clearedCount)
                     else ->
-                        CLEAR_HISTORY_TOAST_PREFIX + result.clearedCount
+                        textProvider.clearHistory(result.clearedCount)
                 }
                 _uiState.update {
                     it.copy(isClearingHistory = false, dialog = null, toast = SettingsToast(incrementToastId(), message))
@@ -327,7 +337,11 @@ class SettingsViewModel @Inject constructor(
             } catch (error: Throwable) {
                 DiagnosticLog.w(TAG, "Clear history failed: ${error.javaClass.simpleName}")
                 _uiState.update {
-                    it.copy(isClearingHistory = false, dialog = null, toast = SettingsToast(incrementToastId(), CLEAR_HISTORY_ALL_FAILED_TOAST))
+                    it.copy(
+                        isClearingHistory = false,
+                        dialog = null,
+                        toast = SettingsToast(incrementToastId(), textProvider.clearHistoryAllFailed()),
+                    )
                 }
             } finally {
                 clearHistoryInFlight.set(false)
@@ -344,6 +358,20 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { it.copy(dialog = SettingsDialog.Licenses) }
     }
 
+    /** Closes the local update-check dialog (Close button, BACK or outside tap). */
+    fun dismissUpdateCheck() {
+        if (_uiState.value.dialog == SettingsDialog.UpdateCheck) {
+            _uiState.update { it.copy(dialog = null) }
+        }
+    }
+
+    /** Closes the local open-source licenses dialog (Close button, BACK or outside tap). */
+    fun dismissLicenses() {
+        if (_uiState.value.dialog == SettingsDialog.Licenses) {
+            _uiState.update { it.copy(dialog = null) }
+        }
+    }
+
     fun resetSettingsRequested() {
         _uiState.update { it.copy(dialog = SettingsDialog.ResetSettingsConfirm) }
     }
@@ -356,7 +384,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsStore.resetToDefaults()
             _uiState.update {
-                it.copy(dialog = null, toast = SettingsToast(incrementToastId(), RESET_TOAST))
+                it.copy(
+                    dialog = null,
+                    toast = SettingsToast(incrementToastId(), textProvider.resetSettings()),
+                )
             }
         }
     }
@@ -399,19 +430,43 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { it.copy(toast = SettingsToast(incrementToastId(), text)) }
     }
 
-    /** Clears Coil memory + disk cache; guarded by a 3s monotonic cooldown against rapid OK. */
+    /**
+     * Clears Coil memory + disk cache off the main thread; guarded by an in-flight lock and a
+     * 3s monotonic cooldown against rapid OK presses. Reports success via the in-page toast pill.
+     */
     fun clearImageCache() {
+        if (_uiState.value.isClearingImageCache) return
+        if (!clearImageCacheInFlight.compareAndSet(false, true)) return
         val now = clock.nowMillis()
         val lastAccepted = lastClearCacheAcceptedAt
-        if (lastAccepted != null && now - lastAccepted < CLEAR_CACHE_COOLDOWN_MILLIS) return
+        if (lastAccepted != null && now - lastAccepted < CLEAR_CACHE_COOLDOWN_MILLIS) {
+            clearImageCacheInFlight.set(false)
+            return
+        }
         lastClearCacheAcceptedAt = now
         _uiState.update { it.copy(isClearingImageCache = true) }
-        try {
-            imageCacheCleaner.clearAll()
-            DiagnosticLog.i(TAG, "Image cache cleared")
-            _events.tryEmit(SettingsEvent.IMAGE_CACHE_CLEARED)
-        } finally {
-            _uiState.update { it.copy(isClearingImageCache = false) }
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) { imageCacheCleaner.clearAll() }
+                DiagnosticLog.i(TAG, "Image cache cleared")
+                _events.tryEmit(SettingsEvent.IMAGE_CACHE_CLEARED)
+                _uiState.update {
+                    it.copy(
+                        isClearingImageCache = false,
+                        toast = SettingsToast(incrementToastId(), textProvider.imageCacheCleared()),
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                DiagnosticLog.w(TAG, "Image cache clear failed: ${error.javaClass.simpleName}")
+                _uiState.update { it.copy(isClearingImageCache = false) }
+            } finally {
+                clearImageCacheInFlight.set(false)
+                if (_uiState.value.isClearingImageCache) {
+                    _uiState.update { it.copy(isClearingImageCache = false) }
+                }
+            }
         }
     }
 
@@ -506,13 +561,6 @@ class SettingsViewModel @Inject constructor(
     companion object {
         const val CLEAR_CACHE_COOLDOWN_MILLIS: Long = 3_000L
         const val CONNECTION_TEST_COOLDOWN_MILLIS: Long = 2_000L
-        const val CLEAR_SEARCH_HISTORY_TOAST_PREFIX: String = "已清除 "
-        const val CLEAR_HISTORY_TOAST_PREFIX: String = "已清除 "
-        const val CLEAR_HISTORY_TRUNCATED_TOAST_PREFIX: String = "已清除（已达上限）"
-        const val CLEAR_HISTORY_PARTIAL_TOAST_PREFIX: String = "已清除 "
-        const val CLEAR_HISTORY_PARTIAL_TOAST_MIDDLE: String = " 条，失败 "
-        const val CLEAR_HISTORY_ALL_FAILED_TOAST: String = "清除失败，未删除任何记录"
-        const val RESET_TOAST: String = "已恢复默认设置"
         private const val TAG: String = "Settings"
     }
 }

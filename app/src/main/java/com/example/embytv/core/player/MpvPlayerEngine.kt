@@ -274,11 +274,6 @@ class MpvPlayerEngine(
         if (!released.get() && initialized) applyResizeMode()
     }
 
-    /** Applies runtime-tunable settings; init-only options are fixed at first prepare. */
-    override fun applyPlaybackSettings(config: EnginePlaybackConfig) {
-        if (!released.get() && initialized) applyMpvRuntimeProperties()
-    }
-
     private fun applyResizeMode() {
         when (resizeMode) {
             VideoResizeMode.FIT -> {

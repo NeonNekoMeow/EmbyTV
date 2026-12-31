@@ -219,6 +219,7 @@ private fun rememberVideoGroups(settings: AppSettings): List<SettingsGroup> {
                         max = 200,
                         current = settings.zoomPercent,
                         displayValue = zoomDisplay,
+                        step = 5,
                     ),
                     SettingsRow.Select(
                         key = "video/refresh",
@@ -381,6 +382,7 @@ private fun rememberAudioGroups(settings: AppSettings): List<SettingsGroup> {
                         max = 100,
                         current = settings.defaultVolumePercent,
                         displayValue = volumeDisplay,
+                        step = 5,
                     ),
                     SettingsRow.Slider(
                         key = "audio/delay_slider",
@@ -389,6 +391,7 @@ private fun rememberAudioGroups(settings: AppSettings): List<SettingsGroup> {
                         max = 500,
                         current = settings.audioDelayMs,
                         displayValue = delayDisplay,
+                        step = 50,
                     ),
                     SettingsRow.Toggle(
                         key = "audio/night",
@@ -483,6 +486,7 @@ private fun rememberSubtitleGroups(settings: AppSettings): List<SettingsGroup> {
                         max = 200,
                         current = settings.subtitleSizePercent,
                         displayValue = sizeDisplay,
+                        step = 5,
                     ),
                     SettingsRow.Select(
                         key = "subtitle/position",
@@ -512,6 +516,7 @@ private fun rememberSubtitleGroups(settings: AppSettings): List<SettingsGroup> {
                         max = 50,
                         current = settings.subtitleDelayTenths,
                         displayValue = delayDisplay,
+                        step = 5,
                     ),
                 ),
             ),
@@ -627,32 +632,59 @@ private fun rememberNetworkGroups(uiState: SettingsUiState): List<SettingsGroup>
         "cellular" -> stringResource(R.string.settings_network_cellular)
         else -> stringResource(R.string.settings_network_none)
     }
+    val loadingText = stringResource(R.string.settings_about_server_loading)
+    val retryText = stringResource(R.string.settings_about_retry)
     return remember(uiState.connectionTestInProgress, uiState.connectionTestFailed,
         uiState.connectionTestResult, uiState.networkLabel, uiState.localIp,
-        connectionDisplay, networkDisplay,
+        uiState.isLoadingSystemInfo, uiState.systemInfoFailed,
+        connectionDisplay, networkDisplay, loadingText, retryText,
     ) {
         listOf(
             SettingsGroup(
                 titleRes = R.string.settings_group_network_server,
-                rows = listOf(
-                    SettingsRow.Action(
-                        key = "network/test",
-                        titleRes = R.string.settings_test_connection_title,
-                        displayValue = connectionDisplay,
-                        showsOnlineDot = uiState.connectionTestResult.isNotBlank() &&
-                            !uiState.connectionTestFailed,
-                    ),
-                    SettingsRow.Info(
-                        key = "network/transport",
-                        titleRes = R.string.settings_transport_title,
-                        displayValue = networkDisplay,
-                    ),
-                    SettingsRow.Info(
-                        key = "network/ip",
-                        titleRes = R.string.settings_ip_title,
-                        displayValue = uiState.localIp,
-                    ),
-                ),
+                rows = buildList {
+                    add(
+                        SettingsRow.Action(
+                            key = "network/test",
+                            titleRes = R.string.settings_test_connection_title,
+                            displayValue = connectionDisplay,
+                            showsOnlineDot = uiState.connectionTestResult.isNotBlank() &&
+                                !uiState.connectionTestFailed,
+                        ),
+                    )
+                    add(
+                        SettingsRow.Info(
+                            key = "network/transport",
+                            titleRes = R.string.settings_transport_title,
+                            displayValue = networkDisplay,
+                        ),
+                    )
+                    add(
+                        SettingsRow.Info(
+                            key = "network/ip",
+                            titleRes = R.string.settings_ip_title,
+                            displayValue = uiState.localIp,
+                        ),
+                    )
+                    if (uiState.isLoadingSystemInfo) {
+                        add(
+                            SettingsRow.Info(
+                                key = "network/system_info_loading",
+                                titleRes = R.string.settings_server_title,
+                                displayValue = loadingText,
+                            ),
+                        )
+                    }
+                    if (uiState.systemInfoFailed) {
+                        add(
+                            SettingsRow.Action(
+                                key = "network/retry_info",
+                                titleRes = R.string.settings_about_server_failed,
+                                displayValue = retryText,
+                            ),
+                        )
+                    }
+                },
             ),
         )
     }
@@ -665,22 +697,49 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
     )
     val searchCount = uiState.recentSearches.size.toString()
     val searchCountDisplay = stringResource(R.string.settings_value_entries, searchCount)
-    return remember(uiState.userName, uiState.isAdmin, uiState.recentSearches, adminDisplay, searchCountDisplay) {
+    val loadingText = stringResource(R.string.settings_about_server_loading)
+    val retryText = stringResource(R.string.settings_about_retry)
+    return remember(uiState.userName, uiState.isAdmin, uiState.recentSearches,
+        uiState.isLoadingUser, uiState.userLoadFailed,
+        adminDisplay, searchCountDisplay, loadingText, retryText,
+    ) {
         listOf(
             SettingsGroup(
                 titleRes = R.string.settings_group_account_profile,
-                rows = listOf(
-                    SettingsRow.Info(
-                        key = "account/name",
-                        titleRes = R.string.settings_user_name_title,
-                        displayValue = uiState.userName,
-                    ),
-                    SettingsRow.Info(
-                        key = "account/role",
-                        titleRes = R.string.settings_role_title,
-                        displayValue = adminDisplay,
-                    ),
-                ),
+                rows = buildList {
+                    add(
+                        SettingsRow.Info(
+                            key = "account/name",
+                            titleRes = R.string.settings_user_name_title,
+                            displayValue = uiState.userName,
+                        ),
+                    )
+                    add(
+                        SettingsRow.Info(
+                            key = "account/role",
+                            titleRes = R.string.settings_role_title,
+                            displayValue = adminDisplay,
+                        ),
+                    )
+                    if (uiState.isLoadingUser) {
+                        add(
+                            SettingsRow.Info(
+                                key = "account/user_loading",
+                                titleRes = R.string.settings_user_name_title,
+                                displayValue = loadingText,
+                            ),
+                        )
+                    }
+                    if (uiState.userLoadFailed) {
+                        add(
+                            SettingsRow.Action(
+                                key = "network/retry_user",
+                                titleRes = R.string.settings_user_load_failed_title,
+                                displayValue = retryText,
+                            ),
+                        )
+                    }
+                },
             ),
             SettingsGroup(
                 titleRes = R.string.settings_group_account_data,

@@ -15,6 +15,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import com.example.embytv.core.designsystem.theme.EmbyTvTheme
 import com.example.embytv.core.logging.DiagnosticLog
+import com.example.embytv.core.settings.AppLocale
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -27,6 +28,10 @@ import dagger.hilt.android.AndroidEntryPoint
 class PlayerActivity : ComponentActivity() {
 
     private val viewModel: PlayerViewModel by viewModels()
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
