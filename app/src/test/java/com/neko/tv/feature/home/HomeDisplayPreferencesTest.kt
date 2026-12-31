@@ -86,8 +86,8 @@ class HomeDisplayPreferencesTest {
         val emptyLatest = row("latest:u1:libEmpty", HomeRowType.LATEST, emptyList())
         val input = listOf(resume, placeholder, emptyLatest)
         val result = applyHomeDisplayPreferences(input, HomeLayoutMode.LIBRARY_FIRST, hideWatched = true)
-        // Only loaded non-empty LATEST rows move; placeholders/empty rows keep original order.
-        assertEquals(listOf("resume:u1", "latest:u1:libZ", "latest:u1:libEmpty"), result.map { it.key })
+        // Empty non-placeholder rows are hidden; placeholders stay in their original relative order.
+        assertEquals(listOf("resume:u1", "latest:u1:libZ"), result.map { it.key })
         assertTrue(result[1].isPlaceholder)
     }
 

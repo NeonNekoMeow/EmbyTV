@@ -824,6 +824,7 @@ class PlaybackEnhancementsTest {
         // First failure: DirectPlay -> transcode (same kernel).
         factory.latest().emitError()
         waitFor("transcode plan") { controller.state.value.plan?.isDirectPlay == false }
+        waitFor("transcode reload settled") { !controller.state.value.isReloadingStream }
         assertEquals(2, repository.playbackInfoRequests.size)
 
         // Second failure: AUTO one-shot mpv fallback, reusing the plan (no new PlaybackInfo).

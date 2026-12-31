@@ -149,6 +149,8 @@ class PlaybackProtectionTest {
 
         factory.latest().emitError()
         waitFor("transcode fallback plan") { controller.state.value.plan?.isDirectPlay == false }
+        // Errors emitted while the reloaded stream is still switching are intentionally ignored.
+        waitFor("transcode reload settled") { !controller.state.value.isReloadingStream }
         assertEquals(2, repository.playbackInfoRequests.size)
         assertEquals(false, repository.directPlayFlags[1])
         assertTrue(controller.state.value.fallbackNoticeActive)
