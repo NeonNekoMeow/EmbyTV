@@ -141,7 +141,7 @@ com.example.embytv
 │   ├── player/                 PlayerEngineType、PlayerEngine、Media3PlayerEngine、MpvPlayerEngine、MpvBridge/MpvLibBridge、PlayerEngineFactory、PlaybackRepository、PlaybackSessionPlan、DeviceProfiles、PlaybackStreamResolver、MpvTrackMapper、DirectPlayFallbackPolicy、SeekDebouncer、ProgressReporter、PlayerPreferences、PlaybackController
 │   ├── network/                EmbyApi、拦截器、DTO、URL 构建、日志脱敏、NetworkRequestLimiter（Semaphore(4)）、Hilt NetworkModule
 │   │   └── cache/              TtlCache、EmbyCacheTtls
-│   └── designsystem/           TvLayoutDefaults、theme/、TvScreen、TvButton、TvTextField、TvPosterCard、TvPlaceholderScreen、TvFocusable
+│   └── designsystem/           TvLayoutDefaults、theme/、TvScreen、TvButton、TvTextField、TvPosterCard、TvFocusable
 └── feature/
     ├── home/                   HomeViewModel + HomeUiState + HomeScreen/HomeRoute（含海报卡片与焦点恢复；媒体库海报行/继续观看/接下来看）
     ├── login/                  LoginViewModel + LoginUiState + LoginScreen/LoginRoute（两步登录流程）
