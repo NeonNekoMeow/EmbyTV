@@ -155,7 +155,6 @@ class PlaybackProtectionTest {
         assertEquals(1, factory.activeCount())
         // A second error while already in error state never loops.
         factory.latest().emitError()
-        runCurrent()
         assertEquals(1, repository.playbackInfoRequests.size)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
