@@ -193,6 +193,11 @@ fun PlayerScreen(
         if (seekDeltaSeconds != null) {
             delay(900L)
             seekDeltaVisible = false
+            // Keep the delta text in the layout during the 0.25s fade-out, then remove it so the
+            // bubble shrinks back to the current-time width (no trailing blank space / 14dp gap).
+            // A newer seek cancels this coroutine via the token key before the clear runs.
+            if (motion) delay(250L)
+            seekDeltaSeconds = null
         }
     }
 

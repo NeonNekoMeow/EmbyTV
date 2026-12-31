@@ -17,7 +17,7 @@
 - HUD：整层 0.3s 淡入淡出；隐藏时不可聚焦、不参与按键；顶部 360px / 底部 560px scrim。
 - 顶部栏（返回圆形按钮 76px / 标题 46px + 副标题 26px / 真实音轨徽章 / 播放信息圆形按钮 76px）；`fallbackNotice`、`unsupportedSubtitleHint`、ASS override 提示保留为标题下小字，全部来自 `strings.xml`。不显示无真实来源的分辨率/HDR/Audio 徽章。
 - 底部栏：`正在播放/已暂停 · <b>当前标题</b>`（`buildAnnotatedString`）、当前/总时长、60px 进度条（轨道 10→14px、knob 26px→1.3× + 18% 光晕）、居中 5 个圆形按钮（播放/暂停主按钮 108px/46px，其余 88px/36px，间距 26px，`zIndex` 聚焦置顶）。图标全部来自本地 `PhosphorBoldIcons`（补充 `CaretLeft`、`Info`、`SpeakerHigh`、`Monitor`、`DotsThree`）。
-- 进度气泡：按原型 `.bubble` `top: 76px` 位于进度条与按钮行之间；水平锚点夹在 8%..92%，显示当前时间与 `+N 秒 / −N 秒` 增量（0.25s 淡出，900ms 后隐藏，无移动为空）；焦点/左右 seek 防抖与 `PlaybackProtectionTest` 契约保持不变。
+- 进度气泡：按原型 `.bubble` `top: 76px` 位于进度条与按钮行之间；水平锚点夹在 8%..92%，显示当前时间与 `+N 秒 / −N 秒` 增量（无移动为空）；增量 900ms 后开始 0.25s 淡出，**淡出结束后从布局中移除增量文本及其 14dp 间距**，气泡收缩为仅当前时间宽度（`LocalTvMotionEnabled=false` 时淡出 0ms 并立即移除，不残留空白；淡出期间新 seek 通过 `seekDeltaToken` 取消旧清理并重新显示）；气泡宽度变化后 `onSizeChanged` 更新 `bubbleWidthPx`，`bubbleX` 夹紧定位保持稳定；焦点/左右 seek 防抖与 `PlaybackProtectionTest` 契约保持不变。
 - Toast：顶部居中，`#F0F0F5` 胶囊 + `#101014` 文字，1600ms；播放/暂停、字幕/音轨/倍速/画面比例/内核/选集切换均提示。
 - 缓冲圈：居中 96px/8px 白色 20% 底环 + 110° 旋转弧（1s linear），淡入 0.2s，无文字，仅 `contentDescription`；显示条件 `isBuffering || isPreparing || isReloadingStream || isTrackSwitching`。
 - 右侧面板：全屏 `rgba(0,0,0,.38)` 遮罩 + 贴右 800px 全高面板（padding 70/60/60、`rgba(26,26,31,.8)`、左侧 1px 白 10% 线、阴影），translateX 104%→0 0.38s。选项行 min-height 92px / radius 24px / 名称 32px / tag 19px / 右侧值 26px + 绿色对勾；当前项对勾常驻，danger 行 `#FF5A52`（聚焦 `#D92A22`）；焦点背景/文字/标签/对勾均使用同一 200ms `PlayerProtoEase` 动画同步过渡。
