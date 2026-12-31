@@ -99,6 +99,30 @@ object NetworkModule {
     @Singleton
     fun provideEmbyApi(retrofit: Retrofit): EmbyApi = retrofit.create(EmbyApi::class.java)
 
+    /**
+     * Dedicated TMDB client: a separate OkHttp/Retrofit stack without the Emby base-URL/auth
+     * interceptors so Emby tokens are never attached to or logged for TMDB requests.
+     */
+    @Provides
+    @Singleton
+    fun provideTmdbApi(
+        json: Json,
+        timeouts: NetworkTimeouts,
+    ): com.neko.tv.core.tmdb.TmdbApi {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(timeouts.connectSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeouts.readSeconds, TimeUnit.SECONDS)
+            .writeTimeout(timeouts.writeSeconds, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+        return Retrofit.Builder()
+            .baseUrl("https://api.themoviedb.org/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.neko.tv.core.tmdb.TmdbApi::class.java)
+    }
+
     @Provides
     @Singleton
     fun provideImageLoader(

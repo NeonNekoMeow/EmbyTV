@@ -20,6 +20,16 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
+        // TMDB API key is never hardcoded or committed. Configure via a Gradle property /
+        // environment variable (TMDB_API_KEY) or the runtime DataStore override; blank means
+        // TMDB metadata is silently skipped and the detail page falls back to Emby fields.
+        val tmdbApiKey = ((project.findProperty("TMDB_API_KEY") as String?)
+            ?: System.getenv("TMDB_API_KEY")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
+
         ndk {
             // TV boxes and Android TV devices are ARM; keep both 64-bit and 32-bit ARM.
             // x86/x86_64 from the libmpv AAR are emulator-only and add ~55 MB to the APK.

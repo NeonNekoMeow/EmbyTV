@@ -6,6 +6,8 @@ import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.DetailLoadError
 import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.detail.SeasonInfo
+import com.neko.tv.core.tmdb.TmdbEpisode
+import com.neko.tv.core.tmdb.TmdbMetadata
 
 data class DetailUiState(
     val itemId: String = "",
@@ -22,6 +24,10 @@ data class DetailUiState(
     val favoriteInFlight: Boolean = false,
     @param:StringRes val actionErrorRes: Int? = null,
     val dataVersionForFocus: Int = 0,
+    // TMDB enrichment (null/empty when no key or lookup failed; never blocks Emby loading).
+    val tmdb: TmdbMetadata? = null,
+    val tmdbImageBase: String? = null,
+    val tmdbSeasonEpisodes: Map<Int, TmdbEpisode> = emptyMap(),
 )
 
 @StringRes

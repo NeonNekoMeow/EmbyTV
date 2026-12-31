@@ -76,6 +76,7 @@ fun EmbyTvNavHost(
                         PlayerActivity.newIntent(context, playedItemId, mediaSourceId),
                     )
                 },
+                onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
             )
         }
         composable(AppRoutes.SEARCH) {

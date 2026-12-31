@@ -224,6 +224,7 @@ class DetailRepository @Inject constructor(
         if (type.equals("Episode", ignoreCase = true) && !seriesId.isNullOrBlank()) {
             rememberEpisodeSeries(id, seriesId)
         }
+        val mappedSources = mediaSources.mapNotNull { it.toMediaSourceInfo() }
         return DetailItem(
             id = id,
             name = name,
@@ -260,6 +261,69 @@ class DetailRepository @Inject constructor(
                 playbackPositionTicks = data?.playbackPositionTicks?.coerceAtLeast(0L) ?: 0L,
                 playCount = data?.playCount?.coerceAtLeast(0) ?: 0,
             ),
+            providerIds = providerIds.filterKeys { it.isNotBlank() }.filterValues { it.isNotBlank() },
+            originalTitle = originalTitle?.takeIf { it.isNotBlank() },
+            premiereDate = premiereDate?.takeIf { it.isNotBlank() },
+            criticRating = criticRating,
+            mediaSources = mappedSources,
+            credits = people.mapNotNull { person ->
+                person.name.takeIf { it.isNotBlank() }?.let {
+                    PersonCredit(
+                        name = it,
+                        role = person.role?.takeIf { value -> value.isNotBlank() },
+                        type = person.type?.takeIf { value -> value.isNotBlank() },
+                        id = person.id.takeIf { value -> value.isNotBlank() },
+                        imageTag = person.primaryImageTag?.takeIf { value -> value.isNotBlank() },
+                    )
+                }
+            },
+        )
+    }
+
+    private fun MediaSourceDto.toMediaSourceInfo(): MediaSourceInfo? {
+        if (id.isBlank()) return null
+        val videoStream = mediaStreams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
+        val audioStream = mediaStreams.firstOrNull {
+            it.type.equals("Audio", ignoreCase = true) && it.isDefault
+        } ?: mediaStreams.firstOrNull { it.type.equals("Audio", ignoreCase = true) }
+        val subtitles = mediaStreams.filter { it.type.equals("Subtitle", ignoreCase = true) }
+        return MediaSourceInfo(
+            id = id,
+            name = name?.trim().orEmpty(),
+            container = container.takeIf { it.isNotBlank() },
+            sizeBytes = size?.coerceAtLeast(0L) ?: 0L,
+            bitRate = bitRate?.coerceAtLeast(0L) ?: 0L,
+            runtimeTicks = runTimeTicks?.coerceAtLeast(0L) ?: 0L,
+            video = videoStream?.let { stream ->
+                VideoSpec(
+                    width = stream.width?.coerceAtLeast(0) ?: 0,
+                    height = stream.height?.coerceAtLeast(0) ?: 0,
+                    frameRate = stream.realFrameRate?.takeIf { it > 0.0 }
+                        ?: stream.averageFrameRate?.takeIf { it > 0.0 }
+                        ?: stream.frameRate?.takeIf { it > 0.0 },
+                    codec = stream.codec.takeIf { it.isNotBlank() },
+                    profile = stream.profile?.takeIf { it.isNotBlank() },
+                    videoRange = stream.videoRange?.takeIf { it.isNotBlank() },
+                    videoRangeType = stream.videoRangeType?.takeIf { it.isNotBlank() },
+                    colorSpace = stream.colorSpace?.takeIf { it.isNotBlank() },
+                    colorTransfer = stream.colorTransfer?.takeIf { it.isNotBlank() },
+                    colorPrimaries = stream.colorPrimaries?.takeIf { it.isNotBlank() },
+                    colorRange = stream.colorRange?.takeIf { it.isNotBlank() },
+                    bitDepth = stream.bitDepth?.takeIf { it > 0 },
+                )
+            },
+            audio = audioStream?.let { stream ->
+                AudioSpec(
+                    codec = stream.codec.takeIf { it.isNotBlank() },
+                    channels = stream.channels?.takeIf { it > 0 },
+                    channelLayout = stream.channelLayout?.takeIf { it.isNotBlank() },
+                    sampleRate = stream.sampleRate?.takeIf { it > 0 },
+                    bitRate = stream.bitRate?.takeIf { it > 0 },
+                    profile = stream.profile?.takeIf { it.isNotBlank() },
+                )
+            },
+            embeddedSubtitleCount = subtitles.count { !it.isExternal },
+            externalSubtitleCount = subtitles.count { it.isExternal },
         )
     }
 
@@ -278,6 +342,7 @@ class DetailRepository @Inject constructor(
         if (id.isBlank()) return null
         rememberEpisodeSeries(id, seriesId)
         val data = userData
+        val firstSource = mediaSources.firstOrNull()
         return EpisodeInfo(
             id = id,
             name = name,
@@ -293,6 +358,8 @@ class DetailRepository @Inject constructor(
                 playbackPositionTicks = data?.playbackPositionTicks?.coerceAtLeast(0L) ?: 0L,
                 playCount = data?.playCount?.coerceAtLeast(0) ?: 0,
             ),
+            sizeBytes = firstSource?.size?.takeIf { it > 0L },
+            mediaSourceId = firstSource?.id?.takeIf { it.isNotBlank() },
         )
     }
 

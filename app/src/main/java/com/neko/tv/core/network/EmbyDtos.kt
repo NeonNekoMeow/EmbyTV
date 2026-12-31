@@ -99,6 +99,11 @@ data class MediaItemDto(
     @SerialName("ImageTags") val imageTags: ImageTagsDto? = null,
     @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
     @SerialName("UserData") val userData: UserItemDataDto? = null,
+    // Appended metadata fields; parsed even when not explicitly requested in Fields.
+    @SerialName("ProviderIds") val providerIds: Map<String, String> = emptyMap(),
+    @SerialName("OriginalTitle") val originalTitle: String? = null,
+    @SerialName("PremiereDate") val premiereDate: String? = null,
+    @SerialName("CriticRating") val criticRating: Double? = null,
 )
 
 @Serializable
@@ -140,6 +145,7 @@ data class PersonDto(
     @SerialName("Name") val name: String = "",
     @SerialName("Role") val role: String? = null,
     @SerialName("Type") val type: String? = null,
+    @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
 )
 
 @Serializable
@@ -150,7 +156,11 @@ data class StudioDto(
 @Serializable
 data class MediaSourceDto(
     @SerialName("Id") val id: String = "",
+    @SerialName("Name") val name: String? = null,
     @SerialName("Container") val container: String = "",
+    @SerialName("Size") val size: Long? = null,
+    @SerialName("BitRate") val bitRate: Long? = null,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
     @SerialName("DirectStreamUrl") val directStreamUrl: String? = null,
     @SerialName("TranscodingUrl") val transcodingUrl: String? = null,
     @SerialName("SupportsDirectPlay") val supportsDirectPlay: Boolean = false,
@@ -177,6 +187,22 @@ data class MediaStreamDto(
     @SerialName("Channels") val channels: Int? = null,
     @SerialName("BitRate") val bitRate: Int? = null,
     @SerialName("IsForced") val isForced: Boolean = false,
+    // Appended spec fields used by the detail page media info panel.
+    @SerialName("Width") val width: Int? = null,
+    @SerialName("Height") val height: Int? = null,
+    @SerialName("RealFrameRate") val realFrameRate: Double? = null,
+    @SerialName("AverageFrameRate") val averageFrameRate: Double? = null,
+    @SerialName("FrameRate") val frameRate: Double? = null,
+    @SerialName("Profile") val profile: String? = null,
+    @SerialName("VideoRange") val videoRange: String? = null,
+    @SerialName("VideoRangeType") val videoRangeType: String? = null,
+    @SerialName("ColorSpace") val colorSpace: String? = null,
+    @SerialName("ColorTransfer") val colorTransfer: String? = null,
+    @SerialName("ColorPrimaries") val colorPrimaries: String? = null,
+    @SerialName("ColorRange") val colorRange: String? = null,
+    @SerialName("BitDepth") val bitDepth: Int? = null,
+    @SerialName("SampleRate") val sampleRate: Int? = null,
+    @SerialName("ChannelLayout") val channelLayout: String? = null,
 )
 
 // Stage 5: playback info, device profiles and session reporting.

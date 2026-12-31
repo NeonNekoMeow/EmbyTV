@@ -2,58 +2,98 @@
 
 package com.neko.tv.feature.detail
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.items
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.icon.LucideIcons
-import com.neko.tv.core.designsystem.icon.errorIconFor
-import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.LocalTvPalette
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
+import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.detail.DetailItem
-import com.neko.tv.core.detail.EpisodeInfo
-import com.neko.tv.core.detail.SeasonInfo
+import com.neko.tv.core.detail.MediaSourceInfo
 import com.neko.tv.core.network.EmbyImageUrlBuilder
-import java.util.Locale
+import com.neko.tv.core.tmdb.TmdbMetadata
+import kotlinx.coroutines.delay
 
 /** Stateful detail entry point; navigation callbacks are supplied by the navigation layer. */
 @Composable
@@ -63,9 +103,12 @@ fun DetailRoute(
     onOpenItem: (String) -> Unit,
     onPlay: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {},
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    @Suppress("UNUSED_VARIABLE")
+    val unusedOpenItem = onOpenItem
 
     LaunchedEffect(itemId) {
         viewModel.load(itemId)
@@ -74,59 +117,2727 @@ fun DetailRoute(
     DetailScreen(
         uiState = uiState,
         onBack = onBack,
-        onOpenItem = onOpenItem,
         onPlay = onPlay,
         onRetry = viewModel::retry,
-        onPlayedClick = viewModel::togglePlayed,
         onFavoriteClick = viewModel::toggleFavorite,
         onSeasonSelect = viewModel::selectSeason,
+        onOpenSettings = onOpenSettings,
         modifier = modifier,
     )
 }
 
-/** Movie, series and episode detail page with D-pad reachable actions, seasons and episodes. */
+/** Movie, series and episode detail page restored from `emby-media-detail.html`. */
 @Composable
 fun DetailScreen(
     uiState: DetailUiState,
     onBack: () -> Unit,
-    onOpenItem: (String) -> Unit,
     onPlay: (String, String?) -> Unit,
     onRetry: () -> Unit,
-    onPlayedClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     onSeasonSelect: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val playFocus = remember { FocusRequester() }
-    val retryFocus = remember { FocusRequester() }
-    var restoredToken by remember { mutableStateOf(-1) }
+    val item = uiState.item
+    if (uiState.error != null || item == null) {
+        DetailStatusScreen(
+            uiState = uiState,
+            onBack = onBack,
+            onRetry = onRetry,
+            modifier = modifier,
+        )
+        return
+    }
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        val scale = minOf(maxWidth.value / DetailLayoutPx.STAGE_WIDTH, maxHeight.value / DetailLayoutPx.STAGE_HEIGHT)
+            .coerceAtLeast(0.1f)
+        val metrics = remember(scale) { DetailMetrics(scale) }
+        DetailStage(
+            uiState = uiState,
+            item = item,
+            metrics = metrics,
+            onBack = onBack,
+            onPlay = onPlay,
+            onFavoriteClick = onFavoriteClick,
+            onSeasonSelect = onSeasonSelect,
+            onOpenSettings = onOpenSettings,
+        )
+    }
+}
 
-    LaunchedEffect(uiState.dataVersionForFocus) {
-        val token = uiState.dataVersionForFocus
-        if (token <= 0 || token == restoredToken || uiState.error != null) return@LaunchedEffect
-        restoredToken = token
-        try {
-            playFocus.requestFocus()
-        } catch (_: IllegalStateException) {
-            // Play button not attached yet; D-pad navigation will pick the first action.
+// --- Prototype constants & helpers ---
+
+private val DetailProtoEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+private val DetailFocusBg = Color(0xFFF5F5F7)
+private val DetailFocusText = Color(0xFF101014)
+private val DetailText2 = Color(0x9EFFFFFF)
+private val DetailText3 = Color(0x61FFFFFF)
+private val DetailGlass = Color(0x61000000)
+private val DetailGlassBorder = Color(0x1AFFFFFF)
+private val DetailGreen = Color(0xFF36C95A)
+private val DetailGreenFocus = Color(0xFF16A13A)
+private val DetailStar = Color(0xFFFFB020)
+private val DetailBelowBg = Color(0xFF0A0A0D)
+private val DetailRing = Color(0x6BFFFFFF)
+private val DetailToastBg = Color(0xF0F0F0F5)
+
+private val DetailTnumStyle = TextStyle(
+    fontFamily = HarmonyOsFontFamily,
+    fontFeatureSettings = "tnum",
+)
+
+private data class DetailMetrics(val scale: Float) {
+    fun d(px: Float): Dp = (px * scale).dp
+    fun s(px: Float): TextUnit = (px * scale).sp
+    val safeX: Dp get() = maxOf(48.dp, d(DetailLayoutPx.SAFE_X))
+    val topInset: Dp get() = maxOf(32.dp, d(56f))
+}
+
+private data class DetailToast(val id: Long, val text: String)
+
+@Composable
+private fun detailMotion(millis: Int): Int = if (LocalTvMotionEnabled.current) millis else 0
+
+@Composable
+private fun detailAnimatedColor(
+    base: Color,
+    focused: Color,
+    isFocused: Boolean,
+    durationMillis: Int = 200,
+): Color = animateColorAsState(
+    targetValue = if (isFocused) focused else base,
+    animationSpec = tween(detailMotion(durationMillis), easing = DetailProtoEase),
+    label = "detailColor",
+).value
+
+private fun Modifier.detailOuterRing(
+    focused: Boolean,
+    radius: Dp,
+    ringWidth: Dp = 4.dp,
+    color: Color = DetailRing,
+): Modifier = drawBehind {
+    if (!focused) return@drawBehind
+    val ring = ringWidth.toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(-ring / 2f, -ring / 2f),
+        size = Size(size.width + ring, size.height + ring),
+        cornerRadius = CornerRadius(radius.toPx() + ring / 2f, radius.toPx() + ring / 2f),
+        style = Stroke(width = ring),
+    )
+}
+
+@Composable
+private fun Modifier.detailFocusTarget(
+    key: String,
+    requesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean = true,
+): Modifier {
+    val requester = remember(key) { FocusRequester() }
+    DisposableEffect(key, requester) {
+        requesters[key] = requester
+        onDispose { if (requesters[key] === requester) requesters.remove(key) }
+    }
+    val interaction = remember(key) { MutableInteractionSource() }
+    return this
+        .focusRequester(requester)
+        .focusable(interactionSource = interaction, enabled = enabled)
+}
+
+private fun formatRuntimeMinutes(context: Context, minutes: Int): String =
+    if (minutes >= 60) {
+        context.getString(R.string.detail_runtime_hours_minutes, minutes / 60, minutes % 60)
+    } else {
+        context.getString(R.string.detail_runtime_minutes, minutes)
+    }
+
+private fun subtitleSummary(context: Context, embedded: Int, external: Int): String = when {
+    embedded > 0 && external > 0 -> context.getString(R.string.detail_spec_subtitles_both)
+    embedded > 0 -> context.getString(R.string.detail_spec_subtitles_embedded)
+    else -> context.getString(R.string.detail_spec_subtitles_external)
+}
+
+private fun specLabelText(context: Context, label: SpecLabel): String = when (label) {
+    SpecLabel.RESOLUTION -> context.getString(R.string.detail_spec_resolution)
+    SpecLabel.FRAME_RATE -> context.getString(R.string.detail_spec_frame_rate)
+    SpecLabel.VIDEO_CODEC, SpecLabel.AUDIO_CODEC -> context.getString(R.string.detail_spec_codec)
+    SpecLabel.HDR -> context.getString(R.string.detail_spec_hdr)
+    SpecLabel.COLOR_SPACE -> context.getString(R.string.detail_spec_color_space)
+    SpecLabel.COLOR_RANGE -> context.getString(R.string.detail_spec_color_range)
+    SpecLabel.AUDIO_CHANNELS -> context.getString(R.string.detail_spec_channels)
+    SpecLabel.SAMPLE_RATE -> context.getString(R.string.detail_spec_sample_rate)
+    SpecLabel.SIZE -> context.getString(R.string.detail_spec_size)
+    SpecLabel.EPISODE_SIZE -> context.getString(R.string.detail_spec_episode_size)
+    SpecLabel.CONTAINER -> context.getString(R.string.detail_spec_container)
+    SpecLabel.SUBTITLES -> context.getString(R.string.detail_spec_subtitles)
+}
+
+private fun specGroupText(context: Context, group: SpecGroup): String = when (group) {
+    SpecGroup.VIDEO -> context.getString(R.string.detail_spec_group_video)
+    SpecGroup.QUALITY -> context.getString(R.string.detail_spec_group_quality)
+    SpecGroup.AUDIO -> context.getString(R.string.detail_spec_group_audio)
+    SpecGroup.FILE -> context.getString(R.string.detail_spec_group_file)
+}
+
+private fun specValueText(context: Context, value: SpecValue): String = when (value) {
+    is SpecValue.Text -> value.text
+    is SpecValue.Subtitles -> subtitleSummary(context, value.embedded, value.external)
+}
+
+private fun ratingSourceText(context: Context, source: RatingSource): String = when (source) {
+    RatingSource.IMDB -> context.getString(R.string.detail_rating_imdb)
+    RatingSource.TMDB -> context.getString(R.string.detail_rating_tmdb)
+    RatingSource.ROTTEN_TOMATOES -> context.getString(R.string.detail_rating_rt)
+    RatingSource.METACRITIC -> context.getString(R.string.detail_rating_metacritic)
+}
+
+private fun castRoleText(context: Context, cast: DetailCastUi): String? = when (cast.roleKind) {
+    CastRoleKind.CHARACTER -> cast.role?.let { context.getString(R.string.detail_cast_as, it) }
+    CastRoleKind.DIRECTOR -> context.getString(R.string.detail_credits_director)
+    CastRoleKind.WRITER -> context.getString(R.string.detail_credits_writer)
+    CastRoleKind.OTHER -> cast.role
+}
+
+// --- Stage ---
+
+@Composable
+private fun DetailStage(
+    uiState: DetailUiState,
+    item: DetailItem,
+    metrics: DetailMetrics,
+    onBack: () -> Unit,
+    onPlay: (String, String?) -> Unit,
+    onFavoriteClick: () -> Unit,
+    onSeasonSelect: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val motion = LocalTvMotionEnabled.current
+    val tmdb = uiState.tmdb
+    val imageBase = uiState.tmdbImageBase
+    val isSeries = item.isSeries
+    val isSeriesLike = item.isSeries || item.isEpisode
+
+    val hero = remember(item, tmdb, uiState.seasons.size) {
+        buildDetailHeroData(item, tmdb, uiState.seasons.size, isSeriesLike)
+    }
+    val seasonsUi = remember(uiState.seasons, tmdb) {
+        mergeSeasons(uiState.seasons, tmdb?.seasons.orEmpty())
+    }
+    val episodesUi = remember(uiState.episodes, uiState.tmdbSeasonEpisodes) {
+        mergeEpisodes(uiState.episodes, uiState.tmdbSeasonEpisodes)
+    }
+    val castUi = remember(tmdb, item) { buildCastUi(tmdb, item) }
+    val versions = item.mediaSources
+
+    var focus by remember { mutableStateOf(DetailFocusPosition()) }
+    var lastTopIndex by remember { mutableIntStateOf(0) }
+    var lastActionsIndex by remember { mutableIntStateOf(0) }
+    var focusTick by remember { mutableIntStateOf(0) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    var sheetIndex by remember { mutableIntStateOf(0) }
+    var infoEpisodeIndex by remember { mutableIntStateOf(0) }
+    var selectedVersionId by remember { mutableStateOf<String?>(null) }
+    var playEpisodeId by remember { mutableStateOf<String?>(null) }
+    var panelSwapping by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<DetailToast?>(null) }
+    var toastSeq by remember { mutableLongStateOf(0L) }
+    val rowShifts = remember { mutableStateMapOf<String, Float>() }
+    val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+
+    fun showToast(text: String) {
+        toastSeq += 1
+        toast = DetailToast(toastSeq, text)
+    }
+
+    LaunchedEffect(toast?.id) {
+        val current = toast ?: return@LaunchedEffect
+        delay(1_600L)
+        if (toast?.id == current.id) toast = null
+    }
+
+    val selectedVersion = versions.firstOrNull { it.id == selectedVersionId } ?: versions.firstOrNull()
+    val infoEpisode = episodesUi.getOrNull(infoEpisodeIndex.coerceIn(0, (episodesUi.size - 1).coerceAtLeast(0)))
+    val playEpisode = episodesUi.firstOrNull { it.id == playEpisodeId }
+        ?: episodesUi.getOrNull(defaultEpisodeIndex(episodesUi))
+    val infoMediaGroups = remember(selectedVersion, infoEpisode?.sizeBytes, isSeries) {
+        buildMediaGroups(selectedVersion, infoEpisode?.sizeBytes, isSeries)
+    }
+
+    val creditDirector = stringResource(R.string.detail_credits_director)
+    val creditWriter = stringResource(R.string.detail_credits_writer)
+    val creditCast = stringResource(R.string.detail_credits_cast)
+    val creditPremiere = stringResource(R.string.detail_credits_premiere)
+    val creditRelease = stringResource(R.string.detail_credits_release)
+    val aboutCountry = stringResource(R.string.detail_about_country)
+    val aboutLanguage = stringResource(R.string.detail_about_language)
+    val dateParts = parseDateParts(hero.releaseDate)
+    val dateYearText = stringResource(R.string.detail_date_year, dateParts?.year ?: 0)
+    val dateYearMonthText = stringResource(
+        R.string.detail_date_year_month,
+        dateParts?.year ?: 0,
+        dateParts?.month ?: 0,
+    )
+    val dateFullText = stringResource(
+        R.string.detail_date_full,
+        dateParts?.year ?: 0,
+        dateParts?.month ?: 0,
+        dateParts?.day ?: 0,
+    )
+    val creditsDateText = when {
+        dateParts == null -> null
+        dateParts.month != null -> dateYearMonthText
+        else -> dateYearText
+    }
+    val aboutDateText = when {
+        dateParts == null -> null
+        dateParts.month != null && dateParts.day != null -> dateFullText
+        else -> creditsDateText
+    }
+    val dateLabel = stringResource(if (isSeriesLike) R.string.detail_credits_premiere else R.string.detail_credits_release)
+
+    val aboutRows = buildList {
+        if (hero.directors.isNotEmpty()) add(creditDirector to hero.directors.joinToString(" / "))
+        if (hero.writers.isNotEmpty()) add(creditWriter to hero.writers.joinToString(" / "))
+        if (hero.castNames.isNotEmpty()) add(creditCast to hero.castNames.joinToString(" / "))
+        if (aboutDateText != null) add(dateLabel to aboutDateText)
+        if (hero.countries.isNotEmpty()) add(aboutCountry to hero.countries.joinToString(" / "))
+        if (hero.languages.isNotEmpty()) add(aboutLanguage to hero.languages.joinToString(" / "))
+    }
+    val infoHasContent = aboutRows.isNotEmpty() || hero.ratings.isNotEmpty() || infoMediaGroups.isNotEmpty()
+    val areas = detailFocusAreas(
+        isSeries = isSeries,
+        hasEpisodes = episodesUi.isNotEmpty(),
+        hasVersions = versions.isNotEmpty(),
+        hasCast = castUi.isNotEmpty(),
+        hasInfo = infoHasContent,
+    )
+    val counts = mapOf(
+        DetailFocusArea.EPISODES to episodesUi.size,
+        DetailFocusArea.VERSIONS to versions.size,
+        DetailFocusArea.CAST to castUi.size,
+    )
+
+    val rowAreas = detailBelowRowAreas(isSeries, castUi.isNotEmpty(), infoHasContent)
+    val belowRows = remember(rowAreas) { detailBelowRows(rowAreas) }
+    val belowHeight = remember(belowRows) { detailBelowHeightPx(belowRows) }
+    val deep = focus.area != DetailFocusArea.TOP && focus.area != DetailFocusArea.ACTIONS
+    val scrollTarget = detailScrollOffsetPx(focus.area, belowRows, belowHeight)
+    val belowOffset by animateDpAsState(
+        targetValue = metrics.d(scrollTarget),
+        animationSpec = tween(detailMotion(500), easing = DetailProtoEase),
+        label = "detailBelowOffset",
+    )
+    val deepProgress by animateFloatAsState(
+        targetValue = if (deep) 1f else 0f,
+        animationSpec = tween(detailMotion(400), easing = DetailProtoEase),
+        label = "detailDeep",
+    )
+    val heroOffset by animateDpAsState(
+        targetValue = if (deep) metrics.d(-30f) else 0.dp,
+        animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
+        label = "detailHeroOffset",
+    )
+    val favText = stringResource(R.string.detail_top_favorite_add)
+    val shareText = stringResource(R.string.detail_top_share)
+    val settingsText = stringResource(R.string.detail_top_settings)
+    val moreText = stringResource(R.string.detail_action_more)
+    val favoritedText = stringResource(R.string.detail_toast_favorited)
+    val unfavoritedText = stringResource(R.string.detail_toast_unfavorited)
+    val moreToastText = stringResource(R.string.detail_toast_more)
+    val shareToastText = stringResource(R.string.detail_toast_share)
+    val copiedText = stringResource(R.string.detail_toast_copied)
+    val errorToastFallback = stringResource(R.string.detail_action_failed)
+    val seasonSwitchedFmt = stringResource(R.string.detail_season_switched)
+    val versionSwitchedFmt = stringResource(R.string.detail_version_switched)
+    val versionInUseFmt = stringResource(R.string.detail_version_current_in_use)
+
+    // Focus changes only mutate local focus/visual state; no network requests are issued here.
+    fun applyFocus(next: DetailFocusPosition) {
+        focus = next
+        if (next.area == DetailFocusArea.TOP) lastTopIndex = next.index
+        if (next.area == DetailFocusArea.ACTIONS) lastActionsIndex = next.index
+        when (next.area) {
+            DetailFocusArea.EPISODES -> {
+                infoEpisodeIndex = next.index.coerceIn(0, (episodesUi.size - 1).coerceAtLeast(0))
+                rowShifts["EPISODES"] = updateRowShiftPx(
+                    currentShiftPx = rowShifts["EPISODES"] ?: 0f,
+                    focusIndex = next.index,
+                    itemCount = episodesUi.size,
+                    spec = EpisodeRowScrollSpec,
+                )
+            }
+            DetailFocusArea.VERSIONS -> {
+                rowShifts["VERSIONS"] = updateRowShiftPx(
+                    currentShiftPx = rowShifts["VERSIONS"] ?: 0f,
+                    focusIndex = next.index,
+                    itemCount = versions.size,
+                    spec = VersionRowScrollSpec,
+                )
+            }
+            DetailFocusArea.CAST -> {
+                rowShifts["CAST"] = updateRowShiftPx(
+                    currentShiftPx = rowShifts["CAST"] ?: 0f,
+                    focusIndex = next.index,
+                    itemCount = castUi.size,
+                    spec = CastRowScrollSpec,
+                )
+            }
+            else -> Unit
+        }
+        focusTick++
+    }
+
+    fun openSeasonSheet() {
+        val selected = seasonsUi.indexOfFirst { it.id == uiState.selectedSeasonId }
+        sheetIndex = if (selected >= 0) selected else 0
+        sheetOpen = true
+        focusTick++
+    }
+
+    fun closeSeasonSheet() {
+        sheetOpen = false
+        applyFocus(DetailFocusPosition(DetailFocusArea.SEASON, 0))
+    }
+
+    fun commitSeasonSheet() {
+        val picked = seasonsUi.getOrNull(sheetIndex)
+        sheetOpen = false
+        if (picked != null && picked.id != uiState.selectedSeasonId) {
+            onSeasonSelect(picked.id)
+            applyFocus(DetailFocusPosition(DetailFocusArea.SEASON, 0))
+            val displayName = picked.name.ifBlank {
+                context.getString(R.string.detail_season_number, picked.seasonNumber)
+            }
+            showToast(String.format(seasonSwitchedFmt, displayName))
+        } else {
+            applyFocus(DetailFocusPosition(DetailFocusArea.SEASON, 0))
         }
     }
 
-    LaunchedEffect(uiState.error) {
-        if (uiState.error != null) {
-            try {
-                retryFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                // Retry button attached in the same composition.
+    fun buildCopyText(): String {
+        val mediaGroups = infoMediaGroups.map { group ->
+            DetailCopyMediaGroup(
+                name = specGroupText(context, group.group),
+                rows = group.rows.map { row ->
+                    specLabelText(context, row.label) to specValueText(context, row.value)
+                },
+            )
+        }
+        val copyRatings = hero.ratings.map { rating ->
+            DetailCopyRating(ratingSourceText(context, rating.source), rating.display)
+        }
+        return buildDetailCopyText(
+            title = hero.title,
+            aboutRows = aboutRows,
+            ratings = copyRatings,
+            mediaGroups = mediaGroups,
+            ratingLabel = context.getString(R.string.detail_info_ratings),
+        )
+    }
+
+    fun activate(area: DetailFocusArea, index: Int) {
+        when (area) {
+            DetailFocusArea.TOP -> when (index) {
+                0 -> onBack()
+                1 -> {
+                    val target = !item.userData.isFavorite
+                    onFavoriteClick()
+                    showToast(if (target) favoritedText else unfavoritedText)
+                }
+                2 -> {
+                    val shareBody = buildCopyText()
+                    val launched = runCatching {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, hero.title)
+                            putExtra(Intent.EXTRA_TEXT, shareBody)
+                        }
+                        context.startActivity(Intent.createChooser(send, shareText))
+                    }.isSuccess
+                    if (!launched) showToast(shareToastText)
+                }
+                3 -> onOpenSettings()
+            }
+            DetailFocusArea.ACTIONS -> when (index) {
+                0 -> {
+                    if (isSeries && !item.isEpisode) {
+                        val episode = playEpisode
+                        if (episode != null) {
+                            onPlay(episode.id, episode.mediaSourceId)
+                        } else {
+                            onPlay(item.id, item.primaryMediaSourceId)
+                        }
+                    } else {
+                        onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
+                    }
+                }
+                1 -> showToast(moreToastText)
+            }
+            DetailFocusArea.SEASON -> openSeasonSheet()
+            DetailFocusArea.EPISODES -> {
+                val episode = episodesUi.getOrNull(index) ?: return
+                onPlay(episode.id, episode.mediaSourceId)
+            }
+            DetailFocusArea.VERSIONS -> {
+                val version = versions.getOrNull(index) ?: return
+                val name = versionDisplayName(version, context, index)
+                if (version.id == selectedVersion?.id) {
+                    showToast(String.format(versionInUseFmt, name))
+                } else {
+                    selectedVersionId = version.id
+                    panelSwapping = true
+                    showToast(String.format(versionSwitchedFmt, name))
+                }
+            }
+            DetailFocusArea.CAST -> {
+                val member = castUi.getOrNull(index) ?: return
+                val role = castRoleText(context, member)
+                showToast(if (role.isNullOrBlank()) member.name else "${member.name} · $role")
+            }
+            DetailFocusArea.INFO -> {
+                val text = buildCopyText()
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                val copied = runCatching {
+                    clipboard?.setPrimaryClip(ClipData.newPlainText(hero.title, text))
+                }.isSuccess
+                showToast(if (copied) copiedText else errorToastFallback)
             }
         }
     }
 
-    val item = uiState.item
-    Box(modifier = modifier.fillMaxSize()) {
-        if (item != null) {
-            DetailBackdrop(serverUrl = uiState.serverUrl, item = item)
+    LaunchedEffect(panelSwapping) {
+        if (panelSwapping) {
+            delay(160L)
+            panelSwapping = false
         }
+    }
+
+    LaunchedEffect(uiState.dataVersionForFocus) {
+        val token = uiState.dataVersionForFocus
+        if (token <= 0) return@LaunchedEffect
+        focus = DetailFocusPosition(DetailFocusArea.ACTIONS, 0)
+        lastActionsIndex = 0
+        focusTick++
+    }
+
+    LaunchedEffect(item.id) {
+        selectedVersionId = item.primaryMediaSourceId
+        rowShifts.clear()
+        infoEpisodeIndex = 0
+        playEpisodeId = null
+    }
+
+    LaunchedEffect(uiState.selectedSeasonId, episodesUi.size) {
+        rowShifts["EPISODES"] = 0f
+        val defaultIndex = defaultEpisodeIndex(episodesUi)
+        infoEpisodeIndex = defaultIndex
+        playEpisodeId = episodesUi.getOrNull(defaultIndex)?.id
+        if (focus.area == DetailFocusArea.EPISODES && episodesUi.isNotEmpty()) {
+            val clamped = focus.index.coerceIn(0, episodesUi.lastIndex)
+            if (clamped != focus.index) {
+                focus = focus.copy(index = clamped)
+            }
+            rowShifts["EPISODES"] = updateRowShiftPx(
+                currentShiftPx = 0f,
+                focusIndex = clamped,
+                itemCount = episodesUi.size,
+                spec = EpisodeRowScrollSpec,
+            )
+            focusTick++
+        }
+    }
+
+    LaunchedEffect(uiState.actionErrorRes) {
+        val errorRes = uiState.actionErrorRes ?: return@LaunchedEffect
+        showToast(context.getString(errorRes))
+    }
+
+    LaunchedEffect(focusTick) {
+        if (focusTick == 0) return@LaunchedEffect
+        withFrameNanos { }
+        val key = if (sheetOpen) "SHEET:$sheetIndex" else "${focus.area.name}:${focus.index}"
+        runCatching { focusRequesters[key]?.requestFocus() }
+    }
+
+    BackHandler(enabled = true) {
+        if (sheetOpen) {
+            sheetOpen = false
+            applyFocus(DetailFocusPosition(DetailFocusArea.SEASON, 0))
+        } else if (focus.area == DetailFocusArea.TOP) {
+            onBack()
+        } else {
+            applyFocus(
+                moveDetailFocus(
+                    current = focus,
+                    direction = DetailDirection.UP,
+                    areas = areas,
+                    counts = counts,
+                    lastTopIndex = lastTopIndex,
+                    lastActionsIndex = lastActionsIndex,
+                ),
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                val down = event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                val confirm = code == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+                    code == AndroidKeyEvent.KEYCODE_ENTER ||
+                    code == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ||
+                    code == AndroidKeyEvent.KEYCODE_BUTTON_A
+                if (sheetOpen) {
+                    when {
+                        code == AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                            if (down) {
+                                sheetIndex = (sheetIndex - 1).coerceAtLeast(0)
+                                focusTick++
+                            }
+                            true
+                        }
+                        code == AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (down) {
+                                sheetIndex = (sheetIndex + 1).coerceAtMost((seasonsUi.size - 1).coerceAtLeast(0))
+                                focusTick++
+                            }
+                            true
+                        }
+                        confirm -> {
+                            if (down) commitSeasonSheet()
+                            true
+                        }
+                        code == AndroidKeyEvent.KEYCODE_DPAD_LEFT ||
+                            code == AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> true
+                        else -> false
+                    }
+                } else {
+                    when {
+                        code == AndroidKeyEvent.KEYCODE_DPAD_UP ||
+                            code == AndroidKeyEvent.KEYCODE_DPAD_DOWN ||
+                            code == AndroidKeyEvent.KEYCODE_DPAD_LEFT ||
+                            code == AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (down) {
+                                val direction = when (code) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_UP -> DetailDirection.UP
+                                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> DetailDirection.DOWN
+                                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> DetailDirection.LEFT
+                                    else -> DetailDirection.RIGHT
+                                }
+                                applyFocus(
+                                    moveDetailFocus(
+                                        current = focus,
+                                        direction = direction,
+                                        areas = areas,
+                                        counts = counts,
+                                        lastTopIndex = lastTopIndex,
+                                        lastActionsIndex = lastActionsIndex,
+                                    ),
+                                )
+                            }
+                            true
+                        }
+                        confirm -> {
+                            if (down) activate(focus.area, focus.index)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val stageWidth = metrics.d(DetailLayoutPx.STAGE_WIDTH)
+        val stageHeight = metrics.d(DetailLayoutPx.STAGE_HEIGHT)
+        Box(
+            modifier = Modifier
+                .size(stageWidth, stageHeight)
+                .clipToBounds()
+                .background(Color.Black),
+        ) {
+            // Everything below the sheet is blurred while the centered season sheet is open.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(if (sheetOpen) metrics.d(18f) else 0.dp),
+            ) {
+                DetailBackdrop(
+                    metrics = metrics,
+                    serverUrl = uiState.serverUrl,
+                    item = item,
+                    imageBase = imageBase,
+                    tmdb = tmdb,
+                    deepAlpha = deepProgress,
+                )
+
+                // Dynamic below-fold gradient + content (top 852 design px, shifts on deep focus).
+                val belowGradientStops = if (belowHeight > 0f) {
+                    arrayOf(
+                        0f to Color(0x0009090C),
+                        (150f / belowHeight).coerceIn(0f, 1f) to Color(0xE609090C),
+                        (420f / belowHeight).coerceIn(0f, 1f) to Color(0xFF0A0A0D),
+                        1f to Color(0xFF0A0A0D),
+                    )
+                } else {
+                    arrayOf(0f to Color(0xFF0A0A0D), 1f to Color(0xFF0A0A0D))
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = -belowOffset)
+                        .padding(top = metrics.d(DetailLayoutPx.BELOW_TOP))
+                        .background(Brush.verticalGradient(colorStops = belowGradientStops))
+                        .zIndex(8f),
+                ) {
+                    DetailBelowContent(
+                        metrics = metrics,
+                        item = item,
+                        uiState = uiState,
+                        tmdb = tmdb,
+                        imageBase = imageBase,
+                        hero = hero,
+                        isSeries = isSeries,
+                        episodesUi = episodesUi,
+                        seasonsUi = seasonsUi,
+                        versions = versions,
+                        selectedVersion = selectedVersion,
+                        infoEpisode = infoEpisode,
+                        castUi = castUi,
+                        infoMediaGroups = infoMediaGroups,
+                        aboutRows = aboutRows,
+                        focus = focus,
+                        deep = deep,
+                        rowShifts = rowShifts,
+                        focusRequesters = focusRequesters,
+                        sheetOpen = sheetOpen,
+                        onPlayEpisode = { episode ->
+                            onPlay(episode.id, episode.mediaSourceId)
+                        },
+                        onSelectVersion = { index, version ->
+                            val name = versionDisplayName(version, context, index)
+                            if (version.id == selectedVersion?.id) {
+                                showToast(String.format(versionInUseFmt, name))
+                            } else {
+                                selectedVersionId = version.id
+                                panelSwapping = true
+                                showToast(String.format(versionSwitchedFmt, name))
+                            }
+                        },
+                        onOpenSheet = ::openSeasonSheet,
+                        panelSwapping = panelSwapping,
+                    )
+                }
+
+                // Top scrim visible only when deep.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.d(240f))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xF0000000),
+                                    Color(0xC7000000),
+                                    Color(0x00000000),
+                                ),
+                            ),
+                        )
+                        .graphicsLayer { alpha = deepProgress }
+                        .zIndex(9f),
+                )
+
+                DetailTopBar(
+                    metrics = metrics,
+                    context = context,
+                    favText = favText,
+                    shareText = shareText,
+                    settingsText = settingsText,
+                    isFavorite = item.userData.isFavorite,
+                    focus = focus,
+                    sheetOpen = sheetOpen,
+                    focusRequesters = focusRequesters,
+                    onBack = onBack,
+                    onFavorite = {
+                        val target = !item.userData.isFavorite
+                        onFavoriteClick()
+                        showToast(if (target) favoritedText else unfavoritedText)
+                    },
+                    onShare = {
+                        val launched = runCatching {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, hero.title)
+                                putExtra(Intent.EXTRA_TEXT, buildCopyText())
+                            }
+                            context.startActivity(Intent.createChooser(send, shareText))
+                        }.isSuccess
+                        if (!launched) showToast(shareToastText)
+                    },
+                    onSettings = onOpenSettings,
+                )
+
+                DetailHero(
+                    metrics = metrics,
+                    context = context,
+                    hero = hero,
+                    isSeries = isSeries,
+                    isSeriesLike = isSeriesLike,
+                    item = item,
+                    tmdb = tmdb,
+                    selectedSource = if (isSeries) item.mediaSources.firstOrNull() else selectedVersion,
+                    playUi = buildPlayButtonUi(
+                        item = item,
+                        isSeriesLike = isSeriesLike,
+                        playEpisode = playEpisode,
+                        selectedSource = selectedVersion,
+                    ),
+                    deepAlpha = deepProgress,
+                    heroOffset = heroOffset,
+                    focus = focus,
+                    sheetOpen = sheetOpen,
+                    deep = deep,
+                    focusRequesters = focusRequesters,
+                    onPlayClick = {
+                        if (isSeries && !item.isEpisode) {
+                            val episode = playEpisode
+                            if (episode != null) {
+                                onPlay(episode.id, episode.mediaSourceId)
+                            } else {
+                                onPlay(item.id, item.primaryMediaSourceId)
+                            }
+                        } else {
+                            onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
+                        }
+                    },
+                    onMoreClick = { showToast(moreToastText) },
+                )
+
+                DetailCredits(
+                    metrics = metrics,
+                    hero = hero,
+                    creditsDateText = creditsDateText,
+                    directorLabel = creditDirector,
+                    writerLabel = creditWriter,
+                    castLabel = creditCast,
+                    dateLabel = dateLabel,
+                    deepAlpha = deepProgress,
+                    heroOffset = heroOffset,
+                )
+            }
+
+            if (sheetOpen) {
+                DetailSeasonSheet(
+                    metrics = metrics,
+                    context = context,
+                    seasons = seasonsUi,
+                    selectedSeasonId = uiState.selectedSeasonId,
+                    sheetIndex = sheetIndex,
+                    focusRequesters = focusRequesters,
+                    onClose = { closeSeasonSheet() },
+                    onCommit = { commitSeasonSheet() },
+                )
+            }
+
+            toast?.let { current ->
+                DetailToastPill(metrics = metrics, toast = current)
+            }
+        }
+    }
+}
+
+private fun versionDisplayName(version: MediaSourceInfo, context: Context, index: Int): String {
+    if (version.name.isNotBlank()) return version.name
+    val res = when {
+        version.is4k -> "4K"
+        version.video?.height != null && version.video.height >= 1080 -> "1080P"
+        version.video?.height != null && version.video.height >= 720 -> "720P"
+        else -> context.getString(R.string.detail_versions_row_title)
+    }
+    return "$res ${index + 1}"
+}
+
+// --- Backdrop ---
+
+@Composable
+private fun DetailBackdrop(
+    metrics: DetailMetrics,
+    serverUrl: String,
+    item: DetailItem,
+    imageBase: String?,
+    tmdb: TmdbMetadata?,
+    deepAlpha: Float,
+) {
+    val tmdbBackdrop = tmdbImageUrl(imageBase, "w1280", tmdb?.backdropPath)
+    val embyBackdrop = remember(serverUrl, item.id, item.backdropTag, item.imageTag) {
+        runCatching {
+            if (!item.backdropTag.isNullOrBlank()) {
+                EmbyImageUrlBuilder.backdrop(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.backdropTag,
+                )
+            } else if (!item.imageTag.isNullOrBlank()) {
+                EmbyImageUrlBuilder.primary(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.imageTag,
+                    maxWidth = 600,
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+    val model: Any? = tmdbBackdrop ?: embyBackdrop
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = item.name,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // Left + bottom dual-layer darkening gradient per prototype.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0f to Color(0xE6000000),
+                        0.40f to Color(0xB3000000),
+                        0.74f to Color(0x33000000),
+                        1f to Color(0x0A000000),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0x9E000000),
+                        0.24f to Color(0x00000000),
+                        0.46f to Color(0x00000000),
+                        1f to Color(0xE6000000),
+                    ),
+                ),
+        )
+        if (deepAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f * deepAlpha)),
+            )
+        }
+    }
+}
+
+// --- Top bar ---
+
+@Composable
+private fun DetailTopBar(
+    metrics: DetailMetrics,
+    context: Context,
+    favText: String,
+    shareText: String,
+    settingsText: String,
+    isFavorite: Boolean,
+    focus: DetailFocusPosition,
+    sheetOpen: Boolean,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onBack: () -> Unit,
+    onFavorite: () -> Unit,
+    onShare: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = metrics.safeX, end = metrics.safeX, top = metrics.topInset)
+            .height(metrics.d(64f))
+            .zIndex(12f),
+    ) {
+        val backFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 0
+        DetailTopPill(
+            metrics = metrics,
+            focused = backFocused,
+            key = "TOP:0",
+            focusRequesters = focusRequesters,
+            enabled = !sheetOpen,
+            modifier = Modifier.align(Alignment.CenterStart),
+            onClickRequesterUnused = onBack,
+        ) {
+            Icon(
+                imageVector = LucideIcons.ArrowLeft,
+                contentDescription = null,
+                tint = detailAnimatedColor(Color.White, DetailFocusText, backFocused),
+                modifier = Modifier.size(metrics.d(28f)),
+            )
+            Spacer(Modifier.width(metrics.d(12f)))
+            Text(
+                text = stringResource(R.string.detail_action_back),
+                color = detailAnimatedColor(Color.White, DetailFocusText, backFocused),
+                fontSize = metrics.s(26f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val favFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 1
+            DetailTopRound(
+                metrics = metrics,
+                focused = favFocused,
+                key = "TOP:1",
+                focusRequesters = focusRequesters,
+                enabled = !sheetOpen,
+                description = favText,
+                icon = LucideIcons.Star,
+                idleTint = if (isFavorite) DetailStar else Color.White,
+            )
+            val shareFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 2
+            DetailTopRound(
+                metrics = metrics,
+                focused = shareFocused,
+                key = "TOP:2",
+                focusRequesters = focusRequesters,
+                enabled = !sheetOpen,
+                description = shareText,
+                icon = LucideIcons.Share,
+                idleTint = Color.White,
+            )
+            val settingsFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 3
+            DetailTopRound(
+                metrics = metrics,
+                focused = settingsFocused,
+                key = "TOP:3",
+                focusRequesters = focusRequesters,
+                enabled = !sheetOpen,
+                description = settingsText,
+                icon = LucideIcons.Settings,
+                idleTint = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailTopPill(
+    metrics: DetailMetrics,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClickRequesterUnused: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val ignored = onClickRequesterUnused
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailTopPillScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailTopPillElevation",
+    )
+    val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        modifier = modifier
+            .height(metrics.d(64f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(32f))
+            .background(bg, shape)
+            .border(1.dp, Color(0x1AFFFFFF), shape)
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .padding(start = metrics.d(18f), end = metrics.d(26f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun DetailTopRound(
+    metrics: DetailMetrics,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+    description: String,
+    icon: ImageVector,
+    idleTint: Color,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailTopRoundScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailTopRoundElevation",
+    )
+    val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
+    val tint = detailAnimatedColor(idleTint, DetailFocusText, focused)
+    Box(
+        modifier = Modifier
+            .size(metrics.d(64f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(32f))
+            .background(bg, CircleShape)
+            .border(1.dp, Color(0x1AFFFFFF), CircleShape)
+            .detailFocusTarget(key, focusRequesters, enabled),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(metrics.d(30f)),
+        )
+    }
+}
+
+// --- Hero ---
+
+@Composable
+private fun DetailHero(
+    metrics: DetailMetrics,
+    context: Context,
+    hero: DetailHeroData,
+    isSeries: Boolean,
+    isSeriesLike: Boolean,
+    item: DetailItem,
+    tmdb: TmdbMetadata?,
+    selectedSource: MediaSourceInfo?,
+    playUi: PlayButtonUi,
+    deepAlpha: Float,
+    heroOffset: Dp,
+    focus: DetailFocusPosition,
+    sheetOpen: Boolean,
+    deep: Boolean,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onPlayClick: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val metaParts = buildList {
+        hero.year?.let { add(it.toString()) }
+        hero.seasonCount?.let { add(context.getString(R.string.detail_meta_season_count, it)) }
+        if (hero.genres.isNotEmpty()) add(hero.genres.take(2).joinToString(" / "))
+        hero.runtimeMinutes?.let { minutes ->
+            val runtime = formatRuntimeMinutes(context, minutes)
+            add(
+                if (isSeriesLike) {
+                    context.getString(R.string.detail_meta_episode_runtime, runtime)
+                } else {
+                    runtime
+                },
+            )
+        }
+    }
+    val badgeFlags = buildBadgeFlags(selectedSource, item, tmdb)
+    val kicker = when {
+        isSeriesLike -> context.getString(R.string.detail_kind_series)
+        else -> context.getString(R.string.detail_kind_movie)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(6f),
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(start = metrics.safeX, top = metrics.d(DetailLayoutPx.HERO_TOP))
+                .width(metrics.d(1180f))
+                .offset(y = heroOffset)
+                .graphicsLayer { alpha = 1f - deepAlpha },
+        ) {
+            Text(
+                text = kicker,
+                color = DetailText2,
+                fontSize = metrics.s(24f),
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = metrics.s(24f * 0.08f),
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(metrics.d(12f)))
+            Text(
+                text = hero.title,
+                color = Color.White,
+                fontSize = metrics.s(92f),
+                lineHeight = metrics.s(92f * 1.08f),
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            hero.originalTitle?.let { original ->
+                Spacer(Modifier.height(metrics.d(6f)))
+                Text(
+                    text = original,
+                    color = DetailText2,
+                    fontSize = metrics.s(30f),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(metrics.d(22f)))
+            Row(
+                modifier = Modifier.height(metrics.d(40f)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+            ) {
+                if (badgeFlags.is4k) DetailBadge(metrics, "4K")
+                if (badgeFlags.isHdr) DetailBadge(metrics, "HDR")
+                badgeFlags.certification?.let { cert -> DetailBadge(metrics, cert) }
+                if (metaParts.isNotEmpty()) {
+                    Text(
+                        text = metaParts.joinToString(" · "),
+                        color = Color(0xCCFFFFFF),
+                        fontSize = metrics.s(25f),
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = metrics.d(6f)),
+                    )
+                }
+            }
+            if (hero.ratings.isNotEmpty()) {
+                Spacer(Modifier.height(metrics.d(18f)))
+                Row(
+                    modifier = Modifier.height(metrics.d(40f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.d(26f)),
+                ) {
+                    hero.ratings.forEach { rating ->
+                        DetailRatingBadge(
+                            metrics = metrics,
+                            sourceLabel = ratingSourceText(context, rating.source),
+                            value = rating.value,
+                            max = rating.max,
+                        )
+                    }
+                }
+            }
+            hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Spacer(Modifier.height(metrics.d(20f)))
+                Text(
+                    text = overview,
+                    color = Color(0xC7FFFFFF),
+                    fontSize = metrics.s(27f),
+                    lineHeight = metrics.s(27f * 1.5f),
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(metrics.d(940f)),
+                )
+            }
+            Spacer(Modifier.height(metrics.d(28f)))
+            Row(
+                modifier = Modifier.height(metrics.d(80f)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            ) {
+                val playFocused = !sheetOpen && focus.area == DetailFocusArea.ACTIONS &&
+                    focus.index == 0 && !deep
+                val moreFocused = !sheetOpen && focus.area == DetailFocusArea.ACTIONS &&
+                    focus.index == 1 && !deep
+                DetailPlayButton(
+                    metrics = metrics,
+                    context = context,
+                    playUi = playUi,
+                    focused = playFocused,
+                    key = "ACTIONS:0",
+                    focusRequesters = focusRequesters,
+                    enabled = !sheetOpen && !deep,
+                    onClickRequesterUnused = onPlayClick,
+                )
+                DetailMoreButton(
+                    metrics = metrics,
+                    focused = moreFocused,
+                    key = "ACTIONS:1",
+                    focusRequesters = focusRequesters,
+                    enabled = !sheetOpen && !deep,
+                    context = context,
+                    onClickRequesterUnused = onMoreClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailBadge(metrics: DetailMetrics, text: String) {
+    Box(
+        modifier = Modifier
+            .border(1.5.dp, Color(0x8CFFFFFF), RoundedCornerShape(metrics.d(8f)))
+            .padding(horizontal = metrics.d(12f), vertical = metrics.d(4f)),
+    ) {
+        Text(
+            text = text,
+            color = Color(0xEBFFFFFF),
+            fontSize = metrics.s(21f),
+            fontWeight = FontWeight.Bold,
+            letterSpacing = metrics.s(21f * 0.04f),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun DetailRatingBadge(
+    metrics: DetailMetrics,
+    sourceLabel: String,
+    value: String,
+    max: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .border(1.5.dp, Color(0x52FFFFFF), RoundedCornerShape(metrics.d(7f)))
+                .padding(horizontal = metrics.d(10f), vertical = metrics.d(3f)),
+        ) {
+            Text(
+                text = sourceLabel,
+                color = Color(0xBDFFFFFF),
+                fontSize = metrics.s(19f),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = metrics.s(19f * 0.04f),
+                maxLines = 1,
+            )
+        }
+        Text(
+            text = value,
+            color = Color.White,
+            fontSize = metrics.s(28f),
+            fontWeight = FontWeight.Bold,
+            style = DetailTnumStyle,
+            maxLines = 1,
+        )
+        if (max.isNotBlank()) {
+            Text(
+                text = max,
+                color = DetailText2,
+                fontSize = metrics.s(20f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailPlayButton(
+    metrics: DetailMetrics,
+    context: Context,
+    playUi: PlayButtonUi,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+    onClickRequesterUnused: () -> Unit,
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val ignored = onClickRequesterUnused
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailPlayScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(24f) else 0.dp,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailPlayElevation",
+    )
+    val label = when (playUi.mode) {
+        PlayButtonMode.PLAY -> context.getString(R.string.detail_action_play)
+        PlayButtonMode.REPLAY -> context.getString(R.string.detail_action_replay)
+        PlayButtonMode.CONTINUE -> {
+            if (playUi.episodeNumber != null) {
+                val code = context.getString(
+                    R.string.detail_episode_badge,
+                    playUi.episodeSeasonNumber ?: 0,
+                    playUi.episodeNumber,
+                )
+                context.getString(R.string.detail_play_continue_episode, code)
+            } else if (!playUi.versionName.isNullOrBlank()) {
+                context.getString(R.string.detail_play_continue_source, playUi.versionName)
+            } else {
+                context.getString(R.string.detail_action_continue, "")
+            }
+        }
+    }
+    val shape = RoundedCornerShape(metrics.d(20f))
+    Box(
+        modifier = Modifier
+            .height(metrics.d(80f))
+            .wrapContentWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(20f), color = Color(0x66FFFFFF))
+            .background(DetailFocusBg, shape)
+            .clip(shape)
+            .detailFocusTarget(key, focusRequesters, enabled),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = metrics.d(36f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = LucideIcons.Play,
+                contentDescription = null,
+                tint = DetailFocusText,
+                modifier = Modifier.size(metrics.d(30f)),
+            )
+            Spacer(Modifier.width(metrics.d(14f)))
+            Text(
+                text = label,
+                color = DetailFocusText,
+                fontSize = metrics.s(30f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        if (playUi.progressFraction > 0f) {
+            Box(modifier = Modifier.matchParentSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(metrics.d(6f))
+                        .background(Color(0x29101014)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(playUi.progressFraction.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(DetailGreen),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailMoreButton(
+    metrics: DetailMetrics,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+    context: Context,
+    onClickRequesterUnused: () -> Unit,
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val ignored = onClickRequesterUnused
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailMoreScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(24f) else 0.dp,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailMoreElevation",
+    )
+    val bg = detailAnimatedColor(Color(0x29FFFFFF), DetailFocusBg, focused)
+    val tint = detailAnimatedColor(Color.White, DetailFocusText, focused)
+    Box(
+        modifier = Modifier
+            .size(metrics.d(80f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(40f), color = Color(0x66FFFFFF))
+            .background(bg, CircleShape)
+            .border(1.dp, Color(0x24FFFFFF), CircleShape)
+            .detailFocusTarget(key, focusRequesters, enabled),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = LucideIcons.MoreHorizontal,
+            contentDescription = context.getString(R.string.detail_action_more),
+            tint = tint,
+            modifier = Modifier.size(metrics.d(34f)),
+        )
+    }
+}
+
+// --- Credits (read-only) ---
+
+@Composable
+private fun DetailCredits(
+    metrics: DetailMetrics,
+    hero: DetailHeroData,
+    creditsDateText: String?,
+    directorLabel: String,
+    writerLabel: String,
+    castLabel: String,
+    dateLabel: String,
+    deepAlpha: Float,
+    heroOffset: Dp,
+) {
+    val rows = buildList {
+        if (hero.castNames.isNotEmpty()) add(castLabel to hero.castNames.joinToString(" / "))
+        if (hero.directors.isNotEmpty()) add(directorLabel to hero.directors.joinToString(" / "))
+        if (hero.writers.isNotEmpty()) add(writerLabel to hero.writers.joinToString(" / "))
+        if (creditsDateText != null) add(dateLabel to creditsDateText)
+    }
+    if (rows.isEmpty()) return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(6f),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = metrics.safeX, bottom = metrics.d(348f))
+                .width(metrics.d(480f))
+                .offset(y = heroOffset)
+                .graphicsLayer { alpha = 1f - deepAlpha },
+            verticalArrangement = Arrangement.spacedBy(metrics.d(12f)),
+        ) {
+            rows.forEach { (label, value) ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        text = label,
+                        color = DetailText2,
+                        fontSize = metrics.s(22f),
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.width(metrics.d(92f)),
+                    )
+                    Text(
+                        text = value,
+                        color = Color(0xE6FFFFFF),
+                        fontSize = metrics.s(24f),
+                        lineHeight = metrics.s(24f * 1.35f),
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// --- Below content ---
+
+@Composable
+private fun DetailBelowContent(
+    metrics: DetailMetrics,
+    item: DetailItem,
+    uiState: DetailUiState,
+    tmdb: TmdbMetadata?,
+    imageBase: String?,
+    hero: DetailHeroData,
+    isSeries: Boolean,
+    episodesUi: List<DetailEpisodeUi>,
+    seasonsUi: List<DetailSeasonUi>,
+    versions: List<MediaSourceInfo>,
+    selectedVersion: MediaSourceInfo?,
+    infoEpisode: DetailEpisodeUi?,
+    castUi: List<DetailCastUi>,
+    infoMediaGroups: List<MediaGroupUi>,
+    aboutRows: List<Pair<String, String>>,
+    focus: DetailFocusPosition,
+    deep: Boolean,
+    rowShifts: MutableMap<String, Float>,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    sheetOpen: Boolean,
+    onPlayEpisode: (DetailEpisodeUi) -> Unit,
+    onSelectVersion: (Int, MediaSourceInfo) -> Unit,
+    onOpenSheet: () -> Unit,
+    panelSwapping: Boolean,
+) {
+    val context = LocalContext.current
+    val activeArea = when (focus.area) {
+        DetailFocusArea.SEASON -> DetailFocusArea.EPISODES
+        else -> focus.area
+    }
+    val hasCast = castUi.isNotEmpty()
+    val hasInfo = aboutRows.isNotEmpty() || hero.ratings.isNotEmpty() || infoMediaGroups.isNotEmpty()
+
+    if (isSeries) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = metrics.safeX, end = metrics.safeX)
+                    .height(metrics.d(DetailLayoutPx.ROW_HEAD_HEIGHT)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_episodes_row_title),
+                    color = Color.White,
+                    fontSize = metrics.s(38f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(38f * 0.01f),
+                    maxLines = 1,
+                )
+                val countAlpha by animateFloatAsState(
+                    targetValue = if (activeArea == DetailFocusArea.EPISODES) 1f else 0f,
+                    animationSpec = tween(detailMotion(250)),
+                    label = "epCountAlpha",
+                )
+                Text(
+                    text = context.getString(R.string.detail_episode_count, episodesUi.size),
+                    color = DetailText3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                )
+                Spacer(Modifier.weight(1f))
+                val selectedSeason = seasonsUi.firstOrNull { it.id == uiState.selectedSeasonId }
+                    ?: seasonsUi.firstOrNull()
+                val seasonNumber = selectedSeason?.seasonNumber ?: 1
+                val seasonName = selectedSeason?.name?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.detail_season_number, seasonNumber)
+                DetailSeasonPill(
+                    metrics = metrics,
+                    text = seasonName,
+                    focused = !sheetOpen && focus.area == DetailFocusArea.SEASON,
+                    key = "SEASON:0",
+                    focusRequesters = focusRequesters,
+                    enabled = !sheetOpen,
+                )
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
+            val epShift = rowShifts["EPISODES"] ?: 0f
+            DetailScrollRow(
+                metrics = metrics,
+                shiftPx = epShift,
+                showLeftFade = epShift > 0.5f,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(metrics.d(DetailLayoutPx.CARD_GAP))) {
+                    episodesUi.forEachIndexed { index, episode ->
+                        DetailEpisodeCard(
+                            metrics = metrics,
+                            context = context,
+                            serverUrl = uiState.serverUrl,
+                            imageBase = imageBase,
+                            episode = episode,
+                            focused = !sheetOpen && focus.area == DetailFocusArea.EPISODES &&
+                                focus.index == index,
+                            key = "EPISODES:$index",
+                            focusRequesters = focusRequesters,
+                            enabled = !sheetOpen,
+                        )
+                    }
+                }
+            }
+            if (uiState.isEpisodesLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = metrics.safeX, top = metrics.d(12f))
+                        .height(metrics.d(120f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.detail_episodes_loading),
+                        color = DetailText2,
+                        fontSize = metrics.s(22f),
+                    )
+                }
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
+        }
+    } else if (versions.isNotEmpty()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = metrics.safeX, end = metrics.safeX)
+                    .height(metrics.d(DetailLayoutPx.ROW_HEAD_HEIGHT)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_versions_row_title),
+                    color = Color.White,
+                    fontSize = metrics.s(38f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(38f * 0.01f),
+                    maxLines = 1,
+                )
+                val countAlpha by animateFloatAsState(
+                    targetValue = if (activeArea == DetailFocusArea.VERSIONS) 1f else 0f,
+                    animationSpec = tween(detailMotion(250)),
+                    label = "verCountAlpha",
+                )
+                Text(
+                    text = context.getString(R.string.detail_version_count, versions.size),
+                    color = DetailText3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                )
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
+            val verShift = rowShifts["VERSIONS"] ?: 0f
+            DetailScrollRow(
+                metrics = metrics,
+                shiftPx = verShift,
+                showLeftFade = verShift > 0.5f,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(metrics.d(DetailLayoutPx.CARD_GAP))) {
+                    versions.forEachIndexed { index, version ->
+                        DetailVersionCard(
+                            metrics = metrics,
+                            context = context,
+                            version = version,
+                            index = index,
+                            current = version.id == selectedVersion?.id,
+                            focused = !sheetOpen && focus.area == DetailFocusArea.VERSIONS &&
+                                focus.index == index,
+                            key = "VERSIONS:$index",
+                            focusRequesters = focusRequesters,
+                            enabled = !sheetOpen,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
+        }
+    }
+
+    val blockGap = metrics.d(DetailLayoutPx.BLOCK_GAP)
+    if (hasCast) {
+        Spacer(Modifier.height(blockGap))
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = metrics.safeX, end = metrics.safeX)
+                    .height(metrics.d(DetailLayoutPx.ROW_HEAD_HEIGHT)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_cast_row_title),
+                    color = Color.White,
+                    fontSize = metrics.s(38f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(38f * 0.01f),
+                    maxLines = 1,
+                )
+                val countAlpha by animateFloatAsState(
+                    targetValue = if (activeArea == DetailFocusArea.CAST) 1f else 0f,
+                    animationSpec = tween(detailMotion(250)),
+                    label = "castCountAlpha",
+                )
+                Text(
+                    text = context.getString(R.string.detail_cast_count, castUi.size),
+                    color = DetailText3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                )
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
+            val castShift = rowShifts["CAST"] ?: 0f
+            DetailScrollRow(
+                metrics = metrics,
+                shiftPx = castShift,
+                showLeftFade = castShift > 0.5f,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(metrics.d(DetailLayoutPx.CARD_GAP))) {
+                    castUi.forEachIndexed { index, member ->
+                        DetailCastCard(
+                            metrics = metrics,
+                            context = context,
+                            serverUrl = uiState.serverUrl,
+                            imageBase = imageBase,
+                            member = member,
+                            focused = !sheetOpen && focus.area == DetailFocusArea.CAST &&
+                                focus.index == index,
+                            key = "CAST:$index",
+                            focusRequesters = focusRequesters,
+                            enabled = !sheetOpen,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
+        }
+    }
+
+    if (hasInfo) {
+        if (hasCast) Spacer(Modifier.height(blockGap))
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = metrics.safeX, end = metrics.safeX)
+                    .height(metrics.d(DetailLayoutPx.ROW_HEAD_HEIGHT)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_info_row_title),
+                    color = Color.White,
+                    fontSize = metrics.s(38f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(38f * 0.01f),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = stringResource(R.string.detail_info_copy_hint),
+                    color = DetailText3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
+            DetailInfoPanel(
+                metrics = metrics,
+                context = context,
+                aboutRows = aboutRows,
+                ratings = hero.ratings,
+                mediaGroups = infoMediaGroups,
+                focused = !sheetOpen && focus.area == DetailFocusArea.INFO,
+                key = "INFO:0",
+                focusRequesters = focusRequesters,
+                enabled = !sheetOpen,
+                panelSwapping = panelSwapping,
+            )
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
+        }
+    }
+    if (!isSeries && versions.isEmpty() && !hasCast && !hasInfo) {
+        Spacer(Modifier.height(metrics.d(DetailLayoutPx.BLOCK_GAP)))
+    }
+    @Suppress("UNUSED_VARIABLE")
+    val unusedDeep = deep
+    @Suppress("UNUSED_VARIABLE")
+    val unusedTmdb = tmdb
+    @Suppress("UNUSED_VARIABLE")
+    val unusedInfoEpisode = infoEpisode
+}
+
+@Composable
+private fun DetailScrollRow(
+    metrics: DetailMetrics,
+    shiftPx: Float,
+    showLeftFade: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val shift by animateDpAsState(
+        targetValue = metrics.d(shiftPx),
+        animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
+        label = "detailRowShift",
+    )
+    Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
+        Box(modifier = Modifier.offset(x = metrics.safeX - shift)) {
+            content()
+        }
+        // Right fade 40px always; left fade 96px only after the row horizontally scrolled.
+        val rightFrac = (DetailLayoutPx.STAGE_WIDTH - 40f) / DetailLayoutPx.STAGE_WIDTH
+        val leftFrac = DetailLayoutPx.SAFE_X / DetailLayoutPx.STAGE_WIDTH
+        val stops = if (showLeftFade) {
+            arrayOf(
+                0f to DetailBelowBg,
+                leftFrac to Color.Transparent,
+                rightFrac to Color.Transparent,
+                1f to DetailBelowBg,
+            )
+        } else {
+            arrayOf(
+                0f to Color.Transparent,
+                rightFrac to Color.Transparent,
+                1f to DetailBelowBg,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Brush.horizontalGradient(colorStops = stops)),
+        )
+    }
+}
+
+@Composable
+private fun DetailSeasonPill(
+    metrics: DetailMetrics,
+    text: String,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "seasonPillScale",
+    )
+    val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
+    val fg = detailAnimatedColor(Color.White, DetailFocusText, focused)
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        modifier = Modifier
+            .height(metrics.d(56f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .detailOuterRing(focused, radius = metrics.d(28f))
+            .background(bg, shape)
+            .border(1.dp, Color(0x1AFFFFFF), shape)
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .padding(start = metrics.d(24f), end = metrics.d(22f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = metrics.s(24f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            imageVector = LucideIcons.ChevronDown,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(metrics.d(22f)),
+        )
+    }
+}
+
+@Composable
+private fun DetailEpisodeCard(
+    metrics: DetailMetrics,
+    context: Context,
+    serverUrl: String,
+    imageBase: String?,
+    episode: DetailEpisodeUi,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+) {
+    val motion = LocalTvMotionEnabled.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        label = "epCardScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        label = "epCardElev",
+    )
+    val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
+    val descColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
+    val tmdbStillUrl = tmdbImageUrl(imageBase, "w500", episode.stillPath)
+    val embyStillUrl = remember(serverUrl, episode.id, episode.embyImageTag) {
+        runCatching {
+            if (!episode.embyImageTag.isNullOrBlank()) {
+                EmbyImageUrlBuilder.primary(
+                    serverUrl = serverUrl,
+                    itemId = episode.id,
+                    imageTag = episode.embyImageTag,
+                    maxWidth = 500,
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+    val imageModel: Any? = tmdbStillUrl ?: embyStillUrl
+    Column(
+        modifier = Modifier
+            .width(metrics.d(DetailLayoutPx.EPISODE_CARD_WIDTH))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .detailFocusTarget(key, focusRequesters, enabled),
+    ) {
+        val thumbShape = RoundedCornerShape(metrics.d(16f))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(DetailLayoutPx.EPISODE_CARD_WIDTH))
+                .height(metrics.d(236f))
+                .shadow(elevation, thumbShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                .detailOuterRing(focused, radius = metrics.d(16f))
+                .clip(thumbShape)
+                .background(Color(0xFF15161B)),
+        ) {
+            if (imageModel != null) {
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = episode.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0x57000000),
+                            0.34f to Color(0x00000000),
+                            0.58f to Color(0x00000000),
+                            1f to Color(0x99000000),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = metrics.d(14f), top = metrics.d(14f))
+                    .background(Color(0x8C000000), RoundedCornerShape(metrics.d(9f)))
+                    .padding(horizontal = metrics.d(12f), vertical = metrics.d(4f)),
+            ) {
+                Text(
+                    text = context.getString(R.string.detail_episode_label, episode.episodeNumber),
+                    color = Color(0xEBFFFFFF),
+                    fontSize = metrics.s(20f),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            if (episode.isPlayed) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = metrics.d(14f), end = metrics.d(14f))
+                        .size(metrics.d(40f))
+                        .shadow(metrics.d(6f), CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                        .background(DetailGreen, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = LucideIcons.Check,
+                        contentDescription = null,
+                        tint = Color(0xFF06210D),
+                        modifier = Modifier.size(metrics.d(22f)),
+                    )
+                }
+            }
+            episode.runtimeMinutes?.let { minutes ->
+                Text(
+                    text = formatRuntimeMinutes(context, minutes),
+                    color = Color(0xE6FFFFFF),
+                    fontSize = metrics.s(20f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = metrics.d(14f), bottom = metrics.d(16f)),
+                )
+            }
+            if (episode.progressFraction > 0f && !episode.isPlayed) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(metrics.d(6f))
+                        .background(Color(0x38FFFFFF)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(episode.progressFraction)
+                            .fillMaxHeight()
+                            .background(DetailGreen),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(metrics.d(14f)))
+        Text(
+            text = episode.title,
+            color = titleColor,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(metrics.d(4f)))
+        if (!episode.overview.isNullOrBlank()) {
+            Text(
+                text = episode.overview,
+                color = descColor,
+                fontSize = metrics.s(21f),
+                lineHeight = metrics.s(21f * 1.42f),
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailVersionCard(
+    metrics: DetailMetrics,
+    context: Context,
+    version: MediaSourceInfo,
+    index: Int,
+    current: Boolean,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+) {
+    val motion = LocalTvMotionEnabled.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        label = "verCardScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        label = "verCardElev",
+    )
+    val bg = detailAnimatedColor(Color(0x14FFFFFF), DetailFocusBg, focused)
+    val textColor = detailAnimatedColor(Color.White, DetailFocusText, focused)
+    val specColor = detailAnimatedColor(Color(0xB8FFFFFF), Color(0x9E101014), focused)
+    val resColor = detailAnimatedColor(Color(0xE6FFFFFF), Color(0xE6101014), focused)
+    val resBorder = detailAnimatedColor(Color(0x80FFFFFF), Color(0x80101014), focused)
+    val currentBg = detailAnimatedColor(Color(0xE636C95A), DetailGreenFocus, focused)
+    val currentText = detailAnimatedColor(Color(0xFF06210D), Color.White, focused)
+    val shape = RoundedCornerShape(metrics.d(20f))
+    val resText = when {
+        version.is4k -> "4K"
+        version.video?.height != null && version.video.height >= 1080 -> "1080P"
+        version.video?.height != null && version.video.height >= 720 -> "720P"
+        else -> "SD"
+    }
+    val specParts = buildList {
+        codecLabel(version.video?.codec)?.let { add(it) }
+        hdrLabel(version.video)?.let { add(it) }
+        codecLabel(version.audio?.codec)?.let { add(it) }
+        formatFileSize(version.sizeBytes)?.let { add(it) }
+    }
+    Column(
+        modifier = Modifier
+            .width(metrics.d(DetailLayoutPx.VERSION_CARD_WIDTH))
+            .height(metrics.d(DetailLayoutPx.VERSION_CARD_HEIGHT))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(20f))
+            .background(bg, shape)
+            .border(
+                width = if (current && !focused) 2.dp else 1.dp,
+                color = if (current && !focused) Color(0xD936C95A) else DetailGlassBorder,
+                shape = shape,
+            )
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .padding(horizontal = metrics.d(24f), vertical = metrics.d(20f)),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .border(1.5.dp, resBorder, RoundedCornerShape(metrics.d(8f)))
+                    .padding(horizontal = metrics.d(11f), vertical = metrics.d(3f)),
+            ) {
+                Text(
+                    text = resText,
+                    color = resColor,
+                    fontSize = metrics.s(20f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(20f * 0.04f),
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = versionDisplayName(version, context, index),
+                color = textColor,
+                fontSize = metrics.s(27f),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (current) {
+                Row(
+                    modifier = Modifier
+                        .background(currentBg, RoundedCornerShape(metrics.d(8f)))
+                        .padding(horizontal = metrics.d(11f), vertical = metrics.d(3f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.d(6f)),
+                ) {
+                    Icon(
+                        imageVector = LucideIcons.Check,
+                        contentDescription = null,
+                        tint = currentText,
+                        modifier = Modifier.size(metrics.d(18f)),
+                    )
+                    Text(
+                        text = context.getString(R.string.detail_version_current),
+                        color = currentText,
+                        fontSize = metrics.s(19f),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Text(
+            text = specParts.joinToString(" · "),
+            color = specColor,
+            fontSize = metrics.s(21f),
+            lineHeight = metrics.s(21f * 1.5f),
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DetailCastCard(
+    metrics: DetailMetrics,
+    context: Context,
+    serverUrl: String,
+    imageBase: String?,
+    member: DetailCastUi,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+) {
+    val motion = LocalTvMotionEnabled.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        label = "castCardScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        label = "castCardElev",
+    )
+    val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
+    val roleColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
+    val tmdbAvatarUrl = tmdbImageUrl(imageBase, "w185", member.profilePath)
+    val embyAvatarUrl = remember(serverUrl, member.embyId, member.embyImageTag) {
+        runCatching {
+            val personId = member.embyId
+            if (!personId.isNullOrBlank() && !member.embyImageTag.isNullOrBlank()) {
+                EmbyImageUrlBuilder.primary(
+                    serverUrl = serverUrl,
+                    itemId = personId,
+                    imageTag = member.embyImageTag,
+                    maxWidth = 300,
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+    val imageModel: Any? = tmdbAvatarUrl ?: embyAvatarUrl
+    Column(
+        modifier = Modifier
+            .width(metrics.d(DetailLayoutPx.CAST_CARD_WIDTH))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .detailFocusTarget(key, focusRequesters, enabled),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(metrics.d(176f))
+                .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                .detailOuterRing(focused, radius = metrics.d(88f))
+                .clip(CircleShape)
+                .background(Color(0xFF1B1D22)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (imageModel != null) {
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = member.name,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = LucideIcons.User,
+                    contentDescription = null,
+                    tint = Color(0x47FFFFFF),
+                    modifier = Modifier.size(metrics.d(84f)),
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.d(14f)))
+        Text(
+            text = member.name,
+            color = titleColor,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val role = castRoleText(context, member)
+        if (!role.isNullOrBlank()) {
+            Spacer(Modifier.height(metrics.d(4f)))
+            Text(
+                text = role,
+                color = roleColor,
+                fontSize = metrics.s(21f),
+                lineHeight = metrics.s(21f * 1.42f),
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailInfoPanel(
+    metrics: DetailMetrics,
+    context: Context,
+    aboutRows: List<Pair<String, String>>,
+    ratings: List<DetailRating>,
+    mediaGroups: List<MediaGroupUi>,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+    panelSwapping: Boolean,
+) {
+    val motion = LocalTvMotionEnabled.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.004f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        label = "infoPanelScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        label = "infoPanelElev",
+    )
+    val swapAlpha by animateFloatAsState(
+        targetValue = if (panelSwapping) 0.35f else 1f,
+        animationSpec = tween(if (motion) 160 else 0),
+        label = "infoSwapAlpha",
+    )
+    val shape = RoundedCornerShape(metrics.d(28f))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = metrics.safeX, end = metrics.safeX)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+                alpha = swapAlpha
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(28f), color = Color(0x6BFFFFFF))
+            .background(Color(0x0FFFFFFF), shape)
+            .border(1.dp, Color(0x14FFFFFF), shape)
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .padding(horizontal = metrics.d(40f), vertical = metrics.d(34f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(56f)),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (aboutRows.isNotEmpty()) {
+                    Text(
+                        text = context.getString(R.string.detail_info_about),
+                        color = Color.White,
+                        fontSize = metrics.s(26f),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(metrics.d(18f)))
+                    aboutRows.forEachIndexed { index, (label, value) ->
+                        if (index > 0) Spacer(Modifier.height(metrics.d(12f)))
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(
+                                text = label,
+                                color = DetailText2,
+                                fontSize = metrics.s(22f),
+                                lineHeight = metrics.s(22f * 1.35f),
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.width(metrics.d(132f)),
+                            )
+                            Text(
+                                text = value,
+                                color = Color.White,
+                                fontSize = metrics.s(22f),
+                                lineHeight = metrics.s(22f * 1.35f),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                if (ratings.isNotEmpty()) {
+                    if (aboutRows.isNotEmpty()) Spacer(Modifier.height(metrics.d(28f)))
+                    Text(
+                        text = context.getString(R.string.detail_info_ratings),
+                        color = Color.White,
+                        fontSize = metrics.s(26f),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(metrics.d(18f)))
+                    Column(verticalArrangement = Arrangement.spacedBy(metrics.d(12f))) {
+                        ratings.chunked(2).forEach { rowRatings ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.d(24f)),
+                            ) {
+                                rowRatings.forEach { rating ->
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+                                    ) {
+                                        Text(
+                                            text = ratingSourceText(context, rating.source),
+                                            color = DetailText2,
+                                            fontSize = metrics.s(22f),
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.width(metrics.d(76f)),
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = rating.value,
+                                            color = Color.White,
+                                            fontSize = metrics.s(22f),
+                                            fontWeight = FontWeight.Bold,
+                                            style = DetailTnumStyle,
+                                            maxLines = 1,
+                                        )
+                                        if (rating.max.isNotBlank()) {
+                                            Text(
+                                                text = rating.max,
+                                                color = DetailText3,
+                                                fontSize = metrics.s(20f),
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (rowRatings.size < 2) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            if (mediaGroups.isNotEmpty()) {
+                Column(modifier = Modifier.weight(1.5f)) {
+                    Text(
+                        text = context.getString(R.string.detail_info_media),
+                        color = Color.White,
+                        fontSize = metrics.s(26f),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(metrics.d(18f)))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.d(26f)),
+                    ) {
+                        SpecGroup.entries.forEach { group ->
+                            val groupUi = mediaGroups.firstOrNull { it.group == group }
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (groupUi != null) {
+                                    Text(
+                                        text = specGroupText(context, group),
+                                        color = Color(0xE6FFFFFF),
+                                        fontSize = metrics.s(21f),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.height(metrics.d(10f)))
+                                    groupUi.rows.forEach { row ->
+                                        val label = specLabelText(context, row.label)
+                                        val value = specValueText(context, row.value)
+                                        Text(
+                                            text = buildAnnotatedString {
+                                                withStyle(androidx.compose.ui.text.SpanStyle(color = DetailText2)) {
+                                                    append(label)
+                                                    append("：")
+                                                }
+                                                withStyle(
+                                                    androidx.compose.ui.text.SpanStyle(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
+                                                ) {
+                                                    append(value)
+                                                }
+                                            },
+                                            fontSize = metrics.s(20f),
+                                            lineHeight = metrics.s(20f * 1.62f),
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Season sheet ---
+
+@Composable
+private fun DetailSeasonSheet(
+    metrics: DetailMetrics,
+    context: Context,
+    seasons: List<DetailSeasonUi>,
+    selectedSeasonId: String?,
+    sheetIndex: Int,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onClose: () -> Unit,
+    onCommit: () -> Unit,
+) {
+    val motion = LocalTvMotionEnabled.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x8C000000))
+            .zIndex(40f),
+        contentAlignment = Alignment.Center,
+    ) {
+        val shape = RoundedCornerShape(metrics.d(46f))
+        Column(
+            modifier = Modifier
+                .width(metrics.d(720f))
+                .shadow(metrics.d(40f), shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                .background(Color(0xCC26262B), shape)
+                .border(1.dp, Color(0x1AFFFFFF), shape)
+                .padding(metrics.d(40f)),
+        ) {
+            Text(
+                text = context.getString(R.string.detail_season_select_title),
+                color = Color.White,
+                fontSize = metrics.s(42f),
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(metrics.d(6f)))
+            Text(
+                text = context.getString(
+                    R.string.detail_season_select_subtitle,
+                    seasons.size,
+                    seasonTotalEpisodes(seasons),
+                ),
+                color = DetailText2,
+                fontSize = metrics.s(24f),
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(metrics.d(26f)))
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.d(10f))) {
+                seasons.forEachIndexed { index, season ->
+                    val focused = index == sheetIndex
+                    val isCurrent = season.id == selectedSeasonId
+                    val scale by animateFloatAsState(
+                        targetValue = if (focused) 1.02f else 1f,
+                        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+                        label = "sheetOptScale",
+                    )
+                    val bg = detailAnimatedColor(Color.Transparent, DetailFocusBg, focused)
+                    val textColor = detailAnimatedColor(Color.White, DetailFocusText, focused)
+                    val metaColor = detailAnimatedColor(DetailText2, Color(0x9E101014), focused)
+                    val curColor = detailAnimatedColor(DetailGreen, Color(0xFF16A13A), focused)
+                    val displayName = season.name.ifBlank {
+                        context.getString(R.string.detail_season_number, season.seasonNumber)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(metrics.d(88f))
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin.Center
+                            }
+                            .background(bg, RoundedCornerShape(metrics.d(24f)))
+                            .detailFocusTarget("SHEET:$index", focusRequesters, enabled = true)
+                            .padding(horizontal = metrics.d(26f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = displayName,
+                            color = textColor,
+                            fontSize = metrics.s(32f),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        val meta = if (season.year != null) {
+                            context.getString(
+                                R.string.detail_season_option_meta,
+                                season.year,
+                                season.episodeCount,
+                            )
+                        } else {
+                            context.getString(R.string.detail_season_option_meta_no_year, season.episodeCount)
+                        }
+                        Text(
+                            text = meta,
+                            color = metaColor,
+                            fontSize = metrics.s(24f),
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                        if (isCurrent) {
+                            Spacer(Modifier.width(metrics.d(22f)))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(metrics.d(8f)),
+                            ) {
+                                Icon(
+                                    imageVector = LucideIcons.Check,
+                                    contentDescription = null,
+                                    tint = curColor,
+                                    modifier = Modifier.size(metrics.d(24f)),
+                                )
+                                Text(
+                                    text = context.getString(R.string.detail_season_current),
+                                    color = curColor,
+                                    fontSize = metrics.s(24f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    @Suppress("UNUSED_VARIABLE")
+    val unusedClose = onClose
+    @Suppress("UNUSED_VARIABLE")
+    val unusedCommit = onCommit
+}
+
+// --- Toast ---
+
+@Composable
+private fun DetailToastPill(metrics: DetailMetrics, toast: DetailToast) {
+    val motion = LocalTvMotionEnabled.current
+    val alpha by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(if (motion) 250 else 0, easing = DetailProtoEase),
+        label = "detailToastAlpha",
+    )
+    val offsetY by animateDpAsState(
+        targetValue = 0.dp,
+        animationSpec = tween(if (motion) 300 else 0, easing = DetailProtoEase),
+        label = "detailToastOffset",
+    )
+    Box(modifier = Modifier.fillMaxSize().zIndex(60f)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = metrics.safeX, bottom = metrics.d(64f))
+                .offset(y = offsetY)
+                .graphicsLayer { this.alpha = alpha }
+                .shadow(metrics.d(24f), RoundedCornerShape(percent = 50), clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                .background(DetailToastBg, RoundedCornerShape(percent = 50))
+                .padding(horizontal = metrics.d(34f), vertical = metrics.d(18f)),
+        ) {
+            Text(
+                text = toast.text,
+                color = DetailFocusText,
+                fontSize = metrics.s(26f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+// --- Loading / error (existing behavior preserved) ---
+
+@Composable
+private fun DetailStatusScreen(
+    uiState: DetailUiState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(uiState.error) {
+        if (uiState.error != null) {
+            runCatching { retryFocus.requestFocus() }
+        }
+    }
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         TvScreen {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -142,328 +2853,23 @@ fun DetailScreen(
                     )
                     Text(
                         text = stringResource(R.string.detail_title),
-                        color = LocalTvPalette.current.onSurfaceMuted,
+                        color = DetailText2,
                         fontSize = 16.sp,
                         maxLines = 1,
                     )
                 }
-
                 Spacer(Modifier.height(16.dp))
-
-                when {
-                    uiState.isLoading -> DetailLoadingBody()
-                    uiState.error != null -> DetailErrorBody(
+                if (uiState.error != null) {
+                    DetailErrorBody(
                         error = uiState.error ?: com.neko.tv.core.detail.DetailLoadError.Unknown,
                         retryFocus = retryFocus,
                         onRetry = onRetry,
                     )
-                    item == null -> DetailLoadingBody()
-                    else -> DetailContent(
-                        item = item,
-                        uiState = uiState,
-                        playFocus = playFocus,
-                        onPlay = onPlay,
-                        onPlayedClick = onPlayedClick,
-                        onFavoriteClick = onFavoriteClick,
-                        onSeasonSelect = onSeasonSelect,
-                        onOpenItem = onOpenItem,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailBackdrop(serverUrl: String, item: DetailItem) {
-    val imageUrl = remember(serverUrl, item.id, item.backdropTag, item.imageTag) {
-        runCatching {
-            if (!item.backdropTag.isNullOrBlank()) {
-                EmbyImageUrlBuilder.backdrop(
-                    serverUrl = serverUrl,
-                    itemId = item.id,
-                    imageTag = item.backdropTag,
-                    maxWidth = EmbyImageUrlBuilder.DEFAULT_BACKDROP_MAX_WIDTH,
-                )
-            } else {
-                EmbyImageUrlBuilder.primary(
-                    serverUrl = serverUrl,
-                    itemId = item.id,
-                    imageTag = item.imageTag,
-                    maxWidth = DETAIL_PRIMARY_MAX_WIDTH,
-                )
-            }
-        }.getOrNull()
-    }
-    Box(modifier = Modifier.fillMaxSize().background(LocalTvPalette.current.background)) {
-        if (!imageUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = item.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        // Dark gradient: 0.3 alpha at top, 0.95 alpha at bottom.
-        Box(
-            modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0x4D0F1115),
-                        Color(0xF20F1115),
-                    ),
-                ),
-            ),
-        )
-    }
-}
-
-@Composable
-private fun DetailContent(
-    item: DetailItem,
-    uiState: DetailUiState,
-    playFocus: FocusRequester,
-    onPlay: (String, String?) -> Unit,
-    onPlayedClick: () -> Unit,
-    onFavoriteClick: () -> Unit,
-    onSeasonSelect: (String) -> Unit,
-    onOpenItem: (String) -> Unit,
-) {
-    Text(
-        text = item.name,
-        color = LocalTvPalette.current.onSurface,
-        fontSize = 36.sp,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-    )
-    Spacer(Modifier.height(6.dp))
-    val meta = buildList {
-        item.productionYear?.let { add(it.toString()) }
-        item.communityRating?.let { add(stringResource(R.string.detail_rating, "%.1f".format(Locale.US, it))) }
-        item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
-        if (item.runTimeTicks > 0L) add(formatRuntime(item.runTimeTicks))
-        if (item.isEpisode) {
-            val s = item.seasonNumber ?: 0
-            val e = item.episodeNumber ?: 0
-            add(stringResource(R.string.detail_episode_badge, s, e))
-        }
-        item.genres.take(3).forEach { add(it) }
-    }.joinToString(" · ")
-    if (meta.isNotBlank()) {
-        Text(
-            text = meta,
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-    if (item.isEpisode && !item.seriesName.isNullOrBlank()) {
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = item.seriesName,
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 15.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-    Spacer(Modifier.height(14.dp))
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val playLabel = if (item.userData.playbackPositionTicks > 0L && item.runTimeTicks > 0L) {
-            stringResource(
-                R.string.detail_action_continue,
-                formatClock(item.userData.playbackPositionTicks),
-            )
-        } else {
-            stringResource(R.string.detail_action_play)
-        }
-        TvButton(
-            text = playLabel,
-            icon = LucideIcons.Play,
-            onClick = { onPlay(item.id, item.primaryMediaSourceId) },
-            modifier = Modifier.focusRequester(playFocus),
-        )
-        TvButton(
-            text = stringResource(
-                if (item.userData.played) {
-                    R.string.detail_action_mark_unplayed
                 } else {
-                    R.string.detail_action_mark_played
-                },
-            ),
-            icon = if (item.userData.played) LucideIcons.Circle else LucideIcons.CircleCheck,
-            onClick = onPlayedClick,
-            enabled = !uiState.playedInFlight,
-        )
-        TvButton(
-            text = stringResource(
-                if (item.userData.isFavorite) {
-                    R.string.detail_action_remove_favorite
-                } else {
-                    R.string.detail_action_add_favorite
-                },
-            ),
-            icon = if (item.userData.isFavorite) LucideIcons.HeartOff else LucideIcons.Heart,
-            onClick = onFavoriteClick,
-            enabled = !uiState.favoriteInFlight,
-        )
-    }
-
-    uiState.actionErrorRes?.let { errorRes ->
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = stringResource(errorRes),
-            color = MaterialTheme.colorScheme.error,
-            fontSize = 15.sp,
-        )
-    }
-
-    Spacer(Modifier.height(10.dp))
-    item.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-        Text(
-            text = overview,
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-
-    if (item.isSeries) {
-        Spacer(Modifier.height(14.dp))
-        if (uiState.seasons.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.detail_seasons_title),
-                color = LocalTvPalette.current.onSurface,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(6.dp))
-            TvLazyRow(
-                contentPadding = PaddingValues(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(items = uiState.seasons, key = { it.id }) { season ->
-                    SeasonChip(
-                        season = season,
-                        selected = season.id == uiState.selectedSeasonId,
-                        onClick = { onSeasonSelect(season.id) },
-                    )
+                    DetailLoadingBody()
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        if (uiState.isEpisodesLoading) {
-            Text(
-                text = stringResource(R.string.detail_episodes_loading),
-                color = LocalTvPalette.current.onSurfaceMuted,
-                fontSize = 16.sp,
-            )
-        } else if (uiState.episodes.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.detail_episodes_title),
-                color = LocalTvPalette.current.onSurface,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(6.dp))
-            TvLazyRow(
-                contentPadding = PaddingValues(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(items = uiState.episodes, key = { it.id }) { episode ->
-                    EpisodeCard(episode = episode, onClick = { onOpenItem(episode.id) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SeasonChip(
-    season: SeasonInfo,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = Modifier
-            .size(width = 180.dp, height = 64.dp)
-            .tvFocusable(
-                shape = shape,
-                onClick = onClick,
-                containerColor = if (selected) LocalTvPalette.current.buttonContainerFocused else LocalTvPalette.current.buttonContainer,
-                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
-                onClickLabel = season.name,
-            )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = season.name.ifBlank {
-                stringResource(R.string.detail_season_number, season.seasonNumber ?: 0)
-            },
-            color = LocalTvPalette.current.onSurface,
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun EpisodeCard(episode: EpisodeInfo, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
-    Column(
-        modifier = Modifier
-            .width(260.dp)
-            .tvFocusable(
-                shape = shape,
-                onClick = onClick,
-                containerColor = LocalTvPalette.current.surface,
-                focusedContainerColor = LocalTvPalette.current.surfaceElevated,
-                onClickLabel = episode.name,
-            )
-            .padding(12.dp),
-    ) {
-        Text(
-            text = stringResource(
-                R.string.detail_episode_badge,
-                episode.seasonNumber ?: 0,
-                episode.episodeNumber ?: 0,
-            ),
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 13.sp,
-            maxLines = 1,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = episode.name,
-            color = LocalTvPalette.current.onSurface,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = if (episode.userData.played) {
-                stringResource(R.string.detail_episode_played)
-            } else {
-                stringResource(R.string.detail_episode_unplayed)
-            },
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 13.sp,
-            maxLines = 1,
-        )
     }
 }
 
@@ -472,7 +2878,7 @@ private fun DetailLoadingBody() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             text = stringResource(R.string.detail_loading),
-            color = LocalTvPalette.current.onSurfaceMuted,
+            color = DetailText2,
             fontSize = 20.sp,
         )
     }
@@ -490,22 +2896,22 @@ private fun DetailErrorBody(
         horizontalAlignment = Alignment.Start,
     ) {
         Icon(
-            imageVector = errorIconFor(error.name),
+            imageVector = com.neko.tv.core.designsystem.icon.errorIconFor(error.name),
             contentDescription = null,
-            tint = LocalTvPalette.current.onSurfaceMuted,
+            tint = DetailText2,
             modifier = Modifier.size(40.dp),
         )
         Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.detail_error_title),
-            color = LocalTvPalette.current.onSurface,
+            color = Color.White,
             fontSize = 30.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(detailErrorTextRes(error)),
-            color = LocalTvPalette.current.onSurfaceMuted,
+            color = DetailText2,
             fontSize = 18.sp,
         )
         Spacer(Modifier.height(20.dp))
@@ -518,31 +2924,15 @@ private fun DetailErrorBody(
     }
 }
 
-private const val DETAIL_PRIMARY_MAX_WIDTH = 600
-
-/** Formats ticks (10,000,000 per second) as mm:ss or hh:mm:ss for the resume button. */
+/** Formats ticks (10,000,000 per second) as mm:ss or hh:mm:ss; kept for compatibility. */
 internal fun formatClock(ticks: Long): String {
     val totalSeconds = (ticks / 10_000_000L).coerceAtLeast(0L)
     val hours = totalSeconds / 3_600L
     val minutes = (totalSeconds % 3_600L) / 60L
     val seconds = totalSeconds % 60L
     return if (hours > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format(Locale.US, "%02d:%02d", minutes, seconds)
-    }
-}
-
-@Composable
-private fun formatRuntime(ticks: Long): String {
-    val totalMinutes = (ticks / 600_000_000L).coerceAtLeast(0L)
-    return if (totalMinutes >= 60L) {
-        stringResource(
-            R.string.detail_runtime_hours_minutes,
-            totalMinutes / 60L,
-            totalMinutes % 60L,
-        )
-    } else {
-        stringResource(R.string.detail_runtime_minutes, totalMinutes)
+        String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
     }
 }

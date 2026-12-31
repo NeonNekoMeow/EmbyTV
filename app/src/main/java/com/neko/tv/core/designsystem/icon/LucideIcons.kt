@@ -161,4 +161,35 @@ object LucideIcons {
         stroke("M18 6 6 18")
         stroke("m6 6 12 12")
     }.build()
+
+    val Star: ImageVector = builder("LucideStar").apply {
+        stroke("M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z")
+    }.build()
+
+    val Share: ImageVector = builder("LucideShare").apply {
+        stroke("M21 5a3 3 0 1 1-6 0a3 3 0 0 1 6 0Z")
+        stroke("M9 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0Z")
+        stroke("M21 19a3 3 0 1 1-6 0a3 3 0 0 1 6 0Z")
+        stroke("m8.59 13.51 6.83 3.98")
+        stroke("m15.41 6.51-6.82 3.98")
+    }.build()
+
+    val MoreHorizontal: ImageVector = builder("LucideMoreHorizontal").apply {
+        stroke("M5 12h.01")
+        stroke("M12 12h.01")
+        stroke("M19 12h.01")
+    }.build()
+
+    val ChevronDown: ImageVector = builder("LucideChevronDown").apply {
+        stroke("m6 9 6 6 6-6")
+    }.build()
+
+    val Check: ImageVector = builder("LucideCheck").apply {
+        stroke("M20 6 9 17l-5-5")
+    }.build()
+
+    val User: ImageVector = builder("LucideUser").apply {
+        stroke("M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2")
+        stroke("M16 7a4 4 0 1 1-8 0a4 4 0 0 1 8 0Z")
+    }.build()
 }

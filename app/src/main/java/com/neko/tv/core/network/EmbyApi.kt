@@ -115,7 +115,7 @@ interface EmbyApi {
         @Path("seriesId") seriesId: String,
         @Query("userId") userId: String,
         @Query("SeasonId") seasonId: String,
-        @Query("Fields") fields: String = "Overview,RunTimeTicks",
+        @Query("Fields") fields: String = "Overview,RunTimeTicks,MediaSources",
     ): ItemsResultDto
 
     /** All episodes of a series across every season (player episode picker + auto next). */

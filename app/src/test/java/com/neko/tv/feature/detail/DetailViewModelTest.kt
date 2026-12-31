@@ -15,6 +15,11 @@ import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyDefaults
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
+import com.neko.tv.core.tmdb.TmdbDataSource
+import com.neko.tv.core.tmdb.TmdbEpisode
+import com.neko.tv.core.tmdb.TmdbLookupRequest
+import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.tmdb.TmdbSeason
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -249,6 +254,143 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun movieMediaSources_mapVideoAudioFileSpecsAndEpisodeSizeHonestly() {
+        dispatcher = DetailDispatcher(movieWithSourcesJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+
+        viewModel.load("movie-1")
+        val state = awaitState { it.item?.id == "movie-1" && !it.isLoading }
+        val item = state.item!!
+        val source = item.mediaSources.single()
+        assertEquals("src-1", source.id)
+        assertEquals("4K UHD 原盘", source.name)
+        assertTrue(source.is4k)
+        assertTrue(source.isHdr)
+        assertEquals(3840, source.video?.width)
+        assertEquals(2160, source.video?.height)
+        assertEquals(23.976, source.video?.frameRate ?: 0.0, 0.0001)
+        assertEquals("hevc", source.video?.codec)
+        assertEquals("HDR10", source.video?.videoRangeType)
+        assertEquals("bt2020nc", source.video?.colorSpace)
+        assertEquals("truehd", source.audio?.codec)
+        assertEquals(8, source.audio?.channels)
+        assertEquals(48_000, source.audio?.sampleRate)
+        assertEquals(58_640_000_000L, source.sizeBytes)
+        assertEquals("mkv", source.container)
+        assertEquals(2, source.embeddedSubtitleCount)
+        assertEquals(1, source.externalSubtitleCount)
+        assertEquals(1, dispatcher.count(detailPath("movie-1")))
+    }
+
+    @Test
+    fun seriesTmdbEnrichment_fetchesOncePerSeason_andNeverRefetchesDetailOrSeasonOnRepeat() {
+        dispatcher = DetailDispatcher(
+            seriesJson(),
+            seasonsJson = seasonsJson(),
+            episodesBySeason = mapOf(
+                "season-1" to listOf("s1e1" to "旧季第一集"),
+                "season-2" to listOf("s2e1" to "第二季第一集"),
+                "season-3" to listOf("s3e1" to "第三季第一集"),
+            ),
+        )
+        server.dispatcher = dispatcher
+        startViewModel()
+        val fakeTmdb = FakeTmdbDataSource(
+            metadata = TmdbMetadata(
+                tmdbId = 603,
+                mediaType = "tv",
+                title = "示例剧",
+                originalTitle = "Example Show",
+                overview = "TMDB 简介",
+                genres = listOf("悬疑"),
+                runtimeMinutes = 52,
+                firstAirDate = "2024-09-13",
+                certification = "16+",
+                tmdbRating = 8.2,
+                seasons = listOf(
+                    TmdbSeason(1, "第一季", "2024-09-13", 10),
+                    TmdbSeason(2, "第二季", "2025-01-01", 8),
+                    TmdbSeason(3, "第三季", "2026-01-01", 8),
+                ),
+            ),
+            imageBase = "https://image.tmdb.org/t/p/",
+            seasonEpisodes = mapOf(
+                2 to mapOf(1 to TmdbEpisode(1, "雾起", "TMDB 第一集", 51, "/s1e1.jpg")),
+                3 to mapOf(1 to TmdbEpisode(1, "渡口", "TMDB 第三季第一集", 49, "/s3e1.jpg")),
+            ),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb)
+
+        viewModel.load("series-1")
+        val loaded = awaitState {
+            it.item?.id == "series-1" &&
+                it.tmdb?.tmdbId == 603 &&
+                it.episodes.isNotEmpty() &&
+                !it.isEpisodesLoading &&
+                it.tmdbSeasonEpisodes.isNotEmpty()
+        }
+        assertEquals("TMDB 简介", loaded.tmdb?.overview)
+        assertEquals("https://image.tmdb.org/t/p/", loaded.tmdbImageBase)
+        assertEquals("s2e1", loaded.episodes.single().id)
+        assertEquals("雾起", loaded.tmdbSeasonEpisodes[1]?.name)
+        assertEquals("/s1e1.jpg", loaded.tmdbSeasonEpisodes[1]?.stillPath)
+        assertEquals("tv", fakeTmdb.lookupRequests.single().mediaType)
+        assertEquals("示例剧", fakeTmdb.lookupRequests.single().title)
+        // Existing Emby detail request is still issued exactly once; no TMDB-triggered extra GET.
+        assertEquals(1, dispatcher.count(detailPath("series-1")))
+        assertEquals(listOf(2), fakeTmdb.seasonCalls.toList())
+        assertEquals(1, dispatcher.count(episodesPath("season-2")))
+
+        // Selecting another season reuses Emby/TMDB caches: one TMDB season call for season 3,
+        // season 2 is never requested again, and the detail GET is still 1.
+        viewModel.selectSeason("season-3")
+        val switched = awaitState {
+            it.selectedSeasonId == "season-3" &&
+                it.episodes.firstOrNull()?.id == "s3e1" &&
+                it.tmdbSeasonEpisodes[1]?.name == "渡口" &&
+                !it.isEpisodesLoading
+        }
+        assertEquals("s3e1", switched.episodes.single().id)
+        assertEquals(listOf(2, 3), fakeTmdb.seasonCalls.toList())
+        assertEquals(1, dispatcher.count(detailPath("series-1")))
+
+        // Re-selecting season 2 is served by the existing episode/TMDB caches.
+        viewModel.selectSeason("season-2")
+        awaitState {
+            it.selectedSeasonId == "season-2" &&
+                it.episodes.firstOrNull()?.id == "s2e1" &&
+                it.tmdbSeasonEpisodes[1]?.name == "雾起"
+        }
+        assertEquals(1, dispatcher.count(episodesPath("season-2")))
+        assertEquals(1, dispatcher.count(episodesPath("season-3")))
+        assertEquals(listOf(2, 3), fakeTmdb.seasonCalls.toList())
+        assertEquals(1, fakeTmdb.lookupRequests.size)
+    }
+
+    @Test
+    fun tmdbUnavailable_stillLoadsEmbyDetailAndEpisodes() {
+        dispatcher = DetailDispatcher(
+            seriesJson(),
+            seasonsJson = seasonsJson(),
+            episodesBySeason = mapOf("season-2" to listOf("s2e1" to "第二季第一集")),
+        )
+        server.dispatcher = dispatcher
+        startViewModel()
+        viewModel = DetailViewModel(manager, detailRepository, FakeTmdbDataSource(metadata = null))
+        viewModel.load("series-1")
+        val state = awaitState {
+            it.item?.id == "series-1" &&
+                it.episodes.isNotEmpty() &&
+                !it.isEpisodesLoading
+        }
+        assertEquals("series-1", state.item?.id)
+        assertNull(state.tmdb)
+        assertEquals("s2e1", state.episodes.single().id)
+        assertNull(state.error)
+    }
+
+    @Test
     fun episodeDetail_exposesSeriesNameAndSeasonEpisodeNumbers() {
         dispatcher = DetailDispatcher(
             episodeJson(),
@@ -378,7 +520,7 @@ class DetailViewModelTest {
             "/Users/$USER_ID/Items/$itemId?Fields=Overview%2CGenres%2CPeople%2CCommunityRating%2COfficialRating%2CRunTimeTicks%2CMediaSources%2CChildCount%2CSeriesName%2CSeasonName%2CProductionYear%2CStudios"
 
         fun episodesPath(seasonId: String): String =
-            "/Shows/series-1/Episodes?userId=$USER_ID&SeasonId=$seasonId&Fields=Overview%2CRunTimeTicks"
+            "/Shows/series-1/Episodes?userId=$USER_ID&SeasonId=$seasonId&Fields=Overview%2CRunTimeTicks%2CMediaSources"
 
         fun jsonResponse(body: String): MockResponse = MockResponse()
             .setResponseCode(200)
@@ -391,6 +533,29 @@ class DetailViewModelTest {
               "Genres":["动作","犯罪"],"CommunityRating":8.6,"OfficialRating":"PG-13",
               "ProductionYear":2008,"RunTimeTicks":55200000000,
               "MediaSources":[{"Id":"src-1"}],
+              "UserData":{"Played":false,"IsFavorite":false,"PlayedPercentage":0}
+            }
+        """.trimIndent()
+
+        fun movieWithSourcesJson(): String = """
+            {
+              "Id":"movie-1","Name":"蝙蝠侠","Type":"Movie","Overview":"黑暗骑士剧情",
+              "Genres":["动作","犯罪"],"CommunityRating":8.6,"OfficialRating":"PG-13",
+              "ProductionYear":2008,"RunTimeTicks":55200000000,
+              "ProviderIds":{"Tmdb":"155","Imdb":"tt0468569"},
+              "MediaSources":[{
+                "Id":"src-1","Name":"4K UHD 原盘","Container":"mkv","Size":58640000000,
+                "MediaStreams":[
+                  {"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160,
+                   "RealFrameRate":23.976,"VideoRange":"HDR","VideoRangeType":"HDR10",
+                   "ColorSpace":"bt2020nc","ColorRange":"Limited","BitDepth":10},
+                  {"Index":1,"Type":"Audio","Codec":"truehd","Channels":8,"ChannelLayout":"7.1",
+                   "SampleRate":48000,"IsDefault":true},
+                  {"Index":2,"Type":"Subtitle","Codec":"ass","IsExternal":false},
+                  {"Index":3,"Type":"Subtitle","Codec":"srt","IsExternal":false},
+                  {"Index":4,"Type":"Subtitle","Codec":"srt","IsExternal":true}
+                ]
+              }],
               "UserData":{"Played":false,"IsFavorite":false,"PlayedPercentage":0}
             }
         """.trimIndent()
@@ -414,6 +579,33 @@ class DetailViewModelTest {
               {"Id":"season-3","Name":"第 3 季","Type":"Season","IndexNumber":3,"ChildCount":1,"UserData":{"Played":false}}
             ],"TotalRecordCount":3}
         """.trimIndent()
+    }
+
+    private class FakeTmdbDataSource(
+        private val metadata: TmdbMetadata?,
+        private val imageBase: String? = null,
+        private val seasonEpisodes: Map<Int, Map<Int, TmdbEpisode>> = emptyMap(),
+    ) : TmdbDataSource {
+        val lookupRequests = CopyOnWriteArrayList<TmdbLookupRequest>()
+        val seasonCalls = CopyOnWriteArrayList<Int>()
+        private val seasonCache = ConcurrentHashMap<Int, Map<Int, TmdbEpisode>>()
+
+        override suspend fun isConfigured(): Boolean = true
+
+        override suspend fun imageBaseUrl(): String? = imageBase
+
+        override suspend fun lookupMetadata(request: TmdbLookupRequest): TmdbMetadata? {
+            lookupRequests += request
+            return metadata
+        }
+
+        override suspend fun getSeasonEpisodes(tmdbId: Int, seasonNumber: Int): Map<Int, TmdbEpisode> {
+            seasonCache[seasonNumber]?.let { return it }
+            seasonCalls += seasonNumber
+            val loaded = seasonEpisodes[seasonNumber].orEmpty()
+            seasonCache[seasonNumber] = loaded
+            return loaded
+        }
     }
 
     private class FakeSessionPersistence(

@@ -9,6 +9,10 @@ import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.DetailRepository
 import com.neko.tv.core.detail.DetailResult
 import com.neko.tv.core.detail.EpisodeInfo
+import com.neko.tv.core.detail.SeasonInfo
+import com.neko.tv.core.tmdb.NoOpTmdbDataSource
+import com.neko.tv.core.tmdb.TmdbDataSource
+import com.neko.tv.core.tmdb.TmdbLookupRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -37,6 +41,7 @@ import kotlinx.coroutines.launch
 class DetailViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
+    private val tmdb: TmdbDataSource = NoOpTmdbDataSource,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
@@ -44,6 +49,9 @@ class DetailViewModel @Inject constructor(
 
     private val seasonSelection = MutableStateFlow<SeasonSelection?>(null)
     private var loadJob: Job? = null
+    private var tmdbJob: Job? = null
+    private var tmdbSeasonJob: Job? = null
+    private var tmdbSeasonKey: String? = null
     private val detailSeq = AtomicInteger(0)
     private val episodesSeq = AtomicInteger(0)
 
@@ -97,6 +105,9 @@ class DetailViewModel @Inject constructor(
                             )
                         }
                     }
+                    if (outcome is EpisodeOutcome.Loaded) {
+                        maybeLoadTmdbSeason(outcome.seasonId)
+                    }
                 }
         }
     }
@@ -108,6 +119,9 @@ class DetailViewModel @Inject constructor(
         if (current.itemId == itemId && current.item != null && current.error == null) return
 
         loadJob?.cancel()
+        tmdbJob?.cancel()
+        tmdbSeasonJob?.cancel()
+        tmdbSeasonKey = null
         val seq = detailSeq.incrementAndGet()
         val userId = session.userId
         val hasCache = detailRepository.hasCachedItem(userId, itemId)
@@ -125,6 +139,9 @@ class DetailViewModel @Inject constructor(
                 episodes = emptyList(),
                 isEpisodesLoading = false,
                 actionErrorRes = null,
+                tmdb = null,
+                tmdbImageBase = null,
+                tmdbSeasonEpisodes = emptyMap(),
             )
         }
         loadJob = viewModelScope.launch {
@@ -151,10 +168,18 @@ class DetailViewModel @Inject constructor(
         val state = _uiState.value
         val seriesId = state.item?.id ?: return
         if (state.userId.isBlank() || state.selectedSeasonId == seasonId) return
+        tmdbSeasonJob?.cancel()
+        tmdbSeasonKey = null
         _uiState.update {
-            it.copy(selectedSeasonId = seasonId, episodes = emptyList(), isEpisodesLoading = true)
+            it.copy(
+                selectedSeasonId = seasonId,
+                episodes = emptyList(),
+                isEpisodesLoading = true,
+                tmdbSeasonEpisodes = emptyMap(),
+            )
         }
         seasonSelection.value = SeasonSelection(state.userId, seriesId, seasonId)
+        maybeLoadTmdbSeason(seasonId)
     }
 
     /** Toggles played state with an in-flight lock; updates local state without refetching. */
@@ -254,6 +279,7 @@ class DetailViewModel @Inject constructor(
                 dataVersionForFocus = it.dataVersionForFocus + 1,
             )
         }
+        startTmdbLoad(item, userId, seq)
         if (!item.isSeries) return
         when (val result = detailRepository.getSeasons(userId, item.id)) {
             is DetailResult.Success -> {
@@ -269,6 +295,73 @@ class DetailViewModel @Inject constructor(
                 _uiState.update { it.copy(seasons = emptyList(), selectedSeasonId = null) }
             }
         }
+    }
+
+    /**
+     * Async TMDB enrichment; failures or a missing key never surface as page errors and never
+     * block Emby detail/seasons/episodes loading. Results are discarded when a newer load wins.
+     */
+    private fun startTmdbLoad(item: DetailItem, userId: String, seq: Int) {
+        tmdbJob?.cancel()
+        tmdbJob = viewModelScope.launch {
+            if (!tmdb.isConfigured()) return@launch
+            val target = if (item.isEpisode && !item.seriesId.isNullOrBlank()) {
+                when (val parent = detailRepository.getItem(userId, item.seriesId)) {
+                    is DetailResult.Success -> parent.value
+                    is DetailResult.Failure -> item
+                }
+            } else {
+                item
+            }
+            val mediaType = if (item.isSeries || item.isEpisode) "tv" else "movie"
+            val metadata = tmdb.lookupMetadata(
+                TmdbLookupRequest(
+                    mediaType = mediaType,
+                    tmdbId = target.tmdbId(),
+                    imdbId = target.imdbId(),
+                    title = target.name,
+                    originalTitle = target.originalTitle,
+                    year = target.productionYear,
+                ),
+            )
+            val base = tmdb.imageBaseUrl()
+            if (seq != detailSeq.get()) return@launch
+            if (metadata == null && base == null) return@launch
+            _uiState.update { it.copy(tmdb = metadata, tmdbImageBase = base) }
+            if (item.isEpisode && !item.seriesId.isNullOrBlank()) {
+                // The page itself renders the episode's own Emby fields; season detail is only
+                // fetched for the series flow, so nothing else to request here.
+                return@launch
+            }
+            maybeLoadTmdbSeason(_uiState.value.selectedSeasonId)
+        }
+    }
+
+    private fun maybeLoadTmdbSeason(seasonId: String?) {
+        val state = _uiState.value
+        val item = state.item ?: return
+        val metadata = state.tmdb ?: return
+        val tmdbId = metadata.tmdbId ?: return
+        if (!item.isSeries || seasonId.isNullOrBlank()) return
+        val season = state.seasons.firstOrNull { it.id == seasonId } ?: return
+        val number = seasonNumberFor(season, state.seasons) ?: return
+        val key = "$tmdbId:$seasonId:$number"
+        if (tmdbSeasonKey == key) return
+        tmdbSeasonKey = key
+        tmdbSeasonJob?.cancel()
+        tmdbSeasonJob = viewModelScope.launch {
+            val episodes = tmdb.getSeasonEpisodes(tmdbId, number)
+            val current = _uiState.value
+            if (current.selectedSeasonId != seasonId) return@launch
+            if (current.tmdb?.tmdbId != tmdbId) return@launch
+            _uiState.update { it.copy(tmdbSeasonEpisodes = episodes) }
+        }
+    }
+
+    private fun seasonNumberFor(season: SeasonInfo, all: List<SeasonInfo>): Int? {
+        season.seasonNumber?.let { return it }
+        val index = all.indexOf(season)
+        return if (index >= 0) index + 1 else null
     }
 
     private data class SeasonSelection(
