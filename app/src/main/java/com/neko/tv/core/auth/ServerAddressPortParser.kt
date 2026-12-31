@@ -4,12 +4,13 @@ package com.neko.tv.core.auth
  * Pure Kotlin parser for the login "address + separate port" two-field form.
  *
  * Rules (mirroring the design spec):
- * - The address field may carry a scheme (`http://` / `https://`), a host and an optional port.
+ * - The address field may carry a scheme (`http://` / `https://`), a host, an optional port and
+ *   an optional base path (for reverse proxies, e.g. `https://host:8920/emby`).
  * - On paste/blur events the caller asks [splitPortFromAddress]; typing character-by-character
- *   must not be interrupted, so this only matches a complete `host:port` tail.
+ *   must not be interrupted, so this only matches complete numeric ports.
  * - The port field accepts digits only, max 5 characters, value 1..65535 after normalization.
- * - IPv6 is supported in bracket form only (`[::1]:8096`); a raw `host:port` never misparses a
- *   bare IPv6 literal because that requires brackets.
+ * - IPv6 is supported in bracket form only (`[::1]:8096`, `[::1]`, `[::1]:`); a raw `host:port`
+ *   never misparses a bare IPv6 literal because that requires brackets.
  * - Final URL composition is delegated to [ServerUrlNormalizer.normalize], which lowercases the
  *   host, drops default ports and trims trailing slashes.
  */
@@ -21,50 +22,55 @@ object ServerAddressPortParser {
     const val MAX_PORT_LENGTH: Int = 5
 
     private val SCHEME_PREFIX = Regex("^(https?)://", RegexOption.IGNORE_CASE)
-    private val HOST_WITH_PORT = Regex("^([^/\\s:]+):(\\d{1,5})$")
-    private val IPV6_WITH_PORT = Regex("^\\[([0-9a-fA-F:]+)]:(\\d{1,5})$")
-    private val BASE_PATH = Regex("^([^/\\s]+)(/.*)?$")
+    private val HOST_PORT_PATH = Regex(
+        "^(\\[[0-9a-fA-F:]+]|[^/\\s:]+)(?::(\\d{0,5}))?(/[^\\s]*)?$",
+    )
     private val NON_DIGITS = Regex("\\D+")
 
     /** Address-field paste/blur result: the address without `:port`, and the split-out port. */
     data class SplitResult(val address: String, val port: String?)
 
+    private data class ParsedAddress(
+        val scheme: String,
+        val host: String,
+        val port: String?,
+        val path: String,
+    )
+
+    private fun parse(rawWithoutScheme: String, scheme: String): ParsedAddress? {
+        val match = HOST_PORT_PATH.matchEntire(rawWithoutScheme) ?: return null
+        val host = match.groupValues[1]
+        val port = match.groupValues[2].takeIf { it.isNotEmpty() }
+        val path = match.groupValues[3]
+        return ParsedAddress(scheme = scheme, host = host, port = port, path = path)
+    }
+
     /**
-     * Splits a trailing `:port` out of the address field. Returns the original input unchanged
-     * when it does not end with a numeric port, so regular typing never jumps.
+     * Splits a trailing `:port` (before an optional base path) out of the address field.
+     * Returns the original input unchanged when it does not carry a numeric port.
      */
     fun splitPortFromAddress(rawAddress: String): SplitResult {
         val trimmed = rawAddress.trim()
         if (trimmed.isEmpty()) return SplitResult(rawAddress, null)
-
         val schemeMatch = SCHEME_PREFIX.find(trimmed)
         val scheme = schemeMatch?.value.orEmpty()
         val rest = trimmed.substring(scheme.length)
-
-        // IPv6 bracket form first so the colons inside brackets are not treated as a port.
-        val ipv6 = IPV6_WITH_PORT.matchEntire(rest)
-        if (ipv6 != null) {
-            val (host, port) = ipv6.destructured
-            return SplitResult(scheme + "[${host}]", port)
-        }
-        val hostPort = HOST_WITH_PORT.matchEntire(rest)
-        if (hostPort != null) {
-            val (host, port) = hostPort.destructured
-            return SplitResult(scheme + host, port)
-        }
-        return SplitResult(rawAddress, null)
+        val parsed = parse(rest, scheme) ?: return SplitResult(rawAddress, null)
+        val port = parsed.port ?: return SplitResult(rawAddress, null)
+        return SplitResult(scheme + parsed.host + parsed.path, port)
     }
 
     /**
      * Paste-time variant of [splitPortFromAddress]: only splits when the pasted value carries a
-     * scheme (typed `host:port` mid-edit is left alone until blur) and ends with a numeric port.
+     * scheme (typed `host:port` mid-edit is left alone until blur) and contains a numeric port.
      */
     fun splitPortFromPastedValue(rawAddress: String): SplitResult? {
-        val hasScheme = SCHEME_PREFIX.containsMatchIn(rawAddress.trim())
-        if (!hasScheme) return null
-        val split = splitPortFromAddress(rawAddress)
-        if (split.port == null) return null
-        return split
+        val trimmed = rawAddress.trim()
+        val schemeMatch = SCHEME_PREFIX.find(trimmed) ?: return null
+        val scheme = schemeMatch.value
+        val parsed = parse(trimmed.substring(scheme.length), scheme) ?: return null
+        val port = parsed.port ?: return null
+        return SplitResult(scheme + parsed.host + parsed.path, port)
     }
 
     /** Filters the port field to digits and caps it at [MAX_PORT_LENGTH] characters. */
@@ -75,6 +81,7 @@ object ServerAddressPortParser {
      * Composes the final URL from both fields and validates the port. Returns [ComposeResult].
      * The port typed in the port field wins over any port still present in the address; when the
      * port field is empty the address-embedded port applies, otherwise the 8096 default.
+     * Base paths and IPv6 bracket hosts are preserved.
      */
     fun compose(address: String, port: String): ComposeResult {
         val trimmedAddress = address.trim()
@@ -88,35 +95,27 @@ object ServerAddressPortParser {
             }
         }
 
-        // Strip any scheme, then prefer the port-field value over an address-embedded port.
         val schemeMatch = SCHEME_PREFIX.find(trimmedAddress)
+        if (trimmedAddress.contains("://") && schemeMatch == null) {
+            return ComposeResult.MissingAddress
+        }
         val scheme = schemeMatch?.value?.lowercase()?.removeSuffix("://") ?: "http"
         val withoutScheme = trimmedAddress.replaceFirst(SCHEME_PREFIX, "")
-        val ipv6 = IPV6_WITH_PORT.matchEntire(withoutScheme)
-        val hostPort = HOST_WITH_PORT.matchEntire(withoutScheme)
-        val hostOnly = when {
-            ipv6 != null -> "[${ipv6.groupValues[1]}]"
-            hostPort != null -> hostPort.groupValues[1]
-            else -> {
-                // Keep a base path if present (e.g. nas.example.com:8920/emby has none here).
-                BASE_PATH.matchEntire(withoutScheme)?.groupValues?.get(1) ?: withoutScheme
-            }
-        }
-        if (hostOnly.isEmpty() || hostOnly.any { it.isWhitespace() }) {
+        val parsed = parse(withoutScheme, scheme) ?: return ComposeResult.MissingAddress
+        if (parsed.host.isEmpty() || parsed.host.any { it.isWhitespace() }) {
             return ComposeResult.MissingAddress
         }
 
-        // An empty port field falls back to the address-embedded port, then to the 8096 default.
         val effectivePort = when {
             normalizedPortText.isNotEmpty() -> normalizedPortText.toInt()
-            hostPort != null -> hostPort.groupValues[2].toIntOrNull()
+            parsed.port != null -> parsed.port.toIntOrNull()
             else -> DEFAULT_PORT.toIntOrNull()
         }
         if (effectivePort == null || effectivePort < MIN_PORT || effectivePort > MAX_PORT) {
             return ComposeResult.InvalidPort
         }
 
-        val rawUrl = "$scheme://$hostOnly:$effectivePort"
+        val rawUrl = "$scheme://${parsed.host}:$effectivePort${parsed.path}"
         val normalized = ServerUrlNormalizer.normalizeOrNull(rawUrl)
             ?: return ComposeResult.MissingAddress
         return ComposeResult.Valid(normalized)

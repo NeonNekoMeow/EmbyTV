@@ -44,7 +44,7 @@ import com.neko.tv.core.designsystem.component.TvPosterCard
 import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.component.TvTextField
 import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.library.SearchFilter
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 
@@ -158,7 +158,7 @@ fun SearchScreen(
                         Column {
                             Text(
                                 text = stringResource(R.string.search_recent_title),
-                                color = EmbyTvColors.OnSurfaceMuted,
+                                color = LocalTvPalette.current.onSurfaceMuted,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
                             )
@@ -173,8 +173,8 @@ fun SearchScreen(
                                             .tvFocusable(
                                                 shape = RoundedCornerShape(10.dp),
                                                 onClick = { onRecentSearchClick(term) },
-                                                containerColor = EmbyTvColors.LoginFieldContainer,
-                                                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                                                containerColor = LocalTvPalette.current.surfaceElevated,
+                                                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
                                             )
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
                                         contentAlignment = Alignment.Center,
@@ -255,11 +255,11 @@ private fun SearchFilterChip(
                 shape = RoundedCornerShape(10.dp),
                 onClick = onClick,
                 containerColor = if (selected) {
-                    EmbyTvColors.ButtonContainerFocused
+                    LocalTvPalette.current.buttonContainerFocused
                 } else {
-                    EmbyTvColors.ButtonContainer
+                    LocalTvPalette.current.buttonContainer
                 },
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
                 onClickLabel = label,
             )
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -267,7 +267,7 @@ private fun SearchFilterChip(
     ) {
         Text(
             text = label,
-            color = EmbyTvColors.OnSurface,
+            color = LocalTvPalette.current.onSurface,
             fontSize = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
@@ -281,7 +281,7 @@ private fun SearchMessageBody(message: String) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             text = message,
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 20.sp,
         )
     }
@@ -299,14 +299,14 @@ private fun SearchErrorBody(
     ) {
         Text(
             text = stringResource(R.string.search_error_title),
-            color = EmbyTvColors.OnSurface,
+            color = LocalTvPalette.current.onSurface,
             fontSize = 30.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(searchErrorTextRes(error)),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 18.sp,
         )
         Spacer(Modifier.height(20.dp))

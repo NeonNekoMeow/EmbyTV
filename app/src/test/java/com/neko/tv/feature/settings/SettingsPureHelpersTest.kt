@@ -1,5 +1,6 @@
 package com.neko.tv.feature.settings
 
+import com.neko.tv.R
 import com.neko.tv.core.settings.AppSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -65,9 +66,13 @@ class SettingsPureHelpersTest {
         assertNotNull(settingsRowHintRes("video/non_secure", false))
         assertNotNull(settingsRowHintRes("audio/delay_slider", false))
         assertNotNull(settingsRowHintRes("audio/delay_slider", true))
-        assertEquals("mpv only", settingsRowParam("audio/delay_slider", false))
-        assertEquals("--audio-delay", settingsRowParam("audio/delay_slider", true))
-        assertEquals("MediaCodecSelector", settingsRowParam("video/hwdec", false))
+        assertEquals(R.string.settings_param_mpv_only, settingsRowParam("audio/delay_slider", false))
+        assertEquals(R.string.settings_param_audio_delay_mpv, settingsRowParam("audio/delay_slider", true))
+        assertEquals(R.string.settings_param_video_hwdec_media3, settingsRowParam("video/hwdec", false))
+        assertEquals(R.string.settings_param_video_hwdec_mpv, settingsRowParam("video/hwdec", true))
+        assertEquals(R.string.settings_param_saved_only_os_limit, settingsRowParam("video/hdr", false))
+        assertEquals(R.string.settings_param_media3_only, settingsRowParam("audio/offload", true))
+        assertEquals(R.string.settings_param_mpv_only, settingsRowParam("subtitle/ass_override", false))
         assertNotNull(settingsRowParam("subtitle/style", false))
         assertNull(settingsRowParam("playback/kernel", false))
     }

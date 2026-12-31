@@ -96,17 +96,27 @@ class SettingsRepository @Inject constructor(
      * and the loop continues; nothing is auto-retried. On completion only the `home:` prefix is
      * invalidated, leaving unrelated caches (system info, details, search) untouched.
      */
-    suspend fun clearWatchHistory(userId: String, maxItems: Int = 2000): ClearHistoryResult {
+    suspend fun clearWatchHistory(
+        userId: String,
+        maxItems: Int = 2000,
+        maxPages: Int = MAX_HISTORY_PAGES,
+    ): ClearHistoryResult {
         var truncated = false
+        var exhausted = false
         val ids = ArrayList<String>()
         var startIndex = 0
+        var pages = 0
         val pageLimit = 200
-        while (ids.size < maxItems) {
+        while (ids.size < maxItems && pages < maxPages) {
+            pages += 1
             val page = limiter.withPermit {
                 api.getPlayedItems(userId = userId, startIndex = startIndex, limit = pageLimit)
             }
             val items = page.items
-            if (items.isEmpty()) break
+            if (items.isEmpty()) {
+                exhausted = true
+                break
+            }
             for (item in items) {
                 if (ids.size >= maxItems) {
                     truncated = true
@@ -117,8 +127,12 @@ class SettingsRepository @Inject constructor(
             if (truncated) break
             startIndex += items.size
             val total = page.totalRecordCount
-            if (items.size < pageLimit || (total > 0 && startIndex >= total)) break
+            if (items.size < pageLimit || (total > 0 && startIndex >= total)) {
+                exhausted = true
+                break
+            }
         }
+        if (!exhausted && (pages >= maxPages || ids.size >= maxItems)) truncated = true
         var cleared = 0
         var failed = 0
         for (id in ids) {
@@ -138,6 +152,7 @@ class SettingsRepository @Inject constructor(
     }
 
     companion object {
+        const val MAX_HISTORY_PAGES: Int = 20
         const val USER_INFO_SECONDS: Long = 120L
         const val USER_INFO_MILLIS: Long = USER_INFO_SECONDS * 1000L
 

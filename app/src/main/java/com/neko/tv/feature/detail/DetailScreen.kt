@@ -45,7 +45,7 @@ import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.detail.SeasonInfo
@@ -138,7 +138,7 @@ fun DetailScreen(
                     )
                     Text(
                         text = stringResource(R.string.detail_title),
-                        color = EmbyTvColors.OnSurfaceMuted,
+                        color = LocalTvPalette.current.onSurfaceMuted,
                         fontSize = 16.sp,
                         maxLines = 1,
                     )
@@ -191,7 +191,7 @@ private fun DetailBackdrop(serverUrl: String, item: DetailItem) {
             }
         }.getOrNull()
     }
-    Box(modifier = Modifier.fillMaxSize().background(EmbyTvColors.Background)) {
+    Box(modifier = Modifier.fillMaxSize().background(LocalTvPalette.current.background)) {
         if (!imageUrl.isNullOrBlank()) {
             AsyncImage(
                 model = imageUrl,
@@ -227,7 +227,7 @@ private fun DetailContent(
 ) {
     Text(
         text = item.name,
-        color = EmbyTvColors.OnSurface,
+        color = LocalTvPalette.current.onSurface,
         fontSize = 36.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 2,
@@ -249,7 +249,7 @@ private fun DetailContent(
     if (meta.isNotBlank()) {
         Text(
             text = meta,
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -259,7 +259,7 @@ private fun DetailContent(
         Spacer(Modifier.height(2.dp))
         Text(
             text = item.seriesName,
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 15.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -321,7 +321,7 @@ private fun DetailContent(
     item.overview?.takeIf { it.isNotBlank() }?.let { overview ->
         Text(
             text = overview,
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 16.sp,
             lineHeight = 22.sp,
             maxLines = 3,
@@ -335,7 +335,7 @@ private fun DetailContent(
         if (uiState.seasons.isNotEmpty()) {
             Text(
                 text = stringResource(R.string.detail_seasons_title),
-                color = EmbyTvColors.OnSurface,
+                color = LocalTvPalette.current.onSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -357,13 +357,13 @@ private fun DetailContent(
         if (uiState.isEpisodesLoading) {
             Text(
                 text = stringResource(R.string.detail_episodes_loading),
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 16.sp,
             )
         } else if (uiState.episodes.isNotEmpty()) {
             Text(
                 text = stringResource(R.string.detail_episodes_title),
-                color = EmbyTvColors.OnSurface,
+                color = LocalTvPalette.current.onSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -393,8 +393,8 @@ private fun SeasonChip(
             .tvFocusable(
                 shape = shape,
                 onClick = onClick,
-                containerColor = if (selected) EmbyTvColors.ButtonContainerFocused else EmbyTvColors.ButtonContainer,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                containerColor = if (selected) LocalTvPalette.current.buttonContainerFocused else LocalTvPalette.current.buttonContainer,
+                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
                 onClickLabel = season.name,
             )
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -404,7 +404,7 @@ private fun SeasonChip(
             text = season.name.ifBlank {
                 stringResource(R.string.detail_season_number, season.seasonNumber ?: 0)
             },
-            color = EmbyTvColors.OnSurface,
+            color = LocalTvPalette.current.onSurface,
             fontSize = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -421,8 +421,8 @@ private fun EpisodeCard(episode: EpisodeInfo, onClick: () -> Unit) {
             .tvFocusable(
                 shape = shape,
                 onClick = onClick,
-                containerColor = EmbyTvColors.Surface,
-                focusedContainerColor = EmbyTvColors.SurfaceElevated,
+                containerColor = LocalTvPalette.current.surface,
+                focusedContainerColor = LocalTvPalette.current.surfaceElevated,
                 onClickLabel = episode.name,
             )
             .padding(12.dp),
@@ -433,14 +433,14 @@ private fun EpisodeCard(episode: EpisodeInfo, onClick: () -> Unit) {
                 episode.seasonNumber ?: 0,
                 episode.episodeNumber ?: 0,
             ),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 13.sp,
             maxLines = 1,
         )
         Spacer(Modifier.height(4.dp))
         Text(
             text = episode.name,
-            color = EmbyTvColors.OnSurface,
+            color = LocalTvPalette.current.onSurface,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -453,7 +453,7 @@ private fun EpisodeCard(episode: EpisodeInfo, onClick: () -> Unit) {
             } else {
                 stringResource(R.string.detail_episode_unplayed)
             },
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 13.sp,
             maxLines = 1,
         )
@@ -465,7 +465,7 @@ private fun DetailLoadingBody() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             text = stringResource(R.string.detail_loading),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 20.sp,
         )
     }
@@ -484,14 +484,14 @@ private fun DetailErrorBody(
     ) {
         Text(
             text = stringResource(R.string.detail_error_title),
-            color = EmbyTvColors.OnSurface,
+            color = LocalTvPalette.current.onSurface,
             fontSize = 30.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(detailErrorTextRes(error)),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 18.sp,
         )
         Spacer(Modifier.height(20.dp))

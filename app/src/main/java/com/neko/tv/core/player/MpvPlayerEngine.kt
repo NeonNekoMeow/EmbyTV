@@ -48,6 +48,8 @@ class MpvPlayerEngine(
     private var trackMapping = MpvTrackMapping()
     private var defaultTracksApplied = false
     private var eofReached = false
+    private var fileLoadedOnce = false
+    private var suppressEndFileError = false
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -63,12 +65,18 @@ class MpvPlayerEngine(
             if (released.get()) return
             if (eventId == MPV_EVENT_FILE_LOADED) {
                 DiagnosticLog.i(TAG, "File loaded")
+                fileLoadedOnce = true
+                eofReached = false
+                suppressEndFileError = false
                 _state.update { it.copy(isReady = true, isBuffering = false) }
-                // mpv resets properties for a new file; re-apply local playback preferences.
+                // mpv resets properties for a new file; re-apply local playback preferences,
+                // add external subtitles, then read the resulting track list.
                 if (initialized && !released.get()) {
                     bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
                     applyResizeMode()
                     applyMpvRuntimeProperties()
+                    addExternalSubtitles()
+                    readTrackList()
                 }
                 return
             }
@@ -77,6 +85,11 @@ class MpvPlayerEngine(
                 return
             }
             if (eventId == MPV_EVENT_END_FILE) {
+                if (suppressEndFileError) {
+                    // Intentional `loadfile replace`/reload ends the old file; not a playback error.
+                    suppressEndFileError = false
+                    return
+                }
                 // libmpv 1.0.0's EventObserver does not expose the end-file error code; use
                 // `eof-reached` to distinguish normal completion from a failed load.
                 if (eofReached) {
@@ -166,6 +179,10 @@ class MpvPlayerEngine(
             bridge.setOptionString("scale", playbackConfig.mpvScaleAlgorithm.mpvValue)
             bridge.setOptionString("tone-mapping", playbackConfig.mpvTonemap.mpvValue)
             bridge.setOptionString("sub-ass-override", playbackConfig.assOverride.mpvValue)
+            bridge.setOptionString(
+                "interpolation",
+                if (playbackConfig.mpvMotionInterpolation) "yes" else "no",
+            )
             bridge.setOptionString("cache-secs", EngineConfigMappers.mpvCacheSecs(playbackConfig.bufferStrategy))
             if (playbackConfig.maxCacheMb > 0) {
                 val bytes = (playbackConfig.maxCacheMb.toLong() * 1024L * 1024L).toString()
@@ -204,16 +221,11 @@ class MpvPlayerEngine(
         requestAudioFocus()
 
         val startSeconds = startPositionMs.coerceAtLeast(0L) / 1000.0
+        suppressEndFileError = fileLoadedOnce
         if (startSeconds > 0.0) {
             bridge.command("loadfile", plan.streamUrl, "replace", "start=$startSeconds")
         } else {
             bridge.command("loadfile", plan.streamUrl)
-        }
-
-        // External subtitles (including ass/ssa rendered by libass) are added by full URL.
-        plan.externalSubtitles.forEach { stream ->
-            val url = stream.deliveryUrl ?: return@forEach
-            bridge.command("sub-add", url, "auto")
         }
         _state.update {
             it.copy(
@@ -225,7 +237,15 @@ class MpvPlayerEngine(
                 ended = false,
             )
         }
-        readTrackList()
+    }
+
+    /** External subtitles (including ass/ssa rendered by libass) are added after FILE_LOADED. */
+    private fun addExternalSubtitles() {
+        val plan = currentPlan ?: return
+        plan.externalSubtitles.forEach { stream ->
+            val url = stream.deliveryUrl ?: return@forEach
+            bridge.command("sub-add", url, "auto")
+        }
     }
 
     override fun play() {
@@ -468,6 +488,6 @@ class MpvPlayerEngine(
         private const val MPV_FORMAT_DOUBLE = 5
         private const val MPV_EVENT_END_FILE = 7
         private const val MPV_EVENT_FILE_LOADED = 8
-        private const val MPV_EVENT_PLAYBACK_RESTART = 16
+        private const val MPV_EVENT_PLAYBACK_RESTART = 21
     }
 }

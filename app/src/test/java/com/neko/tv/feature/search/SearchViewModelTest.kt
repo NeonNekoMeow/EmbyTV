@@ -169,6 +169,35 @@ class SearchViewModelTest {
         assertEquals("蝙蝠侠", viewModel.uiState.value.results.first().name)
     }
 
+    @Test
+    fun retryAfterFailure_withSameQuery_sendsANewRequest() {
+        dispatcher.failSearches = true
+        startViewModel()
+        viewModel.onQueryChange("batman")
+        awaitSearchRequests(1)
+        awaitState { it.error != null && !it.isSearching }
+        assertTrue(viewModel.uiState.value.results.isEmpty())
+
+        dispatcher.failSearches = false
+        viewModel.retry()
+        awaitSearchRequests(2)
+        awaitState { it.error == null && it.results.isNotEmpty() }
+        assertEquals(2, dispatcher.totalSearchRequests())
+        assertEquals("batman-1", viewModel.uiState.value.results.first().id)
+    }
+
+    @Test
+    fun recentSearchClick_withSameQuery_forcesANewRequest() {
+        startViewModel()
+        viewModel.onQueryChange("batman")
+        awaitSearchRequests(1)
+        awaitState { it.results.isNotEmpty() }
+
+        viewModel.onRecentSearchClick("batman")
+        awaitSearchRequests(2)
+        assertEquals(2, dispatcher.totalSearchRequests())
+    }
+
     private fun startViewModel() {
         manager.start()
         runBlocking {
@@ -209,6 +238,9 @@ class SearchViewModelTest {
         @Volatile
         var delayFirstRequestMs: Long = 0L
 
+        @Volatile
+        var failSearches: Boolean = false
+
         fun totalSearchRequests(): Int = counts.values.sumOf { it.get() }
 
         override fun dispatch(request: RecordedRequest): MockResponse {
@@ -221,6 +253,9 @@ class SearchViewModelTest {
             val count = counts.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
             if (count == 1 && delayFirstRequestMs > 0L) {
                 Thread.sleep(delayFirstRequestMs)
+            }
+            if (failSearches) {
+                return MockResponse().setResponseCode(500).setBody("{}")
             }
             return jsonResponse(
                 """{"Items":[{"Id":"batman-1","Name":"蝙蝠侠","Type":"Movie","ImageTags":{"Primary":"tag-batman"}}],"TotalRecordCount":1}""",

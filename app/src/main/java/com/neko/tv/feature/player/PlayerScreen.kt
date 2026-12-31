@@ -60,7 +60,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -394,14 +396,35 @@ private fun PlayerVideoLayer(
 private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
     val styleMode = SubtitleStyleMode.fromPreference(uiState.subtitleStyle)
     val positionMode = SubtitlePositionMode.fromPreference(uiState.subtitlePosition)
-    val delayMs = EngineConfigMappers.subtitleDelayMs(uiState.subtitleDelayTenths)
     var displayedCues by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lastPresentationMs by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(uiState.subtitleCues, uiState.subtitleCuePresentationMs, delayMs) {
+    // Schedule cue display/clear against cue presentationTimeUs and the live playback position
+    // instead of sleeping the full configured delay on every cue-list change.
+    LaunchedEffect(
+        uiState.subtitleCues,
+        uiState.subtitleCuePresentationMs,
+        uiState.positionMs,
+        uiState.subtitleDelayTenths,
+    ) {
         val incoming = uiState.subtitleCues
-        if (delayMs > 0L && incoming != displayedCues) {
-            delay(delayMs)
+        val presentationMs = uiState.subtitleCuePresentationMs
+        val delayTenths = uiState.subtitleDelayTenths
+        val waitMs = if (incoming.isNotEmpty()) {
+            EngineConfigMappers.subtitleCueDisplayDelayMs(
+                cuePresentationMs = presentationMs,
+                currentPositionMs = uiState.positionMs,
+                subtitleDelayTenths = delayTenths,
+            )
+        } else {
+            EngineConfigMappers.subtitleCueClearDelayMs(
+                lastPresentationMs = if (presentationMs > 0L) presentationMs else lastPresentationMs,
+                currentPositionMs = uiState.positionMs,
+                subtitleDelayTenths = delayTenths,
+            )
         }
+        if (waitMs > 0L) delay(waitMs)
+        if (incoming.isNotEmpty()) lastPresentationMs = presentationMs
         displayedCues = incoming
     }
 
@@ -769,8 +792,8 @@ private fun MenuButton(
             .height(52.dp)
             .tvFocusable(
                 shape = RoundedCornerShape(12.dp),
-                onClick = onClick,
-                enabled = enabled,
+                onClick = if (enabled) onClick else null,
+                enabled = true,
                 containerColor = EmbyTvColors.ButtonContainer,
                 focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
                 onClickLabel = text,
@@ -1215,8 +1238,8 @@ private fun PanelRow(
             .fillMaxWidth()
             .tvFocusable(
                 shape = RoundedCornerShape(10.dp),
-                onClick = onClick,
-                enabled = enabled,
+                onClick = if (enabled) onClick else null,
+                enabled = true,
                 containerColor = if (selected) EmbyTvColors.ButtonContainerFocused else EmbyTvColors.ButtonContainer,
                 focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
                 onClickLabel = label,
@@ -1372,15 +1395,24 @@ private fun handleSeekKey(
 ): Boolean = when (event.nativeKeyEvent.keyCode) {
     android.view.KeyEvent.KEYCODE_DPAD_LEFT,
     android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
-    -> {
-        viewModel.previewSeekBy(-seekStepMs)
-        true
-    }
     android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
     android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
     -> {
-        viewModel.previewSeekBy(seekStepMs)
-        true
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                val delta = if (event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                    event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_REWIND
+                ) {
+                    -seekStepMs
+                } else {
+                    seekStepMs
+                }
+                viewModel.previewSeekBy(delta)
+                true
+            }
+            KeyEventType.KeyUp -> true
+            else -> false
+        }
     }
     else -> false
 }

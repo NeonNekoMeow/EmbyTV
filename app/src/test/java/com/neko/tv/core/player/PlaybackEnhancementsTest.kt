@@ -540,6 +540,94 @@ class PlaybackEnhancementsTest {
     }
 
     @Test
+    fun nextEpisodePrompt_freezesOnPauseAndBackground_resumesWhenPlayingAgain() = runTest {
+        val episodes = listOf(
+            PlayerEpisode("ep-1", "第 1 集", seasonNumber = 1, episodeNumber = 1),
+            PlayerEpisode("ep-2", "第 2 集", seasonNumber = 1, episodeNumber = 2),
+        )
+        val extras = FakePlayerExtrasSource(
+            episodesBySeries = mapOf("series-1" to episodes),
+            episodeItems = episodes.map { it.id }.toSet(),
+        )
+        controller = createController(
+            scope = this,
+            extrasSource = extras,
+            settings = AppSettings(autoPlayNext = true),
+            durationMs = 100_000L,
+        )
+        controller.start("ep-1", null, "第 1 集", "user-1")
+        waitFor("next episode known") { controller.state.value.nextEpisode?.id == "ep-2" }
+        val engine = factory.latest()
+        engine.setPosition(75_000L)
+        runCurrent()
+        assertEquals(10, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+        advanceTimeBy(3_000L)
+        runCurrent()
+        assertEquals(7, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+
+        // Pause freezes the countdown at its current value.
+        controller.togglePlayPause()
+        runCurrent()
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertEquals(7, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+
+        // Resume continues from the frozen value.
+        controller.togglePlayPause()
+        runCurrent()
+        advanceTimeBy(2_000L)
+        runCurrent()
+        assertEquals(5, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+
+        // Background freezes; returning to foreground resumes only while playing.
+        controller.onStop()
+        runCurrent()
+        advanceTimeBy(4_000L)
+        runCurrent()
+        assertEquals(5, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+        controller.onStart()
+        runCurrent()
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(4, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun engineCreationFailure_mapsToPlaybackFailedError() = runTest {
+        controller = createController(scope = this)
+        factory.createFails = true
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("engine failure error") { controller.state.value.error != null }
+        assertEquals(PlayerErrorKind.PLAYBACK_FAILED, controller.state.value.error)
+        assertTrue(controller.state.value.isPreparing == false)
+        controller.stopAndRelease()
+    }
+
+    @Test
+    fun surfaceDestroyedWhilePlaying_resumesAfterSurfaceReattach() = runTest {
+        controller = createController(scope = this)
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("plan ready") { controller.state.value.plan != null }
+        val engine = factory.latest()
+        engine.play()
+        runCurrent()
+        assertTrue(engine.playing)
+
+        controller.onSurfaceDestroyed()
+        runCurrent()
+        assertFalse(engine.surfaceAttached)
+        assertFalse(engine.playing)
+
+        controller.attachSurface(null)
+        runCurrent()
+        assertTrue(engine.playing)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
     fun autoPlayNextDisabled_neverShowsPromptOrSwitchesAtEnd() = runTest {
         val episodes = listOf(
             PlayerEpisode("ep-1", "第 1 集", seasonNumber = 1, episodeNumber = 1),

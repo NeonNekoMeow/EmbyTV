@@ -558,4 +558,50 @@
     <string name="settings_toast_clear_history_partial">%1$d 件を消去しました。%2$d 件は失敗しました</string>
     <string name="settings_toast_clear_history_all_failed">消去に失敗しました。記録は削除されていません</string>
     <string name="settings_toast_reset_settings">既定の設定に戻しました</string>
+    <string name="settings_network_tag_offline">オフライン</string>
+    <string name="settings_avatar_fallback">?</string>
+    <string name="settings_unit_mb">%1$s MB</string>
+    <string name="settings_unit_kb">%1$s KB</string>
+    <string name="settings_unit_b">%1$s B</string>
+    <string name="settings_param_seek_step">seekStepMs</string>
+    <string name="settings_param_video_hwdec_mpv">hwdec=mediacodec</string>
+    <string name="settings_param_video_hwdec_media3">MediaCodecSelector</string>
+    <string name="settings_param_video_buffer_mpv">cache-secs · demuxer-max-bytes</string>
+    <string name="settings_param_video_buffer_media3">LoadControl · bufferForPlaybackMs</string>
+    <string name="settings_param_saved_only_os_limit">保存のみ（OS 制限）</string>
+    <string name="settings_param_video_motion">--interpolation</string>
+    <string name="settings_param_video_mpv_vo">--vo</string>
+    <string name="settings_param_video_mpv_gpu">--gpu-api</string>
+    <string name="settings_param_video_mpv_tonemap">--tone-mapping</string>
+    <string name="settings_param_video_mpv_scale">--scale</string>
+    <string name="settings_param_video_surface_mpv">libmpv 外部サーフェス</string>
+    <string name="settings_param_video_surface">SurfaceView / TextureView</string>
+    <string name="settings_param_video_refresh_mpv">--video-sync=display-resample</string>
+    <string name="settings_param_video_refresh">Display.Mode.preferredDisplayModeId</string>
+    <string name="settings_param_video_aspect_mpv">--video-aspect-override</string>
+    <string name="settings_param_video_aspect">Media3 コンテナのアスペクト比</string>
+    <string name="settings_param_video_zoom_mpv">--video-zoom</string>
+    <string name="settings_param_video_zoom">media3VideoContainerSize</string>
+    <string name="settings_param_audio_channels_mpv">--audio-channels</string>
+    <string name="settings_param_audio_channels">setMaxAudioChannelCount</string>
+    <string name="settings_param_audio_delay_mpv">--audio-delay</string>
+    <string name="settings_param_mpv_only">mpv のみ有効</string>
+    <string name="settings_param_audio_passthrough_media3">setPreferredAudioMimeTypes</string>
+    <string name="settings_param_audio_passthrough_mpv">--audio-spdif</string>
+    <string name="settings_param_media3_only">Media3 のみ有効</string>
+    <string name="settings_param_audio_offload">setAudioOffloadPreferences</string>
+    <string name="settings_param_audio_night_mpv">--af=loudnorm</string>
+    <string name="settings_param_audio_night">Compressor</string>
+    <string name="settings_param_subtitle_lang">pickSubtitleByLanguage</string>
+    <string name="settings_param_subtitle_style_mpv">--sub-border-color / --sub-back-color</string>
+    <string name="settings_param_subtitle_style">CaptionStyleCompat</string>
+    <string name="settings_param_subtitle_size_mpv">--sub-scale</string>
+    <string name="settings_param_subtitle_size">setFractionalTextSize</string>
+    <string name="settings_param_subtitle_position_mpv">--sub-pos</string>
+    <string name="settings_param_subtitle_position">SubtitleView</string>
+    <string name="settings_param_subtitle_forced">stream.isForced</string>
+    <string name="settings_param_subtitle_embedded">isExternal</string>
+    <string name="settings_param_subtitle_delay_mpv">--sub-delay</string>
+    <string name="settings_param_subtitle_delay">キュー遅延スケジューラ</string>
+    <string name="settings_param_subtitle_ass_mpv">--sub-ass-override</string>
 </resources>

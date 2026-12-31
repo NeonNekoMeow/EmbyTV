@@ -26,7 +26,7 @@ import com.neko.tv.R
 import com.neko.tv.core.auth.AuthError
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /** Shown during the one-shot cold-start token verification. */
 @Composable
@@ -39,7 +39,7 @@ fun SessionRestoreCheckingScreen(modifier: Modifier = Modifier) {
         ) {
             Text(
                 text = stringResource(R.string.session_restore_eyebrow),
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.6.sp,
@@ -80,7 +80,7 @@ fun SessionRestoreErrorScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             Text(
                 text = stringResource(R.string.session_restore_eyebrow),
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.6.sp,
@@ -117,12 +117,12 @@ fun SessionRestoreErrorScreen(
             ) {
                 Text(
                     text = stringResource(R.string.home_overscan_hint),
-                    color = EmbyTvColors.OnSurfaceMuted,
+                    color = LocalTvPalette.current.onSurfaceMuted,
                     fontSize = 15.sp,
                 )
                 Text(
                     text = stringResource(R.string.session_restore_hint),
-                    color = EmbyTvColors.OnSurfaceMuted,
+                    color = LocalTvPalette.current.onSurfaceMuted,
                     fontSize = 15.sp,
                 )
             }

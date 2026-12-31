@@ -55,6 +55,7 @@ class Media3PlayerEngine(
     private var pendingSubtitleStreamIndex: Int? = null
     private var lastLoggedPlaybackState: Int = Player.STATE_IDLE
     private var nightCompressor: android.media.audiofx.DynamicsProcessing? = null
+    private var nightCompressorSessionId: Int = 0
 
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -333,18 +334,22 @@ class Media3PlayerEngine(
     }
 
     /**
-     * Night-mode dynamics compression via DynamicsProcessing (API 28+); failures are logged as
-     * class name only. A null effect means "not active".
+     * Night-mode dynamics compression via DynamicsProcessing MBC (API 28+; the platform has no
+     * public Compressor API); failures are logged as class name only. Rebinds on session change.
      */
     private fun bindNightCompressor(audioSessionId: Int, enabled: Boolean = playbackConfig.nightMode) {
         if (android.os.Build.VERSION.SDK_INT < 28) return
         runCatching {
+            val sessionChanged = audioSessionId != nightCompressorSessionId
             if (!enabled || audioSessionId == 0) {
                 nightCompressor?.release()
                 nightCompressor = null
+                nightCompressorSessionId = 0
                 return
             }
-            nightCompressor?.let { return }
+            if (nightCompressor != null && !sessionChanged) return
+            nightCompressor?.release()
+            nightCompressor = null
             val bandCount = 1
             val band = android.media.audiofx.DynamicsProcessing.MbcBand(
                 /* enabled = */ true,
@@ -383,9 +388,11 @@ class Media3PlayerEngine(
             )
             dp.setEnabled(true)
             nightCompressor = dp
+            nightCompressorSessionId = audioSessionId
         }.onFailure { error ->
             DiagnosticLog.w(TAG, "DynamicsProcessing init failed: ${error.javaClass.simpleName}")
             nightCompressor = null
+            nightCompressorSessionId = 0
         }
     }
 
@@ -451,7 +458,7 @@ class Media3PlayerEngine(
                 if (type == "Audio") audio += playerTrack else subtitles += playerTrack
             }
         }
-        if (!initialTracksApplied && audio.isNotEmpty()) {
+        if (!initialTracksApplied && (audio.isNotEmpty() || subtitles.isNotEmpty())) {
             initialTracksApplied = true
             val targetSubtitle = pendingSubtitleStreamIndex?.let { index ->
                 subtitles.firstOrNull { it.embyIndex == index }

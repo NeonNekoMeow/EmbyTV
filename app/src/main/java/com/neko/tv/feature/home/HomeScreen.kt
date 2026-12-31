@@ -60,7 +60,7 @@ import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.settings.HomeLayoutMode
@@ -74,7 +74,7 @@ import com.neko.tv.core.network.EmbyImageUrlBuilder
 fun HomeRoute(
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenLibrary: (String) -> Unit,
+    onOpenLibrary: (String, String?) -> Unit,
     onItemClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -121,7 +121,7 @@ fun HomeScreen(
     onRefreshClick: () -> Unit,
     onRetryClick: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenLibrary: (String) -> Unit,
+    onOpenLibrary: (String, String?) -> Unit,
     onSettingsClick: () -> Unit,
     onLogoutClick: () -> Unit,
     onItemClick: (String) -> Unit,
@@ -288,7 +288,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = stringResource(noticeTextRes(notice)),
-                    color = EmbyTvColors.OnSurfaceMuted,
+                    color = LocalTvPalette.current.onSurfaceMuted,
                     fontSize = 15.sp,
                 )
             }
@@ -387,7 +387,7 @@ private fun HomeTopBar(
                     uiState.serverName,
                     uiState.userName,
                 ),
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -462,8 +462,8 @@ private fun TopBarButton(
                 shape = RoundedCornerShape(12.dp),
                 onClick = onClick,
                 enabled = enabled,
-                containerColor = EmbyTvColors.ButtonContainer,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                containerColor = LocalTvPalette.current.buttonContainer,
+                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
                 onClickLabel = text,
             )
             .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -494,7 +494,7 @@ private fun HomeLoadingBody() {
             Spacer(Modifier.height(24.dp))
             Text(
                 text = stringResource(R.string.home_loading),
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 20.sp,
             )
         }
@@ -521,7 +521,7 @@ private fun HomeErrorBody(
         Spacer(Modifier.height(10.dp))
         Text(
             text = stringResource(homeErrorTextRes(error)),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 20.sp,
         )
         Spacer(Modifier.height(24.dp))
@@ -551,7 +551,7 @@ private fun HomeEmptyBody() {
         Spacer(Modifier.height(10.dp))
         Text(
             text = stringResource(R.string.home_empty_hint),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 20.sp,
         )
     }
@@ -569,7 +569,7 @@ private fun HomeRowSection(
     onPlaceholderFocused: (rowKey: String) -> Unit,
     onFocusHandoffDone: () -> Unit,
     onItemClick: (String) -> Unit,
-    onOpenLibrary: (String) -> Unit,
+    onOpenLibrary: (String, String?) -> Unit,
     onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
     onLatestLibraryVisible: (libraryId: String) -> Unit,
 ) {
@@ -595,7 +595,7 @@ private fun HomeRowSection(
                 }
                 Text(
                     text = stringResource(R.string.home_row_library_failed),
-                    color = EmbyTvColors.OnSurfaceMuted,
+                    color = LocalTvPalette.current.onSurfaceMuted,
                     fontSize = 16.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
@@ -650,16 +650,16 @@ private fun HomeRowSection(
                                     .height(240.dp)
                                     .tvFocusable(
                                         shape = RoundedCornerShape(10.dp),
-                                        onClick = { onOpenLibrary(libraryId) },
-                                        containerColor = EmbyTvColors.SurfaceElevated,
-                                        focusedContainerColor = EmbyTvColors.Surface,
+                                        onClick = { onOpenLibrary(libraryId, row.libraryName) },
+                                        containerColor = LocalTvPalette.current.surfaceElevated,
+                                        focusedContainerColor = LocalTvPalette.current.surface,
                                         onClickLabel = stringResource(R.string.home_library_open),
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = stringResource(R.string.home_library_open),
-                                    color = EmbyTvColors.OnSurfaceMuted,
+                                    color = LocalTvPalette.current.onSurfaceMuted,
                                     fontSize = 16.sp,
                                 )
                             }
@@ -725,7 +725,7 @@ private fun PosterCard(
                 shape = shape,
                 onClick = onClick,
                 containerColor = Color.Transparent,
-                focusedContainerColor = EmbyTvColors.Surface,
+                focusedContainerColor = LocalTvPalette.current.surface,
                 onClickLabel = item.name,
             )
             .padding(6.dp),
@@ -735,12 +735,12 @@ private fun PosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(EmbyTvColors.SurfaceElevated),
+                .background(LocalTvPalette.current.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = item.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 44.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -770,13 +770,13 @@ private fun PosterCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(4.dp)
-                        .background(EmbyTvColors.Outline),
+                        .background(LocalTvPalette.current.outline),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(item.progressFraction)
                             .fillMaxHeight()
-                            .background(EmbyTvColors.OnSurface),
+                            .background(LocalTvPalette.current.onSurface),
                     )
                 }
             }
@@ -794,7 +794,7 @@ private fun PosterCard(
             )
             Text(
                 text = posterSubtitle(item),
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -831,14 +831,14 @@ private fun PlaceholderLoadingCard(modifier: Modifier = Modifier) {
             .tvFocusable(
                 shape = RoundedCornerShape(10.dp),
                 onClick = null,
-                containerColor = EmbyTvColors.SurfaceElevated,
-                focusedContainerColor = EmbyTvColors.Surface,
+                containerColor = LocalTvPalette.current.surfaceElevated,
+                focusedContainerColor = LocalTvPalette.current.surface,
             ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = stringResource(R.string.home_row_loading_placeholder),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 15.sp,
         )
     }
@@ -851,7 +851,7 @@ private fun SkeletonPoster() {
             .width(164.dp)
             .aspectRatio(2f / 3f)
             .clip(RoundedCornerShape(10.dp))
-            .background(EmbyTvColors.SurfaceElevated),
+            .background(LocalTvPalette.current.surfaceElevated),
     )
 }
 

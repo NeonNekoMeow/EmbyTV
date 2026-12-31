@@ -39,12 +39,14 @@ class LibraryViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val libraryId: String = savedStateHandle[ARG_LIBRARY_ID] ?: ""
+    private val initialLibraryName: String? =
+        savedStateHandle.get<String>(ARG_LIBRARY_NAME)?.takeIf { it.isNotBlank() }
     private val focusKey: String = focusMemoryKey(libraryId)
 
     private val _uiState = MutableStateFlow(
         LibraryUiState(
             libraryId = libraryId,
-            libraryName = savedStateHandle[ARG_LIBRARY_NAME] ?: libraryId,
+            libraryName = initialLibraryName ?: libraryId,
             focusedItemId = focusMemoryStore.gridItemId(focusKey),
         ),
     )
@@ -71,7 +73,7 @@ class LibraryViewModel @Inject constructor(
                 loadMoreError = null,
             )
         }
-        resolveLibraryName(userId)
+        if (initialLibraryName == null) resolveLibraryName(userId)
         requestPage(userId, startIndex = 0)
     }
 

@@ -69,8 +69,18 @@ class PlayerViewModel @Inject constructor(
                 _uiState.update { session.toUiState(previous) }
                 val blockingOverlay = session.openMenu != PlayerMenu.NONE ||
                     session.nextEpisodePrompt != null
+                // Only a play/pause transition (re)starts the inactivity timer here; position
+                // updates must not keep resetting it. wakeControls() restarts it on user input.
                 if (session.isPlaying && previous.controlsVisible && !blockingOverlay) {
-                    scheduleAutoHide()
+                    if (shouldScheduleAutoHideOnStateChange(
+                            previousIsPlaying = previous.isPlaying,
+                            currentIsPlaying = session.isPlaying,
+                            controlsVisible = previous.controlsVisible,
+                            blockingOverlay = blockingOverlay,
+                        )
+                    ) {
+                        scheduleAutoHide()
+                    }
                 } else if (!session.isPlaying || blockingOverlay) {
                     autoHideJob?.cancel()
                     autoHideJob = null
@@ -100,6 +110,7 @@ class PlayerViewModel @Inject constructor(
                 userId = session?.userId.orEmpty(),
                 subtitlePreference = settings.subtitlePreference,
                 autoPlayNext = settings.autoPlayNext,
+                settings = settings,
             )
         }
     }
@@ -206,6 +217,13 @@ class PlayerViewModel @Inject constructor(
 
     companion object {
         const val CONTROLS_AUTO_HIDE_MILLIS: Long = 5_000L
+
+        internal fun shouldScheduleAutoHideOnStateChange(
+            previousIsPlaying: Boolean,
+            currentIsPlaying: Boolean,
+            controlsVisible: Boolean,
+            blockingOverlay: Boolean,
+        ): Boolean = !blockingOverlay && controlsVisible && currentIsPlaying && !previousIsPlaying
 
         /** Speeds exposed by the player panel; all applied locally with zero network. */
         val PLAYBACK_SPEEDS: List<Float> = PlaybackController.PLAYBACK_SPEEDS

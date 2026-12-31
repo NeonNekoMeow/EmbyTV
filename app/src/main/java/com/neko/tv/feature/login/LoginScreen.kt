@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,6 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.foundation.lazy.list.TvLazyRow
+import androidx.tv.foundation.lazy.list.itemsIndexed
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
@@ -832,22 +836,45 @@ private fun UsersStep(
                 }
             }
             else -> {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier
-                        .padding(top = 16.dp)
-                        // 4 prototype cards fit 500dp; a 5th card (616dp total) overflows
-                        // symmetrically into the full-width stage instead of being squished.
-                        .wrapContentWidth(Alignment.CenterHorizontally, unbounded = true),
-                ) {
-                    uiState.publicUsers.take(5).forEachIndexed { index, user ->
-                        UserCard(
-                            user = user,
-                            serverUrl = uiState.connectedServerUrl,
-                            onClick = { onUserClick(user) },
-                            focusRequester = if (index == 0) firstUserFocus else null,
-                        )
+                if (uiState.publicUsers.size > 5) {
+                    // More than one row fits the stage: use a D-pad-scrollable horizontal list
+                    // so every public user stays reachable.
+                    TvLazyRow(
+                        state = rememberTvLazyListState(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        itemsIndexed(
+                            items = uiState.publicUsers,
+                            key = { _, user -> user.id },
+                        ) { index, user ->
+                            UserCard(
+                                user = user,
+                                serverUrl = uiState.connectedServerUrl,
+                                onClick = { onUserClick(user) },
+                                focusRequester = if (index == 0) firstUserFocus else null,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier
+                            .padding(top = 16.dp)
+                            // 4 prototype cards fit 500dp; a 5th card (616dp total) overflows
+                            // symmetrically into the full-width stage instead of being squished.
+                            .wrapContentWidth(Alignment.CenterHorizontally, unbounded = true),
+                    ) {
+                        uiState.publicUsers.forEachIndexed { index, user ->
+                            UserCard(
+                                user = user,
+                                serverUrl = uiState.connectedServerUrl,
+                                onClick = { onUserClick(user) },
+                                focusRequester = if (index == 0) firstUserFocus else null,
+                            )
+                        }
                     }
                 }
                 Row(

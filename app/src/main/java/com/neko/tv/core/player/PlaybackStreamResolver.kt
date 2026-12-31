@@ -142,9 +142,10 @@ object PlaybackStreamResolver {
      * Emby for Android is allowed to play without a resolved source: some servers (Jellyfin-based
      * proxies, broken plugins, transient auth failures) answer PlaybackInfo with 200 OK but an
      * `ErrorCode` and no `MediaSources`. For those cases we fall back to the server's generic
-     * static stream endpoints, which the players load with their normal request headers. A plain
-     * empty-source response without an error code still throws, so the UI can show
-     * "no playable media sources" instead of a misleading network error.
+     * `/Videos/{itemId}/{segment}` endpoint (HLS master.m3u8 with MediaSourceId/PlaySessionId,
+     * or static `stream` when no session exists), which the players load with their normal
+     * request headers. A plain empty-source response without an error code still throws, so the
+     * UI can show "no playable media sources" instead of a misleading network error.
      */
     private fun resolveUrlWithStaticFallback(
         serverUrl: String,
@@ -219,8 +220,9 @@ object PlaybackStreamResolver {
             return resolveUrl(serverUrl, transcodingUrl)
         }
         // A plain empty-source response without an error code never reaches this path (the caller
-        // throws earlier). With an error code the static file endpoint authenticates by headers
-        // alone, so prefer it over HLS which would additionally validate the (missing) session.
+        // throws earlier). Normal transcodes and ErrorCode-only responses both use the generic
+        // HLS endpoint under /Videos/{itemId}/master.m3u8 with MediaSourceId/PlaySessionId; only
+        // an unexpected empty-source/no-error response falls back to the static stream endpoint.
         val segment = if (source != null || !response.errorCode.isNullOrBlank()) {
             "master.m3u8"
         } else {

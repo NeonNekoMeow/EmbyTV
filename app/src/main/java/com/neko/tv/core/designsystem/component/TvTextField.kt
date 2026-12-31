@@ -36,7 +36,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.neko.tv.core.designsystem.modifier.TvFocusDefaults
 import com.neko.tv.core.designsystem.modifier.tvFocusChrome
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /**
  * D-pad-friendly TV text input with the unified white focus treatment.
@@ -77,8 +77,8 @@ fun TvTextField(
     val chrome = Modifier.tvFocusChrome(
         isFocused = focused && enabled,
         shape = shape,
-        containerColor = EmbyTvColors.Surface,
-        focusedContainerColor = EmbyTvColors.SurfaceElevated,
+        containerColor = LocalTvPalette.current.surface,
+        focusedContainerColor = LocalTvPalette.current.surfaceElevated,
     )
 
     BasicTextField(
@@ -112,7 +112,7 @@ fun TvTextField(
             VisualTransformation.None
         },
         interactionSource = interactionSource,
-        cursorBrush = SolidColor(EmbyTvColors.OnSurface),
+        cursorBrush = SolidColor(LocalTvPalette.current.onSurface),
         decorationBox = { innerTextField ->
             Row(
                 modifier = Modifier
@@ -124,14 +124,14 @@ fun TvTextField(
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = if (focused) EmbyTvColors.OnSurface else EmbyTvColors.OnSurfaceMuted,
+                        tint = if (focused) LocalTvPalette.current.onSurface else LocalTvPalette.current.onSurfaceMuted,
                         modifier = Modifier.padding(end = 10.dp),
                     )
                 }
                 if (!label.isNullOrEmpty()) {
                     Text(
                         text = label,
-                        color = if (focused) EmbyTvColors.OnSurface else EmbyTvColors.OnSurfaceMuted,
+                        color = if (focused) LocalTvPalette.current.onSurface else LocalTvPalette.current.onSurfaceMuted,
                         fontSize = 17.sp,
                         lineHeight = 22.sp,
                         maxLines = 1,
@@ -142,7 +142,7 @@ fun TvTextField(
                     if (value.isEmpty() && !placeholder.isNullOrEmpty()) {
                         Text(
                             text = placeholder,
-                            style = textStyle.copy(color = EmbyTvColors.OnSurfaceMuted),
+                            style = textStyle.copy(color = LocalTvPalette.current.onSurfaceMuted),
                             maxLines = 1,
                         )
                     }

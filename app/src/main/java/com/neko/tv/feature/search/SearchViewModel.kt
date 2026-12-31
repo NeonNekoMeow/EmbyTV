@@ -70,8 +70,8 @@ class SearchViewModel @Inject constructor(
         }
 
         searchJob = viewModelScope.launch {
-            combine(queryInput, filterInput, retryTick) { rawQuery, filter, _ ->
-                SearchKey(rawQuery.trim(), filter)
+            combine(queryInput, filterInput, retryTick) { rawQuery, filter, retry ->
+                SearchKey(rawQuery.trim(), filter, retry)
             }
                 .debounce(DEBOUNCE_MILLIS)
                 .distinctUntilChanged()
@@ -187,7 +187,12 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private data class SearchKey(val query: String, val filter: SearchFilter)
+    private data class SearchKey(
+        val query: String,
+        val filter: SearchFilter,
+        /** Changing this token forces a new request for the same query/filter (retry/history). */
+        val retryToken: Long = 0L,
+    )
 
     private sealed interface SearchOutcome {
         val seq: Int

@@ -81,12 +81,25 @@ class HomeDisplayPreferencesTest {
     }
 
     @Test
-    fun hideWatched_neverRemovesPlaceholderRows() {
+    fun hideWatched_neverRemovesPlaceholderRows_andLibraryFirstDoesNotMovePlaceholders() {
         val placeholder = row("latest:u1:libZ", HomeRowType.LATEST, emptyList(), placeholder = true)
-        val input = listOf(resume, placeholder)
+        val emptyLatest = row("latest:u1:libEmpty", HomeRowType.LATEST, emptyList())
+        val input = listOf(resume, placeholder, emptyLatest)
         val result = applyHomeDisplayPreferences(input, HomeLayoutMode.LIBRARY_FIRST, hideWatched = true)
-        assertEquals(listOf("latest:u1:libZ", "resume:u1"), result.map { it.key })
-        assertTrue(result.first().isPlaceholder)
+        // Only loaded non-empty LATEST rows move; placeholders/empty rows keep original order.
+        assertEquals(listOf("resume:u1", "latest:u1:libZ", "latest:u1:libEmpty"), result.map { it.key })
+        assertTrue(result[1].isPlaceholder)
+    }
+
+    @Test
+    fun libraryFirst_movesOnlyNonEmptyLatestRows_beforeResume() {
+        val placeholder = row("latest:u1:libZ", HomeRowType.LATEST, emptyList(), placeholder = true)
+        val input = listOf(placeholder, resume, latestA, nextUp, latestB)
+        val result = applyHomeDisplayPreferences(input, HomeLayoutMode.LIBRARY_FIRST, hideWatched = false)
+        assertEquals(
+            listOf("latest:u1:libA", "latest:u1:libB", "latest:u1:libZ", "resume:u1", "nextup:u1"),
+            result.map { it.key },
+        )
     }
 
     @Test

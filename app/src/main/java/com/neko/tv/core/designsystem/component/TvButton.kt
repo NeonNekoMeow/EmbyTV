@@ -14,7 +14,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.neko.tv.core.designsystem.modifier.TvFocusDefaults
 import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /**
  * Primary TV button built on `androidx.tv.material3` text/theme primitives and [tvFocusable].
@@ -40,10 +40,11 @@ fun TvButton(
             .defaultMinSize(minWidth = minWidth, minHeight = minHeight)
             .tvFocusable(
                 shape = shape,
-                onClick = onClick,
-                enabled = enabled,
-                containerColor = EmbyTvColors.ButtonContainer,
-                focusedContainerColor = EmbyTvColors.ButtonContainerFocused,
+                // Disabled/busy buttons keep a focus target (onClick=null) so focus never drops.
+                onClick = if (enabled) onClick else null,
+                enabled = true,
+                containerColor = LocalTvPalette.current.buttonContainer,
+                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
                 onClickLabel = text,
             )
             .padding(horizontal = 28.dp, vertical = 18.dp),

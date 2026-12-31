@@ -11,25 +11,27 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import com.neko.tv.core.designsystem.TvLayoutDefaults
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /**
  * Root container for every screen.
  *
- * Paints the dark theme background edge-to-edge and applies the mandatory 5% overscan safe
- * area (48dp horizontal, 32dp vertical) to all page content. Never place page content outside
- * this padding.
+ * Paints the active theme background edge-to-edge (dark/light palette) and applies the mandatory
+ * 5% overscan safe area (48dp horizontal, 32dp vertical) to all page content. Never place page
+ * content outside this padding.
  */
 @Composable
 fun TvScreen(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val palette = LocalTvPalette.current
     Surface(
         modifier = modifier.fillMaxSize(),
         shape = RectangleShape,
         colors = SurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentColor = MaterialTheme.colorScheme.onBackground,
+            containerColor = palette.background,
+            contentColor = palette.onBackground,
         ),
     ) {
         TvOverscan(content = content)

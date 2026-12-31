@@ -38,7 +38,7 @@ import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvPosterCard
 import com.neko.tv.core.designsystem.component.TvScreen
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 
@@ -212,7 +212,7 @@ fun LibraryScreen(
                                     R.string.library_loading_more
                                 },
                             ),
-                            color = EmbyTvColors.OnSurfaceMuted,
+                            color = LocalTvPalette.current.onSurfaceMuted,
                             fontSize = 14.sp,
                         )
                     }
@@ -240,7 +240,7 @@ private fun LibraryLoadingBody() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             text = stringResource(R.string.library_loading),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 20.sp,
         )
     }
@@ -251,7 +251,7 @@ private fun LibraryEmptyBody() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             text = stringResource(R.string.library_empty),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 20.sp,
         )
     }
@@ -266,14 +266,14 @@ private fun LibraryErrorBody(error: com.neko.tv.core.library.LibraryLoadError, o
     ) {
         Text(
             text = stringResource(R.string.library_error_title),
-            color = EmbyTvColors.OnSurface,
+            color = LocalTvPalette.current.onSurface,
             fontSize = 30.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(libraryErrorTextRes(error)),
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 18.sp,
         )
         Spacer(Modifier.height(20.dp))

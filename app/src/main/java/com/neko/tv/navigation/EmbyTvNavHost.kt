@@ -4,9 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.neko.tv.feature.detail.DetailRoute
 import com.neko.tv.feature.home.HomeRoute
 import com.neko.tv.feature.library.LibraryRoute
@@ -33,15 +35,24 @@ fun EmbyTvNavHost(
             HomeRoute(
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
-                onOpenLibrary = { libraryId ->
-                    navController.navigateTo(AppRoutes.libraryRoute(libraryId))
+                onOpenLibrary = { libraryId, libraryName ->
+                    navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
                 },
                 onItemClick = { itemId ->
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
                 },
             )
         }
-        composable(AppRoutes.LIBRARY) { entry ->
+        composable(
+            route = AppRoutes.LIBRARY,
+            arguments = listOf(
+                navArgument(AppRoutes.ARG_LIBRARY_ID) { type = NavType.StringType },
+                navArgument(AppRoutes.ARG_LIBRARY_NAME) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { entry ->
             val libraryId = entry.arguments?.getString(AppRoutes.ARG_LIBRARY_ID).orEmpty()
             LibraryRoute(
                 libraryId = libraryId,

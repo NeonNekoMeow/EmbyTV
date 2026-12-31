@@ -37,16 +37,16 @@ fun applyHomeDisplayPreferences(
     }
     return when (layout) {
         HomeLayoutMode.LIBRARY_FIRST -> {
-            // Move non-empty LATEST library rows ahead of everything else (resume/next-up and
-            // any future/unrecognized row type stay in their original relative order).
-            val latestRows = filtered.filter { it.type == HomeRowType.LATEST }
-            val otherRows = filtered.filterNot { it.type == HomeRowType.LATEST }
+            // Only real, loaded, non-empty LATEST library rows move ahead of everything else;
+            // placeholders, empty rows, resume/next-up and any future rows keep original order.
+            val latestRows = filtered.filter {
+                it.type == HomeRowType.LATEST && !it.isPlaceholder && it.items.isNotEmpty()
+            }
+            val otherRows = filtered.filterNot {
+                it.type == HomeRowType.LATEST && !it.isPlaceholder && it.items.isNotEmpty()
+            }
             latestRows + otherRows
         }
         HomeLayoutMode.STANDARD, HomeLayoutMode.COMPACT -> filtered
     }
 }
-
-/** True when the row's item list is empty after the display filter (used to hide skeletons). */
-fun isRowEffectivelyEmpty(row: HomeRow, hideWatched: Boolean): Boolean =
-    !row.isPlaceholder && row.items.all { hideWatched && it.isPlayed }

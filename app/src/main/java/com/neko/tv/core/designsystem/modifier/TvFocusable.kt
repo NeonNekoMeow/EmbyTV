@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /**
  * Single source of truth for TV focus styling.
@@ -55,7 +56,7 @@ internal fun Modifier.tvFocusChrome(
     shape: Shape,
     containerColor: Color,
     focusedContainerColor: Color,
-    borderColor: Color = TvFocusDefaults.FOCUSED_BORDER_COLOR,
+    borderColor: Color = LocalTvPalette.current.focusBorder,
 ): Modifier {
     val motionEnabled = com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled.current
     val duration = if (motionEnabled) TvFocusDefaults.ANIMATION_DURATION_MILLIS else 0
@@ -117,8 +118,8 @@ fun Modifier.tvFocusable(
     enabled: Boolean = true,
     containerColor: Color = Color.Transparent,
     focusedContainerColor: Color = containerColor,
-    /** Focus border color when focused; defaults to pure white (light surfaces pass dark gray). */
-    focusedBorderColor: Color = TvFocusDefaults.FOCUSED_BORDER_COLOR,
+    /** Focus border: pure white on dark, #101014 on light via [LocalTvPalette]. */
+    focusedBorderColor: Color = LocalTvPalette.current.focusBorder,
     onClickLabel: String? = null,
     role: Role = Role.Button,
 ): Modifier {

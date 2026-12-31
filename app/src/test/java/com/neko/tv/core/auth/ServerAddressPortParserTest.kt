@@ -111,8 +111,69 @@ class ServerAddressPortParserTest {
             port = "8920",
         )
         assertEquals(
-            "http://nas.example.com:8920",
+            "http://nas.example.com:8920/emby",
             (result as ServerAddressPortParser.ComposeResult.Valid).normalizedUrl,
+        )
+    }
+
+    @Test
+    fun splitPort_hostPortPlusBasePath_splitsPortAndKeepsPath() {
+        val result = ServerAddressPortParser.splitPortFromAddress("nas.example.com:8920/emby")
+        assertEquals("nas.example.com/emby", result.address)
+        assertEquals("8920", result.port)
+        val pasted = ServerAddressPortParser.splitPortFromPastedValue("https://nas.example.com:8920/emby")
+        assertEquals("https://nas.example.com/emby", pasted?.address)
+        assertEquals("8920", pasted?.port)
+    }
+
+    @Test
+    fun splitPort_ipv6WithBasePath() {
+        val result = ServerAddressPortParser.splitPortFromAddress("http://[::1]:8097/emby")
+        assertEquals("http://[::1]/emby", result.address)
+        assertEquals("8097", result.port)
+    }
+
+    @Test
+    fun compose_hostPortWithBasePath_preservesHostPortAndPath() {
+        val result = ServerAddressPortParser.compose(
+            address = "nas.example.com:8920/emby",
+            port = "",
+        )
+        assertEquals(
+            "http://nas.example.com:8920/emby",
+            (result as ServerAddressPortParser.ComposeResult.Valid).normalizedUrl,
+        )
+    }
+
+    @Test
+    fun compose_ipv6_emptyPortFallsBackToDefault() {
+        val result = ServerAddressPortParser.compose(
+            address = "[::1]:",
+            port = "",
+        )
+        assertEquals(
+            "http://[::1]:8096",
+            (result as ServerAddressPortParser.ComposeResult.Valid).normalizedUrl,
+        )
+    }
+
+    @Test
+    fun compose_ipv6WithPortAndPath() {
+        val result = ServerAddressPortParser.compose(
+            address = "https://[::1]:8920/emby",
+            port = "",
+        )
+        assertEquals(
+            "https://[::1]:8920/emby",
+            (result as ServerAddressPortParser.ComposeResult.Valid).normalizedUrl,
+        )
+    }
+
+    @Test
+    fun compose_nonNumericEmbeddedPort_isRejectedWithoutIllegalUrl() {
+        assertTrue(
+            ServerAddressPortParser.compose("nas.example.com:port/emby", "") is
+                ServerAddressPortParser.ComposeResult.MissingAddress,
         )
     }
 }

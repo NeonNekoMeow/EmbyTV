@@ -174,6 +174,9 @@ class PlaybackController(
      * never observe the settings Flow mid-session, so nothing here mutates while playing.
      */
     private var settingsCache: AppSettings = AppSettings()
+    private var settingsSnapshotForSession: Boolean = false
+    private var isForeground: Boolean = true
+    private var resumePlayAfterSurfaceAttach: Boolean = false
     private val autoSkippedIntros = HashSet<String>()
     private var autoMpvFallbackUsed: Boolean = false
 
@@ -204,6 +207,7 @@ class PlaybackController(
         userId: String = "",
         subtitlePreference: SubtitlePreference? = null,
         autoPlayNext: Boolean? = null,
+        settings: AppSettings? = null,
     ) {
         if (itemId.isBlank()) return
         if (_state.value.isPreparing && !retryInFlight.get()) return
@@ -230,8 +234,17 @@ class PlaybackController(
         sessionSeriesId = null
         autoSkippedIntros.clear()
         autoMpvFallbackUsed = false
+        resumePlayAfterSurfaceAttach = false
+        isForeground = true
         subtitlePreference?.let { initialSubtitlePreference = it }
-        // Seed a fast snapshot; the fresh one is fetched inside prepare's coroutine.
+        // One settings snapshot per playback session; supplied by PlayerViewModel or read once
+        // inside prepare's coroutine and reused for the whole session.
+        if (settings != null) {
+            settingsCache = settings
+            settingsSnapshotForSession = true
+        } else {
+            settingsSnapshotForSession = false
+        }
         _state.update {
             it.copy(
                 itemId = itemId,
@@ -310,9 +323,12 @@ class PlaybackController(
         }
         prepareJob = scope.launch {
             try {
-                // Fresh one-shot settings snapshot for this new session; never observed mid-stream.
+                // One-shot settings snapshot for this new session; never observed mid-stream.
                 if (!isReload) {
-                    settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                    if (!settingsSnapshotForSession) {
+                        settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                        settingsSnapshotForSession = true
+                    }
                     autoSkippedIntros.clear()
                     _state.update {
                         it.copy(
@@ -429,12 +445,15 @@ class PlaybackController(
      * Maps a prepare/switch failure to a user-visible error kind by redacted message content;
      * the message never carries tokens or headers (resolver messages are static strings).
      */
-    private fun errorKindFor(error: Exception): PlayerErrorKind =
-        if (error.message?.contains("no media sources", ignoreCase = true) == true) {
+    private fun errorKindFor(error: Exception): PlayerErrorKind = when {
+        error.message?.contains("no media sources", ignoreCase = true) == true ->
             PlayerErrorKind.NO_MEDIA_SOURCE
-        } else {
-            PlayerErrorKind.NETWORK
-        }
+        error is IllegalArgumentException ||
+            error is IllegalStateException ||
+            error is kotlinx.serialization.SerializationException ->
+            PlayerErrorKind.PLAYBACK_FAILED
+        else -> PlayerErrorKind.NETWORK
+    }
 
     private fun configureInitialSubtitleSelection(plan: PlaybackSessionPlan) {
         val targetIndex: Int? = if (hasPreferredSubtitleSelection) {
@@ -461,9 +480,10 @@ class PlaybackController(
 
     private fun pickPreferredLanguageSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
         when (initialSubtitlePreference) {
-            SubtitlePreference.PREFER_CHINESE,
-            SubtitlePreference.PREFER_ZH_HANT,
-            -> pickSubtitleByLanguage(plan, listOf("zh", "chi", "chs", "cht", "zho"))
+            SubtitlePreference.PREFER_CHINESE ->
+                pickSubtitleByLanguage(plan, listOf("zh-hans", "zh-cn", "zh_cn", "chs", "zh", "chi", "zho"))
+            SubtitlePreference.PREFER_ZH_HANT ->
+                pickSubtitleByLanguage(plan, listOf("zh-hant", "zh-tw", "zh_tw", "zh-hk", "cht", "zh", "chi", "zho"))
             SubtitlePreference.PREFER_ENGLISH -> pickSubtitleByLanguage(plan, listOf("en", "eng"))
             SubtitlePreference.PREFER_JAPANESE -> pickSubtitleByLanguage(plan, listOf("ja", "jpn"))
             else -> null
@@ -472,7 +492,7 @@ class PlaybackController(
     private fun pickBackupLanguageSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
         when (settingsCache.subtitleLangBackup) {
             com.neko.tv.core.settings.SubtitleLanguageBackup.ZH_HANS ->
-                pickSubtitleByLanguage(plan, listOf("zh", "chi", "chs", "zho"))
+                pickSubtitleByLanguage(plan, listOf("zh-hans", "zh-cn", "zh_cn", "chs", "zh", "chi", "zho"))
             com.neko.tv.core.settings.SubtitleLanguageBackup.EN ->
                 pickSubtitleByLanguage(plan, listOf("en", "eng"))
             com.neko.tv.core.settings.SubtitleLanguageBackup.OFF -> null
@@ -529,6 +549,8 @@ class PlaybackController(
             var previousSnapshot = PlayerEngineState()
             created.state.collect { snapshot ->
                 if (engine !== created) return@collect
+                val becamePlaying = !previousSnapshot.isPlaying && snapshot.isPlaying
+                val stoppedPlaying = previousSnapshot.isPlaying && !snapshot.isPlaying
                 _state.update {
                     it.copy(
                         positionMs = snapshot.positionMs,
@@ -547,6 +569,8 @@ class PlaybackController(
                         videoFrameRate = snapshot.videoFrameRate,
                     )
                 }
+                if (stoppedPlaying) freezeNextEpisodeCountdown()
+                if (becamePlaying) resumeNextEpisodeCountdownIfNeeded()
                 if (snapshot.isReady) {
                     applyPendingSelections(created, snapshot)
                     evaluateIntroVisibility()
@@ -609,12 +633,8 @@ class PlaybackController(
                         engine.selectSubtitleTrack(tracked)
                         _state.update { it.copy(selectedSubtitleTrack = tracked) }
                         pendingSubtitleApply = false
-                    } else if (snapshot.subtitleTracks.isNotEmpty()) {
-                        // Track list arrived without the remembered index: leave it off.
-                        engine.selectSubtitleTrack(null)
-                        _state.update { it.copy(selectedSubtitleTrack = null) }
-                        pendingSubtitleApply = false
                     }
+                    // Target track not mapped yet: keep the pending request and never force OFF.
                 }
             }
         }
@@ -638,7 +658,9 @@ class PlaybackController(
         val duration = snapshot.durationMs
         val position = snapshot.positionMs
         val next = state.nextEpisode
-        if (state.isEpisode && next != null && duration > 0L && !state.isReloadingStream) {
+        if (state.isEpisode && next != null && duration > 0L && !state.isReloadingStream &&
+            isForeground && state.isPlaying
+        ) {
             val remaining = duration - position
             if (
                 remaining <= NEXT_EPISODE_REMAINING_MS &&
@@ -665,6 +687,7 @@ class PlaybackController(
         if (itemId.isBlank()) return
         DiagnosticLog.i(TAG, "Next episode prompt for ${episode.id.take(64)}")
         nextEpisodePromptFor = itemId
+        freezeNextEpisodeCountdown()
         _state.update {
             it.copy(
                 nextEpisodePrompt = NextEpisodePrompt(
@@ -673,15 +696,41 @@ class PlaybackController(
                 ),
             )
         }
+        resumeNextEpisodeCountdownIfNeeded()
+    }
+
+    private fun resumeNextEpisodeCountdownIfNeeded() {
+        if (!isForeground || !_state.value.isPlaying) return
+        val prompt = _state.value.nextEpisodePrompt ?: return
+        if (nextEpisodeCountdownJob?.isActive == true) return
+        startNextEpisodeCountdown(prompt.episode, prompt.secondsRemaining.coerceAtLeast(0))
+    }
+
+    private fun freezeNextEpisodeCountdown() {
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+    }
+
+    private fun startNextEpisodeCountdown(episode: PlayerEpisode, startSeconds: Int) {
         nextEpisodeCountdownJob?.cancel()
         nextEpisodeCountdownJob = scope.launch {
-            var remaining = NEXT_EPISODE_PROMPT_SECONDS
+            var remaining = startSeconds
             while (isActive && remaining > 0) {
                 delay(1_000L)
-                remaining -= 1
-                val prompt = _state.value.nextEpisodePrompt ?: return@launch
+                val current = _state.value
+                val prompt = current.nextEpisodePrompt ?: return@launch
                 if (prompt.episode.id != episode.id) return@launch
+                if (!isForeground || !current.isPlaying) {
+                    _state.update { it.copy(nextEpisodePrompt = prompt.copy(secondsRemaining = remaining)) }
+                    return@launch
+                }
+                remaining -= 1
                 if (remaining <= 0) {
+                    val latest = _state.value
+                    if (!isForeground || !latest.isPlaying) {
+                        _state.update { it.copy(nextEpisodePrompt = prompt.copy(secondsRemaining = 0)) }
+                        return@launch
+                    }
                     _state.update { it.copy(nextEpisodePrompt = null) }
                     nextEpisodePromptFor = null
                     playEpisode(episode.id, episode.name)
@@ -727,14 +776,25 @@ class PlaybackController(
      * Loads item metadata once per played item; for episodes this yields SeriesId, chapters and
      * series name (the detail response is cached 60s in TtlCache).
      */
+    private var itemContextLoadingFor: String? = null
+
     private fun loadItemContextOnce(itemId: String) {
-        if (itemContextLoadedFor == itemId) return
-        itemContextLoadedFor = itemId
+        if (itemContextLoadedFor == itemId || itemContextLoadingFor == itemId) return
         val userId = currentUserId
         if (userId.isBlank()) return
+        itemContextLoadingFor = itemId
         scope.launch {
-            val context = extrasSource.loadItemContext(userId, itemId) ?: return@launch
-            if (_state.value.itemId != itemId) return@launch
+            val context = runCatching { extrasSource.loadItemContext(userId, itemId) }.getOrNull()
+                ?: run {
+                    if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
+                    return@launch
+                }
+            if (_state.value.itemId != itemId) {
+                if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
+                return@launch
+            }
+            itemContextLoadedFor = itemId
+            if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
             val seriesId = context.seriesId
             if (context.isEpisode && !seriesId.isNullOrBlank() && sessionSeriesId != seriesId) {
                 sessionSeriesId = seriesId
@@ -830,7 +890,11 @@ class PlaybackController(
     /** Global DirectPlay -> Transcode fallback, then a one-shot AUTO kernel mpv fallback. */
     private fun onEngineError() {
         val state = _state.value
-        if (state.isEpisodeSwitching || state.isPreparing) return
+        if (state.isEpisodeSwitching || state.isPreparing ||
+            state.isReloadingStream || state.isTrackSwitching
+        ) {
+            return
+        }
         val plan = state.plan
         if (plan != null && plan.isDirectPlay && fallbackPolicy.tryConsume()) {
             val resumeFrom = state.positionMs.coerceAtLeast(0L)
@@ -969,6 +1033,7 @@ class PlaybackController(
         if (_state.value.isPlaying) {
             active.pause()
             playingRequested = false
+            freezeNextEpisodeCountdown()
             scope.launch { progressReporter.reportEvent("pause") }
         } else {
             active.play()
@@ -1270,6 +1335,7 @@ class PlaybackController(
 
                 val settings = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
                 settingsCache = settings
+                settingsSnapshotForSession = true
                 autoMpvFallbackUsed = false
                 autoSkippedIntros.clear()
                 val request = PlaybackRequest(episodeId, null, episodeName)
@@ -1368,13 +1434,21 @@ class PlaybackController(
     // Surface / lifecycle / terminal cleanup
     // ---------------------------------------------------------------------------------------
 
-    fun attachSurface(surface: Surface) {
+    fun attachSurface(surface: Surface?) {
         this.surface = surface
-        engine?.attachSurface(surface)
+        val activeEngine = engine
+        if (surface != null) activeEngine?.attachSurface(surface)
+        if (resumePlayAfterSurfaceAttach && activeEngine != null) {
+            resumePlayAfterSurfaceAttach = false
+            activeEngine.play()
+            playingRequested = true
+        }
     }
 
     fun onSurfaceDestroyed() {
-        // Pause and detach before the native render thread can touch a destroyed Surface.
+        // Pause and detach before the native render thread can touch a destroyed Surface, and
+        // remember whether playback was active so re-attaching a new surface resumes it.
+        resumePlayAfterSurfaceAttach = _state.value.isPlaying || playingRequested
         engine?.pause()
         engine?.detachSurface()
         surface = null
@@ -1388,19 +1462,25 @@ class PlaybackController(
     /** Background transition: pause + one Progress, keeping the play session alive. */
     fun onStop() {
         DiagnosticLog.d(TAG, "App backgrounded; pausing playback")
+        isForeground = false
         wasPlayingBeforeBackground = _state.value.isPlaying
+        freezeNextEpisodeCountdown()
         engine?.pause()
         scope.launch { progressReporter.reportBackgroundPause() }
     }
 
     /** Foreground return: resume only if we were playing before background, no PlaybackInfo. */
     fun onStart() {
-        if (destroyed || !wasPlayingBeforeBackground) return
-        DiagnosticLog.d(TAG, "App foregrounded; resuming playback")
-        wasPlayingBeforeBackground = false
-        progressReporter.resumeFromBackground()
-        engine?.play()
-        playingRequested = true
+        isForeground = true
+        if (destroyed) return
+        if (wasPlayingBeforeBackground) {
+            DiagnosticLog.i(TAG, "App foregrounded; resuming playback")
+            wasPlayingBeforeBackground = false
+            progressReporter.resumeFromBackground()
+            engine?.play()
+            playingRequested = true
+        }
+        resumeNextEpisodeCountdownIfNeeded()
     }
 
     /**
@@ -1413,6 +1493,9 @@ class PlaybackController(
         if (!retryInFlight.compareAndSet(false, true)) return
         DiagnosticLog.i(TAG, "Manual retry item=${request.itemId.take(64)}")
         prepareJob?.cancel()
+        freezeNextEpisodeCountdown()
+        seekDebouncer?.cancel()
+        seekDebouncer = null
         _state.update {
             it.copy(
                 error = null,
@@ -1442,8 +1525,9 @@ class PlaybackController(
                 currentRequest = request
                 prepare(enableDirectPlay = true, newSession = true)
             } catch (_: Exception) {
-                retryInFlight.set(false)
                 _state.update { it.copy(isPreparing = false, error = PlayerErrorKind.PLAYBACK_FAILED) }
+            } finally {
+                retryInFlight.set(false)
             }
         }
     }
@@ -1453,8 +1537,7 @@ class PlaybackController(
         if (destroyed) return
         destroyed = true
         DiagnosticLog.i(TAG, "Stop and release playback (item=${_state.value.itemId.take(64)})")
-        nextEpisodeCountdownJob?.cancel()
-        nextEpisodeCountdownJob = null
+        freezeNextEpisodeCountdown()
         trackSwitchJob?.cancel()
         trackSwitchJob = null
         prepareJob?.cancel()

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -231,10 +232,7 @@ fun SettingsScreen(
             val returnKey = dialogReturnRowKey(previous)
             if (returnKey != null) {
                 lastRowKeyBySection[selectedSection] = returnKey
-                val requester = rowFocusRequesters[returnKey]
-                if (requester != null) {
-                    runCatching { requester.requestFocus() }
-                } else {
+                if (!tryRequestFocus(rowFocusRequesters[returnKey])) {
                     contentFocusTick++
                 }
             }
@@ -272,9 +270,10 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(start = 48.dp, top = 38.dp, end = 48.dp),
         ) {
+            val networkOnline = uiState.networkLabel.isNotBlank() && uiState.networkLabel != "none"
             SettingsSidebar(
                 selectedSection = selectedSection,
-                networkOnline = uiState.networkLabel != "none",
+                networkOnline = networkOnline,
                 focusRequester = sidebarFocus,
                 focusReturnTick = focusReturnTick,
                 onSelect = { section ->
@@ -286,14 +285,13 @@ fun SettingsScreen(
                 },
                 onRight = {
                     // Restore the section's last-focused row, else its first focusable row.
-                    val targetKey = lastRowKeyBySection[selectedSection]
-                        ?: firstFocusableRowKey(groups)
-                    val requester = targetKey?.let { rowFocusRequesters[it] }
-                    if (requester != null) {
-                        runCatching { requester.requestFocus() }
-                    } else {
-                        // Rows not composed yet; retry after the new section's composition.
-                        contentFocusTick++
+                    val rememberedKey = lastRowKeyBySection[selectedSection]
+                        ?.takeIf { key -> groups.any { group -> group.rows.any { it.key == key } } }
+                    if (!tryRequestFocus(rememberedKey?.let { rowFocusRequesters[it] })) {
+                        if (!tryRequestFocus(firstFocusableRowKey(groups)?.let { rowFocusRequesters[it] })) {
+                            // Rows not composed yet; retry after the new section's composition.
+                            contentFocusTick++
+                        }
                     }
                 },
             )
@@ -315,7 +313,9 @@ fun SettingsScreen(
                 onSliderDelta = onSliderDelta,
                 onRowAction = onRowAction,
                 onLeftToSidebar = {
-                    runCatching { sidebarFocus.requestFocus() }
+                    if (!tryRequestFocus(sidebarFocus)) {
+                        contentFocusTick++
+                    }
                 },
             )
         }
@@ -469,6 +469,7 @@ private fun SettingsSidebar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(40.dp)
+                        .then(if (selected) Modifier.focusRequester(focusRequester) else Modifier)
                         .settingsHtmlFocusCard(
                             interactionSource = interaction,
                             focused = focused,
@@ -479,8 +480,8 @@ private fun SettingsSidebar(
                             focusedColor = SettingsHtmlColors.FOCUS_BG,
                         )
                         .onKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyUp && event.key == Key.DirectionRight) {
-                                onRight()
+                            if (event.key == Key.DirectionRight) {
+                                if (event.type == KeyEventType.KeyDown) onRight()
                                 true
                             } else {
                                 false
@@ -515,26 +516,33 @@ private fun SettingsSidebar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (section.id == SettingsSectionId.NETWORK && networkOnline) {
-                        SettingsNetworkTag(rowFocused = focused)
+                    if (section.id == SettingsSectionId.NETWORK) {
+                        SettingsNetworkTag(rowFocused = focused, online = networkOnline)
                         Spacer(Modifier.width(13.dp))
                     }
                 }
             }
         }
     }
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(focusReturnTick) {
+        var attempts = 0
+        while (!tryRequestFocus(focusRequester) && attempts < 6) {
+            androidx.compose.runtime.withFrameNanos { }
+            attempts++
+        }
     }
 }
 
-/** The `已连接` pill in the network nav item (HTML `.tag`). */
+/** The `已连接` / `离线` pill in the network nav item (HTML `.tag`). */
 @Composable
-private fun SettingsNetworkTag(rowFocused: Boolean) {
+private fun SettingsNetworkTag(rowFocused: Boolean, online: Boolean) {
     val bg = htmlAnimatedColor(Color(0x24FFFFFF), Color(0x1A000000), rowFocused)
     val fg = htmlAnimatedColor(Color(0xD9FFFFFF), Color(0xB3101014), rowFocused)
     Text(
-        text = stringResource(R.string.settings_network_tag_connected),
+        text = stringResource(
+            if (online) R.string.settings_network_tag_connected
+            else R.string.settings_network_tag_offline,
+        ),
         color = fg,
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
@@ -562,20 +570,26 @@ private fun SettingsContent(
     onLeftToSidebar: () -> Unit,
 ) {
     val isMpv = settings.kernel == KernelPreference.MPV
-    // Track the currently focused row so LEFT-from-row and RIGHT-from-sidebar both work.
-    var focusedRowKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(focusedRowKey, section) {
-        if (focusedRowKey != null) lastRowKeyBySection[section] = focusedRowKey!!
+    val validRowKeys = remember(groups) {
+        groups.flatMap { group -> group.rows.map { it.key } }.toSet()
+    }
+    // Focus state is scoped to the section: switching sections can never leak an old row key.
+    var focusedRowKey by remember(section) { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusedRowKey, section, validRowKeys) {
+        val key = focusedRowKey
+        if (key != null && key in validRowKeys) lastRowKeyBySection[section] = key
     }
     // RIGHT arrived before the target row composed; retry once the rows are registered.
-    LaunchedEffect(contentFocusTick) {
+    LaunchedEffect(contentFocusTick, section) {
         if (contentFocusTick > 0) {
-            val targetKey = lastRowKeyBySection[section] ?: firstFocusableRowKey(groups)
-            targetKey?.let { key -> rowFocusRequesters[key]?.let { runCatching { it.requestFocus() } } }
+            val targetKey = lastRowKeyBySection[section]?.takeIf { it in validRowKeys }
+                ?: firstFocusableRowKey(groups)
+            if (!tryRequestFocus(targetKey?.let { rowFocusRequesters[it] })) {
+                val fallback = firstFocusableRowKey(groups)
+                if (fallback != targetKey) tryRequestFocus(rowFocusRequesters[fallback])
+            }
         }
     }
-    // A new section starts with no recorded row focus.
-    LaunchedEffect(section) { focusedRowKey = null }
     Column(modifier = modifier.fillMaxHeight().padding(start = 38.dp, bottom = 60.dp)) {
         SettingsTopBar(uiState = uiState, settings = settings, section = section)
         val listState = rememberTvLazyListState()
@@ -690,7 +704,14 @@ private fun SettingsContent(
                                     ),
                             ) {
                                 val rowRequester = remember(row.key) { FocusRequester() }
-                                rowFocusRequesters[row.key] = rowRequester
+                                DisposableEffect(row.key) {
+                                    rowFocusRequesters[row.key] = rowRequester
+                                    onDispose {
+                                        if (rowFocusRequesters[row.key] === rowRequester) {
+                                            rowFocusRequesters.remove(row.key)
+                                        }
+                                    }
+                                }
                                 SettingsRowItem(
                                     row = row,
                                     isMpv = isMpv,
@@ -788,7 +809,7 @@ private fun SettingsTopBar(
             }
             Spacer(Modifier.width(9.dp))
             SettingsAvatar(
-                name = uiState.userName.ifBlank { uiState.serverName }.ifBlank { "E" },
+                name = uiState.userName.ifBlank { uiState.serverName },
             )
         }
     }
@@ -819,7 +840,7 @@ private fun SettingsAvatar(name: String) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = name.firstOrNull()?.toString() ?: "E",
+            text = name.firstOrNull()?.toString() ?: stringResource(R.string.settings_avatar_fallback),
             color = Color.White,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
@@ -911,10 +932,12 @@ private fun SettingsRowItem(
             val actionBusy = when (row.key) {
                 "network/test" -> uiState.connectionTestInProgress
                 "about/clear_image_cache" -> uiState.isClearingImageCache
+                "about/export_logs" -> uiState.isExportingLogs
                 else -> false
             }
             val actionBusyRes = when (row.key) {
                 "about/clear_image_cache" -> R.string.settings_clear_image_cache_busy
+                "about/export_logs" -> R.string.settings_export_logs_busy
                 else -> R.string.settings_testing
             }
             SettingsActionRowBase(
@@ -991,7 +1014,8 @@ private fun SettingsActionRowBase(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocused() }
-    val paramText = remember(rowKey, isMpv) { settingsRowParam(rowKey, isMpv) }
+    val paramRes = remember(rowKey, isMpv) { settingsRowParam(rowKey, isMpv) }
+    val paramText = if (paramRes != null) stringResource(paramRes) else null
     val hintRes = remember(rowKey, isMpv) { settingsRowHintRes(rowKey, isMpv) }
     Row(
         modifier = Modifier
@@ -1131,7 +1155,8 @@ private fun SliderRowInternal(
     val focused by interaction.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocused() }
     val hintRes = remember(rowKey, isMpv) { settingsRowHintRes(rowKey, isMpv) }
-    val paramText = remember(rowKey, isMpv) { settingsRowParam(rowKey, isMpv) }
+    val paramRes = remember(rowKey, isMpv) { settingsRowParam(rowKey, isMpv) }
+    val paramText = if (paramRes != null) stringResource(paramRes) else null
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1146,14 +1171,13 @@ private fun SliderRowInternal(
                 onClick = null, // pure focus target; LEFT/RIGHT adjust the value below
             )
             .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
                 when (event.key) {
                     Key.DirectionLeft -> {
-                        onDelta(-step)
+                        if (event.type == KeyEventType.KeyDown) onDelta(-step)
                         true
                     }
                     Key.DirectionRight -> {
-                        onDelta(step)
+                        if (event.type == KeyEventType.KeyDown) onDelta(step)
                         true
                     }
                     Key.DirectionCenter, Key.Enter -> true // OK presses announce value; no sheet.
@@ -1292,7 +1316,7 @@ private fun SettingsSelectSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             LaunchedEffect(Unit) {
-                                if (selected) runCatching { requester.requestFocus() }
+                                if (selected) tryRequestFocus(requester)
                             }
                             Text(
                                 text = stringResource(option.labelRes),
@@ -1331,6 +1355,7 @@ private fun LogExportResultDialog(
     state: LogExportDialogState,
     onDismiss: () -> Unit,
 ) {
+    val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1339,13 +1364,14 @@ private fun LogExportResultDialog(
         ) {
             when (state) {
                 is LogExportDialogState.Success -> {
+                    val sizeText = formatByteCount(state.byteCount)
                     SettingsDialogTitle(text = stringResource(R.string.settings_export_success_title), isDanger = false)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = stringResource(
                             R.string.settings_export_success_body,
                             state.lineCount,
-                            formatByteCount(state.byteCount),
+                            sizeText,
                             state.filePath,
                         ),
                         color = SettingsHtmlColors.TEXT_2,
@@ -1367,10 +1393,11 @@ private fun LogExportResultDialog(
                 text = stringResource(R.string.action_close),
                 onClick = onDismiss,
                 isDanger = false,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
             )
         }
     }
+    LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
 }
 
 @Composable
@@ -1414,7 +1441,7 @@ private fun ConfirmDialog(
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+    LaunchedEffect(Unit) { tryRequestFocus(cancelFocus) }
 }
 
 @Composable
@@ -1422,6 +1449,7 @@ private fun UpdateCheckDialog(
     appVersion: String,
     onDismiss: () -> Unit,
 ) {
+    val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1440,14 +1468,16 @@ private fun UpdateCheckDialog(
                 text = stringResource(R.string.action_close),
                 onClick = onDismiss,
                 isDanger = false,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
             )
         }
     }
+    LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
 }
 
 @Composable
 private fun LicenseDialog(onDismiss: () -> Unit) {
+    val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1466,10 +1496,11 @@ private fun LicenseDialog(onDismiss: () -> Unit) {
                 text = stringResource(R.string.action_close),
                 onClick = onDismiss,
                 isDanger = false,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(closeFocus),
             )
         }
     }
+    LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
 }
 
 /** Shared dark-glass shell for the four non-sheet dialogs (HTML-consistent). */
@@ -1607,10 +1638,17 @@ private fun rememberClockText(): String {
     }
 }
 
+@Composable
 private fun formatByteCount(bytes: Long): String = when {
-    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
-    bytes >= 1_024L -> String.format(Locale.US, "%.0f KB", bytes / 1_024.0)
-    else -> "$bytes B"
+    bytes >= 1_048_576L -> stringResource(
+        R.string.settings_unit_mb,
+        String.format(Locale.US, "%.1f", bytes / 1_048_576.0),
+    )
+    bytes >= 1_024L -> stringResource(
+        R.string.settings_unit_kb,
+        String.format(Locale.US, "%.0f", bytes / 1_024.0),
+    )
+    else -> stringResource(R.string.settings_unit_b, bytes.toString())
 }
 
 private fun indexOfSection(id: SettingsSectionId): Int =

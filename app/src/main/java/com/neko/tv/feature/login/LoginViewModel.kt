@@ -78,7 +78,8 @@ class LoginViewModel @Inject constructor(
         connectInFlight.set(false)
         loginInFlight.set(false)
         usersInFlight.set(false)
-        _uiState.value = LoginUiState()
+        val savedServers = _uiState.value.savedServers
+        _uiState.value = LoginUiState(savedServers = savedServers)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -327,6 +328,23 @@ class LoginViewModel @Inject constructor(
         if (state.isLoggingIn) return
         if (!user.hasPassword) {
             val rememberAutoLogin = state.autoLogin
+            // Remember the selected user before logging in so a failure can show the PASSWORD
+            // step for this user and allow a manual retry.
+            _uiState.update {
+                it.copy(
+                    selectedUser = LoginSelectedUser(
+                        id = user.id,
+                        name = user.name,
+                        primaryImageTag = user.primaryImageTag,
+                        hasPassword = user.hasPassword,
+                    ),
+                    passwordReturnStep = LoginStep.USERS,
+                    username = "",
+                    password = "",
+                    passwordVisible = false,
+                    loginErrorRes = null,
+                )
+            }
             startLogin(
                 username = user.name,
                 password = "",

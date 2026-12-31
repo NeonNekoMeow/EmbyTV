@@ -82,7 +82,7 @@ internal object SettingsHtmlColors {
     val SHEET_BG = Color(0xC726262B)
     val SHEET_LINE = Color(0x1FFFFFFF)
     val MASK_BG = Color(0x8C000000)
-    val TOAST_BG = Color(0xF0F0F5F5)
+    val TOAST_BG = Color(0xF0F0F0F5)
     val TOAST_TEXT = Color(0xFF101014)
 
     /** Slightly more opaque glass used by confirm/log/update/license dialogs. */
@@ -569,40 +569,40 @@ internal object SettingsHtmlIcons {
 }
 
 /**
- * Monospace parameter chip text for a row (HTML `param`/`params`); null hides the chip.
- * Pure function so the visual layer never mutates row models.
+ * Localized string resource for the monospace parameter chip (HTML `param`/`params`); null
+ * hides the chip. Pure mapping so the visual layer never mutates row models.
  */
-internal fun settingsRowParam(key: String, isMpv: Boolean): String? = when (key) {
+internal fun settingsRowParam(key: String, isMpv: Boolean): Int? = when (key) {
     "playback/kernel" -> null
-    "playback/seek_step" -> "seekStepMs"
-    "video/hwdec" -> if (isMpv) "hwdec=mediacodec" else "MediaCodecSelector"
-    "video/buffer" -> if (isMpv) "cache-secs · demuxer-max-bytes" else "LoadControl · bufferForPlaybackMs"
-    "video/non_secure" -> "saved-only (OS limit)"
-    "video/tunnel" -> "saved-only (OS limit)"
-    "video/motion" -> "--interpolation"
-    "video/mpv_vo" -> "--vo"
-    "video/mpv_gpu" -> "--gpu-api"
-    "video/mpv_tonemap" -> "--tone-mapping"
-    "video/mpv_scale" -> "--scale"
-    "video/surface" -> if (isMpv) "libmpv external surface" else "SurfaceView / TextureView"
-    "video/hdr" -> "saved-only (OS limit)"
-    "video/refresh" -> if (isMpv) "--video-sync=display-resample" else "Display.Mode.preferredDisplayModeId"
-    "video/aspect" -> if (isMpv) "--video-aspect-override" else "Media3 container aspect"
-    "video/zoom_slider" -> if (isMpv) "--video-zoom" else "media3VideoContainerSize"
-    "audio/channels" -> if (isMpv) "--audio-channels" else "setMaxAudioChannelCount"
-    "audio/delay_slider" -> if (isMpv) "--audio-delay" else "mpv only"
-    "audio/passthrough_media3" -> "setPreferredAudioMimeTypes"
-    "audio/passthrough_mpv" -> "--audio-spdif"
-    "audio/offload" -> if (isMpv) "media3 only" else "setAudioOffloadPreferences"
-    "audio/night" -> if (isMpv) "--af=loudnorm" else "Compressor"
-    "subtitle/lang" -> "pickSubtitleByLanguage"
-    "subtitle/style" -> if (isMpv) "--sub-border-color / --sub-back-color" else "CaptionStyleCompat"
-    "subtitle/size_slider" -> if (isMpv) "--sub-scale" else "setFractionalTextSize"
-    "subtitle/position" -> if (isMpv) "--sub-pos" else "SubtitleView"
-    "subtitle/forced" -> "stream.isForced"
-    "subtitle/embedded_first" -> "isExternal"
-    "subtitle/delay_slider" -> if (isMpv) "--sub-delay" else "cue delay scheduler"
-    "subtitle/ass_override" -> if (isMpv) "--sub-ass-override" else "mpv only"
+    "playback/seek_step" -> R.string.settings_param_seek_step
+    "video/hwdec" -> if (isMpv) R.string.settings_param_video_hwdec_mpv else R.string.settings_param_video_hwdec_media3
+    "video/buffer" -> if (isMpv) R.string.settings_param_video_buffer_mpv else R.string.settings_param_video_buffer_media3
+    "video/non_secure" -> R.string.settings_param_saved_only_os_limit
+    "video/tunnel" -> R.string.settings_param_saved_only_os_limit
+    "video/motion" -> R.string.settings_param_video_motion
+    "video/mpv_vo" -> R.string.settings_param_video_mpv_vo
+    "video/mpv_gpu" -> R.string.settings_param_video_mpv_gpu
+    "video/mpv_tonemap" -> R.string.settings_param_video_mpv_tonemap
+    "video/mpv_scale" -> R.string.settings_param_video_mpv_scale
+    "video/surface" -> if (isMpv) R.string.settings_param_video_surface_mpv else R.string.settings_param_video_surface
+    "video/hdr" -> R.string.settings_param_saved_only_os_limit
+    "video/refresh" -> if (isMpv) R.string.settings_param_video_refresh_mpv else R.string.settings_param_video_refresh
+    "video/aspect" -> if (isMpv) R.string.settings_param_video_aspect_mpv else R.string.settings_param_video_aspect
+    "video/zoom_slider" -> if (isMpv) R.string.settings_param_video_zoom_mpv else R.string.settings_param_video_zoom
+    "audio/channels" -> if (isMpv) R.string.settings_param_audio_channels_mpv else R.string.settings_param_audio_channels
+    "audio/delay_slider" -> if (isMpv) R.string.settings_param_audio_delay_mpv else R.string.settings_param_mpv_only
+    "audio/passthrough_media3" -> R.string.settings_param_audio_passthrough_media3
+    "audio/passthrough_mpv" -> R.string.settings_param_audio_passthrough_mpv
+    "audio/offload" -> if (isMpv) R.string.settings_param_media3_only else R.string.settings_param_audio_offload
+    "audio/night" -> if (isMpv) R.string.settings_param_audio_night_mpv else R.string.settings_param_audio_night
+    "subtitle/lang" -> R.string.settings_param_subtitle_lang
+    "subtitle/style" -> if (isMpv) R.string.settings_param_subtitle_style_mpv else R.string.settings_param_subtitle_style
+    "subtitle/size_slider" -> if (isMpv) R.string.settings_param_subtitle_size_mpv else R.string.settings_param_subtitle_size
+    "subtitle/position" -> if (isMpv) R.string.settings_param_subtitle_position_mpv else R.string.settings_param_subtitle_position
+    "subtitle/forced" -> R.string.settings_param_subtitle_forced
+    "subtitle/embedded_first" -> R.string.settings_param_subtitle_embedded
+    "subtitle/delay_slider" -> if (isMpv) R.string.settings_param_subtitle_delay_mpv else R.string.settings_param_subtitle_delay
+    "subtitle/ass_override" -> if (isMpv) R.string.settings_param_subtitle_ass_mpv else R.string.settings_param_mpv_only
     else -> null
 }
 

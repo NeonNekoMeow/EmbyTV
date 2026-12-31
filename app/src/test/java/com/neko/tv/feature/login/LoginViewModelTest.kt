@@ -392,6 +392,31 @@ class LoginViewModelTest {
     }
 
     @Test
+    fun publicUserWithoutPassword_failedLogin_keepsSelectedUserForRetry() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.path == "/System/Info/Public" ->
+                    publicInfoJson(serverName = "Living Room", version = "4.8.0.0")
+                request.method == "GET" && request.path == "/Users/Public" ->
+                    jsonResponse("""[{"Id":"u1","Name":"Kid","HasPassword":false}]""")
+                request.method == "POST" && request.path == "/Users/AuthenticateByName" ->
+                    MockResponse().setResponseCode(401).setBody("{}")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        viewModel.onServerAddressChange(serverUrl)
+        viewModel.connect()
+        withTimeout(5_000L) { viewModel.uiState.first { it.publicUsers.isNotEmpty() } }
+        viewModel.onUserClicked(viewModel.uiState.value.publicUsers.first())
+        val failed = withTimeout(5_000L) {
+            viewModel.uiState.first { it.loginErrorRes != null && !it.isLoggingIn }
+        }
+        assertEquals(LoginStep.PASSWORD, failed.step)
+        assertEquals("Kid", failed.selectedUser?.name)
+        assertEquals(R.string.login_error_invalid_credentials, failed.loginErrorRes)
+    }
+
+    @Test
     fun publicUserWithoutPassword_logsInDirectly_withEmptyPasswordBody() = runBlocking {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
@@ -498,6 +523,32 @@ class LoginViewModelTest {
         // Logout or 401 cleanup increments the epoch and must reset to step A.
         viewModel.syncLoginEpoch(1)
         assertEquals(LoginUiState(), viewModel.uiState.value)
+    }
+
+    @Test
+    fun loginEpochChange_preservesSavedServersAfterLogout() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.path == "/System/Info/Public" ->
+                    publicInfoJson(serverName = "Living Room", version = "4.8.0.0")
+                request.method == "GET" && request.path == "/Users/Public" ->
+                    jsonResponse("""[]""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        viewModel.onServerAddressChange(serverUrl)
+        viewModel.connect()
+        withTimeout(5_000L) { viewModel.uiState.first { it.step == LoginStep.USERS } }
+        val saved = withTimeout(5_000L) {
+            viewModel.uiState.first { it.savedServers.isNotEmpty() }.savedServers
+        }
+        assertTrue(saved.any { it.serverUrl == serverUrl })
+
+        // Logout increments the epoch; the saved-server list must stay visible on the SERVER step.
+        viewModel.syncLoginEpoch(1)
+        val reset = viewModel.uiState.value
+        assertEquals(LoginStep.SERVER, reset.step)
+        assertEquals(saved, reset.savedServers)
     }
 
     @Test

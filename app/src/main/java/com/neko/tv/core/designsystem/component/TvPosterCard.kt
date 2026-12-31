@@ -27,7 +27,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.EmbyTvColors
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /**
  * Shared D-pad poster card for grid/search screens. Uses the unified [tvFocusable] white focus
@@ -58,7 +58,7 @@ fun TvPosterCard(
                 shape = shape,
                 onClick = onClick,
                 containerColor = Color.Transparent,
-                focusedContainerColor = EmbyTvColors.Surface,
+                focusedContainerColor = LocalTvPalette.current.surface,
                 onClickLabel = title,
             )
             .padding(6.dp),
@@ -68,12 +68,12 @@ fun TvPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(EmbyTvColors.SurfaceElevated),
+                .background(LocalTvPalette.current.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                color = EmbyTvColors.OnSurfaceMuted,
+                color = LocalTvPalette.current.onSurfaceMuted,
                 fontSize = 44.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -91,13 +91,13 @@ fun TvPosterCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(4.dp)
-                        .background(EmbyTvColors.Outline),
+                        .background(LocalTvPalette.current.outline),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
                             .fillMaxHeight()
-                            .background(EmbyTvColors.OnSurface),
+                            .background(LocalTvPalette.current.onSurface),
                     )
                 }
             }
@@ -113,7 +113,7 @@ fun TvPosterCard(
         )
         Text(
             text = subtitle,
-            color = EmbyTvColors.OnSurfaceMuted,
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
