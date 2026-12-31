@@ -43,6 +43,9 @@ Neko 是一个面向 **Android TV / 电视盒子** 的 Emby 原生客户端，�
   - 音量、静音、mpv 音频延迟。
   - 10 档倍速（0.25×–4.0×）、画面比例（自动 / 16:9 / 4:3 / 原始）、FIT/ZOOM 与缩放。
 - **本地播放版本切换**：仅在同一次 `PlaybackInfo` 返回的可直放版本间切换，不触发服务端转码，保留播放位置与轨道选择。
+- **在线字幕搜索与下载**：播放器字幕面板可搜索 OpenSubtitles 字幕并下载到本地，mpv 支持 ASS/SSA、Media3 支持 SRT/VTT；需在设置中配置 OpenSubtitles API Key。
+- **剧集/影片偏好记忆**：按剧集或影片记住音轨、字幕、倍速与画质/画面偏好，下次起播与同剧集切集自动恢复。
+- **长按快进/快退**：播放器进度条焦点下长按右键临时 2× 播放、松开恢复原速；长按左键连续回退预览，松开后单次本地 seek。
 - **本地画质与解码**：硬解/自动/软解、Media3 分辨率上限、缓冲策略、mpv tone mapping / 缩放算法、音频声道、音频直通、夜间压缩。
 - 剧集自动连播下一集提示（10 秒倒计时，可取消）、章节列表、上一集/下一集快捷入口。
 - 播放信息浮层仅展示真实统计字段：内核、解码方式、倍速、画面比例、音轨、字幕、帧率、分辨率、视频/音频编码、进度、渲染表面、刷新率模式。
@@ -78,21 +81,25 @@ adb install -r app-release.apk
 
 ---
 
-## 配置 TMDB / MDBList（可选）
+## 配置 TMDB / MDBList / OpenSubtitles（可选）
 
-详情页的 TMDB 元数据与 MDBList 评分需要各自的 API Key。Key 完全可选，留空时自动跳过对应请求并回退 Emby 数据。
+详情页的 TMDB 元数据、MDBList 评分与播放器在线字幕搜索分别需要各自的 API Key。Key 完全可选，留空时自动跳过对应功能。
 
 配置方式（优先级从高到低）：
 
-1. **应用内设置**：`设置 → 账户 → 元数据与评分`，分别编辑 TMDB Key 与 MDBList Key（仅保存在本机独立 DataStore，不回显、不写日志、不随退出登录或重置设置清除）。
-2. **构建期配置**：Gradle 属性或环境变量 `TMDB_API_KEY`、`MDBLIST_API_KEY`（默认空，不提交真实密钥）。
+1. **应用内设置**：`设置 → 账户 → 元数据与评分`，分别编辑 TMDB Key、MDBList Key、OpenSubtitles Key（仅保存在本机独立 DataStore，不回显、不写日志、不随退出登录或重置设置清除）。
+2. **构建期配置**：Gradle 属性或环境变量 `TMDB_API_KEY`、`MDBLIST_API_KEY`、`OPENSUBTITLES_API_KEY`（默认空，不提交真实密钥）。
 
 ```bash
-./gradlew assembleRelease -PTMDB_API_KEY=your_tmdb_v3_key -PMDBLIST_API_KEY=your_mdblist_key
+./gradlew assembleRelease \
+  -PTMDB_API_KEY=your_tmdb_v3_key \
+  -PMDBLIST_API_KEY=your_mdblist_key \
+  -POPENSUBTITLES_API_KEY=your_opensubtitles_api_key
 ```
 
 - TMDB v3 Key 通过 `api_key` 查询参数传递；v4 JWT 仅通过 `Authorization: Bearer` 传递。
 - MDBList Key 仅通过官方 `apikey` 查询参数传递。
+- OpenSubtitles Key 仅通过 `Api-Key` 请求头发送给 OpenSubtitles REST API，不进入 URL 或日志。
 - TMDB 与 MDBList 使用独立 OkHttp/Retrofit 客户端，不会携带 Emby 令牌，也不记录 Key 或完整 URL。
 - 保存新 Key 后会清理对应 `tmdb:` / `mdblist:` 缓存，不影响正在播放的会话。
 
@@ -170,7 +177,7 @@ app/src/main/java/com/neko/tv/
 
 ## 已知限制与未实现
 
-- **在线字幕搜索/下载**尚未实现：字幕源、Key 方案与缓存/限流策略待确定。
+- 在线字幕搜索当前接入 OpenSubtitles REST API，需要有效 API Key 并受其费率/限额约束。
 - Media3 不支持 ASS/SSA 字幕样式，需切换 mpv 内核播放（mpv 使用 libass）。
 - 不包含：后台播放、本地文件播放、投屏、远程控制、多设备同步播放、下一集预加载、本地外挂字幕加载、假睡眠定时。
 - 已移除：DirectPlay 失败自动回退服务端转码、`MediaSegments` / 跳过片头、详情页收藏与分享功能。

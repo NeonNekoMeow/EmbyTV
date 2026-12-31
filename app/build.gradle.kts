@@ -35,6 +35,12 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "MDBLIST_API_KEY", "\"$mdblistApiKey\"")
+        val opensubtitlesApiKey = ((project.findProperty("OPENSUBTITLES_API_KEY") as String?)
+            ?: System.getenv("OPENSUBTITLES_API_KEY")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$opensubtitlesApiKey\"")
 
         ndk {
             // TV boxes and Android TV devices are ARM; keep both 64-bit and 32-bit ARM.

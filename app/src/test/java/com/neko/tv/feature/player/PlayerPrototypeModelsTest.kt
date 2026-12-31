@@ -272,6 +272,7 @@ class PlayerPrototypeModelsTest {
                 "sub:size:plus",
                 "sub:position",
                 "sub:style",
+                "sub:online",
             ),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state),
         )

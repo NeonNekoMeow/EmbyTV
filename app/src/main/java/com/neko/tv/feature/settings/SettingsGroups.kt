@@ -700,11 +700,12 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
     val keyNotConfiguredText = stringResource(R.string.settings_api_key_not_configured)
     val tmdbKeyDisplay = if (uiState.tmdbKeyConfigured) keyConfiguredText else keyNotConfiguredText
     val mdblistKeyDisplay = if (uiState.mdblistKeyConfigured) keyConfiguredText else keyNotConfiguredText
+    val subtitleKeyDisplay = if (uiState.subtitleKeyConfigured) keyConfiguredText else keyNotConfiguredText
     return remember(uiState.userName, uiState.isAdmin, uiState.recentSearches,
         uiState.isLoadingUser, uiState.userLoadFailed,
-        uiState.tmdbKeyConfigured, uiState.mdblistKeyConfigured,
+        uiState.tmdbKeyConfigured, uiState.mdblistKeyConfigured, uiState.subtitleKeyConfigured,
         adminDisplay, searchCountDisplay, loadingText, retryText,
-        tmdbKeyDisplay, mdblistKeyDisplay,
+        tmdbKeyDisplay, mdblistKeyDisplay, subtitleKeyDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -756,6 +757,11 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                         key = "sources/mdblist_key",
                         titleRes = R.string.settings_mdblist_key_title,
                         displayValue = mdblistKeyDisplay,
+                    ),
+                    SettingsRow.Action(
+                        key = "sources/opensubtitles_key",
+                        titleRes = R.string.settings_subtitles_key_title,
+                        displayValue = subtitleKeyDisplay,
                     ),
                 ),
             ),

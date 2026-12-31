@@ -1119,6 +1119,8 @@ private fun PlayerSidePanelContent(
                                 )
                             "sub:style" -> R.string.player_sub_style to
                                 context.getString(playerSubtitleStyleLabelRes(uiState.subtitleStyle))
+                            "sub:online" -> R.string.player_sub_online_search to
+                                context.getString(R.string.player_sub_online_provider)
                             else -> R.string.player_sub_ass to
                                 context.getString(playerAssOverrideLabelRes(uiState.assOverride))
                         }

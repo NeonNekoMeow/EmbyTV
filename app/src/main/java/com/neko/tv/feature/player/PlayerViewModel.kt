@@ -8,7 +8,10 @@ import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.detail.ChapterInfo
+import com.neko.tv.core.player.AddExternalSubtitleResult
+import com.neko.tv.core.player.InMemoryPlaybackPreferenceStore
 import com.neko.tv.core.player.PlaybackController
+import com.neko.tv.core.player.PlaybackPreferenceStore
 import com.neko.tv.core.player.PlaybackRepository
 import com.neko.tv.core.player.PlayerEngineFactory
 import com.neko.tv.core.player.PlayerEngineType
@@ -22,6 +25,12 @@ import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.KernelPreference
 import com.neko.tv.core.settings.SettingsStore
+import com.neko.tv.core.subtitles.NoOpSubtitleRepository
+import com.neko.tv.core.subtitles.SubtitleError
+import com.neko.tv.core.subtitles.SubtitleRepository
+import com.neko.tv.core.subtitles.SubtitleResult
+import com.neko.tv.core.subtitles.SubtitleSearchRequest
+import com.neko.tv.core.subtitles.SubtitleSearchResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -41,6 +50,8 @@ class PlayerViewModel @Inject constructor(
     private val extrasSource: PlayerExtrasSource,
     private val settingsStore: SettingsStore,
     private val sessionManager: SessionManager,
+    private val subtitleRepository: SubtitleRepository = NoOpSubtitleRepository,
+    private val playbackPreferenceStore: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
 ) : ViewModel() {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
@@ -54,6 +65,7 @@ class PlayerViewModel @Inject constructor(
         clock = clock,
         extrasSource = extrasSource,
         settingsSnapshot = { settingsStore.snapshot() },
+        playbackPreferences = playbackPreferenceStore,
     )
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -61,6 +73,9 @@ class PlayerViewModel @Inject constructor(
 
     private var autoHideJob: Job? = null
     private var started = false
+    private var subtitleSearchJob: Job? = null
+    private var subtitleDownloadJob: Job? = null
+    private var fastForwardHolding = false
 
     init {
         viewModelScope.launch {
@@ -133,6 +148,215 @@ class PlayerViewModel @Inject constructor(
     fun togglePlayPause() {
         wakeControls()
         controller.togglePlayPause()
+    }
+
+    /** Long-press DPAD_RIGHT hold: temporarily play at 2x until released. */
+    fun beginFastForwardHold() {
+        wakeControls()
+        autoHideJob?.cancel()
+        autoHideJob = null
+        fastForwardHolding = true
+        controller.beginFastForwardHold()
+    }
+
+    fun endFastForwardHold() {
+        val wasHolding = fastForwardHolding
+        fastForwardHolding = false
+        controller.endFastForwardHold()
+        if (wasHolding) wakeControls()
+    }
+
+    fun openSubtitleSearch() {
+        val state = _uiState.value
+        if (state.subtitleSearch.open) return
+        val defaultQuery = if (state.isEpisode && !state.seriesName.isNullOrBlank()) {
+            state.seriesName.orEmpty()
+        } else {
+            state.title
+        }
+        controller.closeMenu()
+        _uiState.update {
+            it.copy(subtitleSearch = PlayerSubtitleSearchState(open = true, query = defaultQuery))
+        }
+        viewModelScope.launch {
+            val configured = runCatching { subtitleRepository.isConfigured() }.getOrDefault(false)
+            if (!configured) {
+                _uiState.update { current ->
+                    if (current.subtitleSearch.open) {
+                        current.copy(
+                            subtitleSearch = current.subtitleSearch.copy(
+                                error = SubtitleSearchError.NOT_CONFIGURED,
+                            ),
+                        )
+                    } else {
+                        current
+                    }
+                }
+            } else {
+                searchSubtitles()
+            }
+        }
+    }
+
+    fun closeSubtitleSearch() {
+        subtitleSearchJob?.cancel()
+        subtitleSearchJob = null
+        subtitleDownloadJob?.cancel()
+        subtitleDownloadJob = null
+        _uiState.update {
+            it.copy(subtitleSearch = PlayerSubtitleSearchState())
+        }
+    }
+
+    fun updateSubtitleSearchQuery(value: String) {
+        _uiState.update { current ->
+            if (!current.subtitleSearch.open) return@update current
+            current.copy(
+                subtitleSearch = current.subtitleSearch.copy(
+                    query = value.take(MAX_SUBTITLE_QUERY_LENGTH),
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun cycleSubtitleSearchLanguage() {
+        _uiState.update { current ->
+            if (!current.subtitleSearch.open) return@update current
+            val next = (current.subtitleSearch.languageIndex + 1) % PLAYER_SUBTITLE_LANGUAGES.size
+            current.copy(
+                subtitleSearch = current.subtitleSearch.copy(languageIndex = next, error = null),
+            )
+        }
+    }
+
+    fun searchSubtitles() {
+        val state = _uiState.value
+        val search = state.subtitleSearch
+        if (!search.open || search.isSearching || search.downloadingFileId != null) return
+        val query = search.query.trim()
+        if (query.isEmpty()) {
+            _uiState.update {
+                it.copy(subtitleSearch = it.subtitleSearch.copy(error = SubtitleSearchError.EMPTY))
+            }
+            return
+        }
+        val language = PLAYER_SUBTITLE_LANGUAGES[
+            search.languageIndex.coerceIn(0, PLAYER_SUBTITLE_LANGUAGES.lastIndex)
+        ]
+        val request = SubtitleSearchRequest(
+            query = query,
+            languages = language.apiLanguages,
+            seasonNumber = if (state.isEpisode) state.seasonNumber else null,
+            episodeNumber = if (state.isEpisode) state.episodeNumber else null,
+        )
+        subtitleSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                subtitleSearch = it.subtitleSearch.copy(
+                    isSearching = true,
+                    results = emptyList(),
+                    error = null,
+                    downloadingFileId = null,
+                ),
+            )
+        }
+        subtitleSearchJob = viewModelScope.launch {
+            when (val result = subtitleRepository.search(request)) {
+                is SubtitleResult.Success -> {
+                    _uiState.update { current ->
+                        if (!current.subtitleSearch.open) return@update current
+                        current.copy(
+                            subtitleSearch = current.subtitleSearch.copy(
+                                isSearching = false,
+                                results = result.value,
+                                error = if (result.value.isEmpty()) SubtitleSearchError.EMPTY else null,
+                            ),
+                        )
+                    }
+                }
+                is SubtitleResult.Failure -> {
+                    _uiState.update { current ->
+                        if (!current.subtitleSearch.open) return@update current
+                        current.copy(
+                            subtitleSearch = current.subtitleSearch.copy(
+                                isSearching = false,
+                                results = emptyList(),
+                                error = searchErrorFor(result.error),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadSubtitle(
+        result: SubtitleSearchResult,
+        onApplied: (String) -> Unit,
+    ) {
+        val search = _uiState.value.subtitleSearch
+        if (!search.open || search.downloadingFileId != null) return
+        subtitleDownloadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                subtitleSearch = it.subtitleSearch.copy(
+                    downloadingFileId = result.fileId,
+                    error = null,
+                ),
+            )
+        }
+        subtitleDownloadJob = viewModelScope.launch {
+            when (val downloaded = subtitleRepository.download(result)) {
+                is SubtitleResult.Success -> {
+                    val applied = controller.addExternalSubtitle(downloaded.value)
+                    when (applied) {
+                        AddExternalSubtitleResult.APPLIED -> {
+                            _uiState.update {
+                                it.copy(subtitleSearch = PlayerSubtitleSearchState())
+                            }
+                            onApplied(downloaded.value.fileName)
+                        }
+                        AddExternalSubtitleResult.UNSUPPORTED_ASS -> updateSubtitleDownloadError(
+                            SubtitleSearchError.UNSUPPORTED_ASS,
+                        )
+                        AddExternalSubtitleResult.BUSY -> updateSubtitleDownloadError(
+                            SubtitleSearchError.BUSY,
+                        )
+                        AddExternalSubtitleResult.FAILED -> updateSubtitleDownloadError(
+                            SubtitleSearchError.APPLY_FAILED,
+                        )
+                    }
+                }
+                is SubtitleResult.Failure -> updateSubtitleDownloadError(
+                    searchErrorFor(downloaded.error),
+                )
+            }
+        }
+    }
+
+    private fun updateSubtitleDownloadError(error: SubtitleSearchError) {
+        _uiState.update { current ->
+            if (!current.subtitleSearch.open) return@update current
+            current.copy(
+                subtitleSearch = current.subtitleSearch.copy(
+                    downloadingFileId = null,
+                    error = error,
+                ),
+            )
+        }
+    }
+
+    private fun searchErrorFor(error: SubtitleError): SubtitleSearchError = when (error) {
+        SubtitleError.NOT_CONFIGURED -> SubtitleSearchError.NOT_CONFIGURED
+        SubtitleError.AUTH -> SubtitleSearchError.AUTH
+        SubtitleError.RATE_LIMIT -> SubtitleSearchError.RATE_LIMIT
+        SubtitleError.TIMEOUT -> SubtitleSearchError.TIMEOUT
+        SubtitleError.NETWORK -> SubtitleSearchError.NETWORK
+        SubtitleError.INVALID_RESPONSE -> SubtitleSearchError.INVALID_RESPONSE
+        SubtitleError.EMPTY -> SubtitleSearchError.EMPTY
+        SubtitleError.DOWNLOAD_FAILED -> SubtitleSearchError.DOWNLOAD_FAILED
+        SubtitleError.FILE_TOO_LARGE -> SubtitleSearchError.FILE_TOO_LARGE
     }
 
     fun previewSeekBy(deltaMs: Long) {
@@ -233,6 +457,8 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         autoHideJob?.cancel()
+        subtitleSearchJob?.cancel()
+        subtitleDownloadJob?.cancel()
         controller.stopAndRelease()
         super.onCleared()
     }
@@ -242,12 +468,15 @@ class PlayerViewModel @Inject constructor(
         autoHideJob?.cancel()
         autoHideJob = viewModelScope.launch {
             delay(CONTROLS_AUTO_HIDE_MILLIS)
-            _uiState.update { it.copy(controlsVisible = false) }
+            if (!fastForwardHolding) {
+                _uiState.update { it.copy(controlsVisible = false) }
+            }
         }
     }
 
     companion object {
         const val CONTROLS_AUTO_HIDE_MILLIS: Long = 5_000L
+        const val MAX_SUBTITLE_QUERY_LENGTH: Int = 120
 
         internal fun shouldScheduleAutoHideOnStateChange(
             previousIsPlaying: Boolean,

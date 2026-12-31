@@ -303,6 +303,7 @@ fun subtitleAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
     add("sub:position")
     add("sub:style")
     if (uiState.engineType == PlayerEngineType.MPV) add("sub:ass")
+    add("sub:online")
 }
 
 /** Fixed keys for the live local audio adjustment rows shown below the track list. */

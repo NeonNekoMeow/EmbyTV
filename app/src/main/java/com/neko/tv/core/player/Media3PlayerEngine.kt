@@ -12,6 +12,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -92,7 +93,11 @@ class Media3PlayerEngine(
         }
         val builder = ExoPlayer.Builder(context)
             .setRenderersFactory(renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(okHttpClient)))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttpClient)),
+                ),
+            )
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
         val bufferSpec = EngineConfigMappers.media3BufferSpec(
@@ -232,28 +237,10 @@ class Media3PlayerEngine(
             )
         }
         player.trackSelectionParameters = buildBaseTrackSelectionParameters()
-        val subtitles = plan.externalSubtitles.mapNotNull { stream ->
-            val extension = stream.format?.lowercase()
-                ?: stream.deliveryUrl?.substringAfterLast('.', "")?.lowercase()
-            val mimeType = when (extension) {
-                "srt" -> MimeTypes.APPLICATION_SUBRIP
-                "vtt" -> MimeTypes.TEXT_VTT
-                // ass/ssa are not supported by Media3 in this stage; mpv handles them via libass.
-                else -> return@mapNotNull null
-            }
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(stream.deliveryUrl))
-                .setMimeType(mimeType)
-                .setLanguage(stream.language)
-                .setLabel(stream.displayTitle.ifBlank { null })
-                .build()
-        }
-        val mediaItem = MediaItem.Builder()
-            .setUri(plan.streamUrl)
-            .setSubtitleConfigurations(subtitles)
-            .build()
+        val mediaItem = buildMediaItem(plan)
         DiagnosticLog.i(
             TAG,
-            "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} externalSubs=${subtitles.size}",
+            "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} externalSubs=${plan.externalSubtitles.size}",
         )
         player.setMediaItem(mediaItem)
         player.seekTo(startPositionMs.coerceAtLeast(0L))
@@ -300,6 +287,55 @@ class Media3PlayerEngine(
         }
         applyTrackOverride(track, C.TRACK_TYPE_TEXT)
         _state.update { it.copy(selectedSubtitleTrack = track) }
+    }
+
+    override fun addExternalSubtitle(stream: PlaybackStream): Boolean {
+        if (released.get()) return false
+        val activePlan = plan ?: return false
+        val updatedPlan = activePlan.copy(
+            subtitleStreams = activePlan.subtitleStreams.filterNot { it.embyIndex == stream.embyIndex } +
+                stream,
+        )
+        plan = updatedPlan
+        val wasPlaying = player.playWhenReady
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        pendingSubtitleStreamIndex = stream.embyIndex
+        initialTracksApplied = false
+        player.trackSelectionParameters = buildBaseTrackSelectionParameters()
+        player.setMediaItem(buildMediaItem(updatedPlan))
+        player.seekTo(positionMs)
+        player.prepare()
+        if (wasPlaying) player.play()
+        _state.update {
+            it.copy(
+                subtitleCues = emptyList(),
+                subtitleCuePresentationMs = 0L,
+            )
+        }
+        DiagnosticLog.i(TAG, "Add external subtitle locally format=${stream.format ?: "unknown"}")
+        return true
+    }
+
+    private fun buildMediaItem(plan: PlaybackSessionPlan): MediaItem {
+        val subtitles = plan.externalSubtitles.mapNotNull { stream ->
+            val extension = stream.format?.lowercase()
+                ?: stream.deliveryUrl?.substringAfterLast('.', "")?.lowercase()
+            val mimeType = when (extension) {
+                "srt" -> MimeTypes.APPLICATION_SUBRIP
+                "vtt" -> MimeTypes.TEXT_VTT
+                // ass/ssa are not supported by Media3 in this stage; mpv handles them via libass.
+                else -> return@mapNotNull null
+            }
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(stream.deliveryUrl))
+                .setMimeType(mimeType)
+                .setLanguage(stream.language)
+                .setLabel(stream.displayTitle.ifBlank { null })
+                .build()
+        }
+        return MediaItem.Builder()
+            .setUri(plan.streamUrl)
+            .setSubtitleConfigurations(subtitles)
+            .build()
     }
 
     override fun setPlaybackSpeed(speed: Float) {

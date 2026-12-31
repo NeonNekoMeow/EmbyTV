@@ -53,6 +53,12 @@ interface PlayerEngine {
     /** Applies live-configurable options to the running engine (never restarts the stream). */
     fun applyPlaybackConfig(config: EnginePlaybackConfig) {}
 
+    /**
+     * Adds a local/online-downloaded external subtitle stream to the running playback locally
+     * (no PlaybackInfo, no server transcode). Returns false when the engine cannot accept it.
+     */
+    fun addExternalSubtitle(stream: PlaybackStream): Boolean = false
+
     fun release()
 }
 

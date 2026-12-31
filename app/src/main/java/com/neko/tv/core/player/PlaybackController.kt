@@ -17,6 +17,7 @@ import com.neko.tv.core.settings.ResolutionCap
 import com.neko.tv.core.settings.SubtitlePositionMode
 import com.neko.tv.core.settings.SubtitlePreference
 import com.neko.tv.core.settings.SubtitleStyleMode
+import com.neko.tv.core.subtitles.DownloadedSubtitle
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -162,6 +163,7 @@ class PlaybackController(
     private val extrasSource: PlayerExtrasSource = NoOpPlayerExtrasSource,
     private val settingsSnapshot: suspend () -> AppSettings = { AppSettings() },
     private val seekDebounceMillis: Long = SeekDebouncer.DEFAULT_DEBOUNCE_MILLIS,
+    private val playbackPreferences: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
 ) {
     private val _state = MutableStateFlow(PlayerSessionState())
     val state: StateFlow<PlayerSessionState> = _state.asStateFlow()
@@ -220,6 +222,15 @@ class PlaybackController(
     private var pendingSubtitleApply: Boolean = false
     private var pendingSubtitleEmbyIndex: Int? = null
 
+    // Per-series / per-movie remembered preferences and temporary long-press speed state.
+    private var currentPreferenceKey: String? = null
+    private var savedPlaybackPreferences: StoredPlaybackPreferences? = null
+    private var preferenceSaveJob: Job? = null
+    private var preferenceSavePending: Boolean = false
+    private var fastForwardSpeedBeforeHold: Float? = null
+    private var preloadedContextItemId: String? = null
+    private var preloadedContext: PlayerItemContext? = null
+
     private data class PlaybackRequest(
         val itemId: String,
         val mediaSourceId: String?,
@@ -266,6 +277,12 @@ class PlaybackController(
         hasPreferredSubtitleSelection = false
         preferredSubtitleEmbyIndex = null
         sessionSeriesId = null
+        currentPreferenceKey = null
+        savedPlaybackPreferences = null
+        preferenceSavePending = false
+        fastForwardSpeedBeforeHold = null
+        preloadedContextItemId = null
+        preloadedContext = null
         autoMpvFallbackUsed = false
         resumePlayAfterSurfaceAttach = false
         isForeground = true
@@ -362,39 +379,9 @@ class PlaybackController(
         prepareJob = scope.launch {
             try {
                 // One-shot settings snapshot for this new session; never observed mid-stream.
-                if (!isReload) {
-                    if (!settingsSnapshotForSession) {
-                        settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
-                        settingsSnapshotForSession = true
-                    }
-                    _state.update { current ->
-                        val engineType = current.engineType
-                        val cfg = EnginePlaybackConfig.from(settingsCache, engineType)
-                        current.copy(
-                            videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
-                            refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
-                            subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
-                            subtitleSizePercent = settingsCache.subtitleSizePercent,
-                            subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
-                            subtitleDelayTenths = settingsCache.subtitleDelayTenths,
-                            assOverride = settingsCache.assOverride.preferenceValue,
-                            videoAspect = settingsCache.aspect.preferenceValue,
-                            videoZoomPercent = settingsCache.zoomPercent,
-                            seekStepMs = settingsCache.seekStepSeconds * 1000L,
-                            playbackSpeed = settingsCache.defaultSpeed,
-                            volumePercent = settingsCache.defaultVolumePercent,
-                            muted = false,
-                            audioDelayMs = settingsCache.audioDelayMs,
-                            hwDecPreference = settingsCache.hwDec.preferenceValue,
-                            resolutionPreference = settingsCache.resolution.preferenceValue,
-                            bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
-                            mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
-                            mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
-                            audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
-                            passthroughEnabled = cfg.passthroughEnabled,
-                            nightMode = settingsCache.nightMode,
-                        )
-                    }
+                if (!isReload && !settingsSnapshotForSession) {
+                    settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                    settingsSnapshotForSession = true
                 }
                 val engineType = _state.value.engineType
                 val plan = repository.fetchPlan(
@@ -412,6 +399,61 @@ class PlaybackController(
                     "Plan ready item=${plan.itemId.take(64)} method=${plan.playMethod} " +
                         "playSessionId=${plan.playSessionId.take(64)} reload=$isReload",
                 )
+                if (!isReload) {
+                    val context = runCatching {
+                        extrasSource.loadItemContext(currentUserId, request.itemId)
+                    }.getOrNull()
+                    preloadedContextItemId = request.itemId
+                    preloadedContext = context
+                    val contextSeriesId = context?.seriesId
+                    if (context?.isEpisode == true && !contextSeriesId.isNullOrBlank()) {
+                        sessionSeriesId = contextSeriesId
+                    }
+                    val scopeKey = playbackPreferenceKey(
+                        userId = currentUserId,
+                        serverUrl = plan.serverUrl,
+                        itemId = request.itemId,
+                        isEpisode = context?.isEpisode == true,
+                        seriesId = contextSeriesId,
+                    )
+                    currentPreferenceKey = scopeKey
+                    val stored = runCatching { playbackPreferences.get(scopeKey) }.getOrNull()
+                    savedPlaybackPreferences = stored
+                    if (stored != null) settingsCache = stored.applyToSettings(settingsCache)
+                    val initialSpeed = stored?.playbackSpeed?.coerceIn(0.25f, 4.0f)
+                        ?: settingsCache.defaultSpeed
+                    val initialResize = stored?.resizeMode
+                        ?.let { raw -> runCatching { VideoResizeMode.valueOf(raw) }.getOrNull() }
+                        ?: VideoResizeMode.FIT
+                    _state.update { current ->
+                        val cfg = EnginePlaybackConfig.from(settingsCache, current.engineType)
+                        current.copy(
+                            videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
+                            refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
+                            subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
+                            subtitleSizePercent = settingsCache.subtitleSizePercent,
+                            subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
+                            subtitleDelayTenths = settingsCache.subtitleDelayTenths,
+                            assOverride = settingsCache.assOverride.preferenceValue,
+                            videoAspect = settingsCache.aspect.preferenceValue,
+                            videoZoomPercent = settingsCache.zoomPercent,
+                            seekStepMs = settingsCache.seekStepSeconds * 1000L,
+                            playbackSpeed = initialSpeed,
+                            resizeMode = initialResize,
+                            volumePercent = settingsCache.defaultVolumePercent,
+                            muted = false,
+                            audioDelayMs = settingsCache.audioDelayMs,
+                            hwDecPreference = settingsCache.hwDec.preferenceValue,
+                            resolutionPreference = settingsCache.resolution.preferenceValue,
+                            bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
+                            mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
+                            mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
+                            audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
+                            passthroughEnabled = cfg.passthroughEnabled,
+                            nightMode = settingsCache.nightMode,
+                        )
+                    }
+                }
 
                 if (isReload) {
                     // Same play session: reuse Playing/Stopped guards and the single reporting loop.
@@ -450,7 +492,7 @@ class PlaybackController(
                         selectedSubtitleEmbyIndex(_state.value, plan)
                     }
                 } else {
-                    configureInitialSubtitleSelection(plan)
+                    applyInitialTrackPreferences(plan)
                 }
 
                 val targetEngine = ensureEngineLocked(engineType)
@@ -538,6 +580,36 @@ class PlaybackController(
         }
     }
 
+    private fun applyInitialTrackPreferences(plan: PlaybackSessionPlan) {
+        val prefs = savedPlaybackPreferences
+        var subtitleHandled = false
+        if (prefs != null) {
+            val savedAudio = prefs.audioEmbyIndex
+            if (savedAudio != null && plan.audioStreams.any { it.embyIndex == savedAudio }) {
+                pendingAudioEmbyIndex = savedAudio
+            }
+            if (prefs.hasSubtitleSelection) {
+                val savedSubtitle = prefs.subtitleEmbyIndex
+                if (savedSubtitle == null) {
+                    hasPreferredSubtitleSelection = true
+                    preferredSubtitleEmbyIndex = null
+                    pendingSubtitleApply = true
+                    pendingSubtitleEmbyIndex = null
+                    subtitleHandled = true
+                } else if (plan.subtitleStreams.any { it.embyIndex == savedSubtitle }) {
+                    hasPreferredSubtitleSelection = true
+                    preferredSubtitleEmbyIndex = savedSubtitle
+                    pendingSubtitleApply = true
+                    pendingSubtitleEmbyIndex = savedSubtitle
+                    subtitleHandled = true
+                }
+            }
+        }
+        if (!subtitleHandled) {
+            configureInitialSubtitleSelection(plan)
+        }
+    }
+
     private fun pickPreferredLanguageSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
         when (initialSubtitlePreference) {
             SubtitlePreference.PREFER_CHINESE ->
@@ -586,7 +658,43 @@ class PlaybackController(
 
     private fun onNewItemPlanReady(itemId: String) {
         _state.update { it.copy(currentEpisodeId = itemId) }
+        if (preloadedContextItemId == itemId) {
+            val context = preloadedContext
+            preloadedContextItemId = null
+            preloadedContext = null
+            if (context != null) {
+                itemContextLoadedFor = itemId
+                applyItemContext(itemId, context)
+                return
+            }
+        }
         loadItemContextOnce(itemId)
+    }
+
+    private fun applyItemContext(itemId: String, context: PlayerItemContext) {
+        val userId = currentUserId
+        val seriesId = context.seriesId
+        if (context.isEpisode && !seriesId.isNullOrBlank() && sessionSeriesId != seriesId) {
+            sessionSeriesId = seriesId
+            hasPreferredSubtitleSelection = false
+            preferredSubtitleEmbyIndex = null
+        }
+        _state.update {
+            it.copy(
+                title = context.name.ifBlank { it.title },
+                isEpisode = context.isEpisode,
+                seriesId = seriesId,
+                seriesName = context.seriesName,
+                seasonNumber = context.seasonNumber,
+                episodeNumber = context.episodeNumber,
+                chapters = context.chapters,
+                currentEpisodeId = itemId,
+            )
+        }
+        if (context.isEpisode && !seriesId.isNullOrBlank()) {
+            requestSeriesEpisodesOnce(userId, seriesId)
+            resolveNextEpisodeIfNeeded(itemId)
+        }
     }
 
     private suspend fun ensureEngineLocked(type: PlayerEngineType): PlayerEngine {
@@ -680,6 +788,10 @@ class PlaybackController(
                     // Target track not mapped yet: keep the pending request and never force OFF.
                 }
             }
+        }
+        if (preferenceSavePending) {
+            preferenceSavePending = false
+            schedulePreferenceSave()
         }
     }
 
@@ -827,28 +939,7 @@ class PlaybackController(
             }
             itemContextLoadedFor = itemId
             if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
-            val seriesId = context.seriesId
-            if (context.isEpisode && !seriesId.isNullOrBlank() && sessionSeriesId != seriesId) {
-                sessionSeriesId = seriesId
-                hasPreferredSubtitleSelection = false
-                preferredSubtitleEmbyIndex = null
-            }
-            _state.update {
-                it.copy(
-                    title = context.name.ifBlank { it.title },
-                    isEpisode = context.isEpisode,
-                    seriesId = seriesId,
-                    seriesName = context.seriesName,
-                    seasonNumber = context.seasonNumber,
-                    episodeNumber = context.episodeNumber,
-                    chapters = context.chapters,
-                    currentEpisodeId = itemId,
-                )
-            }
-            if (context.isEpisode && !seriesId.isNullOrBlank()) {
-                requestSeriesEpisodesOnce(userId, seriesId)
-                resolveNextEpisodeIfNeeded(itemId)
-            }
+            applyItemContext(itemId, context)
         }
     }
 
@@ -1131,13 +1222,34 @@ class PlaybackController(
 
     fun setPlaybackSpeed(speed: Float) {
         val coerced = speed.coerceIn(0.25f, 4.0f)
+        fastForwardSpeedBeforeHold = null
         engine?.setPlaybackSpeed(coerced)
         _state.update { it.copy(playbackSpeed = coerced) }
+        schedulePreferenceSave()
+    }
+
+    fun beginFastForwardHold(): Boolean {
+        val state = _state.value
+        if (fastForwardSpeedBeforeHold != null) return false
+        if (state.plan == null || state.isSwitchingEngine || state.isEpisodeSwitching) return false
+        fastForwardSpeedBeforeHold = state.playbackSpeed
+        engine?.setPlaybackSpeed(FAST_FORWARD_HOLD_SPEED)
+        _state.update { it.copy(playbackSpeed = FAST_FORWARD_HOLD_SPEED) }
+        return true
+    }
+
+    fun endFastForwardHold() {
+        val previous = fastForwardSpeedBeforeHold ?: return
+        fastForwardSpeedBeforeHold = null
+        val restored = previous.coerceIn(0.25f, 4.0f)
+        engine?.setPlaybackSpeed(restored)
+        _state.update { it.copy(playbackSpeed = restored) }
     }
 
     fun setResizeMode(mode: VideoResizeMode) {
         engine?.setResizeMode(mode)
         _state.update { it.copy(resizeMode = mode) }
+        schedulePreferenceSave()
     }
 
     fun toggleResizeMode() {
@@ -1217,11 +1329,13 @@ class PlaybackController(
     fun setAspect(aspect: String) {
         settingsCache = settingsCache.copy(aspect = AspectSetting.fromPreference(aspect))
         syncLiveConfig()
+        schedulePreferenceSave()
     }
 
     fun setZoomPercent(percent: Int) {
         settingsCache = settingsCache.copy(zoomPercent = percent.coerceIn(50, 200))
         syncLiveConfig()
+        schedulePreferenceSave()
     }
 
     fun adjustZoomPercent(delta: Int) = setZoomPercent(settingsCache.zoomPercent + delta)
@@ -1332,6 +1446,123 @@ class PlaybackController(
             }
         } else {
             applyEngineConfigLive()
+        }
+        schedulePreferenceSave()
+    }
+
+    /** Adds a downloaded local subtitle to the current plan and running engine without network. */
+    fun addExternalSubtitle(downloaded: DownloadedSubtitle): AddExternalSubtitleResult {
+        val state = _state.value
+        val plan = state.plan ?: return AddExternalSubtitleResult.FAILED
+        if (state.isSwitchingEngine || state.isEpisodeSwitching || state.isPreparing ||
+            state.isReloadingStream || state.isTrackSwitching
+        ) {
+            return AddExternalSubtitleResult.BUSY
+        }
+        val format = downloaded.format.lowercase()
+        if (state.engineType == PlayerEngineType.MEDIA3 && format in setOf("ass", "ssa")) {
+            return AddExternalSubtitleResult.UNSUPPORTED_ASS
+        }
+        val files = downloaded.file
+        if (!files.isFile || files.length() <= 0L) return AddExternalSubtitleResult.FAILED
+        val nextIndex = (
+            maxOf(
+                plan.subtitleStreams.maxOfOrNull { it.embyIndex } ?: -1,
+                plan.audioStreams.maxOfOrNull { it.embyIndex } ?: -1,
+            ) + 1
+        ).coerceAtLeast(0)
+        val stream = PlaybackStream(
+            embyIndex = nextIndex,
+            type = "Subtitle",
+            codec = format,
+            displayTitle = downloaded.fileName,
+            language = downloaded.language.takeIf { it.isNotBlank() && it != "und" },
+            isExternal = true,
+            deliveryUrl = "file://${files.absolutePath}",
+            format = format,
+        )
+        val active = engine ?: return AddExternalSubtitleResult.FAILED
+        if (!active.addExternalSubtitle(stream)) return AddExternalSubtitleResult.FAILED
+        val newPlan = plan.copy(subtitleStreams = plan.subtitleStreams + stream)
+        hasPreferredSubtitleSelection = true
+        preferredSubtitleEmbyIndex = stream.embyIndex
+        pendingSubtitleApply = true
+        pendingSubtitleEmbyIndex = stream.embyIndex
+        preferenceSavePending = false
+        progressReporter.replacePlan(newPlan)
+        progressReporter.updateSources(
+            positionSupplier = { currentPositionMs() },
+            tracksSupplier = { currentTrackIndexes() },
+        )
+        _state.update {
+            it.copy(
+                plan = newPlan,
+                unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                    engineType = it.engineType,
+                    subtitleStreams = newPlan.subtitleStreams,
+                ),
+            )
+        }
+        DiagnosticLog.i(TAG, "External subtitle added locally format=$format")
+        return AddExternalSubtitleResult.APPLIED
+    }
+
+    private fun isLocalDownloadedSubtitle(track: PlayerTrack): Boolean {
+        val stream = _state.value.plan?.subtitleStreams
+            ?.firstOrNull { it.embyIndex == track.embyIndex }
+            ?: return false
+        return stream.isExternal && stream.deliveryUrl?.startsWith("file://") == true
+    }
+
+    private fun buildCurrentPreferences(): StoredPlaybackPreferences {
+        val state = _state.value
+        val previous = savedPlaybackPreferences
+        val selectedSubtitle = state.selectedSubtitleTrack
+        val localSubtitle = selectedSubtitle != null && isLocalDownloadedSubtitle(selectedSubtitle)
+        val hasSubtitle: Boolean
+        val subtitleIndex: Int?
+        if (localSubtitle) {
+            hasSubtitle = previous?.hasSubtitleSelection ?: false
+            subtitleIndex = previous?.subtitleEmbyIndex
+        } else if (hasPreferredSubtitleSelection) {
+            hasSubtitle = true
+            subtitleIndex = preferredSubtitleEmbyIndex
+        } else if (selectedSubtitle != null) {
+            hasSubtitle = true
+            subtitleIndex = selectedSubtitle.embyIndex
+        } else {
+            hasSubtitle = false
+            subtitleIndex = null
+        }
+        val audioIndex = state.selectedAudioTrack?.embyIndex ?: previous?.audioEmbyIndex
+        val speed = (fastForwardSpeedBeforeHold ?: state.playbackSpeed).coerceIn(0.25f, 4.0f)
+        return StoredPlaybackPreferences(
+            audioEmbyIndex = audioIndex,
+            hasSubtitleSelection = hasSubtitle,
+            subtitleEmbyIndex = subtitleIndex,
+            playbackSpeed = speed,
+            aspect = settingsCache.aspect.preferenceValue,
+            zoomPercent = settingsCache.zoomPercent,
+            resizeMode = state.resizeMode.name,
+            resolution = settingsCache.resolution.preferenceValue,
+            hwDec = settingsCache.hwDec.preferenceValue,
+            bufferStrategy = settingsCache.bufferStrategy.preferenceValue,
+            mpvTonemap = settingsCache.mpvTonemap.preferenceValue,
+            mpvScale = settingsCache.mpvScaleAlgorithm.preferenceValue,
+            audioChannels = settingsCache.audioOutputChannels.preferenceValue,
+            media3AudioPassthrough = settingsCache.media3AudioPassthrough,
+            mpvAudioPassthrough = settingsCache.mpvAudioPassthrough,
+            nightMode = settingsCache.nightMode,
+        )
+    }
+
+    private fun schedulePreferenceSave() {
+        val key = currentPreferenceKey ?: return
+        val preferences = buildCurrentPreferences()
+        savedPlaybackPreferences = preferences
+        preferenceSaveJob?.cancel()
+        preferenceSaveJob = scope.launch {
+            runCatching { playbackPreferences.save(key, preferences) }
         }
     }
 
@@ -1456,6 +1687,7 @@ class PlaybackController(
             DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (local)")
             engine?.selectAudioTrack(track)
             _state.update { it.copy(selectedAudioTrack = track) }
+            schedulePreferenceSave()
             return
         }
         // Transcode: container must be remuxed with new AudioStreamIndex. Ignore a repeat click
@@ -1463,6 +1695,7 @@ class PlaybackController(
         if (state.isTrackSwitching && pendingAudioSwitchTarget == track.embyIndex) return
         DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (transcode reload)")
         pendingAudioSwitchTarget = track.embyIndex
+        preferenceSavePending = true
         startTranscodeTrackReload(
             audioIndex = track.embyIndex,
             subtitleIndex = selectedSubtitleEmbyIndex(state),
@@ -1487,11 +1720,13 @@ class PlaybackController(
             DiagnosticLog.i(TAG, "Select subtitle index=${track?.embyIndex ?: "off"} (local)")
             engine?.selectSubtitleTrack(track)
             _state.update { it.copy(selectedSubtitleTrack = track) }
+            schedulePreferenceSave()
             return
         }
         if (state.isTrackSwitching && pendingSubtitleSwitchTarget == track.embyIndex) return
         DiagnosticLog.i(TAG, "Select subtitle index=${track.embyIndex} (transcode reload)")
         pendingSubtitleSwitchTarget = track.embyIndex
+        preferenceSavePending = true
         startTranscodeTrackReload(
             audioIndex = state.selectedAudioTrack?.embyIndex,
             subtitleIndex = track.embyIndex,
@@ -1579,6 +1814,11 @@ class PlaybackController(
             return
         }
         DiagnosticLog.i(TAG, "Switch episode to ${episodeId.take(64)}")
+        fastForwardSpeedBeforeHold = null
+        preferenceSavePending = false
+        val previousPreferenceKey = currentPreferenceKey
+        val previousPreferences = savedPlaybackPreferences
+        val knownSeriesId = _state.value.seriesId
 
         // Snapshot fresh settings for the new episode (not a Flow observer).
         nextEpisodeCountdownJob?.cancel()
@@ -1635,43 +1875,9 @@ class PlaybackController(
                 }
 
                 val settings = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
-                settingsCache = settings
-                settingsSnapshotForSession = true
                 autoMpvFallbackUsed = false
                 val request = PlaybackRequest(episodeId, null, episodeName)
                 currentRequest = request
-                _state.update { current ->
-                    val cfg = EnginePlaybackConfig.from(settings, current.engineType)
-                    current.copy(
-                        itemId = episodeId,
-                        mediaSourceId = null,
-                        currentEpisodeId = episodeId,
-                        title = episodeName.ifBlank { current.title },
-                        autoPlayNextEnabled = settings.autoPlayNext,
-                        seekStepMs = settings.seekStepSeconds * 1000L,
-                        playbackSpeed = settings.defaultSpeed,
-                        videoSurfaceType = settings.videoRenderSurface.preferenceValue,
-                        refreshRateMode = settings.refreshRateMode.preferenceValue,
-                        subtitleStyle = settings.subtitleStyle.preferenceValue,
-                        subtitleSizePercent = settings.subtitleSizePercent,
-                        subtitlePosition = settings.subtitlePosition.preferenceValue,
-                        subtitleDelayTenths = settings.subtitleDelayTenths,
-                        assOverride = settings.assOverride.preferenceValue,
-                        videoAspect = settings.aspect.preferenceValue,
-                        videoZoomPercent = settings.zoomPercent,
-                        volumePercent = settings.defaultVolumePercent,
-                        muted = false,
-                        audioDelayMs = settings.audioDelayMs,
-                        hwDecPreference = settings.hwDec.preferenceValue,
-                        resolutionPreference = settings.resolution.preferenceValue,
-                        bufferStrategyPreference = settings.bufferStrategy.preferenceValue,
-                        mpvTonemapPreference = settings.mpvTonemap.preferenceValue,
-                        mpvScalePreference = settings.mpvScaleAlgorithm.preferenceValue,
-                        audioChannelsPreference = settings.audioOutputChannels.preferenceValue,
-                        passthroughEnabled = cfg.passthroughEnabled,
-                        nightMode = settings.nightMode,
-                    )
-                }
 
                 // 3. Fresh PlaybackInfo for the new episode.
                 val plan = repository.fetchPlan(
@@ -1687,6 +1893,58 @@ class PlaybackController(
                     "Episode plan ready item=${plan.itemId.take(64)} method=${plan.playMethod} " +
                         "playSessionId=${plan.playSessionId.take(64)}",
                 )
+                val scopeKey = if (!knownSeriesId.isNullOrBlank()) {
+                    playbackPreferenceKey(currentUserId, plan.serverUrl, episodeId, true, knownSeriesId)
+                } else {
+                    playbackPreferenceKey(currentUserId, plan.serverUrl, episodeId, false, null)
+                }
+                val prefs = if (scopeKey == previousPreferenceKey) {
+                    previousPreferences
+                } else {
+                    runCatching { playbackPreferences.get(scopeKey) }.getOrNull()
+                }
+                currentPreferenceKey = scopeKey
+                savedPlaybackPreferences = prefs
+                settingsCache = prefs?.applyToSettings(settings) ?: settings
+                settingsSnapshotForSession = true
+                val initialSpeed = prefs?.playbackSpeed?.coerceIn(0.25f, 4.0f)
+                    ?: settingsCache.defaultSpeed
+                val initialResize = prefs?.resizeMode
+                    ?.let { raw -> runCatching { VideoResizeMode.valueOf(raw) }.getOrNull() }
+                    ?: VideoResizeMode.FIT
+                _state.update { current ->
+                    val cfg = EnginePlaybackConfig.from(settingsCache, current.engineType)
+                    current.copy(
+                        itemId = episodeId,
+                        mediaSourceId = null,
+                        currentEpisodeId = episodeId,
+                        title = episodeName.ifBlank { current.title },
+                        autoPlayNextEnabled = settings.autoPlayNext,
+                        seekStepMs = settingsCache.seekStepSeconds * 1000L,
+                        playbackSpeed = initialSpeed,
+                        resizeMode = initialResize,
+                        videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
+                        refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
+                        subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
+                        subtitleSizePercent = settingsCache.subtitleSizePercent,
+                        subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
+                        subtitleDelayTenths = settingsCache.subtitleDelayTenths,
+                        assOverride = settingsCache.assOverride.preferenceValue,
+                        videoAspect = settingsCache.aspect.preferenceValue,
+                        videoZoomPercent = settingsCache.zoomPercent,
+                        volumePercent = settingsCache.defaultVolumePercent,
+                        muted = false,
+                        audioDelayMs = settingsCache.audioDelayMs,
+                        hwDecPreference = settingsCache.hwDec.preferenceValue,
+                        resolutionPreference = settingsCache.resolution.preferenceValue,
+                        bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
+                        mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
+                        mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
+                        audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
+                        passthroughEnabled = cfg.passthroughEnabled,
+                        nightMode = settingsCache.nightMode,
+                    )
+                }
 
                 // 4. Reuse the single reporter class: resets Playing/Stopped guards and loop.
                 progressReporter.setReadinessCheck { isReadyForProgress() }
@@ -1695,7 +1953,7 @@ class PlaybackController(
                     positionSupplier = { currentPositionMs() },
                     tracksSupplier = { currentTrackIndexes() },
                 )
-                configureInitialSubtitleSelection(plan)
+                applyInitialTrackPreferences(plan)
                 _state.update {
                     it.copy(
                         plan = plan,
@@ -1851,6 +2109,7 @@ class PlaybackController(
         if (destroyed) return
         destroyed = true
         DiagnosticLog.i(TAG, "Stop and release playback (item=${_state.value.itemId.take(64)})")
+        fastForwardSpeedBeforeHold = null
         freezeNextEpisodeCountdown()
         trackSwitchJob?.cancel()
         trackSwitchJob = null
@@ -1901,6 +2160,7 @@ class PlaybackController(
         const val SEEK_STEP_MILLIS: Long = 15_000L
         const val NEXT_EPISODE_PROMPT_SECONDS: Int = 10
         const val NEXT_EPISODE_REMAINING_MS: Long = 30_000L
+        const val FAST_FORWARD_HOLD_SPEED: Float = 2.0f
 
         val PLAYBACK_SPEEDS: List<Float> =
             listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f)

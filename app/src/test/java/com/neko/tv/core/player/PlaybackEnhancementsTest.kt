@@ -4,6 +4,8 @@ import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.detail.ChapterInfo
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.SubtitlePreference
+import com.neko.tv.core.subtitles.DownloadedSubtitle
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -75,6 +77,7 @@ class PlaybackEnhancementsTest {
         directPlayRepository: Boolean = true,
         autoReady: Boolean = true,
         durationMs: Long = 600_000L,
+        preferenceStore: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
     ): PlaybackController {
         extras = extrasSource
         repository = RecordingPlaybackRepository(directPlay = directPlayRepository)
@@ -91,6 +94,7 @@ class PlaybackEnhancementsTest {
             clock = clock,
             extrasSource = extrasSource,
             settingsSnapshot = { settings },
+            playbackPreferences = preferenceStore,
         ).also {
             it.setEngineType(defaultEngine)
             it.seekDebounceEnabled = false
@@ -891,6 +895,123 @@ class PlaybackEnhancementsTest {
         waitFor("chinese subtitle selected") {
             controller.state.value.selectedSubtitleTrack?.language == "chi"
         }
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun longPressFastForward_holdsAt2x_restoresPreviousSpeed_andDoesNotPersist2x() = runTest {
+        val store = InMemoryPlaybackPreferenceStore()
+        controller = createController(scope = this, preferenceStore = store)
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        val engine = factory.latest()
+
+        controller.setPlaybackSpeed(1.25f)
+        runCurrent()
+        assertTrue(controller.beginFastForwardHold())
+        assertEquals(2.0f, controller.state.value.playbackSpeed, 0.0001f)
+        assertEquals(2.0f, engine.speedCalls.last(), 0.0001f)
+        // Holding again is ignored while already held.
+        assertFalse(controller.beginFastForwardHold())
+
+        controller.endFastForwardHold()
+        assertEquals(1.25f, controller.state.value.playbackSpeed, 0.0001f)
+        assertEquals(1.25f, engine.speedCalls.last(), 0.0001f)
+        runCurrent()
+        val key = playbackPreferenceKey("user-1", "http://emby.invalid", "item-1", false, null)
+        assertEquals(1.25f, store.get(key)?.playbackSpeed ?: 0f, 0.0001f)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun seriesPreferences_areSavedFromPlayerChanges_andAppliedToNextEpisode() = runTest {
+        val episodes = listOf(
+            PlayerEpisode("ep-1", "Ep 1", seasonNumber = 1, episodeNumber = 1),
+            PlayerEpisode("ep-2", "Ep 2", seasonNumber = 1, episodeNumber = 2),
+        )
+        val extras = FakePlayerExtrasSource(
+            episodesBySeries = mapOf("series-1" to episodes),
+            episodeItems = episodes.map { it.id }.toSet(),
+        )
+        val store = InMemoryPlaybackPreferenceStore()
+        controller = createController(scope = this, extrasSource = extras, preferenceStore = store)
+        controller.start("ep-1", null, "Ep 1", "user-1")
+        waitFor("ep-1 ready") {
+            controller.state.value.plan?.itemId == "ep-1" && controller.state.value.isEpisode
+        }
+        runCurrent()
+        val audio = controller.state.value.audioTracks.first { it.embyIndex == 2 }
+        controller.selectAudioTrack(audio)
+        controller.selectSubtitleTrack(null)
+        controller.setPlaybackSpeed(1.5f)
+        controller.setAspect("4_3")
+        controller.cycleResolution()
+        controller.setResizeMode(VideoResizeMode.ZOOM)
+        runCurrent()
+        val key = playbackPreferenceKey("user-1", "http://emby.invalid", "ep-1", true, "series-1")
+        val saved = store.get(key)
+        assertNotNull(saved)
+        assertEquals(2, saved?.audioEmbyIndex)
+        assertTrue(saved?.hasSubtitleSelection == true)
+        assertNull(saved?.subtitleEmbyIndex)
+        assertEquals(1.5f, saved?.playbackSpeed ?: 0f, 0.0001f)
+        assertEquals("4_3", saved?.aspect)
+        assertEquals("p1080", saved?.resolution)
+        assertEquals("ZOOM", saved?.resizeMode)
+
+        // A fresh controller session for another episode of the same series restores everything.
+        controller.stopAndRelease()
+        waitFor("Stopped ep-1") { repository.stoppedRequests.size == 1 }
+        controller = createController(scope = this, extrasSource = extras, preferenceStore = store)
+        controller.start("ep-2", null, "Ep 2", "user-1")
+        waitFor("ep-2 ready") {
+            controller.state.value.plan?.itemId == "ep-2" && controller.state.value.isEpisode
+        }
+        runCurrent()
+        waitFor("saved track selection applied") {
+            controller.state.value.selectedAudioTrack?.embyIndex == 2 &&
+                controller.state.value.selectedSubtitleTrack == null
+        }
+        val restored = controller.state.value
+        assertEquals(1.5f, restored.playbackSpeed, 0.0001f)
+        assertEquals("4_3", restored.videoAspect)
+        assertEquals("p1080", restored.resolutionPreference)
+        assertEquals(VideoResizeMode.ZOOM, restored.resizeMode)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped ep-2") { repository.stoppedRequests.size == 2 }
+    }
+
+    @Test
+    fun addDownloadedSubtitle_appliesLocally_andMedia3RejectsAss() = runTest {
+        controller = createController(scope = this)
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        val engine = factory.latest()
+        val file = File.createTempFile("neko-sub-", ".srt").apply {
+            writeText("1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+            deleteOnExit()
+        }
+        val result = controller.addExternalSubtitle(
+            DownloadedSubtitle(file = file, fileName = "movie.srt", format = "srt", language = "zh-cn"),
+        )
+        assertEquals(AddExternalSubtitleResult.APPLIED, result)
+        assertTrue(engine.addedSubtitles.single().deliveryUrl?.startsWith("file://") == true)
+        assertTrue(controller.state.value.plan!!.subtitleStreams.any { it.displayTitle == "movie.srt" })
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+
+        val assFile = File.createTempFile("neko-sub-", ".ass").apply {
+            writeText("[Script Info]\n")
+            deleteOnExit()
+        }
+        val rejected = controller.addExternalSubtitle(
+            DownloadedSubtitle(file = assFile, fileName = "movie.ass", format = "ass", language = "ja"),
+        )
+        assertEquals(AddExternalSubtitleResult.UNSUPPORTED_ASS, rejected)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
     }

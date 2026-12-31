@@ -13,7 +13,49 @@ import com.neko.tv.core.player.PlayerSessionState
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.SubtitleCue
 import com.neko.tv.core.player.VideoResizeMode
+import com.neko.tv.core.subtitles.SubtitleSearchResult
 import java.util.Locale
+
+/** Error state shown inside the online subtitle search dialog. */
+enum class SubtitleSearchError {
+    NOT_CONFIGURED,
+    AUTH,
+    RATE_LIMIT,
+    TIMEOUT,
+    NETWORK,
+    INVALID_RESPONSE,
+    EMPTY,
+    DOWNLOAD_FAILED,
+    FILE_TOO_LARGE,
+    UNSUPPORTED_ASS,
+    BUSY,
+    APPLY_FAILED,
+}
+
+data class PlayerSubtitleLanguageOption(
+    @StringRes val labelRes: Int,
+    val apiLanguages: List<String>,
+)
+
+/** Language filter options for OpenSubtitles search; no hardcoded UI labels. */
+val PLAYER_SUBTITLE_LANGUAGES: List<PlayerSubtitleLanguageOption> = listOf(
+    PlayerSubtitleLanguageOption(R.string.player_subtitle_lang_all, emptyList()),
+    PlayerSubtitleLanguageOption(R.string.player_subtitle_lang_zh_hans, listOf("zh-cn")),
+    PlayerSubtitleLanguageOption(R.string.player_subtitle_lang_zh_hant, listOf("zh-tw")),
+    PlayerSubtitleLanguageOption(R.string.player_subtitle_lang_en, listOf("en")),
+    PlayerSubtitleLanguageOption(R.string.player_subtitle_lang_ja, listOf("ja")),
+)
+
+/** Local UI state for the online subtitle search dialog. */
+data class PlayerSubtitleSearchState(
+    val open: Boolean = false,
+    val query: String = "",
+    val languageIndex: Int = 0,
+    val isSearching: Boolean = false,
+    val results: List<SubtitleSearchResult> = emptyList(),
+    val error: SubtitleSearchError? = null,
+    val downloadingFileId: Long? = null,
+)
 
 /** Immutable UI state consumed by PlayerScreen. */
 data class PlayerUiState(
@@ -86,6 +128,7 @@ data class PlayerUiState(
     val videoHeight: Int = 0,
     val videoCodec: String? = null,
     val audioCodec: String? = null,
+    val subtitleSearch: PlayerSubtitleSearchState = PlayerSubtitleSearchState(),
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean

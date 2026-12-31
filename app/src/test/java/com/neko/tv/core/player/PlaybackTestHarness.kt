@@ -84,6 +84,7 @@ class FakePlayerEngine(
     val resizeCalls = mutableListOf<VideoResizeMode>()
     val volumeCalls = mutableListOf<Pair<Int, Boolean>>()
     val configCalls = mutableListOf<EnginePlaybackConfig>()
+    val addedSubtitles = mutableListOf<PlaybackStream>()
     var released: Boolean = false
     var surfaceAttached: Boolean = false
     var autoReady: Boolean = true
@@ -177,6 +178,11 @@ class FakePlayerEngine(
 
     override fun applyPlaybackConfig(config: EnginePlaybackConfig) {
         configCalls += config
+    }
+
+    override fun addExternalSubtitle(stream: PlaybackStream): Boolean {
+        addedSubtitles += stream
+        return true
     }
 
     override fun release() {

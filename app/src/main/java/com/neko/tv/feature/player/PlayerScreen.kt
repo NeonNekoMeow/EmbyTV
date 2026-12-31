@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -91,7 +92,9 @@ import com.neko.tv.core.settings.RefreshRateMode
 import com.neko.tv.core.settings.SubtitlePositionMode
 import com.neko.tv.core.settings.SubtitleStyleMode
 import com.neko.tv.core.settings.VideoRenderSurfaceMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen player UI restored from the Apple-TV style prototype (`emby-player.html`).
@@ -130,6 +133,11 @@ fun PlayerScreen(
     val topInfoFocus = remember { FocusRequester() }
     val barFocus = remember { FocusRequester() }
     val controlFocusers = remember { List(5) { FocusRequester() } }
+    val scope = rememberCoroutineScope()
+    var heldDirection by remember { mutableIntStateOf(0) }
+    var holdTriggered by remember { mutableStateOf(false) }
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+    var rewindJob by remember { mutableStateOf<Job?>(null) }
 
     // Display refresh rate selection from the start-of-playback snapshot; restored on leave.
     DisposableEffect(uiState.refreshRateMode, uiState.videoFrameRate) {
@@ -311,6 +319,7 @@ fun PlayerScreen(
                         "sub:position" -> viewModel.toggleSubtitlePosition()
                         "sub:style" -> viewModel.cycleSubtitleStyle()
                         "sub:ass" -> viewModel.cycleAssOverride()
+                        "sub:online" -> viewModel.openSubtitleSearch()
                     }
                     return
                 }
@@ -461,6 +470,87 @@ fun PlayerScreen(
         }
     }
 
+    fun cancelHolds() {
+        holdJob?.cancel()
+        holdJob = null
+        rewindJob?.cancel()
+        rewindJob = null
+        viewModel.endFastForwardHold()
+        heldDirection = 0
+        holdTriggered = false
+    }
+
+    fun startHold(direction: Int) {
+        heldDirection = direction
+        holdTriggered = false
+        holdJob?.cancel()
+        rewindJob?.cancel()
+        rewindJob = null
+        holdJob = scope.launch {
+            delay(HOLD_TRIGGER_DELAY_MS)
+            if (heldDirection != direction) return@launch
+            holdTriggered = true
+            if (direction > 0) {
+                viewModel.beginFastForwardHold()
+                showToast(context.getString(R.string.player_toast_fast_forward))
+            } else {
+                val stepMs = uiState.seekStepMs.coerceAtLeast(1_000L)
+                val startPosition = uiState.seekPreviewMs ?: uiState.positionMs
+                var steps = 0
+                rewindJob = scope.launch {
+                    while (heldDirection == -1 && holdTriggered) {
+                        if (!viewModel.uiState.value.seekEnabled) break
+                        viewModel.previewSeekBy(-stepMs)
+                        steps++
+                        val target = (startPosition - steps * stepMs).coerceAtLeast(0L)
+                        val delta = computeSeekDeltaSeconds(startPosition, target)
+                        if (delta != null) {
+                            seekDeltaSeconds = delta
+                            seekDeltaVisible = true
+                            seekDeltaToken++
+                        }
+                        delay(REWIND_HOLD_TICK_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    fun endHold(direction: Int, shortAction: () -> Unit) {
+        if (heldDirection != direction) return
+        holdJob?.cancel()
+        holdJob = null
+        rewindJob?.cancel()
+        rewindJob = null
+        val triggered = holdTriggered
+        heldDirection = 0
+        holdTriggered = false
+        if (triggered) {
+            if (direction > 0) viewModel.endFastForwardHold()
+        } else {
+            shortAction()
+        }
+    }
+
+    LaunchedEffect(
+        uiState.openMenu,
+        uiState.error,
+        uiState.nextEpisodePrompt,
+        uiState.isEpisodeSwitching,
+        uiState.subtitleSearch.open,
+    ) {
+        if (uiState.openMenu != PlayerMenu.NONE || uiState.error != null ||
+            uiState.nextEpisodePrompt != null || uiState.isEpisodeSwitching ||
+            uiState.subtitleSearch.open
+        ) {
+            cancelHolds()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { cancelHolds() }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -472,6 +562,20 @@ fun PlayerScreen(
                     code == android.view.KeyEvent.KEYCODE_ENTER ||
                     code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
                     code == android.view.KeyEvent.KEYCODE_BUTTON_A
+                if (!down && heldDirection != 0 &&
+                    (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                        code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+                ) {
+                    val dir = if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                    if (heldDirection == dir) {
+                        endHold(dir) {
+                            if (hudInteractive && !panelOpen && focusPos.area == PlayerFocusArea.BAR) {
+                                performSeek(dir)
+                            }
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 when {
                     uiState.error != null || uiState.nextEpisodePrompt != null -> false
                     !panelOpen && !uiState.isEpisodeSwitching &&
@@ -527,27 +631,19 @@ fun PlayerScreen(
                         }
                         code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
                             code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (focusPos.area == PlayerFocusArea.BAR) {
-                                if (down) {
-                                    performSeek(
-                                        if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1,
-                                    )
-                                }
-                                true
-                            } else {
-                                if (down) {
+                            val dir = if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                            if (down) {
+                                if (focusPos.area == PlayerFocusArea.BAR) {
+                                    if (heldDirection == 0) startHold(dir)
+                                } else {
                                     focusPos = movePlayerFocus(
                                         focusPos,
-                                        if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                                            PlayerDirection.LEFT
-                                        } else {
-                                            PlayerDirection.RIGHT
-                                        },
+                                        if (dir < 0) PlayerDirection.LEFT else PlayerDirection.RIGHT,
                                     )
                                     focusRequestTick++
                                 }
-                                true
                             }
+                            true
                         }
                         confirm -> {
                             if (down) {
@@ -714,12 +810,28 @@ fun PlayerScreen(
 
         }
 
+        PlayerSubtitleSearchDialog(
+            state = uiState.subtitleSearch,
+            onQueryChange = viewModel::updateSubtitleSearchQuery,
+            onCycleLanguage = viewModel::cycleSubtitleSearchLanguage,
+            onSearch = viewModel::searchSubtitles,
+            onDownload = { result ->
+                viewModel.downloadSubtitle(result) { fileName ->
+                    showToast(context.getString(R.string.player_toast_subtitle_downloaded, fileName))
+                }
+            },
+            onDismiss = viewModel::closeSubtitleSearch,
+        )
+
         PlayerToastHost(
             metrics = metrics,
             toast = toast,
         )
     }
 }
+
+private const val HOLD_TRIGGER_DELAY_MS: Long = 350L
+private const val REWIND_HOLD_TICK_MS: Long = 180L
 
 private fun tryRequestFocus(requester: FocusRequester?): Boolean {
     if (requester == null) return false

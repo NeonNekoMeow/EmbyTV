@@ -21,6 +21,8 @@ import com.neko.tv.core.settings.PlaybackQuality
 import com.neko.tv.core.settings.SettingsRepository
 import com.neko.tv.core.settings.SettingsStore
 import com.neko.tv.core.settings.SubtitlePreference
+import com.neko.tv.core.subtitles.EmptySubtitleApiKeyProvider
+import com.neko.tv.core.subtitles.SubtitleApiKeyProvider
 import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
@@ -72,6 +74,7 @@ class SettingsViewModel @Inject constructor(
     private val mdblistKeyProvider: MdblistApiKeyProvider = EmptyMdblistApiKeyProvider,
     private val tmdbDataSource: TmdbDataSource = NoOpTmdbDataSource,
     private val mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
+    private val subtitleKeyProvider: SubtitleApiKeyProvider = EmptySubtitleApiKeyProvider,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -134,10 +137,18 @@ class SettingsViewModel @Inject constructor(
         } catch (_: Throwable) {
             false
         }
+        val subtitleConfigured = try {
+            subtitleKeyProvider.apiKey().trim().isNotEmpty()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
         _uiState.update {
             it.copy(
                 tmdbKeyConfigured = tmdbConfigured,
                 mdblistKeyConfigured = mdblistConfigured,
+                subtitleKeyConfigured = subtitleConfigured,
             )
         }
     }
@@ -151,6 +162,7 @@ class SettingsViewModel @Inject constructor(
                 val value = when (kind) {
                     ApiKeyKind.TMDB -> tmdbKeyProvider.apiKey()
                     ApiKeyKind.MDBLIST -> mdblistKeyProvider.apiKey()
+                    ApiKeyKind.OPENSUBTITLES -> subtitleKeyProvider.apiKey()
                 }
                 _uiState.update {
                     it.copy(
@@ -201,7 +213,11 @@ class SettingsViewModel @Inject constructor(
         val editor = _uiState.value.apiKeyEditor ?: return
         val normalized = normalizeApiKeyDraft(editor.value)
         val kind = editor.kind
-        val displayName = if (kind == ApiKeyKind.TMDB) "TMDB" else "MDBList"
+        val displayName = when (kind) {
+            ApiKeyKind.TMDB -> "TMDB"
+            ApiKeyKind.MDBLIST -> "MDBList"
+            ApiKeyKind.OPENSUBTITLES -> "OpenSubtitles"
+        }
         viewModelScope.launch {
             try {
                 when (kind) {
@@ -213,6 +229,7 @@ class SettingsViewModel @Inject constructor(
                         mdblistKeyProvider.setApiKey(normalized)
                         mdblistDataSource.invalidateCache()
                     }
+                    ApiKeyKind.OPENSUBTITLES -> subtitleKeyProvider.setApiKey(normalized)
                 }
                 val tmdbConfigured = try {
                     tmdbKeyProvider.apiKey().trim().isNotEmpty()
@@ -223,6 +240,13 @@ class SettingsViewModel @Inject constructor(
                 }
                 val mdblistConfigured = try {
                     mdblistKeyProvider.apiKey().trim().isNotEmpty()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    false
+                }
+                val subtitleConfigured = try {
+                    subtitleKeyProvider.apiKey().trim().isNotEmpty()
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Throwable) {
@@ -239,6 +263,7 @@ class SettingsViewModel @Inject constructor(
                         apiKeyEditor = null,
                         tmdbKeyConfigured = tmdbConfigured,
                         mdblistKeyConfigured = mdblistConfigured,
+                        subtitleKeyConfigured = subtitleConfigured,
                         toast = SettingsToast(incrementToastId(), toastText),
                     )
                 }

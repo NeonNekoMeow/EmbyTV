@@ -31,6 +31,7 @@ data class SettingsToast(
 enum class ApiKeyKind {
     TMDB,
     MDBLIST,
+    OPENSUBTITLES,
 }
 
 /** In-memory editor draft; never logged and masked by default in the dialog. */
@@ -80,5 +81,6 @@ data class SettingsUiState(
     // --- API key configuration (values themselves are never exposed to UI state lists) ---
     val tmdbKeyConfigured: Boolean = false,
     val mdblistKeyConfigured: Boolean = false,
+    val subtitleKeyConfigured: Boolean = false,
     val apiKeyEditor: ApiKeyEditorState? = null,
 )

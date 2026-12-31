@@ -190,6 +190,7 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "account/switch_user" -> viewModel.switchUserRequested()
         "sources/tmdb_key" -> viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
         "sources/mdblist_key" -> viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
+        "sources/opensubtitles_key" -> viewModel.openApiKeyEditor(ApiKeyKind.OPENSUBTITLES)
         "about/check_update" -> viewModel.requestUpdateCheck()
         "about/licenses" -> viewModel.openLicenseDialog()
         "about/export_logs" -> viewModel.exportLogs()
@@ -430,6 +431,7 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
     is SettingsDialog.ApiKeyEditor -> when (dialog.kind) {
         ApiKeyKind.TMDB -> "sources/tmdb_key"
         ApiKeyKind.MDBLIST -> "sources/mdblist_key"
+        ApiKeyKind.OPENSUBTITLES -> "sources/opensubtitles_key"
     }
 }
 
@@ -1545,6 +1547,7 @@ private fun ApiKeyEditorDialog(
         when (state.kind) {
             ApiKeyKind.TMDB -> R.string.settings_tmdb_key_title
             ApiKeyKind.MDBLIST -> R.string.settings_mdblist_key_title
+            ApiKeyKind.OPENSUBTITLES -> R.string.settings_subtitles_key_title
         },
     )
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {

@@ -4,6 +4,7 @@ package com.neko.tv.core.player
 
 import android.content.Context
 import android.media.AudioManager
+import android.net.Uri
 import android.view.Surface
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.logging.DiagnosticLog
@@ -235,6 +236,32 @@ class MpvPlayerEngine(
             }
             _state.update { it.copy(selectedSubtitleTrack = track) }
         }
+    }
+
+    override fun addExternalSubtitle(stream: PlaybackStream): Boolean {
+        if (released.get()) return false
+        post {
+            currentPlan = currentPlan?.let { active ->
+                if (active.subtitleStreams.any { it.embyIndex == stream.embyIndex }) {
+                    active
+                } else {
+                    active.copy(subtitleStreams = active.subtitleStreams + stream)
+                }
+            }
+            pendingSubtitleStreamIndex = stream.embyIndex
+            val b = bridge ?: return@post
+            if (!initialized || phase != LoadPhase.LOADED) return@post
+            val rawUrl = stream.deliveryUrl ?: return@post
+            val path = if (rawUrl.startsWith("file:")) {
+                runCatching { Uri.parse(rawUrl).path }.getOrNull() ?: rawUrl
+            } else {
+                rawUrl
+            }
+            val rc = safeCommand(b, "sub-add", path, "auto")
+            DiagnosticLog.i(TAG, "sub-add online gen=$loadGeneration ok=${rc == 0}")
+            if (rc == 0) readTrackList(b, loadGeneration)
+        }
+        return true
     }
 
     override fun setPlaybackSpeed(speed: Float) {
