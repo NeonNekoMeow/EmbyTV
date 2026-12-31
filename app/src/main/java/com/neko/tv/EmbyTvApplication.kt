@@ -36,8 +36,9 @@ class EmbyTvApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Install as early as possible so even startup crashes leave a sanitized report in
-        // app-private files/crash_logs/. Saving is synchronous and never blocks the crash path.
+        // Install as early as possible so even startup crashes leave a sanitized report in the
+        // user-accessible Download/EmbyTV/ directory (with app-private fallback). Saving is
+        // synchronous and never blocks the crash path.
         AndroidCrashLogging.install(this, sessionProvider)
         DiagnosticLog.i("App", "Neko ${BuildConfig.VERSION_NAME} started (debug=${BuildConfig.DEBUG})")
         // Hilt field injection has completed by the time onCreate runs.

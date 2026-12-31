@@ -201,6 +201,31 @@ class CrashLogTest {
     }
 
     @Test
+    fun fallbackSink_prefersPrimary_savesToFallbackWhenPrimaryFails_andReadsNewestAcrossBoth() {
+        val primaryDir = File(temp.root, "primary")
+        val fallbackDir = File(temp.root, "fallback")
+        val primary = CrashLogStore(primaryDir)
+        val fallback = CrashLogStore(fallbackDir)
+        val sink = FallbackCrashLogSink(primary, fallback)
+        val base = 1_700_000_000_000L
+
+        val savedPrimary = sink.save("primary report", base + 2_000L)
+        assertNotNull(savedPrimary)
+        assertTrue(File(savedPrimary!!.filePath).parentFile == primaryDir)
+        assertTrue(fallback.listCrashLogs().isEmpty())
+
+        val failingPrimary = object : CrashLogSink {
+            override fun save(content: String, timestampMillis: Long): CrashLogSaved? = null
+            override fun latestCrash(): CrashLogSnapshot? = null
+        }
+        val fallbackOnly = FallbackCrashLogSink(failingPrimary, fallback)
+        val savedFallback = fallbackOnly.save("fallback report", base + 1_000L)
+        assertNotNull(savedFallback)
+        assertTrue(File(savedFallback!!.filePath).parentFile == fallbackDir)
+        assertEquals("primary report", fallbackOnly.latestCrash()!!.content)
+    }
+
+    @Test
     fun install_isIdempotent_andRestoresPreviousHandler() {
         val original = Thread.getDefaultUncaughtExceptionHandler()
         try {

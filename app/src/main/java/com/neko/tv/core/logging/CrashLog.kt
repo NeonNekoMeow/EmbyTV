@@ -15,6 +15,40 @@ data class CrashLogSaved(
     val byteCount: Long,
 )
 
+/** A previously persisted crash report read back for export. */
+data class CrashLogSnapshot(
+    val name: String,
+    val content: String,
+)
+
+/**
+ * Storage backend for synchronously saved crash reports. Implementations must never throw from
+ * [save] (a failing crash-log write must never mask the original crash).
+ */
+interface CrashLogSink {
+    fun save(content: String, timestampMillis: Long): CrashLogSaved?
+
+    /** Newest readable crash report, or null when none exists. */
+    fun latestCrash(): CrashLogSnapshot?
+}
+
+/**
+ * Saves to [primary] and only falls back to [fallback] when the primary sink fails (e.g. the
+ * MediaStore provider is unavailable during an early-boot crash). Readers pick the newest report
+ * across both sinks, so pre-upgrade app-private crash logs are still exported.
+ */
+class FallbackCrashLogSink(
+    private val primary: CrashLogSink,
+    private val fallback: CrashLogSink,
+) : CrashLogSink {
+    override fun save(content: String, timestampMillis: Long): CrashLogSaved? =
+        primary.save(content, timestampMillis) ?: fallback.save(content, timestampMillis)
+
+    override fun latestCrash(): CrashLogSnapshot? =
+        listOfNotNull(primary.latestCrash(), fallback.latestCrash())
+            .maxByOrNull { it.name }
+}
+
 /**
  * Pure formatter for crash reports written synchronously by [CrashUncaughtExceptionHandler].
  *
@@ -90,20 +124,20 @@ object CrashLogFormatter {
 }
 
 /**
- * Persists crash reports synchronously under app-private storage and keeps only the newest
+ * Persists crash reports synchronously as plain files in [directory] and keeps only the newest
  * [maxFiles] files. All I/O failures are swallowed: saving a crash log must never interfere with
  * the original crash handling.
  */
 class CrashLogStore(
     private val directory: File,
     private val maxFiles: Int = DEFAULT_MAX_FILES,
-) {
+) : CrashLogSink {
     init {
         require(maxFiles > 0) { "maxFiles must be > 0" }
     }
 
     /** Writes [content] synchronously and prunes old files; returns null if writing failed. */
-    fun save(content: String, timestampMillis: Long): CrashLogSaved? {
+    override fun save(content: String, timestampMillis: Long): CrashLogSaved? {
         return try {
             if (!directory.exists() && !directory.mkdirs()) return null
             val file = File(directory, CrashLogFormatter.fileName(timestampMillis))
@@ -140,6 +174,16 @@ class CrashLogStore(
 
     fun latest(): File? = listCrashLogs().firstOrNull()
 
+    override fun latestCrash(): CrashLogSnapshot? {
+        val file = latest() ?: return null
+        val content = try {
+            file.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            null
+        }
+        return if (content.isNullOrBlank()) null else CrashLogSnapshot(file.name, content)
+    }
+
     private fun prune() {
         runCatching {
             listCrashLogs().drop(maxFiles).forEach { file ->
@@ -168,7 +212,7 @@ class CrashLogStore(
  */
 class CrashUncaughtExceptionHandler(
     private val previous: Thread.UncaughtExceptionHandler?,
-    private val store: CrashLogStore,
+    private val store: CrashLogSink,
     private val clock: () -> Long = System::currentTimeMillis,
     private val buildReport: (timestampMillis: Long, threadName: String, throwable: Throwable) -> String,
 ) : Thread.UncaughtExceptionHandler {
@@ -203,20 +247,19 @@ class CrashUncaughtExceptionHandler(
  * Appends the newest stored crash report to an explicit "导出日志" export. The stored report is
  * sanitized again for defense in depth. Returns [baseContent] unchanged when no crash log exists.
  */
-fun appendLatestCrashLog(baseContent: String, store: CrashLogStore): String {
-    val crashFile = store.latest() ?: return baseContent
-    val crashText = try {
-        crashFile.readText(Charsets.UTF_8)
-    } catch (_: Throwable) {
-        null
-    }
-    if (crashText.isNullOrBlank()) return baseContent
+fun appendLatestCrashLog(baseContent: String, store: CrashLogSink): String =
+    appendLatestCrashLog(baseContent, store.latestCrash())
+
+fun appendLatestCrashLog(baseContent: String, crash: CrashLogSnapshot?): String {
+    if (crash == null) return baseContent
+    val crashText = crash.content
+    if (crashText.isBlank()) return baseContent
     val safeCrashText = LogRedactor.sanitizeText(crashText).trimEnd('\n')
     return buildString {
         append(baseContent)
         if (!baseContent.endsWith("\n")) appendLine()
         appendLine()
-        appendLine("---- Last Crash (${crashFile.name}) ----")
+        appendLine("---- Last Crash (${crash.name}) ----")
         appendLine(safeCrashText)
     }
 }
@@ -229,7 +272,7 @@ object CrashLogSaver {
      */
     @Synchronized
     fun install(
-        filesDir: File,
+        store: CrashLogSink,
         clock: () -> Long = System::currentTimeMillis,
         buildReport: (timestampMillis: Long, threadName: String, throwable: Throwable) -> String,
     ): CrashUncaughtExceptionHandler {
@@ -237,11 +280,18 @@ object CrashLogSaver {
         if (current is CrashUncaughtExceptionHandler) return current
         val handler = CrashUncaughtExceptionHandler(
             previous = current,
-            store = CrashLogStore.forFilesDir(filesDir),
+            store = store,
             clock = clock,
             buildReport = buildReport,
         )
         Thread.setDefaultUncaughtExceptionHandler(handler)
         return handler
     }
+
+    fun install(
+        filesDir: File,
+        clock: () -> Long = System::currentTimeMillis,
+        buildReport: (timestampMillis: Long, threadName: String, throwable: Throwable) -> String,
+    ): CrashUncaughtExceptionHandler =
+        install(CrashLogStore.forFilesDir(filesDir), clock, buildReport)
 }

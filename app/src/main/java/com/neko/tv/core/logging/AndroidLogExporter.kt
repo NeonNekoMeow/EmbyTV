@@ -55,7 +55,7 @@ class AndroidLogExporter @Inject constructor(
             // handler) so users can share a crash with one explicit export.
             val content = appendLatestCrashLog(
                 baseContent = diagnosticContent,
-                store = CrashLogStore.forFilesDir(context.filesDir),
+                store = AndroidCrashLogging.crashLogSink(context),
             )
             val bytes = content.toByteArray(Charsets.UTF_8)
             val fileName = DiagnosticLogFormatter.fileName(exportedAt)
