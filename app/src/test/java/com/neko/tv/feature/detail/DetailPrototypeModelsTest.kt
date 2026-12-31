@@ -119,9 +119,9 @@ class DetailPrototypeModelsTest {
             DetailFocusPosition(DetailFocusArea.EPISODES, 0),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.SEASON, 0), DetailDirection.DOWN, areas, counts, 0, 0),
         )
-        // Horizontal movement inside episodes clamps without wrapping.
+        // Horizontal movement inside episodes moves linearly and clamps without wrapping.
         assertEquals(
-            DetailFocusPosition(DetailFocusArea.EPISODES, 4),
+            DetailFocusPosition(DetailFocusArea.EPISODES, 5),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.EPISODES, 4), DetailDirection.RIGHT, areas, counts, 0, 0),
         )
         assertEquals(
