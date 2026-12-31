@@ -257,6 +257,11 @@ class SettingsTest {
         withTimeout(5_000L) {
             manager.authState.first { it is AuthState.Unauthenticated }
         }
+        // Wait for confirmLogout's finally block (which also clears the in-memory image cache
+        // after SessionManager.logout() returns) before asserting its side effects.
+        withTimeout(5_000L) {
+            viewModel.uiState.first { !it.isLoggingOut && !it.showLogoutConfirm }
+        }
         assertEquals(1, dispatcher.count("/Sessions/Logout"))
         assertNull(store.session)
         assertEquals("device-uuid-1234", store.deviceId)
