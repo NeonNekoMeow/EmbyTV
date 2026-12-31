@@ -38,12 +38,15 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.items
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
+import com.neko.tv.core.designsystem.icon.LucideIcons
+import com.neko.tv.core.designsystem.icon.errorIconFor
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.detail.DetailItem
@@ -133,6 +136,7 @@ fun DetailScreen(
                 ) {
                     TvButton(
                         text = stringResource(R.string.detail_action_back),
+                        icon = LucideIcons.ArrowLeft,
                         onClick = onBack,
                         modifier = Modifier.width(200.dp),
                     )
@@ -281,6 +285,7 @@ private fun DetailContent(
         }
         TvButton(
             text = playLabel,
+            icon = LucideIcons.Play,
             onClick = { onPlay(item.id, item.primaryMediaSourceId) },
             modifier = Modifier.focusRequester(playFocus),
         )
@@ -292,6 +297,7 @@ private fun DetailContent(
                     R.string.detail_action_mark_played
                 },
             ),
+            icon = if (item.userData.played) LucideIcons.Circle else LucideIcons.CircleCheck,
             onClick = onPlayedClick,
             enabled = !uiState.playedInFlight,
         )
@@ -303,6 +309,7 @@ private fun DetailContent(
                     R.string.detail_action_add_favorite
                 },
             ),
+            icon = if (item.userData.isFavorite) LucideIcons.HeartOff else LucideIcons.Heart,
             onClick = onFavoriteClick,
             enabled = !uiState.favoriteInFlight,
         )
@@ -482,6 +489,13 @@ private fun DetailErrorBody(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start,
     ) {
+        Icon(
+            imageVector = errorIconFor(error.name),
+            contentDescription = null,
+            tint = LocalTvPalette.current.onSurfaceMuted,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.detail_error_title),
             color = LocalTvPalette.current.onSurface,
@@ -497,6 +511,7 @@ private fun DetailErrorBody(
         Spacer(Modifier.height(20.dp))
         TvButton(
             text = stringResource(R.string.detail_retry),
+            icon = LucideIcons.RotateCcw,
             onClick = onRetry,
             modifier = Modifier.focusRequester(retryFocus),
         )

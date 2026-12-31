@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
@@ -77,12 +78,14 @@ import androidx.media3.ui.SubtitleView
 import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.items
 import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvOverscan
 import com.neko.tv.core.designsystem.component.TvScreen
+import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.theme.EmbyTvColors
 import com.neko.tv.core.player.EngineConfigMappers
@@ -265,6 +268,7 @@ fun PlayerScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         TvButton(
                             text = stringResource(R.string.player_skip_intro),
+                            icon = PhosphorBoldIcons.SkipForward,
                             onClick = viewModel::skipIntro,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -676,6 +680,7 @@ private fun PlayerControls(
         ) {
             TvButton(
                 text = stringResource(R.string.player_rewind_15s),
+                icon = PhosphorBoldIcons.Rewind,
                 onClick = { viewModel.previewSeekBy(-uiState.seekStepMs) },
                 enabled = uiState.seekEnabled,
             )
@@ -685,12 +690,14 @@ private fun PlayerControls(
                 } else {
                     stringResource(R.string.player_play)
                 },
+                icon = if (uiState.isPlaying) PhosphorBoldIcons.Pause else PhosphorBoldIcons.Play,
                 onClick = viewModel::togglePlayPause,
                 enabled = !uiState.isBusyReloading,
                 modifier = Modifier.focusRequester(playPauseFocus),
             )
             TvButton(
                 text = stringResource(R.string.player_forward_15s),
+                icon = PhosphorBoldIcons.FastForward,
                 onClick = { viewModel.previewSeekBy(uiState.seekStepMs) },
                 enabled = uiState.seekEnabled,
             )
@@ -700,6 +707,7 @@ private fun PlayerControls(
                 } else {
                     stringResource(R.string.player_switch_to_media3)
                 },
+                icon = PhosphorBoldIcons.GearSix,
                 onClick = viewModel::switchEngine,
                 enabled = !uiState.isBusyReloading,
             )
@@ -714,6 +722,7 @@ private fun PlayerControls(
         ) {
             MenuButton(
                 text = stringResource(R.string.player_menu_tracks),
+                icon = PhosphorBoldIcons.MusicNotes,
                 onClick = {
                     onMenuOpened(PlayerMenu.TRACKS)
                     viewModel.openMenu(PlayerMenu.TRACKS)
@@ -723,6 +732,7 @@ private fun PlayerControls(
             )
             MenuButton(
                 text = stringResource(R.string.player_menu_speed_resize),
+                icon = PhosphorBoldIcons.Gauge,
                 onClick = {
                     onMenuOpened(PlayerMenu.SPEED_RESIZE)
                     viewModel.openMenu(PlayerMenu.SPEED_RESIZE)
@@ -733,6 +743,7 @@ private fun PlayerControls(
             if (uiState.isEpisode) {
                 MenuButton(
                     text = stringResource(R.string.player_menu_episodes),
+                    icon = PhosphorBoldIcons.FilmStrip,
                     onClick = {
                         onMenuOpened(PlayerMenu.EPISODES)
                         viewModel.openMenu(PlayerMenu.EPISODES)
@@ -744,6 +755,7 @@ private fun PlayerControls(
             if (uiState.chapters.isNotEmpty()) {
                 MenuButton(
                     text = stringResource(R.string.player_menu_chapters),
+                    icon = PhosphorBoldIcons.Bookmarks,
                     onClick = {
                         onMenuOpened(PlayerMenu.CHAPTERS)
                         viewModel.openMenu(PlayerMenu.CHAPTERS)
@@ -786,6 +798,7 @@ private fun MenuButton(
     onClick: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
 ) {
     Box(
         modifier = modifier
@@ -801,13 +814,26 @@ private fun MenuButton(
             .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (icon != null) 8.dp else 0.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -898,14 +924,29 @@ private fun PlayerMenuPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(panelTitleRes(uiState.openMenu)),
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val titleIcon = panelTitleIcon(uiState.openMenu)
+                    if (titleIcon != null) {
+                        Icon(
+                            imageVector = titleIcon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(panelTitleRes(uiState.openMenu)),
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 MenuButton(
                     text = stringResource(R.string.player_menu_close),
+                    icon = PhosphorBoldIcons.X,
                     onClick = viewModel::closeMenu,
                     enabled = true,
                     modifier = Modifier.focusRequester(closeFocus),
@@ -948,6 +989,35 @@ private fun panelTitleRes(menu: PlayerMenu): Int = when (menu) {
     PlayerMenu.NONE -> R.string.player_title
 }
 
+private fun panelTitleIcon(menu: PlayerMenu): ImageVector? = when (menu) {
+    PlayerMenu.TRACKS -> PhosphorBoldIcons.MusicNotes
+    PlayerMenu.SPEED_RESIZE -> PhosphorBoldIcons.Gauge
+    PlayerMenu.EPISODES -> PhosphorBoldIcons.FilmStrip
+    PlayerMenu.CHAPTERS -> PhosphorBoldIcons.Bookmarks
+    PlayerMenu.NONE -> null
+}
+
+@Composable
+private fun PanelSectionHeader(text: String, icon: ImageVector) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = EmbyTvColors.OnSurfaceMuted,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = text,
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
 @Composable
 private fun TracksPanelBody(
     uiState: PlayerUiState,
@@ -969,11 +1039,9 @@ private fun TracksPanelBody(
         contentPadding = PaddingValues(bottom = 12.dp),
     ) {
         item(key = "audio-header") {
-            Text(
+            PanelSectionHeader(
                 text = stringResource(R.string.player_menu_audio),
-                color = EmbyTvColors.OnSurfaceMuted,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                icon = PhosphorBoldIcons.MusicNotes,
             )
         }
         items(
@@ -996,11 +1064,9 @@ private fun TracksPanelBody(
         }
         item(key = "subtitle-header") {
             Spacer(Modifier.height(4.dp))
-            Text(
+            PanelSectionHeader(
                 text = stringResource(R.string.player_menu_subtitles),
-                color = EmbyTvColors.OnSurfaceMuted,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                icon = PhosphorBoldIcons.Subtitles,
             )
         }
         item(key = "subtitle-off") {
@@ -1060,11 +1126,9 @@ private fun SpeedResizePanelBody(
 ) {
     var firstAssigned by remember { mutableStateOf(false) }
     Column {
-        Text(
+        PanelSectionHeader(
             text = stringResource(R.string.player_menu_speed),
-            color = EmbyTvColors.OnSurfaceMuted,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            icon = PhosphorBoldIcons.Gauge,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1089,11 +1153,9 @@ private fun SpeedResizePanelBody(
             }
         }
         Spacer(Modifier.height(20.dp))
-        Text(
+        PanelSectionHeader(
             text = stringResource(R.string.player_menu_resize),
-            color = EmbyTvColors.OnSurfaceMuted,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            icon = PhosphorBoldIcons.FrameCorners,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1247,12 +1309,16 @@ private fun PanelRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (selected) 8.dp else 0.dp),
+        ) {
             if (selected) {
-                Text(
-                    text = "● ",
-                    color = Color.White,
-                    fontSize = 14.sp,
+                Icon(
+                    imageVector = PhosphorBoldIcons.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
                 )
             }
             Text(
@@ -1314,12 +1380,14 @@ private fun NextEpisodeCard(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MenuButton(
                 text = stringResource(R.string.player_next_episode_play_now),
+                icon = PhosphorBoldIcons.SkipForward,
                 onClick = viewModel::confirmNextEpisode,
                 enabled = true,
                 modifier = Modifier.focusRequester(playNextFocus),
             )
             MenuButton(
                 text = stringResource(R.string.player_next_episode_cancel),
+                icon = PhosphorBoldIcons.X,
                 onClick = viewModel::cancelNextEpisodePrompt,
                 enabled = true,
                 modifier = Modifier.focusRequester(cancelFocus),
@@ -1369,17 +1437,20 @@ private fun PlayerErrorState(
                 text = stringResource(
                     if (uiState.isRetrying) R.string.player_retrying else R.string.player_retry,
                 ),
+                icon = PhosphorBoldIcons.ArrowsClockwise,
                 onClick = viewModel::retry,
                 enabled = !uiState.isRetrying,
                 modifier = Modifier.focusRequester(retryFocus),
             )
             TvButton(
                 text = stringResource(R.string.player_switch_engine_play),
+                icon = PhosphorBoldIcons.GearSix,
                 onClick = viewModel::switchEngine,
                 enabled = !uiState.isSwitchingEngine,
             )
             TvButton(
                 text = stringResource(R.string.player_back),
+                icon = PhosphorBoldIcons.ArrowLeft,
                 onClick = onBack,
                 enabled = true,
                 modifier = Modifier.focusRequester(backFocus),

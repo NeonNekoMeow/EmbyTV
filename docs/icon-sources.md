@@ -1,0 +1,73 @@
+# 图标来源与使用说明
+
+本应用不引入 `material-icons-extended`，也不在运行时下载任何图标资源。所有新增界面图标均从官方仓库离线转为本地 `ImageVector`（`app/src/main/java/com/neko/tv/core/designsystem/icon/`），体积仅为所需路径。
+
+## 图标集与版本
+
+| 图标集 | 版本 / 来源 | 许可 | 本地实现 | 用途 |
+|---|---|---|---|---|
+| Lucide | v0.468.0（tag `0.468.0`，commit `f12b0de177fbc2a6795e99be065887e72b237123`），<https://github.com/lucide-icons/lucide> / <https://lucide.dev> | ISC（`app/src/main/assets/licenses/LUCIDE_LICENSE.txt`） | `core/designsystem/icon/LucideIcons.kt` | 首页、详情、媒体库、搜索、会话恢复等非原型图标 |
+| Phosphor Bold | `phosphor-icons/core`（commit `2b75f3ad12b420c9504ef05df8d2564a28f8500e`），<https://github.com/phosphor-icons/core> / <https://phosphoricons.com> | MIT（`app/src/main/assets/licenses/PHOSPHOR_LICENSE.txt`） | `core/designsystem/icon/PhosphorBoldIcons.kt` | 播放器控制层、菜单、下一集提示与播放器错误页 |
+| HarmonyOS Sans SC | 见 `assets/licenses/HARMONYOS_SANS_LICENSE.txt` | HarmonyOS Sans Fonts License Agreement | `core/designsystem/theme/Type.kt` | 全应用字体（非图标） |
+
+转换约定：
+
+- Lucide 官方 SVG 为 24×24 viewport、`fill="none"`、`stroke="currentColor"`、`stroke-width="2"`、`stroke-linecap="round"`、`stroke-linejoin="round"`；转为 `ImageVector` 后保留 `fill = null`、`stroke = SolidColor(Color.White)`、`strokeLineWidth = 2f`、`StrokeCap.Round`、`StrokeJoin.Round`，由 `Icon(tint = ...)` 统一着色。
+- Phosphor Bold 官方 SVG 为 256×256 viewport、`fill="currentColor"`；转为 `ImageVector` 后保留 256 viewport 与原 fill path，以 `SolidColor(Color.White)` 作为 fill 并通过 `Icon(tint = ...)` 着色。
+- 未指定颜色的图标均继承 `LocalTvPalette.current` / `MaterialTheme.colorScheme`，不存在硬编码蓝色；所有图标尺寸控制在 16–24dp（状态/空态图形除外，为 40–56dp），不改变按钮最小高度、焦点框与 overscan。
+
+## 盘点与替换清单
+
+| 页面 : 控件 | 原来源 | 新图标集 / 名称 |
+|---|---|---|
+| 首页顶栏 : 刷新 | 纯文本 | Lucide `RefreshCw`（`refresh-cw`） |
+| 首页顶栏 : 搜索 | 纯文本 | Lucide `Search`（`search`） |
+| 首页顶栏 : 设置 | 纯文本 | Lucide `Settings`（`settings`） |
+| 首页顶栏 : 退出登录 | 纯文本 | Lucide `LogOut`（`log-out`） |
+| 首页错误 : 重试按钮 | 纯文本 | Lucide `RotateCcw`（`rotate-ccw`） |
+| 首页错误 : 状态图标 | 无 | Lucide `WifiOff` / `Timer` / `ShieldAlert` / `ServerCrash` / `FileQuestion` / `CircleAlert`（按错误类型） |
+| 首页空状态 | 纯文本 | Lucide `Film`（`film`） |
+| 详情页 : 返回 | 纯文本 | Lucide `ArrowLeft`（`arrow-left`） |
+| 详情页 : 播放 / 继续播放 | 纯文本 | Lucide `Play`（`play`） |
+| 详情页 : 标为已看 / 标为未看 | 纯文本 | Lucide `CircleCheck`（`circle-check`） / `Circle`（`circle`） |
+| 详情页 : 收藏 / 取消收藏 | 纯文本 | Lucide `Heart`（`heart`） / `HeartOff`（`heart-off`） |
+| 详情页错误 : 重试 / 状态图标 | 纯文本 / 无 | Lucide `RotateCcw` / `errorIconFor(...)` |
+| 媒体库 : 返回 | 纯文本 | Lucide `ArrowLeft` |
+| 媒体库 : 搜索 | 纯文本 | Lucide `Search` |
+| 媒体库空状态 / 错误 | 纯文本 / 无 | Lucide `Film` / `errorIconFor(...)` + `RotateCcw` |
+| 搜索页 : 返回 | 纯文本 | Lucide `ArrowLeft` |
+| 搜索页 : 搜索输入框前导图标 | 无 | Lucide `Search` |
+| 搜索页 : 清空按钮（新增，D-pad 可聚焦） | 无 | Lucide `X`（`x`） |
+| 搜索页 : 最近搜索标题 | 纯文本 | Lucide `History`（`history`） |
+| 搜索页 : 空结果 / 输入提示 | 纯文本 | Lucide `SearchX`（`search-x`） / `Search` |
+| 搜索页错误 : 重试 / 状态图标 | 纯文本 / 无 | Lucide `RotateCcw` / `errorIconFor(...)` |
+| 会话恢复错误 : 状态图标 / 重试 | 无 / 纯文本 | Lucide `errorIconFor(...)` / `RotateCcw` |
+| 播放器 : 跳过片头 | 纯文本 | Phosphor Bold `SkipForward` |
+| 播放器 : 快退 15s / 快进 15s | 纯文本 | Phosphor Bold `Rewind` / `FastForward` |
+| 播放器 : 播放 / 暂停 | 纯文本 | Phosphor Bold `Play` / `Pause` |
+| 播放器 : 切换内核 | 纯文本 | Phosphor Bold `GearSix` |
+| 播放器菜单 : 音轨 / 字幕 | 纯文本 | Phosphor Bold `MusicNotes` |
+| 播放器菜单 : 倍速 / 画面 | 纯文本 | Phosphor Bold `Gauge` |
+| 播放器菜单 : 选集 / 章节 | 纯文本 | Phosphor Bold `FilmStrip` / `Bookmarks` |
+| 播放器菜单面板 : 标题 / 关闭 | 纯文本 | Phosphor Bold 对应标题图标 / `X` |
+| 播放器轨道面板 : 音轨分组 / 字幕分组 | 纯文本 | Phosphor Bold `MusicNotes` / `Subtitles` |
+| 播放器倍速画面面板 : 倍速分组 / 画面分组 | 纯文本 | Phosphor Bold `Gauge` / `FrameCorners` |
+| 播放器轨道/选集/章节列表 : 当前选中标记 | 文本符 `●` | Phosphor Bold `Check` |
+| 播放器下一集提示 : 立即播放 / 取消 | 纯文本 | Phosphor Bold `SkipForward` / `X` |
+| 播放器错误页 : 重试 / 切换内核播放 / 返回 | 纯文本 | Phosphor Bold `ArrowsClockwise` / `GearSix` / `ArrowLeft` |
+
+说明：当前播放器 UI 没有独立的“停止”“上一集”按钮，因此未新增对应功能控件，也未引入未使用的 Phosphor `Stop`/`SkipBack` 图片资源；`PhosphorBoldIcons` 仅包含实际使用的 16 个 Bold 图标。若后续加入停止/上一集按钮，从同一官方 Phosphor Bold 图标集补充即可。
+
+## 保持不变的原型图标
+
+以下图标与 HTML 原型 1:1 对应，**未做任何替换**：
+
+- 设置页侧栏 8 个线性 SVG：`SettingsHtmlIcons.Playback / Video / Audio / Subtitles / Ui / Network / Account / About`，以及选区箭头 `Chev`、对勾 `Check`（`feature/settings/SettingsHtmlComponents.kt`）。
+- 登录页 `LoginIcons.kt`：`EmbyLogo`、`Server`、`User`、`Lock`、`Check`、`Warning`，以及登录页 HTML 原型中的全部手写图标/品牌渐变头像。
+- 设置页 HTML 原型专用的本地 `ImageVector` 与头像品牌渐变。
+- 启动图标 `ic_launcher_foreground.xml` 与 TV banner `tv_banner.png`。
+
+## 删除/清理
+
+- 播放器 `PanelRow` 的文本圆点 `●` 被 Phosphor Bold `Check` 取代，无残留旧文本符号。
+- 未引入任何旧图标资源；`app/src/main/res/drawable/` 仅保留启动图标，无未引用的 drawable 文件。

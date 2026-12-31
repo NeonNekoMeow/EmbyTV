@@ -183,6 +183,7 @@
     <string name="search_filter_movie">Movies</string>
     <string name="search_filter_series">Series</string>
     <string name="search_retry">Retry</string>
+    <string name="search_action_clear">Clear</string>
     <string name="search_error_title">Search failed</string>
     <string name="search_error_timeout">Server connection timed out. Check your network and try again.</string>
     <string name="search_error_unreachable">Cannot connect to the server. Check your network and try again.</string>
@@ -537,7 +538,7 @@
     <string name="settings_update_body">Current version %1$s. No online update source is configured; sideload a new APK with adb install -r.</string>
     <string name="settings_licenses_action_title">Open-source licenses</string>
     <string name="settings_licenses_title">Open-source licenses</string>
-    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore (Apache-2.0); libmpv-android binding and mpv itself (GPL-2.0+); HarmonyOS Sans fonts (HarmonyOS Sans Fonts License Agreement, © Huawei Device Co., Ltd., full text in assets/licenses/HARMONYOS_SANS_LICENSE.txt).</string>
+    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore (Apache-2.0); libmpv-android binding and mpv itself (GPL-2.0+); HarmonyOS Sans fonts (HarmonyOS Sans Fonts License Agreement, © Huawei Device Co., Ltd., full text in assets/licenses/HARMONYOS_SANS_LICENSE.txt); UI icons from Lucide (ISC) and Phosphor Bold (MIT), full texts in assets/licenses/LUCIDE_LICENSE.txt and PHOSPHOR_LICENSE.txt.</string>
     <string name="settings_export_logs_title">Export logs</string>
     <string name="settings_clear_image_cache_title">Clear image cache</string>
     <string name="settings_logout_title">Sign out</string>

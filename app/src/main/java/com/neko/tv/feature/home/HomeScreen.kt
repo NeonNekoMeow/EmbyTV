@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,12 +55,15 @@ import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.items
 import androidx.tv.foundation.lazy.list.itemsIndexed
 import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
+import com.neko.tv.core.designsystem.icon.LucideIcons
+import com.neko.tv.core.designsystem.icon.errorIconFor
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.home.HomeItem
@@ -408,6 +413,7 @@ private fun HomeTopBar(
                         R.string.home_action_refresh
                     },
                 ),
+                icon = LucideIcons.RefreshCw,
                 onClick = onRefreshClick,
                 enabled = !uiState.isRefreshing && !uiState.isLoading,
                 onFocused = onTopBarFocused,
@@ -417,6 +423,7 @@ private fun HomeTopBar(
             )
             TopBarButton(
                 text = stringResource(R.string.home_action_search),
+                icon = LucideIcons.Search,
                 onClick = onOpenSearch,
                 enabled = true,
                 onFocused = onTopBarFocused,
@@ -424,6 +431,7 @@ private fun HomeTopBar(
             )
             TopBarButton(
                 text = stringResource(R.string.home_action_settings),
+                icon = LucideIcons.Settings,
                 onClick = onSettingsClick,
                 enabled = true,
                 onFocused = onTopBarFocused,
@@ -437,6 +445,7 @@ private fun HomeTopBar(
                         R.string.home_action_logout
                     },
                 ),
+                icon = LucideIcons.LogOut,
                 onClick = onLogoutClick,
                 enabled = !uiState.isLoggingOut,
                 onFocused = onTopBarFocused,
@@ -449,6 +458,7 @@ private fun HomeTopBar(
 @Composable
 private fun TopBarButton(
     text: String,
+    icon: ImageVector,
     onClick: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
@@ -469,18 +479,30 @@ private fun TopBarButton(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = if (enabled) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val contentColor = if (enabled) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -512,6 +534,13 @@ private fun HomeErrorBody(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start,
     ) {
+        Icon(
+            imageVector = errorIconFor(error.name),
+            contentDescription = null,
+            tint = LocalTvPalette.current.onSurfaceMuted,
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(Modifier.height(14.dp))
         Text(
             text = stringResource(R.string.home_error_title),
             color = MaterialTheme.colorScheme.onBackground,
@@ -527,6 +556,7 @@ private fun HomeErrorBody(
         Spacer(Modifier.height(24.dp))
         TvButton(
             text = stringResource(R.string.home_retry),
+            icon = LucideIcons.RotateCcw,
             onClick = onRetryClick,
             modifier = Modifier
                 .width(220.dp)
@@ -542,6 +572,13 @@ private fun HomeEmptyBody() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start,
     ) {
+        Icon(
+            imageVector = LucideIcons.Film,
+            contentDescription = null,
+            tint = LocalTvPalette.current.onSurfaceMuted,
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(Modifier.height(14.dp))
         Text(
             text = stringResource(R.string.home_empty_title),
             color = MaterialTheme.colorScheme.onBackground,

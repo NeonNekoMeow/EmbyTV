@@ -183,6 +183,7 @@
     <string name="search_filter_movie">映画</string>
     <string name="search_filter_series">シリーズ</string>
     <string name="search_retry">再試行</string>
+    <string name="search_action_clear">クリア</string>
     <string name="search_error_title">検索に失敗しました</string>
     <string name="search_error_timeout">サーバーへの接続がタイムアウトしました。ネットワークを確認して再試行してください。</string>
     <string name="search_error_unreachable">サーバーに接続できません。ネットワークを確認して再試行してください。</string>
@@ -535,7 +536,7 @@
     <string name="settings_update_body">現在のバージョンは %1$s です。オンライン更新元が設定されていないため、adb install -r で新しい APK をサイドロードしてください。</string>
     <string name="settings_licenses_action_title">オープンソースライセンス</string>
     <string name="settings_licenses_title">オープンソースライセンス</string>
-    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）、libmpv-android バインディングと mpv 本体（GPL-2.0+）、HarmonyOS Sans フォント（HarmonyOS Sans Fonts License Agreement、© Huawei Device Co., Ltd.、全文は assets/licenses/HARMONYOS_SANS_LICENSE.txt）。</string>
+    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）、libmpv-android バインディングと mpv 本体（GPL-2.0+）、HarmonyOS Sans フォント（HarmonyOS Sans Fonts License Agreement、© Huawei Device Co., Ltd.、全文は assets/licenses/HARMONYOS_SANS_LICENSE.txt）、UI アイコンは Lucide（ISC）と Phosphor Bold（MIT）に由来し、全文は assets/licenses/LUCIDE_LICENSE.txt、PHOSPHOR_LICENSE.txt にあります。</string>
     <string name="settings_export_logs_title">ログをエクスポート</string>
     <string name="settings_clear_image_cache_title">画像キャッシュを消去</string>
     <string name="settings_logout_title">現在のアカウントからログアウト</string>

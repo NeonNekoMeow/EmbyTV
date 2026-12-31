@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,12 +33,15 @@ import androidx.tv.foundation.lazy.grid.TvGridCells
 import androidx.tv.foundation.lazy.grid.TvLazyVerticalGrid
 import androidx.tv.foundation.lazy.grid.itemsIndexed
 import androidx.tv.foundation.lazy.grid.rememberTvLazyGridState
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvPosterCard
 import com.neko.tv.core.designsystem.component.TvScreen
+import com.neko.tv.core.designsystem.icon.LucideIcons
+import com.neko.tv.core.designsystem.icon.errorIconFor
 import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.network.EmbyImageUrlBuilder
@@ -127,6 +131,7 @@ fun LibraryScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TvButton(
                         text = stringResource(R.string.detail_action_back),
+                        icon = LucideIcons.ArrowLeft,
                         onClick = onBack,
                         modifier = Modifier.width(200.dp),
                     )
@@ -142,6 +147,7 @@ fun LibraryScreen(
                 }
                 TvButton(
                     text = stringResource(R.string.library_action_search),
+                    icon = LucideIcons.Search,
                     onClick = onOpenSearch,
                     modifier = Modifier.width(200.dp),
                 )
@@ -249,11 +255,20 @@ private fun LibraryLoadingBody() {
 @Composable
 private fun LibraryEmptyBody() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            text = stringResource(R.string.library_empty),
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 20.sp,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = LucideIcons.Film,
+                contentDescription = null,
+                tint = LocalTvPalette.current.onSurfaceMuted,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.library_empty),
+                color = LocalTvPalette.current.onSurfaceMuted,
+                fontSize = 20.sp,
+            )
+        }
     }
 }
 
@@ -264,6 +279,13 @@ private fun LibraryErrorBody(error: com.neko.tv.core.library.LibraryLoadError, o
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start,
     ) {
+        Icon(
+            imageVector = errorIconFor(error.name),
+            contentDescription = null,
+            tint = LocalTvPalette.current.onSurfaceMuted,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.library_error_title),
             color = LocalTvPalette.current.onSurface,
@@ -277,7 +299,11 @@ private fun LibraryErrorBody(error: com.neko.tv.core.library.LibraryLoadError, o
             fontSize = 18.sp,
         )
         Spacer(Modifier.height(20.dp))
-        TvButton(text = stringResource(R.string.library_retry), onClick = onRetry)
+        TvButton(
+            text = stringResource(R.string.library_retry),
+            icon = LucideIcons.RotateCcw,
+            onClick = onRetry,
+        )
     }
 }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -20,12 +21,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.auth.AuthError
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
+import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.theme.LocalTvPalette
 
 /** Shown during the one-shot cold-start token verification. */
@@ -75,6 +78,14 @@ fun SessionRestoreErrorScreen(
         AuthError.Unreachable -> R.string.session_restore_error_network
         else -> R.string.session_restore_error_generic
     }
+    val statusIcon = when (error) {
+        AuthError.Timeout -> LucideIcons.Timer
+        AuthError.Unreachable -> LucideIcons.WifiOff
+        AuthError.NotEmbyServer, AuthError.ServerError -> LucideIcons.ServerCrash
+        AuthError.InvalidCredentials -> LucideIcons.ShieldAlert
+        AuthError.InvalidResponse -> LucideIcons.FileQuestion
+        else -> LucideIcons.CircleAlert
+    }
 
     TvScreen(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -85,7 +96,14 @@ fun SessionRestoreErrorScreen(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.6.sp,
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
+            Icon(
+                imageVector = statusIcon,
+                contentDescription = null,
+                tint = LocalTvPalette.current.onSurfaceMuted,
+                modifier = Modifier.size(56.dp),
+            )
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = stringResource(R.string.session_restore_error_title),
                 color = MaterialTheme.colorScheme.onBackground,
@@ -104,6 +122,7 @@ fun SessionRestoreErrorScreen(
             Spacer(Modifier.height(30.dp))
             TvButton(
                 text = stringResource(R.string.session_restore_retry),
+                icon = LucideIcons.RotateCcw,
                 onClick = onRetry,
                 modifier = Modifier
                     .width(280.dp)
