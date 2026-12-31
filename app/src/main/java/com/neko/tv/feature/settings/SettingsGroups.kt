@@ -695,7 +695,7 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
     val adminDisplay = stringResource(
         if (uiState.isAdmin) R.string.settings_role_admin else R.string.settings_role_user,
     )
-    val searchCount = uiState.recentSearches.size.toString()
+    val searchCount = uiState.recentSearches.size
     val searchCountDisplay = stringResource(R.string.settings_value_entries, searchCount)
     val loadingText = stringResource(R.string.settings_about_server_loading)
     val retryText = stringResource(R.string.settings_about_retry)
