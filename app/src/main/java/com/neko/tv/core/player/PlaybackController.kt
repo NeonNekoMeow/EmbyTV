@@ -411,6 +411,11 @@ class PlaybackController(
                 targetEngine.prepare(plan, resumePositionMs)
                 playingRequested = true
                 targetEngine.play()
+                if (isReload && targetEngine.state.value.isReady) {
+                    // The reloaded engine may already be READY without emitting a new snapshot
+                    // (e.g. same state values), so clear the reloading guard explicitly.
+                    _state.update { it.copy(isReloadingStream = false) }
+                }
                 if (!isReload) {
                     progressReporter.markPlayingStarted()
                     onNewItemPlanReady(request.itemId)
