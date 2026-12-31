@@ -1646,7 +1646,7 @@ class PlaybackController(
                         itemId = episodeId,
                         mediaSourceId = null,
                         currentEpisodeId = episodeId,
-                        title = episodeName.ifBlank { it.title },
+                        title = episodeName.ifBlank { current.title },
                         autoPlayNextEnabled = settings.autoPlayNext,
                         seekStepMs = settings.seekStepSeconds * 1000L,
                         playbackSpeed = settings.defaultSpeed,
