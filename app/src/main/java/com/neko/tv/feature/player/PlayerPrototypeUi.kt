@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.neko.tv.R
@@ -248,6 +249,7 @@ internal fun PlayerRoundButton(
     Box(
         modifier = modifier
             .size(metrics.d(76f))
+            .zIndex(if (focused) 3f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -313,6 +315,7 @@ internal fun PlayerControlButton(
     Box(
         modifier = modifier
             .size(buttonSize)
+            .zIndex(if (focused) 3f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale

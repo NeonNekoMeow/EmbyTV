@@ -69,19 +69,22 @@ class PlayerViewModel @Inject constructor(
                 _uiState.update { session.toUiState(previous) }
                 val blockingOverlay = session.openMenu != PlayerMenu.NONE ||
                     session.nextEpisodePrompt != null
+                val busyBuffering = session.isBuffering || session.isPreparing ||
+                    session.isReloadingStream || session.isTrackSwitching
                 // Only a play/pause transition (re)starts the inactivity timer here; position
                 // updates must not keep resetting it. wakeControls() restarts it on user input.
-                if (session.isPlaying && previous.controlsVisible && !blockingOverlay) {
+                // Paused, buffering/reloading, panels and the next-episode prompt never auto-hide.
+                if (session.isPlaying && previous.controlsVisible && !blockingOverlay && !busyBuffering) {
                     if (shouldScheduleAutoHideOnStateChange(
                             previousIsPlaying = previous.isPlaying,
                             currentIsPlaying = session.isPlaying,
                             controlsVisible = previous.controlsVisible,
                             blockingOverlay = blockingOverlay,
-                        )
+                        ) || (previous.isBuffering && !session.isBuffering)
                     ) {
                         scheduleAutoHide()
                     }
-                } else if (!session.isPlaying || blockingOverlay) {
+                } else if (!session.isPlaying || blockingOverlay || busyBuffering) {
                     autoHideJob?.cancel()
                     autoHideJob = null
                 }

@@ -1,0 +1,58 @@
+# 播放页 Apple TV 风格原型还原（feature/player）
+
+依据 `emby-player.html`（1920×1080 画布）重做 `PlayerScreen` 控制层；保留 Stage 5/6 的播放内核、字幕渲染、设置快照、网络上报与生命周期约定。
+
+## 1. 比例与安全区
+
+- `PlayerScreen` 根节点使用 `BoxWithConstraints`，按 `scale = min(maxWidth / 1920, maxHeight / 1080).coerceAtLeast(0.1)` 建立 `PlayerMetrics`（dp 比值；1080p@xhdpi 宽 960dp 时 scale = 0.5）。
+- 所有原型 px 尺寸经 `metrics.d(px)` / `metrics.s(px)` 换算为 dp/sp（46px → 23sp、88px → 44dp、800px → 400dp，4K 自动等比放大）。
+- 左右/上/下边距分别取 `max(48dp, 88px*scale)`、`max(32dp, 58px*scale)`、`max(32dp, 56px*scale)`，保证位于 `TvOverscan`（48dp/32dp）以内且不小于原型边距。
+- 根背景纯黑 `#000000`；设计令牌：`#F5F5F7` / `#101014`、白 62%/38%、黑 38%、`#36C95A`、`#FF5A52`/`#D92A22`、缓动 `cubic-bezier(0.22, 0.9, 0.26, 1)`，无蓝色。Compose 无 backdrop-filter，用半透明深色 + 1px 内描边近似，不使用 `RenderEffect`。
+- 所有动画读取 `LocalTvMotionEnabled`：关闭时全部时长 0ms 立即到位；显式 `TextStyle` 均携带 `HarmonyOsFontFamily`，时间/数值使用 `fontFeatureSettings = "tnum"`。
+
+## 2. UI 还原
+
+- 暂停遮罩：`!isPlaying && isReady && !isBuffering && !isPreparing && !isReloadingStream && error == null` 时显示 `rgba(0,0,0,.28)`，0.3s ease。
+- HUD：整层 0.3s 淡入淡出；隐藏时不可聚焦、不参与按键；顶部 360px / 底部 560px scrim。
+- 顶部栏（返回圆形按钮 76px / 标题 46px + 副标题 26px / 真实音轨徽章 / 播放信息圆形按钮 76px）；`fallbackNotice`、`unsupportedSubtitleHint`、ASS override 提示保留为标题下小字，全部来自 `strings.xml`。不显示无真实来源的分辨率/HDR/Audio 徽章。
+- 底部栏：`正在播放/已暂停 · <b>当前标题</b>`（`buildAnnotatedString`）、当前/总时长、60px 进度条（轨道 10→14px、knob 26px→1.3× + 18% 光晕）、居中 5 个圆形按钮（播放/暂停主按钮 108px/46px，其余 88px/36px，间距 26px，`zIndex` 聚焦置顶）。图标全部来自本地 `PhosphorBoldIcons`（补充 `CaretLeft`、`Info`、`SpeakerHigh`、`Monitor`、`DotsThree`）。
+- 进度气泡：按原型 `.bubble` `top: 76px` 位于进度条与按钮行之间；水平锚点夹在 8%..92%，显示当前时间与 `+N 秒 / −N 秒` 增量（0.25s 淡出，900ms 后隐藏，无移动为空）；焦点/左右 seek 防抖与 `PlaybackProtectionTest` 契约保持不变。
+- Toast：顶部居中，`#F0F0F5` 胶囊 + `#101014` 文字，1600ms；播放/暂停、字幕/音轨/倍速/画面比例/内核/选集切换均提示。
+- 缓冲圈：居中 96px/8px 白色 20% 底环 + 110° 旋转弧（1s linear），淡入 0.2s，无文字，仅 `contentDescription`；显示条件 `isBuffering || isPreparing || isReloadingStream || isTrackSwitching`。
+- 右侧面板：全屏 `rgba(0,0,0,.38)` 遮罩 + 贴右 800px 全高面板（padding 70/60/60、`rgba(26,26,31,.8)`、左侧 1px 白 10% 线、阴影），translateX 104%→0 0.38s。选项行 min-height 92px / radius 24px / 名称 32px / tag 19px / 右侧值 26px + 绿色对勾；当前项对勾常驻，danger 行 `#FF5A52`（聚焦 `#D92A22`）；焦点背景/文字/标签/对勾均使用同一 200ms `PlayerProtoEase` 动画同步过渡。
+- 播放信息浮层：右上 640px 卡片（top 152px/right 88px），显隐 opacity 0.26s + translateY -12px→0 0.3s，头部“播放信息”+ 内核胶囊（Media3/mpv），键值行仅展示真实字段。
+- 跳过片头：玻璃胶囊风格，位于左下且抬到 HUD 底部区域之上避免遮挡；下一集提示卡逻辑不变；错误页仍使用 `TvScreen` + `PlayerErrorState`；Media3 字幕覆盖层 `PlayerSubtitleOverlay` 未改动。
+
+## 3. 焦点模型与按键
+
+- `PlayerPrototypeModels.kt` 提供纯函数 `movePlayerFocus` / `movePanelFocusIndex` / `initialPanelFocusIndex`：三区域 `TOP`（返回、信息）、`BAR`（进度条）、`CONTROLS`（5 个圆形按钮）。
+- HUD 显示后/唤醒后初始焦点 `BAR`；`UP`：CONTROLS→BAR、BAR→TOP(0)、TOP 夹紧；`DOWN`：TOP→BAR、BAR→CONTROLS(0)、CONTROLS 夹紧；`LEFT/RIGHT`：TOP/CONTROLS 夹紧移动，BAR 仅 KeyDown 触发 seek 预览（沿用 500ms 防抖，零 PlaybackInfo）。
+- `OK/Enter`：TOP 返回=退出、信息=切换浮层；BAR=播放/暂停；CONTROLS=对应按钮。
+- `BACK` 优先级：错误页退出 → 播放信息浮层关闭 → 面板关闭并恢复焦点到触发按钮 → 下一集提示取消 → 焦点回 BAR → 隐藏 HUD → 退出播放。`PlayerActivity.onKeyDown` 在 HUD 隐藏时对方向键/OK 只唤醒并消费按键（不穿透 seek/播放），BACK 直接交给 BackHandler。
+- 面板打开时 HUD 的 `clickable/focusable` 全部禁用（清除底层焦点），焦点仅由面板行持有；UP/DOWN 夹紧移动，OK 执行并关闭（更多里的选集/章节进入子面板，其返回焦点仍指向“更多”按钮）。
+- 自动隐藏保持 `PlayerViewModel.CONTROLS_AUTO_HIDE_MILLIS = 5_000L`：播放开始/用户唤醒重置，位置更新不重置；暂停、缓冲/准备/重载/切轨、面板、下一集提示期间取消计时，缓冲结束后若仍播放且 HUD 可见则重新计时。新增 `hideControls()` 供 BACK 手动隐藏。
+
+## 4. 真实能力映射（不伪造）
+
+| 控件 | 映射 |
+|---|---|
+| 主按钮 | `PlayerViewModel.togglePlayPause()` + Toast 继续播放/已暂停 |
+| 字幕按钮 | `PlayerMenu.SUBTITLES`：`subtitleTracks` + 末尾“关闭字幕”，选中 `selectSubtitleTrack(track/null)` + Toast“字幕：{name}”，保留 ASS 提示 |
+| 音轨按钮 | `PlayerMenu.AUDIO`：`audioTracks`，选中 `selectAudioTrack(track)` + Toast“音轨：{name}” |
+| 画面与倍速 | `PlayerMenu.AV`：6 档真实 `PLAYBACK_SPEEDS` + FIT/ZOOM，`setPlaybackSpeed` / `setResizeMode` + Toast；无虚假码率/分辨率档位 |
+| 更多 | `PlayerMenu.MORE`：播放信息（已显示/已隐藏开关浮层）、播放内核（`switchEngine()` + Toast“已切换到 {内核}，正在重新加载”）、选集（仅 `isEpisode`，当前集右侧值，进入 `PlayerMenu.EPISODES`）、章节（`chapters` 非空，章节数，进入 `PlayerMenu.CHAPTERS`）、退出播放（danger → `onBack`）；不实现睡眠定时 |
+| 播放信息浮层 | 内核、解码方式（`isDirectPlay` true=DirectPlay/false=转码，null 隐藏）、倍速、画面比例（FIT/ZOOM）、音轨（无选中隐藏）、字幕（关闭/名称）、帧率（`videoFrameRate > 0`）、进度/时长（`durationMs > 0`）、渲染表面（surface_view/texture_view）、刷新率模式；解码器名/分辨率/HDR/码率/丢帧无真实来源直接省略 |
+
+## 5. 数据与资源
+
+- `PlayerMenu` 末尾追加 `SUBTITLES`、`AUDIO`、`AV`、`MORE`，保留旧 `TRACKS`/`SPEED_RESIZE`/`EPISODES`/`CHAPTERS` 兼容；`PlaybackController.openMenu(EPISODES)` 仍触发选集加载，`closeMenu`/`nextEpisode`/Intro 逻辑不变。
+- `PlayerSessionState`/`PlayerUiState` 追加默认字段 `seasonNumber`/`episodeNumber`（由 `PlayerItemContext` 真实派生）用于顶部剧集副标题。
+- 新增文案全部写入 `values/`、`values-en/`、`values-zh-rTW/`、`values-ja/` 四套 `strings.xml`，键集合与占位符一致。
+- 单元测试：`PlayerPrototypeModelsTest` 覆盖焦点移动/夹紧、面板选项顺序与当前项、更多面板条件项、播放信息真实字段与省略、倍速/帧率格式化、seek 增量与边界、副标题派生；`PlayerAutoHideTest` 继续通过。
+
+## 6. 与原型/旧实现的差异说明
+
+- 原型中的占位数据（4K HDR、Dolby Atmos、码率、解码器名、丢帧、睡眠定时、画质转码档位）不实现，按上表替换为真实能力；顶部只显示真实音轨徽章。
+- 进度气泡按 `emby-player.html` 的 `.bubble { top: 76px }` 放在进度条与按钮行之间（空隙 100px 内），不遮挡元信息行。
+- 原型 4s 自动隐藏不采用，继续使用既有 5s 契约以通过既有测试。
+- 跳过片头玻璃胶囊保留，位置在 HUD 底部带之上；下一集提示卡沿用既有布局与逻辑，错误页继续使用全局 `TvScreen`/`TvButton`（非原型覆盖范围）。
