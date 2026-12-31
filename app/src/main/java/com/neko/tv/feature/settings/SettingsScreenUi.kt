@@ -1820,7 +1820,6 @@ internal fun hdrLabelRes(mode: HdrOutputMode): Int = when (mode) {
 }
 
 internal fun mpvVoLabelRes(mode: MpvVideoOutputMode): Int = when (mode) {
-    MpvVideoOutputMode.GPU -> R.string.settings_mpv_vo_gpu
     MpvVideoOutputMode.GPU_NEXT -> R.string.settings_mpv_vo_gpu_next
 }
 

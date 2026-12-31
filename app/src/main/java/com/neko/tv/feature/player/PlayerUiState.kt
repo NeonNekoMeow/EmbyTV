@@ -141,6 +141,12 @@ fun PlayerErrorKind.textRes(): Int = when (this) {
     PlayerErrorKind.NETWORK -> R.string.player_error_network
     PlayerErrorKind.NO_MEDIA_SOURCE -> R.string.player_error_no_source
     PlayerErrorKind.PLAYBACK_FAILED -> R.string.player_error_playback
+    PlayerErrorKind.AUTH_HEADERS -> R.string.player_error_mpv_auth
+    PlayerErrorKind.MPV_VO_INIT -> R.string.player_error_mpv_vo
+    PlayerErrorKind.MPV_LOAD_TIMEOUT -> R.string.player_error_mpv_timeout
+    PlayerErrorKind.MPV_DECODE -> R.string.player_error_mpv_decode
+    PlayerErrorKind.MPV_AUDIO_OUTPUT -> R.string.player_error_mpv_audio
+    PlayerErrorKind.MPV_HTTP -> R.string.player_error_mpv_http
 }
 
 /** Formats milliseconds as HH:mm:ss for the player control bar. */

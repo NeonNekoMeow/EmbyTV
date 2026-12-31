@@ -85,8 +85,8 @@ object MpvTrackMapper {
             score += 3
         }
 
-        val streamUrlName = stream.deliveryUrl?.substringAfterLast('/')?.lowercase().orEmpty()
-        val mpvFileName = track.externalFilename?.substringAfterLast('/')?.lowercase().orEmpty()
+        val streamUrlName = urlBasename(stream.deliveryUrl)
+        val mpvFileName = fileBasename(track.externalFilename)
         if (streamUrlName.isNotEmpty() && streamUrlName == mpvFileName) score += 5
 
         if (stream.codec.isNotBlank() && stream.codec.equals(track.codec, ignoreCase = true)) score += 2
@@ -106,12 +106,36 @@ object MpvTrackMapper {
         plan: PlaybackSessionPlan,
         mapping: MpvTrackMapping,
     ): Pair<Int?, Int?> {
-        val audioId = mapping.audioTracks
-            .firstOrNull { it.embyIndex == plan.defaultAudioStream?.embyIndex }
-            ?.engineId ?: mapping.audioTracks.firstOrNull()?.engineId
+        val audioId = plan.defaultAudioStream?.embyIndex?.let { index ->
+            mapping.audioTracks.firstOrNull { it.embyIndex == index }?.engineId
+        }
         val subtitleId = plan.defaultSubtitleStream?.embyIndex?.let { index ->
             mapping.subtitleTracks.firstOrNull { it.embyIndex == index }?.engineId
         }
         return audioId to subtitleId
+    }
+
+    /** Basename of an HTTP delivery URL after removing query/fragment and decoding percent escapes. */
+    internal fun urlBasename(url: String?): String {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        val path = raw.substringBefore('?').substringBefore('#')
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(path, "UTF-8")
+        }.getOrDefault(path)
+        return basename(decoded)
+    }
+
+    private fun fileBasename(name: String?): String {
+        val raw = name?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        val path = raw.substringBefore('?').substringBefore('#')
+        return basename(path)
+    }
+
+    private fun basename(path: String): String {
+        val trimmed = path.trimEnd('/', '\\')
+        val slash = maxOf(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+        return trimmed.substring(slash + 1).lowercase()
     }
 }

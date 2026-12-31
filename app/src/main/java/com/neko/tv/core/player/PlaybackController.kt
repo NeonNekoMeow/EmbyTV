@@ -29,6 +29,12 @@ enum class PlayerErrorKind {
     NETWORK,
     NO_MEDIA_SOURCE,
     PLAYBACK_FAILED,
+    AUTH_HEADERS,
+    MPV_VO_INIT,
+    MPV_LOAD_TIMEOUT,
+    MPV_DECODE,
+    MPV_AUDIO_OUTPUT,
+    MPV_HTTP,
 }
 
 /** Active in-player panel; only one modal panel is open at a time. */
@@ -325,6 +331,13 @@ class PlaybackController(
         prepareJob?.cancel()
         val seq = prepareSeq.incrementAndGet()
         val isReload = !newSession && _state.value.plan != null
+        // Reloads (direct-play fallback, transcode track reload, retry) preserve the paused state;
+        // a fresh session/episode always starts playback.
+        val shouldPlayAfterPrepare = if (isReload) {
+            _state.value.isPlaying || playingRequested
+        } else {
+            true
+        }
         if (isReload) {
             _state.update { it.copy(isReloadingStream = true) }
         } else {
@@ -419,8 +432,13 @@ class PlaybackController(
                 if (seq != prepareSeq.get() || destroyed) return@launch
                 surface?.let(targetEngine::attachSurface)
                 targetEngine.prepare(plan, resumePositionMs)
-                playingRequested = true
-                targetEngine.play()
+                if (shouldPlayAfterPrepare) {
+                    playingRequested = true
+                    targetEngine.play()
+                } else {
+                    playingRequested = false
+                    targetEngine.pause()
+                }
                 if (isReload && targetEngine.state.value.isReady) {
                     // The reloaded engine may already be READY without emitting a new snapshot
                     // (e.g. same state values), so clear the reloading guard explicitly.
@@ -434,7 +452,7 @@ class PlaybackController(
                 }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 if (seq != prepareSeq.get() || destroyed) return@launch
                 // Sanitized single-line message; never contains the URL, headers or token.
                 DiagnosticLog.e(
@@ -460,11 +478,12 @@ class PlaybackController(
      * Maps a prepare/switch failure to a user-visible error kind by redacted message content;
      * the message never carries tokens or headers (resolver messages are static strings).
      */
-    private fun errorKindFor(error: Exception): PlayerErrorKind = when {
+    private fun errorKindFor(error: Throwable): PlayerErrorKind = when {
         error.message?.contains("no media sources", ignoreCase = true) == true ->
             PlayerErrorKind.NO_MEDIA_SOURCE
         error is IllegalArgumentException ||
             error is IllegalStateException ||
+            error is LinkageError ||
             error is kotlinx.serialization.SerializationException ->
             PlayerErrorKind.PLAYBACK_FAILED
         else -> PlayerErrorKind.NETWORK
@@ -596,8 +615,8 @@ class PlaybackController(
             }
         }
         engineErrorJob = scope.launch {
-            created.errors.collect {
-                if (engine === created) onEngineError()
+            created.errors.collect { error ->
+                if (engine === created) onEngineError(error)
             }
         }
     }
@@ -904,8 +923,18 @@ class PlaybackController(
         }
     }
 
+    private fun errorKindForEngineReason(reason: PlayerEngineErrorReason): PlayerErrorKind = when (reason) {
+        PlayerEngineErrorReason.GENERIC, PlayerEngineErrorReason.SHUTDOWN -> PlayerErrorKind.PLAYBACK_FAILED
+        PlayerEngineErrorReason.AUTH_HEADERS -> PlayerErrorKind.AUTH_HEADERS
+        PlayerEngineErrorReason.VO_INIT -> PlayerErrorKind.MPV_VO_INIT
+        PlayerEngineErrorReason.LOAD_TIMEOUT -> PlayerErrorKind.MPV_LOAD_TIMEOUT
+        PlayerEngineErrorReason.DECODE -> PlayerErrorKind.MPV_DECODE
+        PlayerEngineErrorReason.AUDIO_OUTPUT -> PlayerErrorKind.MPV_AUDIO_OUTPUT
+        PlayerEngineErrorReason.HTTP_ERROR -> PlayerErrorKind.MPV_HTTP
+    }
+
     /** Global DirectPlay -> Transcode fallback, then a one-shot AUTO kernel mpv fallback. */
-    private fun onEngineError() {
+    private fun onEngineError(error: PlayerEngineError? = null) {
         val state = _state.value
         if (state.isEpisodeSwitching || state.isPreparing ||
             state.isReloadingStream || state.isTrackSwitching
@@ -954,11 +983,14 @@ class PlaybackController(
         DiagnosticLog.e(TAG, "Playback failed; showing error state")
         retryInFlight.set(false)
         progressReporter.cancelLoop()
+        val errorKind = error?.let { engineError ->
+            (engineError as? PlayerEngineError.Playback)?.let { errorKindForEngineReason(it.reason) }
+        } ?: PlayerErrorKind.PLAYBACK_FAILED
         _state.update {
             it.copy(
                 isPlaying = false,
                 isReloadingStream = false,
-                error = PlayerErrorKind.PLAYBACK_FAILED,
+                error = errorKind,
             )
         }
     }
@@ -1023,6 +1055,9 @@ class PlaybackController(
                     if (wasPlaying) {
                         created.play()
                         playingRequested = true
+                    } else {
+                        created.pause()
+                        playingRequested = false
                     }
                     _state.update {
                         it.copy(
@@ -1033,11 +1068,17 @@ class PlaybackController(
                         )
                     }
                     DiagnosticLog.i(TAG, "Engine switch completed: $target")
-                } catch (error: Exception) {
+                } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                    throw cancellation
+                } catch (error: Throwable) {
                     DiagnosticLog.e(TAG, "Engine switch failed: ${error.javaClass.simpleName}")
                     releaseEngine()
                     _state.update {
-                        it.copy(isSwitchingEngine = false, error = PlayerErrorKind.PLAYBACK_FAILED)
+                        it.copy(
+                            isSwitchingEngine = false,
+                            isPlaying = false,
+                            error = errorKindFor(error),
+                        )
                     }
                 }
             }
@@ -1256,12 +1297,18 @@ class PlaybackController(
                     )
                 }
                 val targetEngine = engine
+                val shouldPlayAfterReload = _state.value.isPlaying || playingRequested
                 targetEngine?.prepare(plan, resumeFrom)
-                targetEngine?.play()
-                playingRequested = true
+                if (shouldPlayAfterReload) {
+                    targetEngine?.play()
+                    playingRequested = true
+                } else {
+                    targetEngine?.pause()
+                    playingRequested = false
+                }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 if (seq == trackSwitchSeq.get()) {
                     DiagnosticLog.w(TAG, "Track reload failed: ${error.javaClass.simpleName}")
                     // Keep the previous stream; simply clear loading state.
@@ -1424,7 +1471,9 @@ class PlaybackController(
                 retryInFlight.set(false)
                 onNewItemPlanReady(episodeId)
                 finalizeFreshSession()
-            } catch (error: Exception) {
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
                 DiagnosticLog.e(
                     TAG,
@@ -1480,7 +1529,7 @@ class PlaybackController(
     fun onStop() {
         DiagnosticLog.d(TAG, "App backgrounded; pausing playback")
         isForeground = false
-        wasPlayingBeforeBackground = _state.value.isPlaying
+        wasPlayingBeforeBackground = _state.value.isPlaying || playingRequested
         freezeNextEpisodeCountdown()
         engine?.pause()
         scope.launch { progressReporter.reportBackgroundPause() }
@@ -1541,8 +1590,10 @@ class PlaybackController(
                 resetPerItemPlaybackState()
                 currentRequest = request
                 prepare(enableDirectPlay = true, newSession = true)
-            } catch (_: Exception) {
-                _state.update { it.copy(isPreparing = false, error = PlayerErrorKind.PLAYBACK_FAILED) }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                _state.update { it.copy(isPreparing = false, error = errorKindFor(error)) }
             } finally {
                 retryInFlight.set(false)
             }

@@ -245,6 +245,12 @@
     <string name="player_track_external">外挂</string>
     <string name="player_track_unnamed">音轨 %1$d</string>
     <string name="player_subtitle_ass_override_hint">Media3 不会应用 ASS/SSA 样式覆盖，仅 mpv 内核支持；当前字幕按默认样式显示</string>
+    <string name="player_error_mpv_auth">播放鉴权头设置失败，请重新登录后重试。</string>
+    <string name="player_error_mpv_vo">mpv 视频输出（gpu-next）初始化失败，请切换内核或重试。</string>
+    <string name="player_error_mpv_timeout">mpv 加载超时，请重试或切换内核。</string>
+    <string name="player_error_mpv_decode">mpv 播放解码失败，请重试或切换内核。</string>
+    <string name="player_error_mpv_audio">mpv 音频输出初始化失败，请重试或切换内核。</string>
+    <string name="player_error_mpv_http">mpv 无法访问播放流（HTTP/网络错误），请重试或切换内核。</string>
 
     <string name="settings_title">设置</string>
     <string name="settings_back">返回</string>
@@ -333,7 +339,7 @@
     <string name="settings_hint_hdr">系统限制：未开放强制 HDR 切换接口，仅保存偏好，不改变实际输出</string>
     <string name="settings_hint_audio_delay">仅 mpv 内核下发音频延迟；Media3 暂不支持，仅保存偏好</string>
     <string name="settings_hint_motion_interp">低帧率内容插帧更流畅，可能产生拖影</string>
-    <string name="settings_hint_mpv_vo">gpu-next 画质更好，部分电视盒子可能不稳定</string>
+    <string name="settings_hint_mpv_vo">固定使用 gpu-next（libplacebo）；不支持或初始化失败时会明确报错，不回退 gpu</string>
     <string name="settings_hint_mpv_gpu">Android 上通常使用 OpenGL，部分设备支持 Vulkan</string>
     <string name="settings_hint_mpv_tonemap">把 HDR 片源映射到 SDR 电视时使用</string>
     <string name="settings_hint_channels">需要功放或回音壁支持对应声道数</string>
@@ -427,7 +433,6 @@
     <string name="settings_non_secure_title">允许非安全解码器（仅保存偏好）</string>
     <string name="settings_mpv_header">mpv 专属选项</string>
     <string name="settings_mpv_vo_title">视频输出</string>
-    <string name="settings_mpv_vo_gpu">gpu</string>
     <string name="settings_mpv_vo_gpu_next">gpu-next</string>
     <string name="settings_mpv_gpu_title">GPU API</string>
     <string name="settings_mpv_gpu_auto">自动</string>

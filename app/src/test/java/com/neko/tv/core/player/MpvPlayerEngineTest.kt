@@ -1,0 +1,834 @@
+package com.neko.tv.core.player
+
+import android.view.Surface
+import com.neko.tv.core.datastore.AuthSession
+import com.neko.tv.core.datastore.SessionSnapshot
+import com.neko.tv.core.datastore.SessionSnapshotProvider
+import com.neko.tv.core.settings.MpvGpuApiMode
+import java.util.concurrent.Executor
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class MutableSessionProvider(
+    var token: String? = "token-1",
+    var deviceId: String = "device-1",
+) : SessionSnapshotProvider {
+    private var snapshot = build()
+
+    private fun build() = SessionSnapshot(
+        session = AuthSession(
+            serverUrl = "https://emby.example.com",
+            serverName = "Test",
+            serverId = "srv-1",
+            sessionId = "sess-1",
+            userId = "user-1",
+            userName = "Tester",
+            accessToken = token.orEmpty(),
+            deviceId = deviceId,
+        ),
+        deviceId = deviceId,
+    )
+
+    fun update(newToken: String?, newDeviceId: String = deviceId) {
+        token = newToken
+        deviceId = newDeviceId
+        snapshot = build()
+    }
+
+    override fun currentSnapshot(): SessionSnapshot = snapshot
+    override suspend fun getOrCreateDeviceId(): String = deviceId
+}
+
+private class ManualMpvScheduler : MpvScheduler {
+    data class Entry(val delayMs: Long, val task: () -> Unit, var cancelled: Boolean = false)
+
+    val entries = mutableListOf<Entry>()
+
+    override fun schedule(delayMs: Long, task: () -> Unit): MpvScheduledTask {
+        val entry = Entry(delayMs, task)
+        entries += entry
+        return MpvScheduledTask { entry.cancelled = true }
+    }
+
+    fun activeCount(delayMs: Long): Int = entries.count { !it.cancelled && it.delayMs == delayMs }
+
+    fun fire(delayMs: Long) {
+        val entry = entries.lastOrNull { !it.cancelled && it.delayMs == delayMs }
+        assertNotNull("no active scheduled task for $delayMs", entry)
+        entry!!.cancelled = true
+        entry.task()
+    }
+}
+
+private class FakeMpvBridge : MpvBridge {
+    var initResult = 0
+    var initCount = 0
+    var destroyCount = 0
+    var attached = false
+    val optionCalls = mutableListOf<Pair<String, String>>()
+    val runtimeOptionCalls = mutableListOf<Pair<String, String>>()
+    val commands = mutableListOf<List<String>>()
+    val setIntCalls = mutableListOf<Pair<String, Int>>()
+    val setDoubleCalls = mutableListOf<Pair<String, Double>>()
+    val setStringCalls = mutableListOf<Pair<String, String>>()
+    val observed = mutableListOf<Pair<String, Int>>()
+    val optionFailures = mutableMapOf<String, Int>()
+    val runtimeOptionFailures = mutableMapOf<String, Int>()
+    val propertyFailures = mutableMapOf<String, Int>()
+    val commandFailures = mutableMapOf<String, Int>()
+    val observeFailures = mutableMapOf<String, Int>()
+    val stringProps = mutableMapOf<String, String>()
+    val intProps = mutableMapOf<String, Int>()
+    val doubleProps = mutableMapOf<String, Double>()
+    val boolProps = mutableMapOf<String, Boolean>()
+    var tracks: List<MpvTrackInfo> = emptyList()
+    var aid: Int? = null
+    var sid: Int? = null
+    var playPauseBeforeLoadfile = false
+    private val observers = mutableListOf<MpvBridge.EventObserver>()
+    private val logObservers = mutableListOf<MpvBridge.LogObserver>()
+
+    override fun init(): Int {
+        initCount++
+        return initResult
+    }
+
+    override fun destroy() {
+        destroyCount++
+    }
+
+    override fun setOptionString(name: String, value: String): Int {
+        optionCalls += name to value
+        optionFailures[name]?.let { return it }
+        when (name) {
+            "http-header-fields" -> stringProps["options/http-header-fields"] = value
+        }
+        return 0
+    }
+
+    override fun setRuntimeOptionString(name: String, value: String): Int {
+        runtimeOptionCalls += name to value
+        runtimeOptionFailures[name]?.let { return it }
+        stringProps["options/$name"] = value
+        return 0
+    }
+
+    override fun attachSurface(surface: Surface) {
+        attached = true
+    }
+
+    override fun detachSurface() {
+        attached = false
+    }
+
+    override fun command(vararg args: String): Int {
+        commands += args.toList()
+        if (args.firstOrNull() == "loadfile" && setIntCalls.any { it.first == "pause" && it.second == 1 }) {
+            playPauseBeforeLoadfile = true
+        }
+        return commandFailures[args.firstOrNull().orEmpty()] ?: 0
+    }
+
+    override fun getPropertyInt(name: String): Int? {
+        if (propertyFailures.containsKey(name)) return null
+        return when {
+            name == "track-list/count" -> tracks.size
+            name == "aid" -> aid
+            name == "sid" -> sid
+            name.startsWith("track-list/") -> {
+                val index = name.split('/').getOrNull(1)?.toIntOrNull()
+                val field = name.split('/').getOrNull(2)
+                val track = index?.let { tracks.getOrNull(it) }
+                if (field == "id") track?.id else null
+            }
+            else -> intProps[name]
+        }
+    }
+
+    override fun getPropertyDouble(name: String): Double? =
+        if (propertyFailures.containsKey(name)) null else doubleProps[name]
+
+    override fun getPropertyBoolean(name: String): Boolean? {
+        if (propertyFailures.containsKey(name)) return null
+        return when {
+            name.startsWith("track-list/") && name.endsWith("/external") -> {
+                val index = name.split('/').getOrNull(1)?.toIntOrNull()
+                tracks.getOrNull(index ?: -1)?.external == true
+            }
+            else -> boolProps[name]
+        }
+    }
+
+    override fun getPropertyString(name: String): String? {
+        if (propertyFailures.containsKey(name)) return null
+        if (name == "mpv-version") return stringProps[name] ?: "mpv 0.40.0"
+        if (name == "current-vo") return stringProps[name]
+        if (name.startsWith("track-list/")) {
+            val parts = name.split('/')
+            val index = parts.getOrNull(1)?.toIntOrNull()
+            val track = tracks.getOrNull(index ?: -1) ?: return null
+            return when (parts.getOrNull(2)) {
+                "type" -> track.type
+                "codec" -> track.codec
+                "lang" -> track.language
+                "title" -> track.title
+                "external-filename" -> track.externalFilename
+                else -> null
+            }
+        }
+        return stringProps[name]
+    }
+
+    override fun setPropertyInt(name: String, value: Int): Int {
+        setIntCalls += name to value
+        propertyFailures[name]?.let { return it }
+        when (name) {
+            "aid" -> aid = value
+            "sid" -> sid = value
+            "pause" -> {
+                boolProps["pause"] = value != 0
+                emitProperty("pause", value != 0)
+            }
+        }
+        intProps[name] = value
+        return 0
+    }
+
+    override fun setPropertyDouble(name: String, value: Double): Int {
+        setDoubleCalls += name to value
+        propertyFailures[name]?.let { return it }
+        doubleProps[name] = value
+        return 0
+    }
+
+    override fun setPropertyString(name: String, value: String): Int {
+        setStringCalls += name to value
+        propertyFailures[name]?.let { return it }
+        if (name == "sid") sid = value.toIntOrNull()
+        stringProps[name] = value
+        return 0
+    }
+
+    override fun observeProperty(name: String, format: Int): Int {
+        observed += name to format
+        observeFailures[name]?.let { return it }
+        return 0
+    }
+
+    override fun addObserver(observer: MpvBridge.EventObserver) {
+        observers += observer
+    }
+
+    override fun removeObserver(observer: MpvBridge.EventObserver) {
+        observers.remove(observer)
+    }
+
+    override fun addLogObserver(observer: MpvBridge.LogObserver) {
+        logObservers += observer
+    }
+
+    override fun removeLogObserver(observer: MpvBridge.LogObserver) {
+        logObservers.remove(observer)
+    }
+
+    fun emitEvent(eventId: Int) {
+        observers.toList().forEach { it.event(eventId) }
+    }
+
+    fun emitProperty(name: String, value: Boolean) {
+        observers.toList().forEach { it.eventProperty(name, value) }
+    }
+
+    fun emitProperty(name: String, value: Long) {
+        observers.toList().forEach { it.eventProperty(name, value) }
+    }
+
+    fun emitProperty(name: String, value: Double) {
+        observers.toList().forEach { it.eventProperty(name, value) }
+    }
+
+    fun emitProperty(name: String, value: String) {
+        observers.toList().forEach { it.eventProperty(name, value) }
+    }
+
+    fun emitLog(prefix: String, level: Int, text: String) {
+        logObservers.toList().forEach { it.logMessage(prefix, level, text) }
+    }
+}
+
+class MpvPlayerEngineTest {
+
+    private val directExecutor = Executor { it.run() }
+
+    private fun plan(
+        streamUrl: String = "https://emby.example.com/Videos/item-1/stream.mkv?Static=true",
+        audio: List<PlaybackStream> = listOf(PlaybackStream(0, "Audio", "ac3", "Audio 1")),
+        subs: List<PlaybackStream> = emptyList(),
+        defaultAudio: PlaybackStream? = audio.firstOrNull(),
+        defaultSub: PlaybackStream? = null,
+    ) = PlaybackSessionPlan(
+        itemId = "item-1",
+        userId = "user-1",
+        serverUrl = "https://emby.example.com",
+        itemTitle = "Movie",
+        streamUrl = streamUrl,
+        isDirectPlay = true,
+        playSessionId = "ps-1",
+        mediaSourceId = "src-1",
+        audioStreams = audio,
+        subtitleStreams = subs,
+        defaultAudioStream = defaultAudio,
+        defaultSubtitleStream = defaultSub,
+    )
+
+    private fun engine(
+        bridge: FakeMpvBridge = FakeMpvBridge(),
+        provider: MutableSessionProvider = MutableSessionProvider(),
+        scheduler: ManualMpvScheduler = ManualMpvScheduler(),
+        config: EnginePlaybackConfig = EnginePlaybackConfig.DEFAULT,
+        executor: Executor = directExecutor,
+    ): MpvPlayerEngine = MpvPlayerEngine(
+        context = null,
+        bridgeFactory = MpvBridge.Factory { error("unused") },
+        sessionProvider = provider,
+        playbackConfig = config,
+        executor = executor,
+        scheduler = scheduler,
+        bridgeOverride = bridge,
+    )
+
+    private fun captureErrors(engine: MpvPlayerEngine, block: () -> Unit): List<PlayerEngineError> {
+        val errors = mutableListOf<PlayerEngineError>()
+        runBlocking {
+            val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                engine.errors.collect { errors += it }
+            }
+            try {
+                block()
+            } finally {
+                job.cancel()
+            }
+        }
+        return errors
+    }
+
+    private fun loadFile(bridge: FakeMpvBridge, genPause: Boolean = false) {
+        bridge.emitEvent(MPV_START_FILE)
+        bridge.emitEvent(MPV_FILE_LOADED)
+    }
+
+    @Test
+    fun authHeaders_areEncodedForMpvStringList_preInitAndRefreshedBeforeReprepare() {
+        val bridge = FakeMpvBridge()
+        val provider = MutableSessionProvider(token = "tok,en", deviceId = "dev-1")
+        val engine = engine(bridge, provider)
+        val errors = captureErrors(engine) {
+            engine.prepare(plan(), 0L)
+        }
+        assertTrue(errors.isEmpty())
+        val preInit = bridge.optionCalls.first { it.first == "http-header-fields" }.second
+        assertTrue(preInit.contains("tok\\,en"))
+        assertTrue(preInit.contains("Client=\"EmbyTV\"\\, Device=\"AndroidTV\"\\, DeviceId=\"dev-1\""))
+        assertFalse(preInit.contains("\r") || preInit.contains("\n"))
+        assertTrue(bridge.optionCalls.any { it == "vo" to "gpu-next" })
+        assertTrue(bridge.optionCalls.any { it == "gpu-context" to "android" })
+        assertTrue(bridge.optionCalls.any { it == "keep-open" to "yes" })
+        assertTrue(bridge.optionCalls.any { it == "idle" to "yes" })
+        assertTrue(bridge.optionCalls.any { it == "force-window" to "no" })
+        assertTrue(bridge.runtimeOptionCalls.isEmpty())
+        val firstLoad = bridge.commands.first { it.first() == "loadfile" }
+        assertTrue(firstLoad.contains("replace"))
+        assertFalse(firstLoad.any { it.startsWith("start=") })
+
+        // Re-prepare reads the latest snapshot and updates the runtime option before loadfile.
+        provider.update(newToken = "fresh,2")
+        engine.prepare(plan(streamUrl = "https://emby.example.com/Videos/item-1/stream.mkv?Static=true&x=1"), 5000L)
+        val runtime = bridge.runtimeOptionCalls.last { it.first == "http-header-fields" }.second
+        assertTrue(runtime.contains("fresh\\,2"))
+        assertFalse(runtime.contains("tok\\,en"))
+        val secondLoad = bridge.commands.last { it.first() == "loadfile" }
+        assertTrue(secondLoad.contains("replace"))
+        assertTrue(secondLoad.contains("start=5.0"))
+        engine.release()
+    }
+
+    @Test
+    fun authHeaderFailure_preInitAndRuntime_emitAuthErrorAndSkipLoadfile() {
+        val bridge = FakeMpvBridge()
+        bridge.optionFailures["http-header-fields"] = -1
+        val engine = engine(bridge)
+        val preErrors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertEquals(1, preErrors.size)
+        assertEquals(
+            PlayerEngineErrorReason.AUTH_HEADERS,
+            (preErrors.single() as PlayerEngineError.Playback).reason,
+        )
+        assertEquals(0, bridge.initCount)
+        assertFalse(bridge.commands.any { it.firstOrNull() == "loadfile" })
+        assertFalse(engine.state.value.isBuffering)
+        assertFalse(engine.state.value.isReady)
+        engine.release()
+
+        val bridge2 = FakeMpvBridge()
+        val engine2 = engine(bridge2)
+        engine2.prepare(plan(), 0L)
+        bridge2.runtimeOptionFailures["http-header-fields"] = -1
+        val runtimeErrors = captureErrors(engine2) { engine2.prepare(plan(), 0L) }
+        assertEquals(1, runtimeErrors.size)
+        assertEquals(
+            PlayerEngineErrorReason.AUTH_HEADERS,
+            (runtimeErrors.single() as PlayerEngineError.Playback).reason,
+        )
+        assertEquals(1, bridge2.commands.count { it.firstOrNull() == "loadfile" })
+        engine2.release()
+    }
+
+    @Test
+    fun voOrInitFailure_emitsVoInitErrorWithoutLoadfile() {
+        val bridge = FakeMpvBridge()
+        bridge.optionFailures["vo"] = -1
+        val engine = engine(bridge)
+        val errors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertEquals(1, errors.size)
+        assertEquals(
+            PlayerEngineErrorReason.VO_INIT,
+            (errors.single() as PlayerEngineError.Playback).reason,
+        )
+        assertEquals(0, bridge.initCount)
+        assertFalse(bridge.commands.any { it.firstOrNull() == "loadfile" })
+        assertFalse(engine.state.value.isBuffering)
+        engine.release()
+
+        val bridge2 = FakeMpvBridge()
+        bridge2.initResult = -1
+        val engine2 = engine(bridge2)
+        val errors2 = captureErrors(engine2) { engine2.prepare(plan(), 0L) }
+        assertEquals(1, errors2.size)
+        assertEquals(
+            PlayerEngineErrorReason.VO_INIT,
+            (errors2.single() as PlayerEngineError.Playback).reason,
+        )
+        assertFalse(bridge2.commands.any { it.firstOrNull() == "loadfile" })
+        assertFalse(engine2.state.value.isBuffering)
+        engine2.release()
+    }
+
+    @Test
+    fun initOptions_logFailuresAndUseFallbacks_butNeverFallbackFromGpuNext() {
+        val bridge = FakeMpvBridge()
+        bridge.optionFailures["gpu-api"] = 1
+        val engine = engine(bridge, config = EnginePlaybackConfig(mpvGpuApi = MpvGpuApiMode.VULKAN))
+        engine.prepare(plan(), 0L)
+        val gpuApiCalls = bridge.optionCalls.filter { it.first == "gpu-api" }.map { it.second }
+        assertEquals(listOf("vulkan", "auto"), gpuApiCalls)
+        assertEquals(1, bridge.initCount)
+        assertTrue(bridge.commands.any { it.firstOrNull() == "loadfile" })
+        // Observing every critical property is checked (including paused-for-cache/vo props).
+        val observedNames = bridge.observed.map { it.first }
+        assertTrue(observedNames.containsAll(listOf(
+            "time-pos", "duration", "pause", "core-idle", "eof-reached", "track-list/count",
+            "container-fps", "paused-for-cache", "vo-configured", "current-vo",
+        )))
+        engine.release()
+    }
+
+    @Test
+    fun pausedPrepare_startsPaused_andPlayPauseFollowMpvPauseProperty() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        engine.prepare(plan(), 0L)
+        assertTrue(bridge.playPauseBeforeLoadfile)
+        assertTrue(bridge.setIntCalls.any { it == "pause" to 1 })
+        assertFalse(engine.state.value.isPlaying)
+        loadFile(bridge)
+        assertTrue(engine.state.value.isReady)
+        assertFalse(engine.state.value.isPlaying)
+
+        engine.play()
+        assertTrue(bridge.setIntCalls.last { it.first == "pause" } == ("pause" to 0))
+        assertTrue(engine.state.value.isPlaying)
+        engine.pause()
+        assertTrue(bridge.setIntCalls.last { it.first == "pause" } == ("pause" to 1))
+        assertFalse(engine.state.value.isPlaying)
+        engine.release()
+    }
+
+    @Test
+    fun generationStateMachine_ignoresStaleEndFileAndRestart_andDistinguishesEofFromFailure() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        val errors = captureErrors(engine) {
+            engine.prepare(plan(), 0L)
+            engine.play()
+            assertTrue(engine.state.value.isBuffering)
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.emitEvent(MPV_FILE_LOADED)
+            assertTrue(engine.state.value.isReady)
+            assertFalse(engine.state.value.isBuffering)
+            assertTrue(engine.state.value.isPlaying)
+
+            // New generation: old end/restart events must be ignored.
+            engine.prepare(plan(), 10_000L)
+            bridge.emitEvent(MPV_END_FILE)
+            bridge.emitEvent(MPV_PLAYBACK_RESTART)
+            assertTrue(engine.state.value.isBuffering)
+            assertFalse(engine.state.value.isReady)
+            assertTrue(errors.isEmpty())
+
+            // New file fails before EOF (no suppress flag): error must surface.
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.emitEvent(MPV_FILE_LOADED)
+            bridge.emitEvent(MPV_PLAYBACK_RESTART)
+            assertFalse(engine.state.value.isBuffering)
+            bridge.boolProps["eof-reached"] = false
+            bridge.emitEvent(MPV_END_FILE)
+            assertEquals(1, errors.size)
+            assertEquals(
+                PlayerEngineErrorReason.DECODE,
+                (errors.single() as PlayerEngineError.Playback).reason,
+            )
+            assertFalse(engine.state.value.isBuffering)
+            assertFalse(engine.state.value.isReady)
+            assertFalse(engine.state.value.ended)
+
+            // Normal EOF on a fresh load.
+            engine.prepare(plan(), 0L)
+            engine.play()
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.emitEvent(MPV_FILE_LOADED)
+            bridge.boolProps["eof-reached"] = true
+            bridge.emitEvent(MPV_END_FILE)
+            assertTrue(engine.state.value.ended)
+            assertFalse(engine.state.value.isPlaying)
+            assertFalse(engine.state.value.isBuffering)
+            assertEquals(1, errors.size)
+        }
+        assertEquals(1, errors.size)
+        engine.release()
+    }
+
+    @Test
+    fun loadTimeout_emitsLoadTimeout_andRetryOnSameEngineCanLoadAgain() {
+        val bridge = FakeMpvBridge()
+        val scheduler = ManualMpvScheduler()
+        val engine = engine(bridge, scheduler = scheduler)
+        val errors = captureErrors(engine) {
+            engine.prepare(plan(), 0L)
+            assertEquals(1, scheduler.activeCount(MpvPlayerEngine.LOAD_TIMEOUT_MS))
+            scheduler.fire(MpvPlayerEngine.LOAD_TIMEOUT_MS)
+            assertEquals(1, errors.size)
+            assertEquals(
+                PlayerEngineErrorReason.LOAD_TIMEOUT,
+                (errors.single() as PlayerEngineError.Playback).reason,
+            )
+            assertFalse(engine.state.value.isBuffering)
+            assertFalse(engine.state.value.isReady)
+            assertFalse(engine.state.value.isPlaying)
+
+            // Retry / re-prepare on the same engine clears failure state and loads normally.
+            engine.prepare(plan(), 0L)
+            engine.play()
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.emitEvent(MPV_FILE_LOADED)
+            assertTrue(engine.state.value.isReady)
+            assertTrue(engine.state.value.isPlaying)
+            assertFalse(engine.state.value.isBuffering)
+            assertEquals(0, scheduler.activeCount(MpvPlayerEngine.LOAD_TIMEOUT_MS))
+        }
+        assertEquals(1, errors.size)
+        engine.release()
+    }
+
+    @Test
+    fun voMismatchAndVoTimeout_emitVoInitError_notInfiniteBuffering() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        val errors = captureErrors(engine) {
+            engine.prepare(plan(), 0L)
+            engine.play()
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.stringProps["current-vo"] = "gpu"
+            bridge.emitEvent(MPV_FILE_LOADED)
+            assertEquals(1, errors.size)
+            assertEquals(
+                PlayerEngineErrorReason.VO_INIT,
+                (errors.single() as PlayerEngineError.Playback).reason,
+            )
+            assertFalse(engine.state.value.isBuffering)
+            assertFalse(engine.state.value.isReady)
+        }
+        assertEquals(1, errors.size)
+        engine.release()
+
+        val bridge2 = FakeMpvBridge()
+        bridge2.tracks = listOf(MpvTrackInfo(1, "video", codec = "hevc"), MpvTrackInfo(2, "audio", codec = "ac3"))
+        val scheduler2 = ManualMpvScheduler()
+        val engine2 = engine(bridge2, scheduler = scheduler2)
+        val errors2 = captureErrors(engine2) {
+            engine2.prepare(plan(), 0L)
+            engine2.play()
+            bridge2.emitEvent(MPV_START_FILE)
+            bridge2.emitEvent(MPV_FILE_LOADED)
+            assertEquals(1, scheduler2.activeCount(MpvPlayerEngine.VO_CONFIRM_TIMEOUT_MS))
+            scheduler2.fire(MpvPlayerEngine.VO_CONFIRM_TIMEOUT_MS)
+            assertEquals(1, errors2.size)
+            assertEquals(
+                PlayerEngineErrorReason.VO_INIT,
+                (errors2.single() as PlayerEngineError.Playback).reason,
+            )
+            assertFalse(engine2.state.value.isBuffering)
+        }
+        assertEquals(1, errors2.size)
+        engine2.release()
+
+        val bridge3 = FakeMpvBridge()
+        val scheduler3 = ManualMpvScheduler()
+        val engine3 = engine(bridge3, scheduler = scheduler3)
+        bridge3.tracks = listOf(MpvTrackInfo(1, "video", codec = "hevc"))
+        bridge3.stringProps["current-vo"] = "gpu-next"
+        bridge3.boolProps["vo-configured"] = true
+        val errors3 = captureErrors(engine3) {
+            engine3.prepare(plan(), 0L)
+            engine3.play()
+            bridge3.emitEvent(MPV_START_FILE)
+            bridge3.emitEvent(MPV_FILE_LOADED)
+            assertEquals(0, scheduler3.activeCount(MpvPlayerEngine.VO_CONFIRM_TIMEOUT_MS))
+            assertTrue(errors3.isEmpty())
+        }
+        assertTrue(errors3.isEmpty())
+        engine3.release()
+    }
+
+    @Test
+    fun buffering_reflectsPausedForCacheAndPlaybackRestartOnlyForCurrentGeneration() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        engine.prepare(plan(), 0L)
+        engine.play()
+        loadFile(bridge)
+        assertTrue(engine.state.value.isPlaying)
+        assertFalse(engine.state.value.isBuffering)
+
+        bridge.emitProperty("paused-for-cache", true)
+        assertTrue(engine.state.value.isBuffering)
+        bridge.emitProperty("paused-for-cache", false)
+        assertFalse(engine.state.value.isBuffering)
+
+        bridge.emitProperty("core-idle", true)
+        assertTrue(engine.state.value.isBuffering)
+        bridge.emitProperty("core-idle", false)
+        assertFalse(engine.state.value.isBuffering)
+
+        bridge.emitProperty("paused-for-cache", true)
+        assertTrue(engine.state.value.isBuffering)
+        bridge.emitEvent(MPV_PLAYBACK_RESTART)
+        assertFalse(engine.state.value.isBuffering)
+        assertTrue(engine.state.value.isPlaying)
+
+        // Ended state never spins even if core-idle arrives afterwards.
+        bridge.boolProps["eof-reached"] = true
+        bridge.emitEvent(MPV_END_FILE)
+        assertTrue(engine.state.value.ended)
+        bridge.emitProperty("core-idle", true)
+        assertFalse(engine.state.value.isBuffering)
+        assertFalse(engine.state.value.isPlaying)
+        engine.release()
+    }
+
+    @Test
+    fun shutdown_emitsErrorAndCleansState() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        engine.prepare(plan(), 0L)
+        engine.play()
+        loadFile(bridge)
+        val errors = captureErrors(engine) {
+            bridge.emitEvent(MPV_SHUTDOWN)
+            assertEquals(1, errors.size)
+            val playback = errors.single() as PlayerEngineError.Playback
+            assertEquals(PlayerEngineErrorReason.SHUTDOWN, playback.reason)
+            assertFalse(engine.state.value.isBuffering)
+            assertFalse(engine.state.value.isReady)
+            assertFalse(engine.state.value.isPlaying)
+            assertFalse(engine.state.value.ended)
+        }
+        assertEquals(1, errors.size)
+        engine.release()
+    }
+
+    @Test
+    fun logObserver_errorText_selectsReasonForEndFileFailure() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        val errors = captureErrors(engine) {
+            engine.prepare(plan(), 0L)
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.emitLog("ao/audiotrack", 50, "Failed to initialize audio output audiotrack https://secret")
+            bridge.boolProps["eof-reached"] = false
+            bridge.emitEvent(MPV_END_FILE)
+            assertEquals(1, errors.size)
+            assertEquals(
+                PlayerEngineErrorReason.AUDIO_OUTPUT,
+                (errors.single() as PlayerEngineError.Playback).reason,
+            )
+        }
+        assertEquals(1, errors.size)
+        engine.release()
+    }
+
+    @Test
+    fun trackSelection_noFallbackToFirstTrack_andOffIsNull() {
+        val bridge = FakeMpvBridge()
+        bridge.tracks = listOf(
+            MpvTrackInfo(11, "audio", codec = "ac3", language = "eng"),
+            MpvTrackInfo(12, "audio", codec = "aac", language = "jpn"),
+            MpvTrackInfo(5, "sub", codec = "subrip", language = "chi"),
+        )
+        val testPlan = plan(
+            subs = listOf(
+                PlaybackStream(1, "Subtitle", "srt", "中文", "chi"),
+            ),
+            defaultAudio = null,
+        )
+        val engine = engine(bridge)
+        engine.prepare(testPlan, 0L)
+        engine.play()
+        bridge.emitEvent(MPV_START_FILE)
+        bridge.emitEvent(MPV_FILE_LOADED)
+        // No default subtitle selected -> engine forces OFF; no first-track fallback.
+        assertNull(engine.state.value.selectedAudioTrack)
+        assertNull(engine.state.value.selectedSubtitleTrack)
+        assertEquals("no", bridge.sid)
+        assertTrue(bridge.setStringCalls.any { it == "sid" to "no" })
+        engine.release()
+    }
+
+    @Test
+    fun defaultSubtitle_appliesOnAudioLessFile_andExternalDefaultAppliesAfterTrackListGrows() {
+        // 1) Audio-less file still applies the default subtitle track.
+        val bridge = FakeMpvBridge()
+        val sub = PlaybackStream(1, "Subtitle", "srt", "中文", "chi")
+        bridge.tracks = listOf(MpvTrackInfo(4, "sub", codec = "subrip", language = "chi"))
+        val engine = engine(bridge)
+        engine.prepare(plan(audio = emptyList(), subs = listOf(sub), defaultAudio = null, defaultSub = sub), 0L)
+        engine.play()
+        bridge.emitEvent(MPV_START_FILE)
+        bridge.emitEvent(MPV_FILE_LOADED)
+        assertEquals(4, bridge.sid)
+        assertEquals(1, engine.state.value.selectedSubtitleTrack?.embyIndex)
+        assertTrue(engine.state.value.audioTracks.isEmpty())
+        engine.release()
+
+        // 2) External default subtitle: wait for sub-add/track-list growth; never force OFF early.
+        val bridge2 = FakeMpvBridge()
+        val external = PlaybackStream(
+            embyIndex = 2,
+            type = "Subtitle",
+            codec = "srt",
+            displayTitle = "外挂中文",
+            language = "chi",
+            isExternal = true,
+            deliveryUrl = "https://emby.example.com/Videos/item-1/Subtitles/2/Stream.srt?MediaSourceId=src-1",
+        )
+        bridge2.tracks = listOf(MpvTrackInfo(1, "audio", codec = "ac3", language = "eng"))
+        val engine2 = engine(bridge2)
+        engine2.prepare(plan(subs = listOf(external), defaultSub = external), 0L)
+        engine2.play()
+        bridge2.emitEvent(MPV_START_FILE)
+        bridge2.emitEvent(MPV_FILE_LOADED)
+        assertTrue(bridge2.commands.any { it.firstOrNull() == "sub-add" && it.contains(external.deliveryUrl) })
+        assertFalse(bridge2.setStringCalls.any { it == "sid" to "no" })
+        assertNull(engine2.state.value.selectedSubtitleTrack)
+
+        // sub-add completes -> track-list/count changes -> external matched by basename ignoring query.
+        bridge2.tracks = listOf(
+            MpvTrackInfo(1, "audio", codec = "ac3", language = "eng"),
+            MpvTrackInfo(
+                id = 8,
+                type = "sub",
+                codec = "subrip",
+                language = "chi",
+                title = "外挂中文",
+                external = true,
+                externalFilename = "/cache/subs/Stream.srt",
+            ),
+        )
+        bridge2.emitProperty("track-list/count", 2L)
+        assertEquals(8, bridge2.sid)
+        assertEquals(8, engine2.state.value.selectedSubtitleTrack?.engineId)
+        assertEquals(true, engine2.state.value.selectedSubtitleTrack?.isExternal)
+        assertEquals(2, engine2.state.value.selectedSubtitleTrack?.embyIndex)
+        engine2.release()
+    }
+
+    @Test
+    fun release_destroysNativeHandleBeforeInit_andIgnoresCallbacksAfterRelease() {
+        val bridge = FakeMpvBridge()
+        val engine = engine(bridge)
+        engine.release()
+        assertEquals(1, bridge.destroyCount)
+        engine.prepare(plan(), 0L)
+        assertEquals(0, bridge.initCount)
+        assertFalse(bridge.commands.any { it.firstOrNull() == "loadfile" })
+        bridge.emitEvent(MPV_END_FILE)
+        engine.release()
+        assertEquals(1, bridge.destroyCount)
+        assertTrue(bridge.observed.isEmpty())
+    }
+
+    @Test
+    fun bridgeFactoryError_isConvertedToEngineError_notCrash() {
+        val provider = MutableSessionProvider()
+        val scheduler = ManualMpvScheduler()
+        val engine = MpvPlayerEngine(
+            context = null,
+            bridgeFactory = MpvBridge.Factory { throw UnsatisfiedLinkError("no libmpv for ABI") },
+            sessionProvider = provider,
+            playbackConfig = EnginePlaybackConfig.DEFAULT,
+            executor = directExecutor,
+            scheduler = scheduler,
+        )
+        val errors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertEquals(1, errors.size)
+        assertEquals(
+            PlayerEngineErrorReason.VO_INIT,
+            (errors.single() as PlayerEngineError.Playback).reason,
+        )
+        assertFalse(engine.state.value.isBuffering)
+        engine.release()
+    }
+
+    @Test
+    fun serialExecutor_defersBridgeWorkOffCallerThread() {
+        val bridge = FakeMpvBridge()
+        val queued = ArrayDeque<Runnable>()
+        val executor = Executor { runnable -> queued.addLast(runnable) }
+        val engine = engine(bridge, executor = executor)
+        engine.prepare(plan(), 0L)
+        // Nothing touched the bridge until the dedicated executor drains its queue.
+        assertTrue(bridge.optionCalls.isEmpty())
+        assertEquals(0, bridge.initCount)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertEquals(1, bridge.initCount)
+        assertTrue(bridge.optionCalls.any { it == "vo" to "gpu-next" })
+        assertTrue(bridge.commands.any { it.firstOrNull() == "loadfile" })
+        engine.release()
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertEquals(1, bridge.destroyCount)
+    }
+
+    companion object {
+        private const val MPV_EVENT_SHUTDOWN = 1
+        private const val MPV_EVENT_START_FILE = 6
+        private const val MPV_EVENT_END_FILE = 7
+        private const val MPV_EVENT_FILE_LOADED = 8
+        private const val MPV_EVENT_PLAYBACK_RESTART = 21
+    }
+}

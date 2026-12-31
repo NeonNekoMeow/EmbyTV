@@ -332,7 +332,7 @@
     <string name="settings_hint_hdr">システム制限：HDR 強制切り替え API は公開されていないため設定のみ保存し、実際の出力は変わりません</string>
     <string name="settings_hint_audio_delay">音声遅延は mpv コアのみ反映。Media3 は未対応のため設定のみ保存</string>
     <string name="settings_hint_motion_interp">低フレームレートの映像が滑らかになるが、残像が発生する場合があります</string>
-    <string name="settings_hint_mpv_vo">gpu-next は画質が良好だが、一部の TV ボックスでは不安定になる場合があります</string>
+    <string name="settings_hint_mpv_vo">gpu-next（libplacebo）に固定。非対応ビルドや初期化失敗時は明確なエラーを表示し、gpu へはフォールバックしません</string>
     <string name="settings_hint_mpv_gpu">Android では通常 OpenGL を使用し、一部のデバイスは Vulkan に対応</string>
     <string name="settings_hint_mpv_tonemap">HDR ソースを SDR テレビにマッピングする場合に使用</string>
     <string name="settings_hint_channels">対応するチャンネル数のアンプまたはサウンドバーが必要</string>
@@ -426,7 +426,6 @@
     <string name="settings_non_secure_title">非セキュアデコーダーを許可（設定のみ保存）</string>
     <string name="settings_mpv_header">mpv 専用オプション</string>
     <string name="settings_mpv_vo_title">ビデオ出力</string>
-    <string name="settings_mpv_vo_gpu">gpu</string>
     <string name="settings_mpv_vo_gpu_next">gpu-next</string>
     <string name="settings_mpv_gpu_title">GPU API</string>
     <string name="settings_mpv_gpu_auto">自動</string>
@@ -658,4 +657,10 @@
     <string name="player_info_fps_value">%1$s fps</string>
     <string name="player_surface_surface_view">surface_view</string>
     <string name="player_surface_texture_view">texture_view</string>
+    <string name="player_error_mpv_auth">再生認証ヘッダーの設定に失敗しました。再ログインして再試行してください。</string>
+    <string name="player_error_mpv_vo">mpv のビデオ出力（gpu-next）の初期化に失敗しました。エンジンを切り替えるか再試行してください。</string>
+    <string name="player_error_mpv_timeout">mpv の読み込みがタイムアウトしました。再試行するかエンジンを切り替えてください。</string>
+    <string name="player_error_mpv_decode">mpv の再生デコードに失敗しました。再試行するかエンジンを切り替えてください。</string>
+    <string name="player_error_mpv_audio">mpv のオーディオ出力の初期化に失敗しました。再試行するかエンジンを切り替えてください。</string>
+    <string name="player_error_mpv_http">mpv が再生ストリームにアクセスできません（HTTP／ネットワークエラー）。再試行するかエンジンを切り替えてください。</string>
 </resources>

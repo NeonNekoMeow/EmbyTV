@@ -230,8 +230,7 @@ internal object HdrEntries {
 }
 
 internal object MpvVoEntries {
-    fun from(value: String): MpvVideoOutputMode =
-        MpvVideoOutputMode.entries.firstOrNull { it.preferenceValue == value } ?: MpvVideoOutputMode.GPU
+    fun from(@Suppress("UNUSED_PARAMETER") value: String): MpvVideoOutputMode = MpvVideoOutputMode.GPU_NEXT
 }
 
 internal object MpvGpuEntries {

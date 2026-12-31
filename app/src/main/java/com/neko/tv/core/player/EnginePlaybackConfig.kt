@@ -51,7 +51,7 @@ data class EnginePlaybackConfig(
     val tunnelEnabled: Boolean = true,
     val videoRenderSurface: com.neko.tv.core.settings.VideoRenderSurfaceMode =
         com.neko.tv.core.settings.VideoRenderSurfaceMode.SURFACE_VIEW,
-    val mpvVideoOutput: MpvVideoOutputMode = MpvVideoOutputMode.GPU,
+    val mpvVideoOutput: MpvVideoOutputMode = MpvVideoOutputMode.GPU_NEXT,
     val mpvGpuApi: MpvGpuApiMode = MpvGpuApiMode.AUTO,
     val mpvTonemap: MpvTonemapMode = MpvTonemapMode.AUTO,
     val mpvScaleAlgorithm: MpvScaleAlgorithm = MpvScaleAlgorithm.LANCZOS,

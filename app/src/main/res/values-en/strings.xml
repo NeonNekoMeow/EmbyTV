@@ -334,7 +334,7 @@
     <string name="settings_hint_hdr">System limit: forcing HDR is not exposed; only saves the preference without changing output</string>
     <string name="settings_hint_audio_delay">Only the mpv kernel applies audio delay; Media3 does not support it yet and only saves the preference</string>
     <string name="settings_hint_motion_interp">Smoother low-frame-rate content, may smear</string>
-    <string name="settings_hint_mpv_vo">gpu-next looks better but can be unstable on some boxes</string>
+    <string name="settings_hint_mpv_vo">Fixed to gpu-next (libplacebo); unsupported builds or init failures show an explicit error and never fall back to gpu</string>
     <string name="settings_hint_mpv_gpu">Usually OpenGL on Android; some devices support Vulkan</string>
     <string name="settings_hint_mpv_tonemap">Used when mapping HDR sources to an SDR TV</string>
     <string name="settings_hint_channels">Requires a receiver or soundbar with matching channels</string>
@@ -428,7 +428,6 @@
     <string name="settings_non_secure_title">Allow non-secure decoders (saved only)</string>
     <string name="settings_mpv_header">mpv-specific options</string>
     <string name="settings_mpv_vo_title">Video output</string>
-    <string name="settings_mpv_vo_gpu">gpu</string>
     <string name="settings_mpv_vo_gpu_next">gpu-next</string>
     <string name="settings_mpv_gpu_title">GPU API</string>
     <string name="settings_mpv_gpu_auto">Auto</string>
@@ -661,4 +660,10 @@
     <string name="player_info_fps_value">%1$s fps</string>
     <string name="player_surface_surface_view">surface_view</string>
     <string name="player_surface_texture_view">texture_view</string>
+    <string name="player_error_mpv_auth">Failed to apply playback authentication headers. Sign in again and retry.</string>
+    <string name="player_error_mpv_vo">mpv video output (gpu-next) failed to initialize. Switch engine or retry.</string>
+    <string name="player_error_mpv_timeout">mpv timed out while loading. Retry or switch engine.</string>
+    <string name="player_error_mpv_decode">mpv failed to decode playback. Retry or switch engine.</string>
+    <string name="player_error_mpv_audio">mpv audio output failed to initialize. Retry or switch engine.</string>
+    <string name="player_error_mpv_http">mpv could not access the playback stream (HTTP/network error). Retry or switch engine.</string>
 </resources>

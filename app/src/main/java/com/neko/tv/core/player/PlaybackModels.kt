@@ -51,9 +51,25 @@ data class PlaybackSessionPlan(
         get() = mediaSourceId
 }
 
+/** Machine reason codes for engine failures; UI maps them to localized resources. */
+enum class PlayerEngineErrorReason {
+    GENERIC,
+    AUTH_HEADERS,
+    VO_INIT,
+    LOAD_TIMEOUT,
+    DECODE,
+    AUDIO_OUTPUT,
+    HTTP_ERROR,
+    SHUTDOWN,
+}
+
 /** Redacted playback error surfaced to the UI; messages never contain tokens or headers. */
 sealed interface PlayerEngineError {
-    data class Playback(val message: String, val recoverable: Boolean = false) : PlayerEngineError
+    data class Playback(
+        val message: String,
+        val recoverable: Boolean = false,
+        val reason: PlayerEngineErrorReason = PlayerEngineErrorReason.GENERIC,
+    ) : PlayerEngineError
 }
 
 /** Converts between milliseconds and Emby's 10,000-tick units. */

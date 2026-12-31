@@ -198,15 +198,16 @@ enum class HdrOutputMode(val preferenceValue: String) {
     }
 }
 
-/** mpv video output driver. `sdl` is intentionally unavailable: libmpv Android external
- * surfaces cannot use SDL and selecting it would black-screen the player. */
+/**
+ * mpv video output driver. mpv is fixed to `vo=gpu-next` (libplacebo) on Android external
+ * surfaces; legacy persisted values ("gpu", blank, unknown) migrate to [GPU_NEXT] and there is
+ * no silent fallback to the old `gpu` driver.
+ */
 enum class MpvVideoOutputMode(val preferenceValue: String, val mpvValue: String) {
-    GPU("gpu", "gpu"),
     GPU_NEXT("gpu_next", "gpu-next");
 
     companion object {
-        fun fromPreference(value: String?): MpvVideoOutputMode =
-            entries.firstOrNull { it.preferenceValue == value } ?: GPU
+        fun fromPreference(@Suppress("UNUSED_PARAMETER") value: String?): MpvVideoOutputMode = GPU_NEXT
     }
 }
 
@@ -311,7 +312,7 @@ data class AppSettings(
     val videoRenderSurface: VideoRenderSurfaceMode = VideoRenderSurfaceMode.SURFACE_VIEW,
     val hdrOutput: HdrOutputMode = HdrOutputMode.AUTO,
     val tunnelEnabled: Boolean = true,
-    val mpvVideoOutput: MpvVideoOutputMode = MpvVideoOutputMode.GPU,
+    val mpvVideoOutput: MpvVideoOutputMode = MpvVideoOutputMode.GPU_NEXT,
     val mpvGpuApi: MpvGpuApiMode = MpvGpuApiMode.AUTO,
     val mpvTonemap: MpvTonemapMode = MpvTonemapMode.AUTO,
     val mpvScaleAlgorithm: MpvScaleAlgorithm = MpvScaleAlgorithm.LANCZOS,

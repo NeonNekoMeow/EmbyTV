@@ -7,8 +7,7 @@ import android.media.AudioManager
 import android.view.Surface
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.logging.DiagnosticLog
-import com.neko.tv.core.network.EmbyAuthorization
-import com.neko.tv.core.network.EmbyDefaults
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,15 +20,25 @@ import kotlinx.coroutines.flow.update
 /**
  * mpv / libmpv engine driven through [MpvBridge].
  *
- * Lifecycle order: bridge.create → setOptionString (decoder/window options, once) → init →
- * addObserver/observeProperty → per-prepare auth headers (`http-header-fields` property) →
- * attachSurface → loadfile. The access token is never placed in a URL or log message.
+ * Threading: every bridge call and every mutable engine field is confined to one serial
+ * [executor] (single daemon thread in production; a direct executor in JVM tests). Event/log
+ * callbacks from mpv's native threads only enqueue work; release sets the atomic [released] flag,
+ * cancels timers and runs destroy/cleanup on the serial executor so no bridge call happens after
+ * release and before-init release still destroys the native handle.
+ *
+ * Video output: mpv is permanently fixed to `vo=gpu-next` (+ `gpu-context=android`) with explicit
+ * init/current-vo diagnostics and no fallback to the legacy `gpu` driver. Auth headers are encoded
+ * as an mpv string list (comma escaped), refreshed from the latest session snapshot before every
+ * loadfile and never written to logs, URLs or error messages.
  */
 class MpvPlayerEngine(
-    private val context: Context,
+    context: Context?,
     bridgeFactory: MpvBridge.Factory,
     private val sessionProvider: SessionSnapshotProvider,
     private val playbackConfig: EnginePlaybackConfig = EnginePlaybackConfig.DEFAULT,
+    private val executor: Executor = defaultMpvExecutor(),
+    private val scheduler: MpvScheduler = ExecutorMpvScheduler(),
+    bridgeOverride: MpvBridge? = null,
 ) : PlayerEngine {
 
     override val type: PlayerEngineType = PlayerEngineType.MPV
@@ -37,457 +46,1058 @@ class MpvPlayerEngine(
     private val _state = MutableStateFlow(PlayerEngineState())
     override val state: StateFlow<PlayerEngineState> = _state.asStateFlow()
 
-    private val _errors = MutableSharedFlow<PlayerEngineError>(extraBufferCapacity = 4)
+    private val _errors = MutableSharedFlow<PlayerEngineError>(extraBufferCapacity = 8)
     override val errors: SharedFlow<PlayerEngineError> = _errors.asSharedFlow()
 
-    private val bridge: MpvBridge = bridgeFactory.create(context)
     private val released = AtomicBoolean(false)
+    private var bridgeCreateError: Throwable? = null
+    private val bridge: MpvBridge? = bridgeOverride ?: try {
+        bridgeFactory.create(requireNotNull(context) { "context required for mpv bridge" })
+    } catch (error: Throwable) {
+        bridgeCreateError = error
+        null
+    }
+
+    private val audioManager: AudioManager? = context?.let { ctx ->
+        runCatching {
+            (ctx.applicationContext ?: ctx).getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        }.getOrNull()
+    }
+
+    // ---- Serial-executor confined state ----------------------------------------------------
     private var initialized = false
+    private var observersAdded = false
+    private var logObserverAdded = false
     private var currentPlan: PlaybackSessionPlan? = null
     private var attachedSurface: Surface? = null
     private var trackMapping = MpvTrackMapping()
-    private var defaultTracksApplied = false
-    private var eofReached = false
-    private var fileLoadedOnce = false
-    private var suppressEndFileError = false
-
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
-            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-        ) {
-            pause()
-        }
-    }
-
-    private val observer = object : MpvBridge.EventObserver {
-        override fun event(eventId: Int) {
-            if (released.get()) return
-            if (eventId == MPV_EVENT_FILE_LOADED) {
-                DiagnosticLog.i(TAG, "File loaded")
-                fileLoadedOnce = true
-                eofReached = false
-                suppressEndFileError = false
-                _state.update { it.copy(isReady = true, isBuffering = false) }
-                // mpv resets properties for a new file; re-apply local playback preferences,
-                // add external subtitles, then read the resulting track list.
-                if (initialized && !released.get()) {
-                    bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
-                    applyResizeMode()
-                    applyMpvRuntimeProperties()
-                    addExternalSubtitles()
-                    readTrackList()
-                }
-                return
-            }
-            if (eventId == MPV_EVENT_PLAYBACK_RESTART) {
-                _state.update { it.copy(isReady = true, isBuffering = false) }
-                return
-            }
-            if (eventId == MPV_EVENT_END_FILE) {
-                if (suppressEndFileError) {
-                    // Intentional `loadfile replace`/reload ends the old file; not a playback error.
-                    suppressEndFileError = false
-                    return
-                }
-                // libmpv 1.0.0's EventObserver does not expose the end-file error code; use
-                // `eof-reached` to distinguish normal completion from a failed load.
-                if (eofReached) {
-                    DiagnosticLog.i(TAG, "End of file")
-                    _state.update { it.copy(isPlaying = false, ended = true) }
-                } else {
-                    // Redacted: no URL, headers or token in the error surfaced to the controller.
-                    DiagnosticLog.e(TAG, "Playback failed before EOF")
-                    _errors.tryEmit(PlayerEngineError.Playback("mpv playback failed"))
-                }
-            }
-        }
-
-        override fun eventProperty(name: String, value: String) = Unit
-
-        override fun eventProperty(name: String, value: Double) {
-            if (released.get()) return
-            when (name) {
-                "time-pos" -> _state.update { it.copy(positionMs = (value * 1000.0).toLong().coerceAtLeast(0L)) }
-                "duration" -> _state.update {
-                    if (value > 0) it.copy(durationMs = (value * 1000.0).toLong()) else it
-                }
-                "container-fps" -> _state.update {
-                    if (value > 0) it.copy(videoFrameRate = value.toFloat()) else it
-                }
-            }
-        }
-
-        override fun eventProperty(name: String, value: Long) {
-            if (released.get()) return
-            if (name == "track-list/count") readTrackList()
-        }
-
-        override fun eventProperty(name: String, value: Boolean) {
-            if (released.get()) return
-            when (name) {
-                "pause" -> _state.update { it.copy(isPlaying = !value) }
-                "core-idle" -> _state.update { it.copy(isBuffering = value) }
-                "eof-reached" -> eofReached = value
-            }
-        }
-    }
-
-    override fun attachSurface(surface: Surface) {
-        if (released.get()) return
-        attachedSurface = surface
-        if (initialized) {
-            bridge.attachSurface(surface)
-            if (_state.value.isReady) bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
-            applyResizeMode()
-        }
-    }
-
-    override fun detachSurface() {
-        attachedSurface = null
-        if (initialized && !released.get()) bridge.detachSurface()
-    }
-
-    override fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long) {
-        if (released.get()) return
-        currentPlan = plan
-        defaultTracksApplied = false
-        eofReached = false
-        trackMapping = MpvTrackMapping()
-
-        // Init-only options must be applied exactly once, before mpv_initialize(); applying them
-        // again after init either fails silently or resets runtime state. Auth headers are
-        // refreshed per prepare() as a property so a new loadfile always carries fresh credentials;
-        // they are never logged.
-        if (!initialized) {
-            DiagnosticLog.i(
-                TAG,
-                "Prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} " +
-                    "externalSubs=${plan.externalSubtitles.size}",
-            )
-            bridge.setOptionString("vo", playbackConfig.mpvVideoOutput.mpvValue)
-            bridge.setOptionString("ao", "audiotrack")
-            bridge.setOptionString("hwdec", EngineConfigMappers.mpvHwdec(playbackConfig.hwDec))
-            bridge.setOptionString("keep-open", "no")
-            bridge.setOptionString("input-default-bindings", "no")
-            bridge.setOptionString("osc", "no")
-            bridge.setOptionString("msg-level", "all=warn")
-            bridge.setOptionString("terminal", "no")
-            bridge.setOptionString("force-window", "yes")
-            bridge.setOptionString("idle", "no")
-            bridge.setOptionString("gpu-api", playbackConfig.mpvGpuApi.mpvValue)
-            bridge.setOptionString("scale", playbackConfig.mpvScaleAlgorithm.mpvValue)
-            bridge.setOptionString("tone-mapping", playbackConfig.mpvTonemap.mpvValue)
-            bridge.setOptionString("sub-ass-override", playbackConfig.assOverride.mpvValue)
-            bridge.setOptionString(
-                "interpolation",
-                if (playbackConfig.mpvMotionInterpolation) "yes" else "no",
-            )
-            bridge.setOptionString("cache-secs", EngineConfigMappers.mpvCacheSecs(playbackConfig.bufferStrategy))
-            if (playbackConfig.maxCacheMb > 0) {
-                val bytes = (playbackConfig.maxCacheMb.toLong() * 1024L * 1024L).toString()
-                bridge.setOptionString("demuxer-max-bytes", bytes)
-                bridge.setOptionString("demuxer-max-back-bytes", (bytes.toLong() / 2L).toString())
-            }
-            bridge.init()
-            initialized = true
-            bridge.addObserver(observer)
-            bridge.observeProperty("time-pos", MPV_FORMAT_DOUBLE)
-            bridge.observeProperty("duration", MPV_FORMAT_DOUBLE)
-            bridge.observeProperty("pause", MPV_FORMAT_FLAG)
-            bridge.observeProperty("core-idle", MPV_FORMAT_FLAG)
-            bridge.observeProperty("eof-reached", MPV_FORMAT_FLAG)
-            bridge.observeProperty("track-list/count", MPV_FORMAT_INT64)
-            bridge.observeProperty("container-fps", MPV_FORMAT_DOUBLE)
-            logEngineInfo()
-        } else {
-            DiagnosticLog.i(
-                TAG,
-                "Re-prepare startPositionMs=${startPositionMs.coerceAtLeast(0L)} " +
-                    "externalSubs=${plan.externalSubtitles.size}",
-            )
-        }
-        setAuthHeaderOptions()
-        pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
-        pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
-        if (plan.defaultSubtitleStream == null) {
-            bridge.setPropertyString("sid", "no")
-        }
-
-        attachedSurface?.let(bridge::attachSurface)
-        bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
-        applyResizeMode()
-        applyMpvRuntimeProperties()
-        requestAudioFocus()
-
-        val startSeconds = startPositionMs.coerceAtLeast(0L) / 1000.0
-        suppressEndFileError = fileLoadedOnce
-        if (startSeconds > 0.0) {
-            bridge.command("loadfile", plan.streamUrl, "replace", "start=$startSeconds")
-        } else {
-            bridge.command("loadfile", plan.streamUrl)
-        }
-        _state.update {
-            it.copy(
-                positionMs = startPositionMs.coerceAtLeast(0L),
-                durationMs = 0L,
-                isReady = false,
-                isBuffering = true,
-                isPlaying = true,
-                ended = false,
-            )
-        }
-    }
-
-    /** External subtitles (including ass/ssa rendered by libass) are added after FILE_LOADED. */
-    private fun addExternalSubtitles() {
-        val plan = currentPlan ?: return
-        plan.externalSubtitles.forEach { stream ->
-            val url = stream.deliveryUrl ?: return@forEach
-            bridge.command("sub-add", url, "auto")
-        }
-    }
-
-    override fun play() {
-        if (!released.get() && initialized) bridge.setPropertyInt("pause", 0)
-    }
-
-    override fun pause() {
-        if (!released.get() && initialized) bridge.setPropertyInt("pause", 1)
-    }
-
-    override fun seekTo(positionMs: Long) {
-        if (!released.get() && initialized) {
-            val seconds = positionMs.coerceAtLeast(0L) / 1000.0
-            bridge.command("seek", seconds.toString(), "absolute")
-        }
-        _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
-    }
-
-    override fun selectAudioTrack(track: PlayerTrack) {
-        pendingAudioStreamIndex = track.embyIndex
-        if (!released.get() && initialized) bridge.setPropertyInt("aid", track.engineId)
-        _state.update { it.copy(selectedAudioTrack = track) }
-    }
-
-    override fun selectSubtitleTrack(track: PlayerTrack?) {
-        pendingSubtitleStreamIndex = track?.embyIndex
-        if (!released.get() && initialized) {
-            if (track == null) {
-                bridge.setPropertyString("sid", "no")
-            } else {
-                bridge.setPropertyInt("sid", track.engineId)
-            }
-        }
-        _state.update { it.copy(selectedSubtitleTrack = track) }
-    }
-
-    override fun setPlaybackSpeed(speed: Float) {
-        playbackSpeed = speed.toDouble().coerceIn(0.25, 4.0).toFloat()
-        if (!released.get() && initialized && _state.value.isReady) {
-            bridge.setPropertyDouble("speed", playbackSpeed.toDouble())
-        }
-    }
-
-    override fun setResizeMode(mode: VideoResizeMode) {
-        resizeMode = mode
-        if (!released.get() && initialized) applyResizeMode()
-    }
-
-    private fun applyResizeMode() {
-        when (resizeMode) {
-            VideoResizeMode.FIT -> {
-                bridge.setPropertyString("video-unscaled", "no")
-                bridge.setPropertyString("panscan", "0")
-            }
-            VideoResizeMode.ZOOM -> {
-                bridge.setPropertyString("video-unscaled", "no")
-                bridge.setPropertyString("panscan", "1.0")
-            }
-        }
-        applyMpvVideoSync()
-    }
-
-    /**
-     * Settings-derived runtime properties, re-applied on file-loaded because mpv resets them
-     * per file. All values are machine strings/doubles derived in EngineConfigMappers.
-     */
-    private fun applyMpvRuntimeProperties() {
-        if (released.get() || !initialized) return
-        val config = playbackConfig
-        bridge.setPropertyDouble("video-zoom", EngineConfigMappers.mpvVideoZoom(config.zoomPercent))
-        bridge.setPropertyString(
-            "video-aspect-override",
-            EngineConfigMappers.mpvAspectOverride(config.aspect),
-        )
-        bridge.setPropertyString(
-            "audio-channels",
-            EngineConfigMappers.mpvAudioChannels(config.audioOutputChannels),
-        )
-        bridge.setPropertyString(
-            "audio-spdif",
-            if (config.passthroughEnabled) "ac3,dts,eac3" else "",
-        )
-        bridge.setPropertyString("af", if (config.nightMode) "loudnorm" else "")
-        bridge.setPropertyDouble("volume", config.defaultVolumePercent.toDouble())
-        bridge.setPropertyDouble("audio-delay", EngineConfigMappers.audioDelaySeconds(config.audioDelayMs))
-        applyMpvSubtitleProperties()
-        applyMpvVideoSync()
-    }
-
-    /** Subtitle style/size/position/delay via mpv sub-* properties. */
-    private fun applyMpvSubtitleProperties() {
-        val config = playbackConfig
-        bridge.setPropertyDouble("sub-scale", EngineConfigMappers.mpvSubScale(config.subtitleSizePercent))
-        bridge.setPropertyString("sub-pos", EngineConfigMappers.mpvSubPos(config.subtitlePosition))
-        bridge.setPropertyDouble("sub-delay", EngineConfigMappers.mpvSubDelaySeconds(config.subtitleDelayTenths))
-        when (config.subtitleStyle) {
-            com.neko.tv.core.settings.SubtitleStyleMode.DEFAULT -> {
-                bridge.setPropertyString("sub-border-size", "1.5")
-                bridge.setPropertyString("sub-border-color", "#FF000000")
-                bridge.setPropertyString("sub-back-color", "#00000000")
-                bridge.setPropertyString("sub-color", "#FFFFFFFF")
-                bridge.setPropertyString("sub-shadow-offset", "0")
-            }
-            com.neko.tv.core.settings.SubtitleStyleMode.OUTLINE -> {
-                bridge.setPropertyString("sub-border-size", "2.5")
-                bridge.setPropertyString("sub-border-color", "#FF000000")
-                bridge.setPropertyString("sub-back-color", "#00000000")
-                bridge.setPropertyString("sub-color", "#FFFFFFFF")
-            }
-            com.neko.tv.core.settings.SubtitleStyleMode.TRANSLUCENT_BG -> {
-                bridge.setPropertyString("sub-border-size", "0")
-                bridge.setPropertyString("sub-back-color", "#8C000000")
-                bridge.setPropertyString("sub-color", "#FFFFFFFF")
-            }
-            com.neko.tv.core.settings.SubtitleStyleMode.PURE_WHITE -> {
-                bridge.setPropertyString("sub-border-size", "0")
-                bridge.setPropertyString("sub-border-color", "#00000000")
-                bridge.setPropertyString("sub-back-color", "#00000000")
-                bridge.setPropertyString("sub-color", "#FFFFFFFF")
-                bridge.setPropertyString("sub-shadow-offset", "0")
-            }
-        }
-    }
-
-    /** Single convergence point for `video-sync` so writers never overwrite each other. */
-    private fun applyMpvVideoSync() {
-        val interpolation = playbackConfig.mpvMotionInterpolation
-        val matchSource = playbackConfig.refreshRateMode ==
-            com.neko.tv.core.settings.RefreshRateMode.MATCH_SOURCE
-        bridge.setPropertyString(
-            "video-sync",
-            if (interpolation || matchSource) "display-resample" else "audio",
-        )
-    }
-
-    /** One sanitized log line: mpv version string + hwdec option, never URLs or tokens. */
-    private fun logEngineInfo() {
-        runCatching { bridge.getPropertyString("mpv-version") }.getOrNull()?.let { version ->
-            DiagnosticLog.i(
-                TAG,
-                "Engine ready kernel=mpv hwdec=${EngineConfigMappers.mpvHwdec(playbackConfig.hwDec)} " +
-                    "version=${version.take(48)}",
-            )
-        }
-    }
-
-    override fun release() {
-        if (!released.compareAndSet(false, true)) return
-        DiagnosticLog.i(TAG, "Release")
-        if (initialized) {
-            bridge.removeObserver(observer)
-            bridge.detachSurface()
-            bridge.destroy()
-            initialized = false
-        }
-        audioManager?.abandonAudioFocus(focusListener)
-        attachedSurface = null
-    }
-
-    private fun setAuthHeaderOptions() {
-        val snapshot = sessionProvider.currentSnapshot()
-        val token = snapshot.accessToken.orEmpty()
-        val deviceId = snapshot.deviceId.orEmpty()
-        val authorization = EmbyAuthorization.header(deviceId, token.ifBlank { null })
-        val headers = buildList {
-            if (token.isNotBlank()) add("${EmbyDefaults.TOKEN_HEADER}: $token")
-            add("${EmbyDefaults.AUTHORIZATION_HEADER}: $authorization")
-        }.joinToString("\r\n")
-        // Never log [headers] or its value: it contains the access token.
-        // Set as a property (not an option) so it also applies before re-prepared loadfiles;
-        // mpv applies http-header-fields at load time, so this update precedes the new loadfile.
-        bridge.setPropertyString("http-header-fields", headers)
-    }
-
-    private fun requestAudioFocus() {
-        audioManager?.requestAudioFocus(
-            focusListener,
-            AudioManager.STREAM_MUSIC,
-            AudioManager.AUDIOFOCUS_GAIN,
-        )
-    }
-
-    private fun readTrackList() {
-        val plan = currentPlan ?: return
-        val count = bridge.getPropertyInt("track-list/count") ?: 0
-        if (count <= 0) return
-        val tracks = (0 until count).mapNotNull { index ->
-            val type = bridge.getPropertyString("track-list/$index/type") ?: return@mapNotNull null
-            MpvTrackInfo(
-                id = bridge.getPropertyInt("track-list/$index/id") ?: index,
-                type = type,
-                codec = bridge.getPropertyString("track-list/$index/codec"),
-                language = bridge.getPropertyString("track-list/$index/lang"),
-                title = bridge.getPropertyString("track-list/$index/title"),
-                external = bridge.getPropertyBoolean("track-list/$index/external") == true,
-                externalFilename = bridge.getPropertyString("track-list/$index/external-filename"),
-            )
-        }
-        trackMapping = MpvTrackMapper.map(plan.audioStreams, plan.subtitleStreams, tracks)
-        if (!defaultTracksApplied && trackMapping.audioTracks.isNotEmpty()) {
-            defaultTracksApplied = true
-            val audioId = pendingAudioStreamIndex?.let { index ->
-                trackMapping.audioTracks.firstOrNull { it.embyIndex == index }?.engineId
-            } ?: MpvTrackMapper.defaultMpvIds(plan, trackMapping).first
-            val subtitleId = pendingSubtitleStreamIndex?.let { index ->
-                trackMapping.subtitleTracks.firstOrNull { it.embyIndex == index }?.engineId
-            }
-            audioId?.let { bridge.setPropertyInt("aid", it) }
-            if (subtitleId != null) {
-                bridge.setPropertyInt("sid", subtitleId)
-            } else {
-                bridge.setPropertyString("sid", "no")
-            }
-        }
-        val selectedAudioId = bridge.getPropertyInt("aid")
-        val selectedSubtitleId = bridge.getPropertyInt("sid")
-        _state.update {
-            it.copy(
-                audioTracks = trackMapping.audioTracks,
-                subtitleTracks = trackMapping.subtitleTracks,
-                selectedAudioTrack = trackMapping.audioTracks.firstOrNull { track ->
-                    track.engineId == selectedAudioId
-                } ?: trackMapping.audioTracks.firstOrNull(),
-                selectedSubtitleTrack = trackMapping.subtitleTracks.firstOrNull { track ->
-                    track.engineId == selectedSubtitleId
-                },
-            )
-        }
-    }
-
+    private var videoTrackCount = 0
     private var pendingAudioStreamIndex: Int? = null
     private var pendingSubtitleStreamIndex: Int? = null
     private var playbackSpeed: Float = 1.0f
     private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
 
+    private var loadGeneration: Int = 0
+    private var fileStartedGeneration: Int = 0
+    private var fileLoadedGeneration: Int = 0
+    private var voValidatedGeneration: Int = 0
+    private var phase: LoadPhase = LoadPhase.IDLE
+    private var hasError = false
+    private var ended = false
+    private var eofReached = false
+    private var mpvPaused = true
+    private var coreIdle = true
+    private var pausedForCache = false
+    private var lastLogErrorHint: PlayerEngineErrorReason? = null
+
+    private var defaultTracksApplied = false
+    private var lastMappedExternalSubCount = -1
+
+    private var loadTimeoutTask: MpvScheduledTask? = null
+    private var voTimeoutTask: MpvScheduledTask? = null
+
+    // Audio focus (engine-side): focus-loss pause never fights controller onStart/surface restore.
+    private var audioFocusLost = false
+    private var audioFocusResumePending = false
+    private var focusPausedByLoss = false
+    private var ducked = false
+
+    private enum class LoadPhase { IDLE, LOADING, LOADED, ENDED, FAILED }
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        post { handleAudioFocusChange(focusChange) }
+    }
+
+    private val eventObserver = object : MpvBridge.EventObserver {
+        override fun event(eventId: Int) {
+            post { handleEvent(eventId) }
+        }
+
+        override fun eventProperty(name: String) = Unit
+
+        override fun eventProperty(name: String, value: Long) {
+            post { handlePropertyLong(name, value) }
+        }
+
+        override fun eventProperty(name: String, value: Double) {
+            post { handlePropertyDouble(name, value) }
+        }
+
+        override fun eventProperty(name: String, value: Boolean) {
+            post { handlePropertyBoolean(name, value) }
+        }
+
+        override fun eventProperty(name: String, value: String) {
+            post { handlePropertyString(name, value) }
+        }
+    }
+
+    private val logObserver = object : MpvBridge.LogObserver {
+        override fun logMessage(prefix: String, level: Int, text: String) {
+            if (released.get() || level < MPV_LOG_LEVEL_WARN) return
+            post {
+                if (released.get()) return@post
+                val safe = MpvLogClassifier.sanitize("${prefix.take(32)}: $text")
+                if (level >= MPV_LOG_LEVEL_ERROR) {
+                    DiagnosticLog.e(TAG, "mpv log: $safe")
+                    MpvLogClassifier.classify(text)?.let { lastLogErrorHint = it }
+                } else {
+                    DiagnosticLog.w(TAG, "mpv log: $safe")
+                }
+            }
+        }
+    }
+
+    private fun post(action: () -> Unit) {
+        if (released.get()) return
+        try {
+            executor.execute {
+                if (!released.get()) action()
+            }
+        } catch (_: Throwable) {
+            // Executor shut down or rejected: engine is releasing.
+        }
+    }
+
+    // ---- Public PlayerEngine API (all posted to the serial executor) -----------------------
+
+    override fun attachSurface(surface: Surface) {
+        post { attachSurfaceOnExecutor(surface) }
+    }
+
+    override fun detachSurface() {
+        post { detachSurfaceOnExecutor() }
+    }
+
+    override fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long) {
+        post { prepareOnExecutor(plan, startPositionMs) }
+    }
+
+    override fun play() {
+        post {
+            if (audioFocusLost) {
+                audioFocusResumePending = true
+                focusPausedByLoss = true
+                DiagnosticLog.i(TAG, "Play deferred until audio focus gain")
+                return@post
+            }
+            audioFocusResumePending = false
+            focusPausedByLoss = false
+            if (initialized) bridge?.let { setPropertyIntChecked(it, "pause", 0) }
+        }
+    }
+
+    override fun pause() {
+        post {
+            audioFocusResumePending = false
+            focusPausedByLoss = false
+            if (initialized) bridge?.let { setPropertyIntChecked(it, "pause", 1) }
+        }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        post {
+            val safe = positionMs.coerceAtLeast(0L)
+            if (initialized) {
+                bridge?.let { b ->
+                    val rc = safeCommand(b, "seek", (safe / 1000.0).toString(), "absolute")
+                    if (rc != 0) DiagnosticLog.w(TAG, "Seek command failed rc=$rc")
+                }
+            }
+            _state.update { it.copy(positionMs = safe) }
+        }
+    }
+
+    override fun selectAudioTrack(track: PlayerTrack) {
+        post {
+            pendingAudioStreamIndex = track.embyIndex
+            if (initialized) {
+                bridge?.let { setPropertyIntChecked(it, "aid", track.engineId) }
+            }
+            _state.update { it.copy(selectedAudioTrack = track) }
+        }
+    }
+
+    override fun selectSubtitleTrack(track: PlayerTrack?) {
+        post {
+            pendingSubtitleStreamIndex = track?.embyIndex
+            if (initialized) {
+                bridge?.let { b ->
+                    if (track == null) {
+                        setPropertyStringChecked(b, "sid", "no")
+                    } else {
+                        setPropertyIntChecked(b, "sid", track.engineId)
+                    }
+                }
+            }
+            _state.update { it.copy(selectedSubtitleTrack = track) }
+        }
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        post {
+            playbackSpeed = speed.coerceIn(0.25f, 4.0f).toFloat()
+            if (initialized) bridge?.let { setPropertyDoubleChecked(it, "speed", playbackSpeed.toDouble()) }
+        }
+    }
+
+    override fun setResizeMode(mode: VideoResizeMode) {
+        post {
+            resizeMode = mode
+            if (initialized) bridge?.let { applyResizeMode(it) }
+        }
+    }
+
+    override fun release() {
+        if (!released.compareAndSet(false, true)) return
+        try {
+            executor.execute { releaseOnExecutor() }
+        } catch (_: Throwable) {
+            runCatching { releaseOnExecutor() }
+        }
+    }
+
+    // ---- Serial executor implementation ----------------------------------------------------
+
+    private fun attachSurfaceOnExecutor(surface: Surface) {
+        attachedSurface = surface
+        if (initialized) {
+            bridge?.let { b ->
+                runCatching { b.attachSurface(surface) }.onFailure {
+                    DiagnosticLog.w(TAG, "Attach surface failed: ${it.javaClass.simpleName}")
+                }
+                if (phase == LoadPhase.LOADED) {
+                    setPropertyDoubleChecked(b, "speed", playbackSpeed.toDouble())
+                }
+                applyResizeMode(b)
+            }
+        }
+    }
+
+    private fun detachSurfaceOnExecutor() {
+        attachedSurface = null
+        if (initialized) {
+            bridge?.let { b ->
+                runCatching { b.detachSurface() }.onFailure {
+                    DiagnosticLog.w(TAG, "Detach surface failed: ${it.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    private fun prepareOnExecutor(plan: PlaybackSessionPlan, startPositionMs: Long) {
+        val b = bridge
+        val gen = ++loadGeneration
+        cancelTimeouts()
+        currentPlan = plan
+        phase = LoadPhase.LOADING
+        hasError = false
+        ended = false
+        eofReached = false
+        mpvPaused = true
+        coreIdle = true
+        pausedForCache = false
+        fileStartedGeneration = 0
+        fileLoadedGeneration = 0
+        voValidatedGeneration = 0
+        trackMapping = MpvTrackMapping()
+        videoTrackCount = 0
+        defaultTracksApplied = false
+        lastMappedExternalSubCount = -1
+        lastLogErrorHint = null
+        pendingAudioStreamIndex = plan.defaultAudioStream?.embyIndex
+        pendingSubtitleStreamIndex = plan.defaultSubtitleStream?.embyIndex
+
+        val startMs = startPositionMs.coerceAtLeast(0L)
+        _state.update {
+            it.copy(
+                positionMs = startMs,
+                durationMs = 0L,
+                isReady = false,
+                isBuffering = true,
+                isPlaying = false,
+                ended = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                selectedAudioTrack = null,
+                selectedSubtitleTrack = null,
+                videoFrameRate = 0f,
+            )
+        }
+        if (b == null) {
+            val errorName = bridgeCreateError?.javaClass?.simpleName ?: "null"
+            failLoad(gen, PlayerEngineErrorReason.VO_INIT, "mpv bridge unavailable ($errorName)")
+            return
+        }
+
+        val didInit = !initialized
+        if (!initializeBridgeIfNeeded(b, gen)) return
+        if (!didInit) {
+            // Re-prepare: refresh auth headers from the latest snapshot on the runtime option
+            // property before issuing the new loadfile. Failure is an explicit error.
+            if (!applyAuthHeadersRuntime(b, gen)) return
+        }
+
+        DiagnosticLog.i(
+            TAG,
+            "Prepare gen=$gen startMs=$startMs externalSubs=${plan.externalSubtitles.size} " +
+                "initialized=$initialized",
+        )
+
+        // Always start paused; PlaybackController decides whether to call play() or pause().
+        setPropertyIntChecked(b, "pause", 1)
+        attachedSurface?.let { surface ->
+            runCatching { b.attachSurface(surface) }.onFailure {
+                DiagnosticLog.w(TAG, "Attach surface failed: ${it.javaClass.simpleName}")
+            }
+        }
+        setPropertyDoubleChecked(b, "speed", playbackSpeed.toDouble())
+        applyResizeMode(b)
+        applyMpvRuntimeProperties(b)
+        requestAudioFocus()
+
+        val startSeconds = startMs / 1000.0
+        val args = mutableListOf("loadfile", plan.streamUrl, "replace")
+        if (startSeconds > 0.0) args += "start=$startSeconds"
+        val rc = safeCommand(b, *args.toTypedArray())
+        DiagnosticLog.i(TAG, "Loadfile gen=$gen replace=true startMs=$startMs ok=${rc == 0}")
+        if (rc != 0) {
+            failLoad(gen, PlayerEngineErrorReason.GENERIC, "mpv loadfile command failed rc=$rc")
+            return
+        }
+        scheduleLoadTimeout(gen)
+    }
+
+    private fun initializeBridgeIfNeeded(b: MpvBridge, gen: Int): Boolean {
+        if (initialized) return true
+        if (!observersAdded) {
+            runCatching { b.addObserver(eventObserver) }
+            observersAdded = true
+        }
+        if (!logObserverAdded) {
+            runCatching { b.addLogObserver(logObserver) }
+            logObserverAdded = true
+        }
+
+        if (!applyAuthHeadersPreInit(b, gen)) return false
+
+        val options = MpvInitOptions.build(playbackConfig)
+        for (option in options) {
+            var rc = safeSetOption(b, option.name, option.value)
+            var attempt = 0
+            while (rc != 0 && attempt < option.fallbacks.size) {
+                val fallback = option.fallbacks[attempt]
+                attempt++
+                DiagnosticLog.w(
+                    TAG,
+                    "Init option ${option.name} failed rc=$rc; trying fallback #$attempt",
+                )
+                rc = safeSetOption(b, option.name, fallback)
+            }
+            if (rc != 0) {
+                DiagnosticLog.w(
+                    TAG,
+                    "Init option ${option.name} failed rc=$rc critical=${option.critical}",
+                )
+                if (option.critical) {
+                    failLoad(gen, PlayerEngineErrorReason.VO_INIT, "mpv init option failed: ${option.name}")
+                    return false
+                }
+            }
+        }
+
+        val initRc = runCatching { b.init() }.getOrElse { -1 }
+        if (initRc != 0) {
+            DiagnosticLog.e(TAG, "Init failed rc=$initRc")
+            failLoad(gen, PlayerEngineErrorReason.VO_INIT, "mpv init failed rc=$initRc")
+            return false
+        }
+        initialized = true
+
+        observeChecked(b, "time-pos", MPV_FORMAT_DOUBLE)
+        observeChecked(b, "duration", MPV_FORMAT_DOUBLE)
+        observeChecked(b, "pause", MPV_FORMAT_FLAG)
+        observeChecked(b, "core-idle", MPV_FORMAT_FLAG)
+        observeChecked(b, "eof-reached", MPV_FORMAT_FLAG)
+        observeChecked(b, "track-list/count", MPV_FORMAT_INT64)
+        observeChecked(b, "container-fps", MPV_FORMAT_DOUBLE)
+        observeChecked(b, "paused-for-cache", MPV_FORMAT_FLAG)
+        observeChecked(b, "vo-configured", MPV_FORMAT_FLAG)
+        observeChecked(b, "current-vo", MPV_FORMAT_STRING)
+
+        val version = runCatching { b.getPropertyString("mpv-version") }.getOrNull()?.take(48)
+        DiagnosticLog.i(
+            TAG,
+            "Init ok kernel=mpv vo=${MpvInitOptions.TARGET_VO} " +
+                "gpu-api=${playbackConfig.mpvGpuApi.mpvValue} " +
+                "hwdec=${EngineConfigMappers.mpvHwdec(playbackConfig.hwDec)} " +
+                "version=${version ?: "unknown"}",
+        )
+        return true
+    }
+
+    private fun observeChecked(b: MpvBridge, name: String, format: Int) {
+        val rc = runCatching { b.observeProperty(name, format) }.getOrElse { -1 }
+        if (rc != 0) DiagnosticLog.w(TAG, "Observe property failed name=$name rc=$rc")
+    }
+
+    private fun applyAuthHeadersPreInit(b: MpvBridge, gen: Int): Boolean {
+        val spec = currentAuthSpec()
+        if (spec == null || spec.encoded.isBlank()) {
+            DiagnosticLog.e(TAG, "Auth headers preInit ok=false reason=no_session")
+            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
+            return false
+        }
+        val rc = safeSetOption(b, "http-header-fields", spec.encoded)
+        DiagnosticLog.i(TAG, "Auth headers preInit ok=${rc == 0}")
+        if (rc != 0) {
+            DiagnosticLog.e(TAG, "Auth headers preInit failed rc=$rc")
+            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header option failed rc=$rc")
+            return false
+        }
+        return true
+    }
+
+    private fun applyAuthHeadersRuntime(b: MpvBridge, gen: Int): Boolean {
+        val spec = currentAuthSpec()
+        if (spec == null || spec.encoded.isBlank()) {
+            DiagnosticLog.e(TAG, "Auth headers runtime ok=false reason=no_session")
+            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
+            return false
+        }
+        val rc = runCatching { b.setRuntimeOptionString("http-header-fields", spec.encoded) }
+            .getOrElse { -1 }
+        DiagnosticLog.i(TAG, "Auth headers runtime ok=${rc == 0}")
+        if (rc != 0) {
+            DiagnosticLog.e(TAG, "Auth headers runtime failed rc=$rc")
+            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header runtime failed rc=$rc")
+            return false
+        }
+        return true
+    }
+
+    private fun currentAuthSpec(): MpvHeaderFormatter.Spec? = runCatching {
+        val snapshot = sessionProvider.currentSnapshot()
+        MpvHeaderFormatter.format(
+            token = snapshot.accessToken,
+            deviceId = snapshot.deviceId,
+        )
+    }.getOrNull()
+
+    private fun handleEvent(eventId: Int) {
+        if (released.get()) return
+        when (eventId) {
+            MPV_EVENT_SHUTDOWN -> {
+                DiagnosticLog.e(TAG, "mpv shutdown event gen=$loadGeneration")
+                failLoad(loadGeneration, PlayerEngineErrorReason.SHUTDOWN, "mpv core shutdown")
+                initialized = false
+                clearStateOnShutdown()
+            }
+            MPV_EVENT_START_FILE -> {
+                if (phase != LoadPhase.LOADING) {
+                    DiagnosticLog.i(TAG, "Ignore StartFile gen=$loadGeneration phase=$phase")
+                    return
+                }
+                fileStartedGeneration = loadGeneration
+                fileLoadedGeneration = 0
+                DiagnosticLog.i(TAG, "StartFile gen=$loadGeneration")
+            }
+            MPV_EVENT_FILE_LOADED -> handleFileLoaded()
+            MPV_EVENT_PLAYBACK_RESTART -> handlePlaybackRestart()
+            MPV_EVENT_END_FILE -> handleEndFile()
+            else -> Unit
+        }
+    }
+
+    private fun handleFileLoaded() {
+        if (phase != LoadPhase.LOADING || fileStartedGeneration != loadGeneration) {
+            DiagnosticLog.i(TAG, "Ignore FileLoaded gen=$loadGeneration phase=$phase")
+            return
+        }
+        val gen = loadGeneration
+        val b = bridge ?: return
+        fileLoadedGeneration = gen
+        phase = LoadPhase.LOADED
+        cancelLoadTimeout()
+        DiagnosticLog.i(TAG, "FileLoaded gen=$gen")
+
+        setPropertyDoubleChecked(b, "speed", playbackSpeed.toDouble())
+        applyResizeMode(b)
+        applyMpvRuntimeProperties(b)
+        addExternalSubtitles(b, gen)
+        readTrackList(b, gen)
+        val buffering = computeBuffering(loaded = true)
+        _state.update {
+            it.copy(
+                isReady = true,
+                isBuffering = buffering,
+                isPlaying = !mpvPaused && !ended,
+                ended = false,
+            )
+        }
+
+        val voOk = validateVoNow(b, gen)
+        if (!voOk && phase == LoadPhase.LOADED && !hasError) scheduleVoTimeout(gen)
+    }
+
+    private fun handlePlaybackRestart() {
+        if (phase != LoadPhase.LOADED || fileLoadedGeneration != loadGeneration ||
+            hasError || ended
+        ) {
+            DiagnosticLog.i(TAG, "Ignore PlaybackRestart gen=$loadGeneration phase=$phase")
+            return
+        }
+        val gen = loadGeneration
+        val b = bridge
+        if (b != null && !validateVoNow(b, gen) && phase != LoadPhase.LOADED) return
+        if (phase != LoadPhase.LOADED || hasError) return
+        DiagnosticLog.i(TAG, "PlaybackRestart gen=$gen paused=$mpvPaused")
+        if (!mpvPaused) {
+            // Only the current, genuinely running generation clears buffering.
+            pausedForCache = false
+            _state.update { it.copy(isReady = true, isBuffering = false, isPlaying = true) }
+        } else {
+            _state.update {
+                it.copy(isReady = true, isBuffering = computeBuffering(loaded = true), isPlaying = false)
+            }
+        }
+    }
+
+    private fun handleEndFile() {
+        if (phase == LoadPhase.FAILED || phase == LoadPhase.ENDED || phase == LoadPhase.IDLE) return
+        if (fileStartedGeneration != loadGeneration) {
+            DiagnosticLog.i(TAG, "Ignore stale EndFile gen=$loadGeneration started=$fileStartedGeneration")
+            return
+        }
+        val gen = loadGeneration
+        val b = bridge
+        val eof = runCatching { b?.getPropertyBoolean("eof-reached") }.getOrNull() == true
+        cancelTimeouts()
+        if (eof) {
+            phase = LoadPhase.ENDED
+            ended = true
+            eofReached = true
+            pausedForCache = false
+            DiagnosticLog.i(TAG, "EndFile gen=$gen eof=true")
+            _state.update { it.copy(isPlaying = false, ended = true, isBuffering = false) }
+        } else {
+            val reason = lastLogErrorHint ?: if (fileLoadedGeneration == gen) {
+                PlayerEngineErrorReason.DECODE
+            } else {
+                PlayerEngineErrorReason.GENERIC
+            }
+            DiagnosticLog.w(TAG, "EndFile gen=$gen eof=false reason=$reason")
+            failLoad(gen, reason, "mpv playback failed before EOF")
+        }
+    }
+
+    private fun handlePropertyBoolean(name: String, value: Boolean) {
+        if (released.get()) return
+        when (name) {
+            "pause" -> {
+                mpvPaused = value
+                if (isCurrentFileLoaded()) {
+                    _state.update {
+                        it.copy(
+                            isPlaying = !value && !ended,
+                            isBuffering = computeBuffering(loaded = true),
+                        )
+                    }
+                }
+            }
+            "core-idle" -> {
+                coreIdle = value
+                updateBufferingIfActive()
+            }
+            "paused-for-cache" -> {
+                pausedForCache = value
+                updateBufferingIfActive()
+            }
+            "eof-reached" -> eofReached = value
+            "vo-configured" -> {
+                if (value && isCurrentFileLoaded()) {
+                    bridge?.let { validateVoNow(it, loadGeneration) }
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun handlePropertyLong(name: String, value: Long) {
+        if (released.get()) return
+        if (name == "track-list/count" && isCurrentFileLoaded()) {
+            bridge?.let { readTrackList(it, loadGeneration) }
+        }
+    }
+
+    private fun handlePropertyDouble(name: String, value: Double) {
+        if (released.get() || !isCurrentFileLoaded()) return
+        when (name) {
+            "time-pos" -> _state.update {
+                it.copy(positionMs = (value * 1000.0).toLong().coerceAtLeast(0L))
+            }
+            "duration" -> _state.update {
+                if (value > 0) it.copy(durationMs = (value * 1000.0).toLong()) else it
+            }
+            "container-fps" -> _state.update {
+                if (value > 0) it.copy(videoFrameRate = value.toFloat()) else it
+            }
+            else -> Unit
+        }
+    }
+
+    private fun handlePropertyString(name: String, value: String) {
+        if (released.get()) return
+        if (name == "current-vo" && value.isNotBlank() &&
+            (phase == LoadPhase.LOADING || phase == LoadPhase.LOADED) && !hasError
+        ) {
+            if (value != MpvInitOptions.TARGET_VO) {
+                DiagnosticLog.e(TAG, "Vo mismatch gen=$loadGeneration current=${value.take(24)}")
+                failLoad(loadGeneration, PlayerEngineErrorReason.VO_INIT, "mpv vo mismatch")
+            } else if (isCurrentFileLoaded()) {
+                bridge?.let { validateVoNow(it, loadGeneration) }
+            }
+        }
+    }
+
+    private fun handleAudioFocusChange(focusChange: Int) {
+        if (released.get()) return
+        val b = bridge
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            -> {
+                audioFocusLost = true
+                if (isActivelyPlaying() && b != null && initialized) {
+                    audioFocusResumePending = true
+                    focusPausedByLoss = true
+                    DiagnosticLog.i(TAG, "AudioFocus lost; pausing")
+                    setPropertyIntChecked(b, "pause", 1)
+                } else {
+                    audioFocusResumePending = false
+                    focusPausedByLoss = false
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (isActivelyPlaying() && b != null && initialized) {
+                    ducked = true
+                    applyVolumeChecked(b)
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                audioFocusLost = false
+                if (ducked && b != null && initialized) {
+                    ducked = false
+                    applyVolumeChecked(b)
+                }
+                if (audioFocusResumePending && focusPausedByLoss && b != null && initialized) {
+                    audioFocusResumePending = false
+                    focusPausedByLoss = false
+                    DiagnosticLog.i(TAG, "AudioFocus gained; resuming")
+                    setPropertyIntChecked(b, "pause", 0)
+                }
+            }
+        }
+    }
+
+    private fun isCurrentFileLoaded(): Boolean =
+        phase == LoadPhase.LOADED && fileLoadedGeneration == loadGeneration && !hasError && !ended
+
+    private fun isActivelyPlaying(): Boolean = isCurrentFileLoaded() && !mpvPaused
+
+    private fun computeBuffering(loaded: Boolean): Boolean = MpvBufferingPolicy.isBuffering(
+        loaded = loaded,
+        pausedForCache = pausedForCache,
+        coreIdle = coreIdle,
+        paused = mpvPaused,
+        ended = ended,
+        hasError = hasError,
+    )
+
+    private fun updateBufferingIfActive() {
+        if (!isCurrentFileLoaded()) return
+        val buffering = computeBuffering(loaded = true)
+        _state.update { if (it.isBuffering == buffering) it else it.copy(isBuffering = buffering) }
+    }
+
+    private fun validateVoNow(b: MpvBridge, gen: Int): Boolean {
+        if (released.get() || gen != loadGeneration || hasError) return false
+        val currentVo = runCatching { b.getPropertyString("current-vo") }.getOrNull()
+        val configured = runCatching { b.getPropertyBoolean("vo-configured") }.getOrNull() == true
+        if (!currentVo.isNullOrBlank() && currentVo != MpvInitOptions.TARGET_VO) {
+            DiagnosticLog.e(TAG, "Vo mismatch gen=$gen current=${currentVo.take(24)}")
+            failLoad(gen, PlayerEngineErrorReason.VO_INIT, "mpv vo mismatch")
+            return false
+        }
+        if (configured) {
+            voValidatedGeneration = gen
+            voTimeoutTask?.cancel()
+            voTimeoutTask = null
+            DiagnosticLog.i(
+                TAG,
+                "Vo configured gen=$gen vo=${MpvInitOptions.TARGET_VO} " +
+                    "reported=${currentVo ?: "unknown"}",
+            )
+            return true
+        }
+        return false
+    }
+
+    private fun addExternalSubtitles(b: MpvBridge, gen: Int) {
+        val plan = currentPlan ?: return
+        var index = 0
+        plan.externalSubtitles.forEach { stream ->
+            val url = stream.deliveryUrl ?: return@forEach
+            val rc = safeCommand(b, "sub-add", url, "auto")
+            if (rc != 0) {
+                DiagnosticLog.w(TAG, "sub-add failed gen=$gen index=$index rc=$rc")
+            } else {
+                DiagnosticLog.i(TAG, "sub-add issued gen=$gen index=$index")
+            }
+            index++
+        }
+    }
+
+    private fun readTrackList(b: MpvBridge, gen: Int) {
+        if (released.get() || gen != loadGeneration || phase != LoadPhase.LOADED ||
+            fileLoadedGeneration != gen || hasError
+        ) return
+        val plan = currentPlan ?: return
+        val count = runCatching { b.getPropertyInt("track-list/count") }.getOrNull() ?: 0
+        val tracks = (0 until count.coerceAtLeast(0)).mapNotNull { index ->
+            val type = safeGetString(b, "track-list/$index/type") ?: return@mapNotNull null
+            MpvTrackInfo(
+                id = safeGetInt(b, "track-list/$index/id") ?: index,
+                type = type,
+                codec = safeGetString(b, "track-list/$index/codec"),
+                language = safeGetString(b, "track-list/$index/lang"),
+                title = safeGetString(b, "track-list/$index/title"),
+                external = safeGetBoolean(b, "track-list/$index/external") == true,
+                externalFilename = safeGetString(b, "track-list/$index/external-filename"),
+            )
+        }
+        videoTrackCount = tracks.count { it.type.equals("video", ignoreCase = true) }
+        trackMapping = MpvTrackMapper.map(plan.audioStreams, plan.subtitleStreams, tracks)
+        applyDefaultTracks(b, plan, gen)
+        val audioId = safeGetInt(b, "aid")?.takeIf { it > 0 }
+        val subtitleId = safeGetInt(b, "sid")?.takeIf { it > 0 }
+        val selectedAudio = audioId?.let { id -> trackMapping.audioTracks.firstOrNull { it.engineId == id } }
+        val selectedSubtitle = subtitleId?.let { id -> trackMapping.subtitleTracks.firstOrNull { it.engineId == id } }
+        DiagnosticLog.i(
+            TAG,
+            "Tracks gen=$gen audio=${trackMapping.audioTracks.size} " +
+                "subtitle=${trackMapping.subtitleTracks.size} video=$videoTrackCount",
+        )
+        _state.update {
+            it.copy(
+                audioTracks = trackMapping.audioTracks,
+                subtitleTracks = trackMapping.subtitleTracks,
+                selectedAudioTrack = selectedAudio,
+                selectedSubtitleTrack = selectedSubtitle,
+            )
+        }
+    }
+
+    private fun applyDefaultTracks(b: MpvBridge, plan: PlaybackSessionPlan, gen: Int) {
+        if (gen != loadGeneration || phase != LoadPhase.LOADED || hasError) return
+        val expectedExternal = plan.externalSubtitles.size
+        val mappedExternal = trackMapping.subtitleTracks.count { it.isExternal }
+        val shouldApply = !defaultTracksApplied ||
+            (expectedExternal > 0 && mappedExternal != lastMappedExternalSubCount)
+        if (!shouldApply) return
+        // Wait for external subtitle sub-add results before declaring defaults complete, but
+        // refuse to gate on audioTracks.isNotEmpty(): audio-less files still need subtitles.
+        defaultTracksApplied = expectedExternal == 0 || mappedExternal >= expectedExternal
+        lastMappedExternalSubCount = mappedExternal
+
+        val pendingAudio = pendingAudioStreamIndex
+        if (pendingAudio != null) {
+            val audioId = trackMapping.audioTracks.firstOrNull { it.embyIndex == pendingAudio }?.engineId
+            if (audioId != null) setPropertyIntChecked(b, "aid", audioId)
+        }
+        val pendingSubtitle = pendingSubtitleStreamIndex
+        if (pendingSubtitle == null) {
+            setPropertyStringChecked(b, "sid", "no")
+        } else {
+            val subtitleId = trackMapping.subtitleTracks
+                .firstOrNull { it.embyIndex == pendingSubtitle }
+                ?.engineId
+            // Not mapped yet (e.g. external subtitle still being added): leave sid untouched;
+            // never force OFF while the pending target is unresolved.
+            if (subtitleId != null) setPropertyIntChecked(b, "sid", subtitleId)
+        }
+    }
+
+    private fun applyResizeMode(b: MpvBridge) {
+        when (resizeMode) {
+            VideoResizeMode.FIT -> {
+                setPropertyStringChecked(b, "video-unscaled", "no")
+                setPropertyStringChecked(b, "panscan", "0")
+            }
+            VideoResizeMode.ZOOM -> {
+                setPropertyStringChecked(b, "video-unscaled", "no")
+                setPropertyStringChecked(b, "panscan", "1.0")
+            }
+        }
+        applyMpvVideoSync(b)
+    }
+
+    private fun applyMpvRuntimeProperties(b: MpvBridge) {
+        val config = playbackConfig
+        setPropertyDoubleChecked(b, "video-zoom", EngineConfigMappers.mpvVideoZoom(config.zoomPercent))
+        setPropertyStringChecked(
+            b,
+            "video-aspect-override",
+            EngineConfigMappers.mpvAspectOverride(config.aspect),
+        )
+        setPropertyStringChecked(
+            b,
+            "audio-channels",
+            EngineConfigMappers.mpvAudioChannels(config.audioOutputChannels),
+        )
+        setPropertyStringChecked(
+            b,
+            "audio-spdif",
+            if (config.passthroughEnabled) "ac3,dts,eac3" else "",
+        )
+        setPropertyStringChecked(b, "af", if (config.nightMode) "loudnorm" else "")
+        applyVolumeChecked(b)
+        setPropertyDoubleChecked(b, "audio-delay", EngineConfigMappers.audioDelaySeconds(config.audioDelayMs))
+        applyMpvSubtitleProperties(b)
+        applyMpvVideoSync(b)
+    }
+
+    private fun applyVolumeChecked(b: MpvBridge) {
+        val base = playbackConfig.defaultVolumePercent.toDouble()
+        val volume = if (ducked) base * 0.3 else base
+        setPropertyDoubleChecked(b, "volume", volume)
+    }
+
+    private fun applyMpvSubtitleProperties(b: MpvBridge) {
+        val config = playbackConfig
+        setPropertyDoubleChecked(b, "sub-scale", EngineConfigMappers.mpvSubScale(config.subtitleSizePercent))
+        setPropertyStringChecked(b, "sub-pos", EngineConfigMappers.mpvSubPos(config.subtitlePosition))
+        setPropertyDoubleChecked(
+            b,
+            "sub-delay",
+            EngineConfigMappers.mpvSubDelaySeconds(config.subtitleDelayTenths),
+        )
+        when (config.subtitleStyle) {
+            com.neko.tv.core.settings.SubtitleStyleMode.DEFAULT -> {
+                setPropertyStringChecked(b, "sub-border-size", "1.5")
+                setPropertyStringChecked(b, "sub-border-color", "#FF000000")
+                setPropertyStringChecked(b, "sub-back-color", "#00000000")
+                setPropertyStringChecked(b, "sub-color", "#FFFFFFFF")
+                setPropertyStringChecked(b, "sub-shadow-offset", "0")
+            }
+            com.neko.tv.core.settings.SubtitleStyleMode.OUTLINE -> {
+                setPropertyStringChecked(b, "sub-border-size", "2.5")
+                setPropertyStringChecked(b, "sub-border-color", "#FF000000")
+                setPropertyStringChecked(b, "sub-back-color", "#00000000")
+                setPropertyStringChecked(b, "sub-color", "#FFFFFFFF")
+            }
+            com.neko.tv.core.settings.SubtitleStyleMode.TRANSLUCENT_BG -> {
+                setPropertyStringChecked(b, "sub-border-size", "0")
+                setPropertyStringChecked(b, "sub-back-color", "#8C000000")
+                setPropertyStringChecked(b, "sub-color", "#FFFFFFFF")
+            }
+            com.neko.tv.core.settings.SubtitleStyleMode.PURE_WHITE -> {
+                setPropertyStringChecked(b, "sub-border-size", "0")
+                setPropertyStringChecked(b, "sub-border-color", "#00000000")
+                setPropertyStringChecked(b, "sub-back-color", "#00000000")
+                setPropertyStringChecked(b, "sub-color", "#FFFFFFFF")
+                setPropertyStringChecked(b, "sub-shadow-offset", "0")
+            }
+        }
+    }
+
+    private fun applyMpvVideoSync(b: MpvBridge) {
+        val interpolation = playbackConfig.mpvMotionInterpolation
+        val matchSource = playbackConfig.refreshRateMode ==
+            com.neko.tv.core.settings.RefreshRateMode.MATCH_SOURCE
+        setPropertyStringChecked(
+            b,
+            "video-sync",
+            if (interpolation || matchSource) "display-resample" else "audio",
+        )
+    }
+
+    private fun requestAudioFocus() {
+        val manager = audioManager ?: return
+        val result = runCatching {
+            manager.requestAudioFocus(
+                focusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN,
+            )
+        }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        DiagnosticLog.i(
+            TAG,
+            "AudioFocus request granted=${result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED}",
+        )
+    }
+
+    // ---- Checked bridge helpers (log option/property name + return code only, never values) --
+
+    private fun safeSetOption(b: MpvBridge, name: String, value: String): Int =
+        runCatching { b.setOptionString(name, value) }.getOrElse { -1 }
+
+    private fun safeCommand(b: MpvBridge, vararg args: String): Int =
+        runCatching { b.command(*args) }.getOrElse { -1 }
+
+    private fun safeGetInt(b: MpvBridge, name: String): Int? =
+        runCatching { b.getPropertyInt(name) }.getOrNull()
+
+    private fun safeGetString(b: MpvBridge, name: String): String? =
+        runCatching { b.getPropertyString(name) }.getOrNull()
+
+    private fun safeGetBoolean(b: MpvBridge, name: String): Boolean? =
+        runCatching { b.getPropertyBoolean(name) }.getOrNull()
+
+    private fun setPropertyIntChecked(b: MpvBridge, name: String, value: Int): Boolean {
+        val rc = runCatching { b.setPropertyInt(name, value) }.getOrElse { -1 }
+        if (rc != 0) DiagnosticLog.w(TAG, "Set property failed name=$name rc=$rc")
+        return rc == 0
+    }
+
+    private fun setPropertyDoubleChecked(b: MpvBridge, name: String, value: Double): Boolean {
+        val rc = runCatching { b.setPropertyDouble(name, value) }.getOrElse { -1 }
+        if (rc != 0) DiagnosticLog.w(TAG, "Set property failed name=$name rc=$rc")
+        return rc == 0
+    }
+
+    private fun setPropertyStringChecked(b: MpvBridge, name: String, value: String): Boolean {
+        val rc = runCatching { b.setPropertyString(name, value) }.getOrElse { -1 }
+        if (rc != 0) DiagnosticLog.w(TAG, "Set property failed name=$name rc=$rc")
+        return rc == 0
+    }
+
+    // ---- Timeouts / failure cleanup / release ---------------------------------------------
+
+    private fun scheduleLoadTimeout(gen: Int) {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = scheduler.schedule(LOAD_TIMEOUT_MS) {
+            post {
+                if (released.get() || loadGeneration != gen) return@post
+                if (phase == LoadPhase.LOADING && fileLoadedGeneration != gen) {
+                    val reason = lastLogErrorHint ?: PlayerEngineErrorReason.LOAD_TIMEOUT
+                    failLoad(gen, reason, "mpv load timeout")
+                }
+            }
+        }
+    }
+
+    private fun scheduleVoTimeout(gen: Int) {
+        voTimeoutTask?.cancel()
+        voTimeoutTask = scheduler.schedule(VO_CONFIRM_TIMEOUT_MS) {
+            post {
+                if (released.get() || loadGeneration != gen || hasError) return@post
+                if (phase == LoadPhase.LOADED && fileLoadedGeneration == gen &&
+                    !ended && voValidatedGeneration != gen
+                ) {
+                    if (videoTrackCount > 0) {
+                        DiagnosticLog.e(TAG, "Vo not configured within timeout gen=$gen")
+                        failLoad(gen, PlayerEngineErrorReason.VO_INIT, "mpv video output not configured")
+                    } else {
+                        DiagnosticLog.i(TAG, "Vo check skipped for audio-only gen=$gen")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelLoadTimeout() {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = null
+    }
+
+    private fun cancelTimeouts() {
+        cancelLoadTimeout()
+        voTimeoutTask?.cancel()
+        voTimeoutTask = null
+    }
+
+    private fun failLoad(gen: Int, reason: PlayerEngineErrorReason, detail: String) {
+        if (released.get() || gen != loadGeneration) return
+        if (phase == LoadPhase.FAILED && hasError) return
+        phase = LoadPhase.FAILED
+        hasError = true
+        ended = false
+        fileStartedGeneration = 0
+        fileLoadedGeneration = 0
+        voValidatedGeneration = 0
+        cancelTimeouts()
+        _state.update {
+            it.copy(
+                isReady = false,
+                isBuffering = false,
+                isPlaying = false,
+                ended = false,
+            )
+        }
+        // detail is always a static machine string from this engine; never URLs/headers/tokens.
+        DiagnosticLog.e(TAG, "Playback failed gen=$gen reason=$reason detail=$detail")
+        _errors.tryEmit(
+            PlayerEngineError.Playback(
+                message = detail,
+                reason = reason,
+            ),
+        )
+    }
+
+    private fun clearStateOnShutdown() {
+        cancelTimeouts()
+        fileStartedGeneration = 0
+        fileLoadedGeneration = 0
+        voValidatedGeneration = 0
+        phase = LoadPhase.IDLE
+        _state.update {
+            it.copy(isPlaying = false, isReady = false, isBuffering = false, ended = false)
+        }
+    }
+
+    private fun releaseOnExecutor() {
+        DiagnosticLog.i(TAG, "Release")
+        cancelTimeouts()
+        loadGeneration += 1
+        phase = LoadPhase.IDLE
+        hasError = false
+        val b = bridge
+        if (b != null) {
+            if (observersAdded) runCatching { b.removeObserver(eventObserver) }
+            if (logObserverAdded) runCatching { b.removeLogObserver(logObserver) }
+            observersAdded = false
+            logObserverAdded = false
+            // Destroy even when init() never ran: the native handle is created in the factory.
+            runCatching { b.detachSurface() }
+            runCatching { b.destroy() }
+        }
+        initialized = false
+        attachedSurface = null
+        currentPlan = null
+        trackMapping = MpvTrackMapping()
+        audioManager?.let { manager -> runCatching { manager.abandonAudioFocus(focusListener) } }
+        _state.update {
+            it.copy(isPlaying = false, isReady = false, isBuffering = false)
+        }
+        (scheduler as? AutoCloseable)?.let { runCatching { it.close() } }
+        (executor as? java.util.concurrent.ExecutorService)?.let { runCatching { it.shutdown() } }
+    }
+
     companion object {
         private const val TAG = "Mpv"
+        private const val MPV_FORMAT_STRING = 1
         private const val MPV_FORMAT_FLAG = 3
         private const val MPV_FORMAT_INT64 = 4
         private const val MPV_FORMAT_DOUBLE = 5
+        private const val MPV_EVENT_SHUTDOWN = 1
+        private const val MPV_EVENT_START_FILE = 6
         private const val MPV_EVENT_END_FILE = 7
         private const val MPV_EVENT_FILE_LOADED = 8
         private const val MPV_EVENT_PLAYBACK_RESTART = 21
+        private const val MPV_LOG_LEVEL_WARN = 40
+        private const val MPV_LOG_LEVEL_ERROR = 50
+        const val LOAD_TIMEOUT_MS: Long = 15_000L
+        const val VO_CONFIRM_TIMEOUT_MS: Long = 10_000L
     }
 }

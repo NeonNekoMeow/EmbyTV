@@ -334,7 +334,7 @@
     <string name="settings_hint_hdr">系統限制：未開放強制 HDR 切換介面，僅儲存偏好，不改變實際輸出</string>
     <string name="settings_hint_audio_delay">僅 mpv 核心下達音訊延遲；Media3 暫不支援，僅儲存偏好</string>
     <string name="settings_hint_motion_interp">低影格率內容插補更流暢，可能產生殘影</string>
-    <string name="settings_hint_mpv_vo">gpu-next 畫質更好，部分電視盒子可能不穩定</string>
+    <string name="settings_hint_mpv_vo">固定使用 gpu-next（libplacebo）；不支援或初始化失敗時會明確報錯，不回退 gpu</string>
     <string name="settings_hint_mpv_gpu">Android 上通常使用 OpenGL，部分裝置支援 Vulkan</string>
     <string name="settings_hint_mpv_tonemap">將 HDR 片源轉換到 SDR 電視時使用</string>
     <string name="settings_hint_channels">需要擴大機或 Soundbar 支援對應聲道數</string>
@@ -428,7 +428,6 @@
     <string name="settings_non_secure_title">允許非安全解碼器（僅儲存偏好）</string>
     <string name="settings_mpv_header">mpv 專屬選項</string>
     <string name="settings_mpv_vo_title">視訊輸出</string>
-    <string name="settings_mpv_vo_gpu">gpu</string>
     <string name="settings_mpv_vo_gpu_next">gpu-next</string>
     <string name="settings_mpv_gpu_title">GPU API</string>
     <string name="settings_mpv_gpu_auto">自動</string>
@@ -661,4 +660,10 @@
     <string name="player_info_fps_value">%1$s fps</string>
     <string name="player_surface_surface_view">surface_view</string>
     <string name="player_surface_texture_view">texture_view</string>
+    <string name="player_error_mpv_auth">播放驗證標頭設定失敗，請重新登入後重試。</string>
+    <string name="player_error_mpv_vo">mpv 視訊輸出（gpu-next）初始化失敗，請切換核心或重試。</string>
+    <string name="player_error_mpv_timeout">mpv 載入逾時，請重試或切換核心。</string>
+    <string name="player_error_mpv_decode">mpv 播放解碼失敗，請重試或切換核心。</string>
+    <string name="player_error_mpv_audio">mpv 音訊輸出初始化失敗，請重試或切換核心。</string>
+    <string name="player_error_mpv_http">mpv 無法存取播放串流（HTTP／網路錯誤），請重試或切換核心。</string>
 </resources>

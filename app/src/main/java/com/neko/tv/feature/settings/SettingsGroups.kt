@@ -273,14 +273,11 @@ private fun rememberVideoGroups(settings: AppSettings): List<SettingsGroup> {
                         titleRes = R.string.settings_mpv_header,
                         displayValue = "",
                     ),
-                    SettingsRow.Select(
+                    // mpv video output is fixed to gpu-next (libplacebo); read-only row, no gpu
+                    // fallback and no runtime vo switch.
+                    SettingsRow.Info(
                         key = "video/mpv_vo",
                         titleRes = R.string.settings_mpv_vo_title,
-                        options = listOf(
-                            SettingsOption("gpu", R.string.settings_mpv_vo_gpu),
-                            SettingsOption("gpu_next", R.string.settings_mpv_vo_gpu_next),
-                        ),
-                        selectedValue = settings.mpvVideoOutput.preferenceValue,
                         displayValue = mpvVoDisplay,
                     ),
                     SettingsRow.Select(
