@@ -1,7 +1,9 @@
 package com.neko.tv.core.designsystem.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 
@@ -87,11 +89,19 @@ fun EmbyTvTheme(
     content: @Composable () -> Unit,
 ) {
     val palette = if (darkTheme) DarkTvPalette else LightTvPalette
-    androidx.compose.runtime.CompositionLocalProvider(LocalTvPalette provides palette) {
+    CompositionLocalProvider(LocalTvPalette provides palette) {
         MaterialTheme(
             colorScheme = if (darkTheme) EmbyDarkColorScheme else EmbyLightColorScheme,
             typography = EmbyTvTypography,
-            content = content,
-        )
+        ) {
+            // Ensure plain `Text`/`BasicTextField` calls that don't pass a Material role also
+            // inherit the HarmonyOS typeface.
+            CompositionLocalProvider(
+                LocalTextStyle provides LocalTextStyle.current.copy(
+                    fontFamily = HarmonyOsFontFamily,
+                ),
+                content = content,
+            )
+        }
     }
 }

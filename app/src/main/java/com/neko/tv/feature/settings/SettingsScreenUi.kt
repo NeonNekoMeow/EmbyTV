@@ -781,7 +781,10 @@ private fun SettingsTopBar(
                 color = Color(0xD9FFFFFF),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    fontFamily = com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily,
+                ),
                 modifier = Modifier.padding(end = 13.dp),
             )
             Column(horizontalAlignment = Alignment.End) {

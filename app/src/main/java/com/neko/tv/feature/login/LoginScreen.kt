@@ -55,7 +55,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -278,7 +277,7 @@ fun LoginScreen(
     // The prototype's body uses `line-height: normal` (and a white default color); the TV theme's
     // bodyLarge provides a 24sp line height that would otherwise leak into every login label.
     CompositionLocalProvider(
-        LocalTextStyle provides TextStyle(color = LoginHtmlColors.TEXT_WHITE),
+        LocalTextStyle provides LocalTextStyle.current.copy(color = LoginHtmlColors.TEXT_WHITE),
         LocalTextSelectionColors provides TextSelectionColors(
             handleColor = LoginHtmlColors.TEXT_WHITE,
             backgroundColor = Color(0x5CFFFFFF),

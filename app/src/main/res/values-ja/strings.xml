@@ -535,7 +535,7 @@
     <string name="settings_update_body">現在のバージョンは %1$s です。オンライン更新元が設定されていないため、adb install -r で新しい APK をサイドロードしてください。</string>
     <string name="settings_licenses_action_title">オープンソースライセンス</string>
     <string name="settings_licenses_title">オープンソースライセンス</string>
-    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）、libmpv-android バインディングと mpv 本体（GPL-2.0+）。</string>
+    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）、libmpv-android バインディングと mpv 本体（GPL-2.0+）、HarmonyOS Sans フォント（HarmonyOS Sans Fonts License Agreement、© Huawei Device Co., Ltd.、全文は assets/licenses/HARMONYOS_SANS_LICENSE.txt）。</string>
     <string name="settings_export_logs_title">ログをエクスポート</string>
     <string name="settings_clear_image_cache_title">画像キャッシュを消去</string>
     <string name="settings_logout_title">現在のアカウントからログアウト</string>

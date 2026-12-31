@@ -337,7 +337,10 @@ internal fun SettingsHtmlSlider(
             textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                fontFamily = com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily,
+            ),
             modifier = Modifier.width(59.dp),
         )
     }

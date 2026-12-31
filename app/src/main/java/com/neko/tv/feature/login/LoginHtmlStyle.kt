@@ -494,6 +494,7 @@ internal fun LoginHtmlField(
         color = LoginHtmlColors.TEXT_WHITE,
         fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
+        fontFamily = com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily,
     )
     // `.field.port input`: tabular numbers + 0.02em tracking.
     val textStyle = if (numericTabular) {

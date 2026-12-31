@@ -537,7 +537,7 @@
     <string name="settings_update_body">目前版本 %1$s。未設定線上更新來源，請使用 adb install -r 側載新版本 APK。</string>
     <string name="settings_licenses_action_title">開源授權</string>
     <string name="settings_licenses_title">開源授權</string>
-    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）；libmpv-android 綁定與 mpv 本體（GPL-2.0+）。</string>
+    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）；libmpv-android 綁定與 mpv 本體（GPL-2.0+）；HarmonyOS Sans 字型（HarmonyOS Sans Fonts License Agreement，© Huawei Device Co., Ltd.，授權全文見 assets/licenses/HARMONYOS_SANS_LICENSE.txt）。</string>
     <string name="settings_export_logs_title">匯出日誌</string>
     <string name="settings_clear_image_cache_title">清除圖片快取</string>
     <string name="settings_logout_title">登出目前帳號</string>

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.modifier.TvFocusDefaults
 import com.neko.tv.core.designsystem.modifier.tvFocusChrome
 import com.neko.tv.core.designsystem.theme.LocalTvPalette
@@ -72,6 +73,7 @@ fun TvTextField(
         color = MaterialTheme.colorScheme.onSurface,
         fontSize = 21.sp,
         lineHeight = 26.sp,
+        fontFamily = HarmonyOsFontFamily,
     )
 
     val chrome = Modifier.tvFocusChrome(

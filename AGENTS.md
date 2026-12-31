@@ -49,6 +49,7 @@
 - UI 只能是 **Compose for TV**：
   - 使用 `androidx.tv:tv-material`（1.0.x，当前 1.0.1），组件来自 `androidx.tv.material3`（`Surface`、`MaterialTheme`、`Text` 等）。
   - **禁止**在 TV 界面中使用手机端的 `androidx.compose.material3.Button`、`Card` 等 Material3 组件或主题。
+  - 应用统一字体为 **HarmonyOS Sans SC**（Regular/Medium/Bold 三档内置 `res/font/harmonyos_sans_sc_*.ttf`，`core/designsystem/theme/Type.kt` 的 `HarmonyOsFontFamily` 注入 `EmbyTvTypography` 全部 15 个角色及 `Theme.kt` 的 `LocalTextStyle`）；任何显式构造 `TextStyle(...)` 覆盖文字样式的位置必须带 `fontFamily = HarmonyOsFontFamily`，不得回退系统默认字体。许可声明保存在 `app/src/main/assets/licenses/HARMONYOS_SANS_LICENSE.txt` 并在设置“开源许可”弹窗列明。
   - 主题为纯暗色（背景 `#0F1115`），无蓝色强调色/蓝色焦点。
 - DI：Hilt（`@HiltAndroidApp`、`@AndroidEntryPoint`、`@HiltViewModel`、`@InstallIn`）。Compose 导航使用 Navigation Compose + `hilt-navigation-compose`。
 - 网络：Retrofit + OkHttp + kotlinx.serialization（`Json { ignoreUnknownKeys = true }`，当前还开启 `coerceInputValues = true`、`encodeDefaults = true`，确保 Emby DeviceProfile 的默认值也显式写入 JSON）。
