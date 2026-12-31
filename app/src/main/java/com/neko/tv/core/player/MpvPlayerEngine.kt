@@ -527,6 +527,9 @@ class MpvPlayerEngine(
         applyMpvRuntimeProperties(b)
         addExternalSubtitles(b, gen)
         readTrackList(b, gen)
+        // Refresh cached buffering flags from the freshly loaded file before publishing state.
+        coreIdle = safeGetBoolean(b, "core-idle") ?: false
+        pausedForCache = safeGetBoolean(b, "paused-for-cache") ?: false
         val buffering = computeBuffering(loaded = true)
         _state.update {
             it.copy(
