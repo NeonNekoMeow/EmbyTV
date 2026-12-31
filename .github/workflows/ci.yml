@@ -14,6 +14,8 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -68,3 +70,18 @@ jobs:
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/release/*.apk
           if-no-files-found: ignore
+
+      - name: Publish latest release APKs
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --latest --target "$GITHUB_SHA" \
+              --title "最新构建 (Neko TV)" \
+              --notes "每次 master 通过 CI 后自动更新的侧载 APK。App 版本: 0.1.0。下载 app-release.apk 使用 adb install -r 安装。"
+          fi
+          gh release upload latest \
+            app/build/outputs/apk/release/app-release.apk \
+            app/build/outputs/apk/debug/app-debug.apk \
+            --clobber
