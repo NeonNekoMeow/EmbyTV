@@ -123,6 +123,30 @@ object NetworkModule {
             .create(com.neko.tv.core.tmdb.TmdbApi::class.java)
     }
 
+    /**
+     * Dedicated MDBList client (ratings only): separate OkHttp/Retrofit stack without Emby
+     * interceptors or logging, so Emby tokens and the MDBList key are never logged.
+     */
+    @Provides
+    @Singleton
+    fun provideMdblistApi(
+        json: Json,
+        timeouts: NetworkTimeouts,
+    ): com.neko.tv.core.mdblist.MdblistApi {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(timeouts.connectSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeouts.readSeconds, TimeUnit.SECONDS)
+            .writeTimeout(timeouts.writeSeconds, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+        return Retrofit.Builder()
+            .baseUrl("https://api.mdblist.com/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.neko.tv.core.mdblist.MdblistApi::class.java)
+    }
+
     @Provides
     @Singleton
     fun provideImageLoader(

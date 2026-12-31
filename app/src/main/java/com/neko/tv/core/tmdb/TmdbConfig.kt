@@ -51,6 +51,10 @@ interface TmdbApiKeyProvider {
     suspend fun setApiKey(value: String) {}
 }
 
+object EmptyTmdbApiKeyProvider : TmdbApiKeyProvider {
+    override suspend fun apiKey(): String = ""
+}
+
 private val Context.tmdbConfigDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "emby_tmdb_config",
 )

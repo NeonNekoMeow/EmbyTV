@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -58,19 +62,25 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +97,7 @@ import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.neko.tv.R
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.AppLanguage
@@ -158,6 +169,11 @@ fun SettingsRoute(
         onConfirmReset = viewModel::confirmResetSettings,
         onDismissSwitchUser = viewModel::dismissSwitchUser,
         onConfirmSwitchUser = viewModel::confirmSwitchUser,
+        onApiKeyDraftChange = viewModel::updateApiKeyDraft,
+        onToggleApiKeyVisibility = viewModel::toggleApiKeyVisibility,
+        onClearApiKeyDraft = viewModel::clearApiKeyDraft,
+        onDismissApiKeyEditor = viewModel::dismissApiKeyEditor,
+        onSaveApiKey = viewModel::saveApiKeyEditor,
         modifier = modifier,
     )
 }
@@ -172,6 +188,8 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "account/clear_history" -> viewModel.requestClearWatchHistory()
         "account/reset" -> viewModel.resetSettingsRequested()
         "account/switch_user" -> viewModel.switchUserRequested()
+        "sources/tmdb_key" -> viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
+        "sources/mdblist_key" -> viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
         "about/check_update" -> viewModel.requestUpdateCheck()
         "about/licenses" -> viewModel.openLicenseDialog()
         "about/export_logs" -> viewModel.exportLogs()
@@ -211,6 +229,11 @@ fun SettingsScreen(
     onConfirmReset: () -> Unit,
     onDismissSwitchUser: () -> Unit,
     onConfirmSwitchUser: () -> Unit,
+    onApiKeyDraftChange: (String) -> Unit,
+    onToggleApiKeyVisibility: () -> Unit,
+    onClearApiKeyDraft: () -> Unit,
+    onDismissApiKeyEditor: () -> Unit,
+    onSaveApiKey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedSection by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
@@ -251,6 +274,7 @@ fun SettingsScreen(
             SettingsDialog.SwitchUserConfirm -> onDismissSwitchUser()
             SettingsDialog.UpdateCheck -> onDismissUpdateCheck()
             SettingsDialog.Licenses -> onDismissLicenses()
+            is SettingsDialog.ApiKeyEditor -> onDismissApiKeyEditor()
             null -> Unit
         }
     }
@@ -350,7 +374,7 @@ fun SettingsScreen(
             onDismiss = onDismissLogExport,
         )
     }
-    when (uiState.dialog) {
+    when (val dialog = uiState.dialog) {
         SettingsDialog.ClearHistoryConfirm -> ConfirmDialog(
             titleRes = R.string.settings_clear_history_confirm_title,
             bodyRes = R.string.settings_clear_history_confirm_body,
@@ -383,6 +407,15 @@ fun SettingsScreen(
             onDismiss = onDismissUpdateCheck,
         )
         SettingsDialog.Licenses -> LicenseDialog(onDismiss = onDismissLicenses)
+        is SettingsDialog.ApiKeyEditor -> ApiKeyEditorDialog(
+            state = uiState.apiKeyEditor
+                ?: ApiKeyEditorState(kind = dialog.kind, value = "", visible = false),
+            onValueChange = onApiKeyDraftChange,
+            onToggleVisibility = onToggleApiKeyVisibility,
+            onClear = onClearApiKeyDraft,
+            onDismiss = onDismissApiKeyEditor,
+            onSave = onSaveApiKey,
+        )
         null -> Unit
     }
 }
@@ -394,6 +427,10 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
     SettingsDialog.ClearHistoryConfirm -> "account/clear_history"
     SettingsDialog.ResetSettingsConfirm -> "account/reset"
     SettingsDialog.SwitchUserConfirm -> "account/switch_user"
+    is SettingsDialog.ApiKeyEditor -> when (dialog.kind) {
+        ApiKeyKind.TMDB -> "sources/tmdb_key"
+        ApiKeyKind.MDBLIST -> "sources/mdblist_key"
+    }
 }
 
 /** LEFT column: title + 8 section tabs, 260dp wide incl. 12dp end padding. */
@@ -1492,6 +1529,173 @@ private fun LicenseDialog(onDismiss: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
+}
+
+@Composable
+private fun ApiKeyEditorDialog(
+    state: ApiKeyEditorState,
+    onValueChange: (String) -> Unit,
+    onToggleVisibility: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+) {
+    val fieldFocus = remember { FocusRequester() }
+    val title = stringResource(
+        when (state.kind) {
+            ApiKeyKind.TMDB -> R.string.settings_tmdb_key_title
+            ApiKeyKind.MDBLIST -> R.string.settings_mdblist_key_title
+        },
+    )
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(520.dp)
+                    .settingsDialogShell(),
+            ) {
+                SettingsDialogTitle(text = title, isDanger = false)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.settings_api_key_privacy_hint),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+                Spacer(Modifier.height(14.dp))
+                SettingsKeyField(
+                    value = state.value,
+                    onValueChange = onValueChange,
+                    visible = state.visible,
+                    label = title,
+                    placeholder = stringResource(R.string.settings_api_key_placeholder),
+                    focusRequester = fieldFocus,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsDialogButton(
+                        text = stringResource(
+                            if (state.visible) R.string.settings_api_key_hide
+                            else R.string.settings_api_key_show,
+                        ),
+                        onClick = onToggleVisibility,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SettingsDialogButton(
+                        text = stringResource(R.string.settings_api_key_clear),
+                        onClick = onClear,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsDialogButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = onDismiss,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SettingsDialogButton(
+                        text = stringResource(R.string.settings_api_key_save),
+                        onClick = onSave,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { tryRequestFocus(fieldFocus) }
+}
+
+/** Page-local TV text field styled with the settings HTML focus tokens (no ripples / blue). */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun SettingsKeyField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    visible: Boolean,
+    label: String,
+    placeholder: String,
+    focusRequester: FocusRequester,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val motion = LocalTvMotionEnabled.current
+    val background = htmlAnimatedColor(Color(0x14FFFFFF), SettingsHtmlColors.FOCUS_BG, focused)
+    val foreground = htmlAnimatedColor(SettingsHtmlColors.TEXT, SettingsHtmlColors.FOCUS_TEXT, focused)
+    val placeholderColor = htmlAnimatedColor(SettingsHtmlColors.TEXT_3, SettingsHtmlColors.FOCUS_TEXT_2, focused)
+    val borderColor = htmlAnimatedColor(SettingsHtmlColors.SHEET_LINE, Color.Transparent, focused)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.01f else 1f,
+        animationSpec = tween(if (motion) 200 else 0, easing = SettingsHtmlEase),
+        label = "settingsKeyFieldScale",
+    )
+    val textStyle = TextStyle(
+        color = foreground,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontFamily = HarmonyOsFontFamily,
+    )
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(background, RoundedCornerShape(12.dp))
+            .border(0.5.dp, borderColor, RoundedCornerShape(12.dp))
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                val activate = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (!activate) {
+                    false
+                } else if (event.type == KeyEventType.KeyUp) {
+                    keyboard?.show()
+                    true
+                } else {
+                    event.type == KeyEventType.KeyDown
+                }
+            },
+        enabled = true,
+        textStyle = textStyle,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        interactionSource = interaction,
+        cursorBrush = SolidColor(foreground),
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = placeholderColor,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
+    @Suppress("UNUSED_VARIABLE")
+    val unusedLabel = label
 }
 
 private val SettingsFullScreenDialogProperties = DialogProperties(

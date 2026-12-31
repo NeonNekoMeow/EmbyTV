@@ -738,4 +738,19 @@
     <string name="detail_date_year">%1$d 年</string>
     <string name="detail_date_year_month">%1$d 年 %2$d 月</string>
     <string name="detail_date_full">%1$d 年 %2$d 月 %3$d 日</string>
+    <string name="settings_group_account_sources">元数据与评分</string>
+    <string name="settings_tmdb_key_title">TMDB API Key</string>
+    <string name="settings_mdblist_key_title">MDBList API Key</string>
+    <string name="settings_api_key_configured">已配置</string>
+    <string name="settings_api_key_not_configured">未配置</string>
+    <string name="settings_api_key_privacy_hint">Key 仅保存在本机，用于详情页元数据与评分；不会写入日志，设置重置或退出登录时也不会清除。</string>
+    <string name="settings_api_key_placeholder">输入 API Key（留空保存即清除）</string>
+    <string name="settings_api_key_show">显示</string>
+    <string name="settings_api_key_hide">隐藏</string>
+    <string name="settings_api_key_clear">清空</string>
+    <string name="settings_api_key_save">保存</string>
+    <string name="settings_toast_api_key_saved">已保存 %1$s API Key（仅存本机，用于详情页元数据与评分）</string>
+    <string name="settings_toast_api_key_cleared">已清除 %1$s API Key</string>
+    <string name="settings_hint_tmdb_key">仅保存在本机，用于详情页元数据；留空保存即清除</string>
+    <string name="settings_hint_mdblist_key">仅保存在本机，用于详情页评分；留空保存即清除</string>
 </resources>

@@ -72,6 +72,8 @@ interface TmdbDataSource {
     suspend fun lookupMetadata(request: TmdbLookupRequest): TmdbMetadata? = null
 
     suspend fun getSeasonEpisodes(tmdbId: Int, seasonNumber: Int): Map<Int, TmdbEpisode> = emptyMap()
+
+    fun invalidateCache() {}
 }
 
 object NoOpTmdbDataSource : TmdbDataSource {

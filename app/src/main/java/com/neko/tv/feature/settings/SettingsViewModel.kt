@@ -9,6 +9,11 @@ import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.library.SearchHistoryStore
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.logging.LogExporter
+import com.neko.tv.core.mdblist.EmptyMdblistApiKeyProvider
+import com.neko.tv.core.mdblist.MdblistApiKeyProvider
+import com.neko.tv.core.mdblist.MdblistDataSource
+import com.neko.tv.core.mdblist.NoOpMdblistDataSource
+import com.neko.tv.core.mdblist.normalizeApiKeyDraft
 import com.neko.tv.core.network.NetworkTypeProvider
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.ImageCacheCleaner
@@ -16,6 +21,10 @@ import com.neko.tv.core.settings.PlaybackQuality
 import com.neko.tv.core.settings.SettingsRepository
 import com.neko.tv.core.settings.SettingsStore
 import com.neko.tv.core.settings.SubtitlePreference
+import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
+import com.neko.tv.core.tmdb.NoOpTmdbDataSource
+import com.neko.tv.core.tmdb.TmdbApiKeyProvider
+import com.neko.tv.core.tmdb.TmdbDataSource
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -59,6 +68,10 @@ class SettingsViewModel @Inject constructor(
     private val searchHistoryStore: SearchHistoryStore = com.neko.tv.core.library.InMemorySearchHistoryStore(),
     private val textProvider: SettingsTextProvider = SettingsTextProvider.DEFAULT,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val tmdbKeyProvider: TmdbApiKeyProvider = EmptyTmdbApiKeyProvider,
+    private val mdblistKeyProvider: MdblistApiKeyProvider = EmptyMdblistApiKeyProvider,
+    private val tmdbDataSource: TmdbDataSource = NoOpTmdbDataSource,
+    private val mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -74,6 +87,7 @@ class SettingsViewModel @Inject constructor(
     private val connectionTestInFlight = AtomicBoolean(false)
     private val clearHistoryInFlight = AtomicBoolean(false)
     private val clearImageCacheInFlight = AtomicBoolean(false)
+    private val apiKeyOpenInFlight = AtomicBoolean(false)
     private var started = false
     private var currentUserLoadedFor: String? = null
 
@@ -102,6 +116,138 @@ class SettingsViewModel @Inject constructor(
         loadSystemInfoIfNeeded()
         observeSearchHistory(session?.userId.orEmpty())
         refreshNetworkInfo()
+        viewModelScope.launch { refreshApiKeyStatus() }
+    }
+
+    private suspend fun refreshApiKeyStatus() {
+        val tmdbConfigured = try {
+            tmdbKeyProvider.apiKey().trim().isNotEmpty()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        val mdblistConfigured = try {
+            mdblistKeyProvider.apiKey().trim().isNotEmpty()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        _uiState.update {
+            it.copy(
+                tmdbKeyConfigured = tmdbConfigured,
+                mdblistKeyConfigured = mdblistConfigured,
+            )
+        }
+    }
+
+    /** Opens the masked local key editor; no network validation is performed. */
+    fun openApiKeyEditor(kind: ApiKeyKind) {
+        if (_uiState.value.dialog != null) return
+        if (!apiKeyOpenInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val value = when (kind) {
+                    ApiKeyKind.TMDB -> tmdbKeyProvider.apiKey()
+                    ApiKeyKind.MDBLIST -> mdblistKeyProvider.apiKey()
+                }
+                _uiState.update {
+                    it.copy(
+                        dialog = SettingsDialog.ApiKeyEditor(kind),
+                        apiKeyEditor = ApiKeyEditorState(kind = kind, value = value, visible = false),
+                    )
+                }
+            } finally {
+                apiKeyOpenInFlight.set(false)
+            }
+        }
+    }
+
+    fun updateApiKeyDraft(value: String) {
+        _uiState.update { state ->
+            val editor = state.apiKeyEditor ?: return@update state
+            state.copy(apiKeyEditor = editor.copy(value = value.take(MAX_API_KEY_INPUT_LENGTH)))
+        }
+    }
+
+    fun toggleApiKeyVisibility() {
+        _uiState.update { state ->
+            val editor = state.apiKeyEditor ?: return@update state
+            state.copy(apiKeyEditor = editor.copy(visible = !editor.visible))
+        }
+    }
+
+    /** Clears only the in-memory draft; the user must still press Save to persist the clear. */
+    fun clearApiKeyDraft() {
+        _uiState.update { state ->
+            val editor = state.apiKeyEditor ?: return@update state
+            state.copy(apiKeyEditor = editor.copy(value = ""))
+        }
+    }
+
+    fun dismissApiKeyEditor() {
+        _uiState.update { state ->
+            if (state.dialog !is SettingsDialog.ApiKeyEditor && state.apiKeyEditor == null) {
+                state
+            } else {
+                state.copy(dialog = null, apiKeyEditor = null)
+            }
+        }
+    }
+
+    /** Trims the draft; empty saves as clearing. Never logs or echoes the key value. */
+    fun saveApiKeyEditor() {
+        val editor = _uiState.value.apiKeyEditor ?: return
+        val normalized = normalizeApiKeyDraft(editor.value)
+        val kind = editor.kind
+        val displayName = if (kind == ApiKeyKind.TMDB) "TMDB" else "MDBList"
+        viewModelScope.launch {
+            try {
+                when (kind) {
+                    ApiKeyKind.TMDB -> {
+                        tmdbKeyProvider.setApiKey(normalized)
+                        tmdbDataSource.invalidateCache()
+                    }
+                    ApiKeyKind.MDBLIST -> {
+                        mdblistKeyProvider.setApiKey(normalized)
+                        mdblistDataSource.invalidateCache()
+                    }
+                }
+                val tmdbConfigured = try {
+                    tmdbKeyProvider.apiKey().trim().isNotEmpty()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    false
+                }
+                val mdblistConfigured = try {
+                    mdblistKeyProvider.apiKey().trim().isNotEmpty()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    false
+                }
+                val toastText = if (normalized.isEmpty()) {
+                    textProvider.apiKeyCleared(displayName)
+                } else {
+                    textProvider.apiKeySaved(displayName)
+                }
+                _uiState.update {
+                    it.copy(
+                        dialog = null,
+                        apiKeyEditor = null,
+                        tmdbKeyConfigured = tmdbConfigured,
+                        mdblistKeyConfigured = mdblistConfigured,
+                        toast = SettingsToast(incrementToastId(), toastText),
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(dialog = null, apiKeyEditor = null) }
+            }
+        }
     }
 
     private fun observeSearchHistory(userId: String) {
@@ -561,6 +707,7 @@ class SettingsViewModel @Inject constructor(
     companion object {
         const val CLEAR_CACHE_COOLDOWN_MILLIS: Long = 3_000L
         const val CONNECTION_TEST_COOLDOWN_MILLIS: Long = 2_000L
+        const val MAX_API_KEY_INPUT_LENGTH: Int = 512
         private const val TAG: String = "Settings"
     }
 }

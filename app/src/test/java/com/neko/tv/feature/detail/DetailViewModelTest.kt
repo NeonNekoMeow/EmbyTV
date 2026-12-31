@@ -15,6 +15,8 @@ import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyDefaults
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
+import com.neko.tv.core.mdblist.MdblistDataSource
+import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbLookupRequest
@@ -391,6 +393,100 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun mdblistRatings_loadWithProviderIds_once_andSurviveFocusOrFavoriteUpdates() {
+        dispatcher = DetailDispatcher(movieWithSourcesJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        val fakeTmdb = FakeTmdbDataSource(
+            metadata = TmdbMetadata(tmdbId = 155, mediaType = "movie", title = "蝙蝠侠", tmdbRating = 7.5),
+        )
+        val fakeMdblist = FakeMdblistDataSource(
+            ratings = MdblistRatings(imdb = 9.0, tmdb = null, rottenTomatoes = 94.0, metacritic = 78.0),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb, fakeMdblist)
+
+        viewModel.load("movie-1")
+        val state = awaitState { it.item?.id == "movie-1" && it.tmdb != null && it.mdblist != null }
+        assertEquals(9.0, state.mdblist?.imdb ?: 0.0, 0.0001)
+        assertEquals(94.0, state.mdblist?.rottenTomatoes ?: 0.0, 0.0001)
+        assertEquals(1, fakeMdblist.calls.size)
+        val call = fakeMdblist.calls.single()
+        assertEquals("movie", call.mediaType)
+        assertEquals("tt0468569", call.imdbId)
+        assertEquals(155, call.tmdbId)
+        assertEquals(1, fakeTmdb.lookupRequests.size)
+
+        // Favorite toggle / local progress updates must not re-trigger MDBList or TMDB.
+        viewModel.toggleFavorite()
+        awaitState { it.item?.userData?.isFavorite == true && !it.favoriteInFlight }
+        viewModel.togglePlayed()
+        awaitState { it.item?.userData?.played == true && !it.playedInFlight }
+        assertEquals(1, fakeMdblist.calls.size)
+        assertEquals(1, fakeTmdb.lookupRequests.size)
+    }
+
+    @Test
+    fun mdblistUnconfigured_stillLoadsTmdbMetadata_andHeroRatingsFallBack() {
+        dispatcher = DetailDispatcher(movieWithSourcesJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        val fakeTmdb = FakeTmdbDataSource(
+            metadata = TmdbMetadata(tmdbId = 155, mediaType = "movie", title = "蝙蝠侠", tmdbRating = 7.5),
+        )
+        val fakeMdblist = FakeMdblistDataSource(configured = false, ratings = null)
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb, fakeMdblist)
+        viewModel.load("movie-1")
+        val state = awaitState { it.item?.id == "movie-1" && it.tmdb != null }
+        assertNull(state.mdblist)
+        assertNull(state.error)
+        assertTrue(fakeMdblist.calls.isEmpty())
+        assertEquals(1, fakeTmdb.lookupRequests.size)
+        // Merged ratings: Emby community rating (8.6) + TMDB vote_average (7.5), no fake sources.
+        val hero = buildDetailHeroData(state.item!!, state.tmdb, 0, false, state.mdblist)
+        assertEquals("8.6", hero.ratings.first { it.source == RatingSource.IMDB }.value)
+        assertEquals("7.5", hero.ratings.first { it.source == RatingSource.TMDB }.value)
+    }
+
+    @Test
+    fun tmdbUnconfigured_mdblistStillLoadsFromProviderIds() {
+        dispatcher = DetailDispatcher(movieWithSourcesJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        val fakeTmdb = FakeTmdbDataSource(metadata = null, configured = false)
+        val fakeMdblist = FakeMdblistDataSource(
+            ratings = MdblistRatings(imdb = 9.1, tmdb = 7.8, rottenTomatoes = 88.0, metacritic = 66.0),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb, fakeMdblist)
+        viewModel.load("movie-1")
+        val state = awaitState { it.item?.id == "movie-1" && it.mdblist != null }
+        assertNull(state.tmdb)
+        assertEquals(9.1, state.mdblist?.imdb ?: 0.0, 0.0001)
+        assertTrue(fakeTmdb.lookupRequests.isEmpty())
+        assertEquals(1, fakeMdblist.calls.size)
+        assertEquals("tt0468569", fakeMdblist.calls.single().imdbId)
+    }
+
+    @Test
+    fun missingProviderIds_usesTmdbResolvedIdForMdblistFallback() {
+        dispatcher = DetailDispatcher(movieJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        val fakeTmdb = FakeTmdbDataSource(
+            metadata = TmdbMetadata(tmdbId = 999, mediaType = "movie", title = "蝙蝠侠", tmdbRating = 7.5),
+        )
+        val fakeMdblist = FakeMdblistDataSource(
+            ratings = MdblistRatings(imdb = 8.8, tmdb = 7.5, rottenTomatoes = 90.0, metacritic = 70.0),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb, fakeMdblist)
+        viewModel.load("movie-1")
+        val state = awaitState { it.item?.id == "movie-1" && it.mdblist != null }
+        assertEquals(999, fakeMdblist.calls.last().tmdbId)
+        assertEquals("movie", fakeMdblist.calls.last().mediaType)
+        assertEquals(8.8, state.mdblist?.imdb ?: 0.0, 0.0001)
+        assertEquals(1, fakeTmdb.lookupRequests.size)
+    }
+
+    @Test
     fun episodeDetail_exposesSeriesNameAndSeasonEpisodeNumbers() {
         dispatcher = DetailDispatcher(
             episodeJson(),
@@ -581,16 +677,43 @@ class DetailViewModelTest {
         """.trimIndent()
     }
 
+    private data class MdblistCall(
+        val mediaType: String,
+        val imdbId: String?,
+        val tmdbId: Int?,
+    )
+
+    private class FakeMdblistDataSource(
+        private val configured: Boolean = true,
+        private val ratings: MdblistRatings?,
+    ) : MdblistDataSource {
+        val calls = CopyOnWriteArrayList<MdblistCall>()
+
+        override suspend fun isConfigured(): Boolean = configured
+
+        override suspend fun getRatings(
+            mediaType: String,
+            imdbId: String?,
+            tmdbId: Int?,
+            title: String,
+            year: Int?,
+        ): MdblistRatings? {
+            calls += MdblistCall(mediaType, imdbId, tmdbId)
+            return ratings
+        }
+    }
+
     private class FakeTmdbDataSource(
         private val metadata: TmdbMetadata?,
         private val imageBase: String? = null,
         private val seasonEpisodes: Map<Int, Map<Int, TmdbEpisode>> = emptyMap(),
+        private val configured: Boolean = true,
     ) : TmdbDataSource {
         val lookupRequests = CopyOnWriteArrayList<TmdbLookupRequest>()
         val seasonCalls = CopyOnWriteArrayList<Int>()
         private val seasonCache = ConcurrentHashMap<Int, Map<Int, TmdbEpisode>>()
 
-        override suspend fun isConfigured(): Boolean = true
+        override suspend fun isConfigured(): Boolean = configured
 
         override suspend fun imageBaseUrl(): String? = imageBase
 

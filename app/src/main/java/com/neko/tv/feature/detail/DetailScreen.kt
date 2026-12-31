@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -66,13 +67,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -92,7 +99,10 @@ import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.MediaSourceInfo
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbMetadata
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** Stateful detail entry point; navigation callbacks are supplied by the navigation layer. */
@@ -322,8 +332,9 @@ private fun DetailStage(
     val isSeries = item.isSeries
     val isSeriesLike = item.isSeries || item.isEpisode
 
-    val hero = remember(item, tmdb, uiState.seasons.size) {
-        buildDetailHeroData(item, tmdb, uiState.seasons.size, isSeriesLike)
+    val mdblist = uiState.mdblist
+    val hero = remember(item, tmdb, uiState.seasons.size, mdblist) {
+        buildDetailHeroData(item, tmdb, uiState.seasons.size, isSeriesLike, mdblist)
     }
     val seasonsUi = remember(uiState.seasons, tmdb) {
         mergeSeasons(uiState.seasons, tmdb?.seasons.orEmpty())
@@ -423,10 +434,22 @@ private fun DetailStage(
     )
 
     val rowAreas = detailBelowRowAreas(isSeries, castUi.isNotEmpty(), infoHasContent)
-    val belowRows = remember(rowAreas) { detailBelowRows(rowAreas) }
-    val belowHeight = remember(belowRows) { detailBelowHeightPx(belowRows) }
+    val staticBelowRows = remember(rowAreas) { detailBelowRows(rowAreas) }
+    val staticBelowHeight = remember(staticBelowRows) { detailBelowHeightPx(staticBelowRows) }
+    // Actual measured content height / row top offsets (design px) from the unbounded below layer.
+    var measuredBelowHeight by remember { mutableFloatStateOf(0f) }
+    val measuredRowTops = remember { mutableStateMapOf<DetailFocusArea, Float>() }
+    val effectiveRows = rowAreas.mapIndexed { index, area ->
+        val fallback = staticBelowRows.getOrNull(index)
+        BelowRow(
+            area = area,
+            topPx = measuredRowTops[area] ?: fallback?.topPx ?: 0f,
+            heightPx = fallback?.heightPx ?: 0f,
+        )
+    }
+    val effectiveBelowHeight = if (measuredBelowHeight > 0.5f) measuredBelowHeight else staticBelowHeight
     val deep = focus.area != DetailFocusArea.TOP && focus.area != DetailFocusArea.ACTIONS
-    val scrollTarget = detailScrollOffsetPx(focus.area, belowRows, belowHeight)
+    val scrollTarget = detailScrollOffsetPx(focus.area, effectiveRows, effectiveBelowHeight)
     val belowOffset by animateDpAsState(
         targetValue = metrics.d(scrollTarget),
         animationSpec = tween(detailMotion(500), easing = DetailProtoEase),
@@ -777,62 +800,118 @@ private fun DetailStage(
                     deepAlpha = deepProgress,
                 )
 
-                // Dynamic below-fold gradient + content (top 852 design px, shifts on deep focus).
-                val belowGradientStops = if (belowHeight > 0f) {
-                    arrayOf(
-                        0f to Color(0x0009090C),
-                        (150f / belowHeight).coerceIn(0f, 1f) to Color(0xE609090C),
-                        (420f / belowHeight).coerceIn(0f, 1f) to Color(0xFF0A0A0D),
-                        1f to Color(0xFF0A0A0D),
-                    )
-                } else {
-                    arrayOf(0f to Color(0xFF0A0A0D), 1f to Color(0xFF0A0A0D))
-                }
-                Column(
+                // Full-stage below gradient/background: always covers from the below layer's
+                // current top to the screen bottom, even when content is shorter than the stage.
+                val stageDensity = LocalDensity.current
+                val belowTopPx = with(stageDensity) { metrics.d(DetailLayoutPx.BELOW_TOP).toPx() }
+                val belowOffsetPx = with(stageDensity) { belowOffset.toPx() }
+                val gradientBandPx = with(stageDensity) { metrics.d(420f).toPx() }
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = -belowOffset)
-                        .padding(top = metrics.d(DetailLayoutPx.BELOW_TOP))
-                        .background(Brush.verticalGradient(colorStops = belowGradientStops))
-                        .zIndex(8f),
-                ) {
-                    DetailBelowContent(
-                        metrics = metrics,
-                        item = item,
-                        uiState = uiState,
-                        tmdb = tmdb,
-                        imageBase = imageBase,
-                        hero = hero,
-                        isSeries = isSeries,
-                        episodesUi = episodesUi,
-                        seasonsUi = seasonsUi,
-                        versions = versions,
-                        selectedVersion = selectedVersion,
-                        infoEpisode = infoEpisode,
-                        castUi = castUi,
-                        infoMediaGroups = infoMediaGroups,
-                        aboutRows = aboutRows,
-                        focus = focus,
-                        deep = deep,
-                        rowShifts = rowShifts,
-                        focusRequesters = focusRequesters,
-                        sheetOpen = sheetOpen,
-                        onPlayEpisode = { episode ->
-                            onPlay(episode.id, episode.mediaSourceId)
-                        },
-                        onSelectVersion = { index, version ->
-                            val name = versionDisplayName(version, context, index)
-                            if (version.id == selectedVersion?.id) {
-                                showToast(String.format(versionInUseFmt, name))
-                            } else {
-                                selectedVersionId = version.id
-                                panelSwapping = true
-                                showToast(String.format(versionSwitchedFmt, name))
+                        .fillMaxSize()
+                        .zIndex(7.5f)
+                        .drawBehind {
+                            val topPx = belowTopPx - belowOffsetPx
+                            val endPx = topPx + gradientBandPx
+                            if (endPx > 0f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0f to Color(0x0009090C),
+                                            (150f / 420f) to Color(0xE609090C),
+                                            1f to Color(0xFF0A0A0D),
+                                        ),
+                                        startY = topPx,
+                                        endY = endPx,
+                                    ),
+                                    topLeft = Offset(0f, topPx),
+                                    size = Size(size.width, (endPx - topPx).coerceAtLeast(0f)),
+                                )
+                            }
+                            val solidTop = endPx.coerceAtLeast(0f)
+                            if (solidTop < size.height) {
+                                drawRect(
+                                    color = DetailBelowBg,
+                                    topLeft = Offset(0f, solidTop),
+                                    size = Size(size.width, size.height - solidTop),
+                                )
                             }
                         },
-                        onOpenSheet = ::openSeasonSheet,
-                        panelSwapping = panelSwapping,
+                )
+
+                // Below content is measured with an unbounded maxHeight so the full list height is
+                // known and nothing is clipped to the remaining 228px of the stage at y=852.
+                Layout(
+                    modifier = Modifier.fillMaxSize().zIndex(8f),
+                    content = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { size ->
+                                    val heightDp = with(stageDensity) { size.height.toDp().value }
+                                    val designPx = heightDp / metrics.scale
+                                    if (abs(designPx - measuredBelowHeight) > 0.5f) {
+                                        measuredBelowHeight = designPx
+                                    }
+                                },
+                        ) {
+                            DetailBelowContent(
+                                metrics = metrics,
+                                item = item,
+                                uiState = uiState,
+                                tmdb = tmdb,
+                                imageBase = imageBase,
+                                hero = hero,
+                                isSeries = isSeries,
+                                episodesUi = episodesUi,
+                                seasonsUi = seasonsUi,
+                                versions = versions,
+                                selectedVersion = selectedVersion,
+                                infoEpisode = infoEpisode,
+                                castUi = castUi,
+                                infoMediaGroups = infoMediaGroups,
+                                aboutRows = aboutRows,
+                                focus = focus,
+                                deep = deep,
+                                rowShifts = rowShifts,
+                                focusRequesters = focusRequesters,
+                                sheetOpen = sheetOpen,
+                                onPlayEpisode = { episode ->
+                                    onPlay(episode.id, episode.mediaSourceId)
+                                },
+                                onSelectVersion = { index, version ->
+                                    val name = versionDisplayName(version, context, index)
+                                    if (version.id == selectedVersion?.id) {
+                                        showToast(String.format(versionInUseFmt, name))
+                                    } else {
+                                        selectedVersionId = version.id
+                                        panelSwapping = true
+                                        showToast(String.format(versionSwitchedFmt, name))
+                                    }
+                                },
+                                onOpenSheet = ::openSeasonSheet,
+                                panelSwapping = panelSwapping,
+                                onRowTop = { area, topPx ->
+                                    val previous = measuredRowTops[area]
+                                    if (previous == null || abs(previous - topPx) > 0.5f) {
+                                        measuredRowTops[area] = topPx
+                                    }
+                                },
+                            )
+                        }
+                    },
+                ) { measurables, constraints ->
+                    val child = measurables.first().measure(
+                        Constraints(
+                            minWidth = constraints.maxWidth,
+                            maxWidth = constraints.maxWidth,
+                            minHeight = 0,
+                            maxHeight = Constraints.Infinity,
+                        ),
                     )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        child.place(0, (belowTopPx - belowOffsetPx).roundToInt())
+                    }
                 }
 
                 // Top scrim visible only when deep.
@@ -1694,6 +1773,7 @@ private fun DetailBelowContent(
     onSelectVersion: (Int, MediaSourceInfo) -> Unit,
     onOpenSheet: () -> Unit,
     panelSwapping: Boolean,
+    onRowTop: (DetailFocusArea, Float) -> Unit,
 ) {
     val context = LocalContext.current
     val activeArea = when (focus.area) {
@@ -1702,9 +1782,11 @@ private fun DetailBelowContent(
     }
     val hasCast = castUi.isNotEmpty()
     val hasInfo = aboutRows.isNotEmpty() || hero.ratings.isNotEmpty() || infoMediaGroups.isNotEmpty()
+    var renderedAny = false
 
     if (isSeries) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        renderedAny = true
+        DetailMeasuredRow(area = DetailFocusArea.EPISODES, metrics = metrics, onRowTop = onRowTop) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1789,7 +1871,8 @@ private fun DetailBelowContent(
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
         }
     } else if (versions.isNotEmpty()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        renderedAny = true
+        DetailMeasuredRow(area = DetailFocusArea.VERSIONS, metrics = metrics, onRowTop = onRowTop) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1849,8 +1932,9 @@ private fun DetailBelowContent(
 
     val blockGap = metrics.d(DetailLayoutPx.BLOCK_GAP)
     if (hasCast) {
-        Spacer(Modifier.height(blockGap))
-        Column(modifier = Modifier.fillMaxWidth()) {
+        if (renderedAny) Spacer(Modifier.height(blockGap))
+        renderedAny = true
+        DetailMeasuredRow(area = DetailFocusArea.CAST, metrics = metrics, onRowTop = onRowTop) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1909,8 +1993,9 @@ private fun DetailBelowContent(
     }
 
     if (hasInfo) {
-        if (hasCast) Spacer(Modifier.height(blockGap))
-        Column(modifier = Modifier.fillMaxWidth()) {
+        if (renderedAny) Spacer(Modifier.height(blockGap))
+        renderedAny = true
+        DetailMeasuredRow(area = DetailFocusArea.INFO, metrics = metrics, onRowTop = onRowTop) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1952,15 +2037,35 @@ private fun DetailBelowContent(
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
         }
     }
-    if (!isSeries && versions.isEmpty() && !hasCast && !hasInfo) {
-        Spacer(Modifier.height(metrics.d(DetailLayoutPx.BLOCK_GAP)))
-    }
+    @Suppress("UNUSED_VARIABLE")
+    val unusedRendered = renderedAny
     @Suppress("UNUSED_VARIABLE")
     val unusedDeep = deep
     @Suppress("UNUSED_VARIABLE")
     val unusedTmdb = tmdb
     @Suppress("UNUSED_VARIABLE")
     val unusedInfoEpisode = infoEpisode
+}
+
+/** A below-fold row whose top is reported relative to the scrolling content column. */
+@Composable
+private fun DetailMeasuredRow(
+    area: DetailFocusArea,
+    metrics: DetailMetrics,
+    onRowTop: (DetailFocusArea, Float) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coordinates ->
+                val topDp = with(density) { coordinates.positionInParent().y.toDp().value }
+                onRowTop(area, topDp / metrics.scale)
+            },
+    ) {
+        content()
+    }
 }
 
 @Composable

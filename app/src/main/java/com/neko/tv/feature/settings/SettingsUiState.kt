@@ -28,6 +28,18 @@ data class SettingsToast(
     val text: String,
 )
 
+enum class ApiKeyKind {
+    TMDB,
+    MDBLIST,
+}
+
+/** In-memory editor draft; never logged and masked by default in the dialog. */
+data class ApiKeyEditorState(
+    val kind: ApiKeyKind,
+    val value: String,
+    val visible: Boolean = false,
+)
+
 /** Which local (0-network) confirmation dialog is on screen. */
 sealed interface SettingsDialog {
     data object UpdateCheck : SettingsDialog
@@ -35,6 +47,7 @@ sealed interface SettingsDialog {
     data object ClearHistoryConfirm : SettingsDialog
     data object SwitchUserConfirm : SettingsDialog
     data object ResetSettingsConfirm : SettingsDialog
+    data class ApiKeyEditor(val kind: ApiKeyKind) : SettingsDialog
 }
 
 data class SettingsUiState(
@@ -64,4 +77,8 @@ data class SettingsUiState(
     val isClearingHistory: Boolean = false,
     val dialog: SettingsDialog? = null,
     val toast: SettingsToast? = null,
+    // --- API key configuration (values themselves are never exposed to UI state lists) ---
+    val tmdbKeyConfigured: Boolean = false,
+    val mdblistKeyConfigured: Boolean = false,
+    val apiKeyEditor: ApiKeyEditorState? = null,
 )

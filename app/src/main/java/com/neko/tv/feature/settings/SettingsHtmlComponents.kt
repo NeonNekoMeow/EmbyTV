@@ -652,5 +652,7 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "interface/titles" -> R.string.settings_hint_interface_titles
     "network/test" -> R.string.settings_hint_network_test
     "about/export_logs" -> R.string.settings_hint_export_logs
+    "sources/tmdb_key" -> R.string.settings_hint_tmdb_key
+    "sources/mdblist_key" -> R.string.settings_hint_mdblist_key
     else -> null
 }

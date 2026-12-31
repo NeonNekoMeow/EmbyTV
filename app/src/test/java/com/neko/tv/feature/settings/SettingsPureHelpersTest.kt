@@ -57,6 +57,22 @@ class SettingsPureHelpersTest {
         assertEquals("account/clear_history", dialogReturnRowKey(SettingsDialog.ClearHistoryConfirm))
         assertEquals("account/reset", dialogReturnRowKey(SettingsDialog.ResetSettingsConfirm))
         assertEquals("account/switch_user", dialogReturnRowKey(SettingsDialog.SwitchUserConfirm))
+        assertEquals(
+            "sources/tmdb_key",
+            dialogReturnRowKey(SettingsDialog.ApiKeyEditor(ApiKeyKind.TMDB)),
+        )
+        assertEquals(
+            "sources/mdblist_key",
+            dialogReturnRowKey(SettingsDialog.ApiKeyEditor(ApiKeyKind.MDBLIST)),
+        )
+    }
+
+    @Test
+    fun apiKeyEditorRowHintAndConfiguredLabelsAreHiddenFromParamChips() {
+        assertNull(settingsRowParam("sources/tmdb_key", false))
+        assertNull(settingsRowParam("sources/mdblist_key", true))
+        assertNotNull(settingsRowHintRes("sources/tmdb_key", false))
+        assertNotNull(settingsRowHintRes("sources/mdblist_key", true))
     }
 
     @Test

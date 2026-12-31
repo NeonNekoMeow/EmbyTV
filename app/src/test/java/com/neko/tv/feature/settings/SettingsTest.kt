@@ -9,6 +9,16 @@ import com.neko.tv.core.datastore.SessionSnapshot
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.logging.LogExportResult
 import com.neko.tv.core.logging.LogExporter
+import com.neko.tv.core.mdblist.EmptyMdblistApiKeyProvider
+import com.neko.tv.core.mdblist.MdblistApiKeyProvider
+import com.neko.tv.core.mdblist.MdblistDataSource
+import com.neko.tv.core.mdblist.MdblistRatings
+import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
+import com.neko.tv.core.tmdb.NoOpTmdbDataSource
+import com.neko.tv.core.tmdb.TmdbApiKeyProvider
+import com.neko.tv.core.tmdb.TmdbDataSource
+import com.neko.tv.core.tmdb.TmdbLookupRequest
+import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.EmbyAuthInterceptor
 import com.neko.tv.core.network.EmbyBaseUrlInterceptor
@@ -122,7 +132,12 @@ class SettingsTest {
         Dispatchers.resetMain()
     }
 
-    private fun newViewModel(): SettingsViewModel = SettingsViewModel(
+    private fun newViewModel(
+        tmdbKeyProvider: TmdbApiKeyProvider = EmptyTmdbApiKeyProvider,
+        mdblistKeyProvider: MdblistApiKeyProvider = EmptyMdblistApiKeyProvider,
+        tmdbDataSource: TmdbDataSource = NoOpTmdbDataSource,
+        mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
+    ): SettingsViewModel = SettingsViewModel(
         settingsStore = settingsStore,
         settingsRepository = settingsRepository,
         sessionManager = manager,
@@ -131,7 +146,115 @@ class SettingsTest {
         logExporter = logExporter,
         clock = { nowMs },
         ioDispatcher = Dispatchers.Unconfined,
+        tmdbKeyProvider = tmdbKeyProvider,
+        mdblistKeyProvider = mdblistKeyProvider,
+        tmdbDataSource = tmdbDataSource,
+        mdblistDataSource = mdblistDataSource,
     )
+
+    private class FakeKeyProvider(
+        var stored: String = "",
+    ) : TmdbApiKeyProvider, MdblistApiKeyProvider {
+        override suspend fun apiKey(): String = stored
+        override suspend fun setApiKey(value: String) {
+            stored = value
+        }
+    }
+
+    private class FakeTmdbSource : TmdbDataSource {
+        var invalidations = 0
+        var lookups = 0
+        override suspend fun isConfigured(): Boolean = true
+        override suspend fun lookupMetadata(request: TmdbLookupRequest): TmdbMetadata? {
+            lookups += 1
+            return TmdbMetadata(tmdbId = 1)
+        }
+        override fun invalidateCache() {
+            invalidations += 1
+        }
+    }
+
+    private class FakeMdblistSource : MdblistDataSource {
+        var invalidations = 0
+        var lookups = 0
+        override suspend fun isConfigured(): Boolean = true
+        override suspend fun getRatings(
+            mediaType: String,
+            imdbId: String?,
+            tmdbId: Int?,
+            title: String,
+            year: Int?,
+        ): MdblistRatings {
+            lookups += 1
+            return MdblistRatings(imdb = 8.0)
+        }
+        override fun invalidateCache() {
+            invalidations += 1
+        }
+    }
+
+    @Test
+    fun apiKeyEditor_savesTrimmedKeys_persistsSeparately_clearsAndNeverEchoesInToast() = runBlocking {
+        val tmdbKeys = FakeKeyProvider("")
+        val mdblistKeys = FakeKeyProvider("old-mdblist-key")
+        val tmdbSource = FakeTmdbSource()
+        val mdblistSource = FakeMdblistSource()
+        val viewModel = newViewModel(tmdbKeys, mdblistKeys, tmdbSource, mdblistSource)
+        viewModel.start()
+        assertFalse(viewModel.uiState.value.tmdbKeyConfigured)
+        assertTrue(viewModel.uiState.value.mdblistKeyConfigured)
+        assertEquals(0, tmdbSource.lookups + mdblistSource.lookups)
+
+        viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
+        assertEquals(SettingsDialog.ApiKeyEditor(ApiKeyKind.TMDB), viewModel.uiState.value.dialog)
+        val opened = viewModel.uiState.value.apiKeyEditor!!
+        assertEquals("", opened.value)
+        assertFalse(opened.visible)
+        viewModel.updateApiKeyDraft("  tmdb-key-123  ")
+        viewModel.toggleApiKeyVisibility()
+        assertTrue(viewModel.uiState.value.apiKeyEditor!!.visible)
+        viewModel.saveApiKeyEditor()
+        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        assertEquals(1, tmdbSource.invalidations)
+        assertNull(viewModel.uiState.value.dialog)
+        assertNull(viewModel.uiState.value.apiKeyEditor)
+        assertTrue(viewModel.uiState.value.tmdbKeyConfigured)
+        val savedToast = viewModel.uiState.value.toast!!.text
+        assertTrue(savedToast.contains("TMDB"))
+        assertFalse(savedToast.contains("tmdb-key-123"))
+
+        // MDBList editor opens with the stored key masked by default.
+        viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
+        val mdblistEditor = viewModel.uiState.value.apiKeyEditor!!
+        assertEquals("old-mdblist-key", mdblistEditor.value)
+        assertFalse(mdblistEditor.visible)
+        // Clear draft + save clears the key; TMDB key remains untouched.
+        viewModel.clearApiKeyDraft()
+        assertEquals("", viewModel.uiState.value.apiKeyEditor!!.value)
+        viewModel.saveApiKeyEditor()
+        assertEquals("", mdblistKeys.stored)
+        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        assertEquals(1, tmdbSource.invalidations)
+        assertEquals(1, mdblistSource.invalidations)
+        assertTrue(viewModel.uiState.value.tmdbKeyConfigured)
+        assertFalse(viewModel.uiState.value.mdblistKeyConfigured)
+        assertTrue(viewModel.uiState.value.toast!!.text.contains("MDBList"))
+
+        // Cancel/Back dismisses without changing the stored key.
+        viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
+        viewModel.updateApiKeyDraft("draft-not-saved")
+        viewModel.dismissApiKeyEditor()
+        assertNull(viewModel.uiState.value.dialog)
+        assertEquals("tmdb-key-123", tmdbKeys.stored)
+
+        // Settings reset never clears API keys.
+        viewModel.resetSettingsRequested()
+        viewModel.confirmResetSettings()
+        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        // Key editing never triggers any TMDB/MDBList/other probe request.
+        assertTrue(dispatcher.allRequests().none { it.contains("tmdb", true) || it.contains("mdblist", true) })
+        assertEquals(0, tmdbSource.lookups + mdblistSource.lookups)
+    }
 
     @Test
     fun systemInfo_isCached120s_repeatedPageEntriesSendOneRequest() = runBlocking {

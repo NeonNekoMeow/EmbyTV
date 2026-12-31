@@ -8,6 +8,7 @@ import com.neko.tv.core.detail.MediaSourceInfo
 import com.neko.tv.core.detail.PersonCredit
 import com.neko.tv.core.detail.SeasonInfo
 import com.neko.tv.core.detail.VideoSpec
+import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbCastMember
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
@@ -176,9 +177,30 @@ class DetailPrototypeModelsTest {
         val infoOffset = detailScrollOffsetPx(DetailFocusArea.INFO, rows, belowHeight)
         val maxOffset = DetailLayoutPx.BELOW_TOP + belowHeight - DetailLayoutPx.STAGE_HEIGHT + 140f
         assertTrue(infoOffset <= maxOffset + 0.01f)
-        // Last row bottom keeps 140px inset plus the below section's 40px bottom padding.
+        // Last row bottom lands exactly 140px above the stage bottom at max scroll.
         val contentBottomAtMax = DetailLayoutPx.BELOW_TOP + (infoRow.topPx + infoRow.heightPx) - maxOffset
-        assertEquals(DetailLayoutPx.STAGE_HEIGHT - 140f - DetailLayoutPx.BELOW_BOTTOM_PAD, contentBottomAtMax, 0.01f)
+        assertEquals(DetailLayoutPx.STAGE_HEIGHT - 140f, contentBottomAtMax, 0.01f)
+        // Sparse rows (cast missing) pack upward; scroll clamp still obeys the 140px rule.
+        val sparseRows = detailBelowRows(detailBelowRowAreas(isSeries = true, hasCast = false, hasInfo = true))
+        assertEquals(listOf(DetailFocusArea.EPISODES, DetailFocusArea.INFO), sparseRows.map { it.area })
+        assertEquals(
+            sparseRows[0].heightPx + DetailLayoutPx.BLOCK_GAP,
+            sparseRows[1].topPx,
+            0.01f,
+        )
+        val sparseHeight = detailBelowHeightPx(sparseRows)
+        val sparseInfoOffset = detailScrollOffsetPx(DetailFocusArea.INFO, sparseRows, sparseHeight)
+        val sparseMax = DetailLayoutPx.BELOW_TOP + sparseHeight - DetailLayoutPx.STAGE_HEIGHT + 140f
+        assertTrue(sparseInfoOffset <= sparseMax + 0.01f)
+        assertEquals(
+            DetailLayoutPx.STAGE_HEIGHT - 140f,
+            DetailLayoutPx.BELOW_TOP + sparseRows.last().let { it.topPx + it.heightPx } - sparseMax,
+            0.01f,
+        )
+        // No rows -> zero height and zero scroll offset.
+        assertTrue(detailBelowRows(emptyList()).isEmpty())
+        assertEquals(0f, detailBelowHeightPx(emptyList()), 0.001f)
+        assertEquals(0f, detailScrollOffsetPx(DetailFocusArea.INFO, emptyList(), 0f), 0.001f)
     }
 
     @Test
@@ -198,6 +220,72 @@ class DetailPrototypeModelsTest {
         assertTrue(buildRatings(null, null, null, null).isEmpty())
         val partial = buildRatings(null, 7.0, null, 66.2)
         assertEquals(listOf(RatingSource.TMDB, RatingSource.METACRITIC), partial.map { it.source })
+    }
+
+    @Test
+    fun ratingsMerge_mdblistWins_thenTmdbVoteAverage_thenEmbyFallback() {
+        val item = seriesItem().copy(communityRating = 8.9, criticRating = 80.0)
+        val tmdb = TmdbMetadata(tmdbRating = 7.5)
+        val full = mergeDetailRatings(
+            item = item,
+            tmdb = tmdb,
+            mdblist = MdblistRatings(
+                imdb = 8.1,
+                tmdb = null,
+                rottenTomatoes = 92.0,
+                metacritic = 77.0,
+            ),
+        )
+        assertEquals(8.1, full.imdb!!, 0.0001) // MDBList beats Emby community rating
+        assertEquals(7.5, full.tmdb!!, 0.0001) // missing MDBList tmdb falls back to TMDB vote_average
+        assertEquals(92.0, full.rottenTomatoes!!, 0.0001)
+        assertEquals(77.0, full.metacritic!!, 0.0001)
+
+        // Hero ratings use the same merged data and fixed order/format.
+        val hero = buildDetailHeroData(item, tmdb, 1, true, MdblistRatings(8.1, null, 92.0, 77.0))
+        assertEquals(
+            listOf(
+                RatingSource.IMDB,
+                RatingSource.TMDB,
+                RatingSource.ROTTEN_TOMATOES,
+                RatingSource.METACRITIC,
+            ),
+            hero.ratings.map { it.source },
+        )
+        assertEquals("8.1", hero.ratings[0].value)
+        assertEquals("7.5", hero.ratings[1].value)
+        assertEquals("92%", hero.ratings[2].value)
+        assertEquals("77", hero.ratings[3].value)
+        assertEquals("/100", hero.ratings[3].max)
+
+        // MDBList missing (unconfigured/failed): TMDB + Emby fallbacks still show; meta hidden.
+        val fallback = mergeDetailRatings(item, tmdb, mdblist = null)
+        assertEquals(8.9, fallback.imdb!!, 0.0001)
+        assertEquals(7.5, fallback.tmdb!!, 0.0001)
+        assertEquals(80.0, fallback.rottenTomatoes!!, 0.0001)
+        assertNull(fallback.metacritic)
+        val fallbackHero = buildDetailHeroData(item, tmdb, 1, true, null)
+        assertEquals(
+            listOf(RatingSource.IMDB, RatingSource.TMDB, RatingSource.ROTTEN_TOMATOES),
+            fallbackHero.ratings.map { it.source },
+        )
+
+        // MDBList configured but source missing -> Emby final fallback; invalid zeros dropped.
+        val partial = mergeDetailRatings(
+            item,
+            tmdb = null,
+            mdblist = MdblistRatings(imdb = 0.0, tmdb = null, rottenTomatoes = null, metacritic = null),
+        )
+        assertEquals(8.9, partial.imdb!!, 0.0001)
+        assertNull(partial.tmdb)
+        assertEquals(80.0, partial.rottenTomatoes!!, 0.0001)
+        assertNull(partial.metacritic)
+
+        // Both TMDB and MDBList unavailable -> only real Emby values remain (no fake placeholders).
+        val embyOnly = buildDetailHeroData(item, null, 1, true, null)
+        assertEquals(8.9, embyOnly.ratings.first { it.source == RatingSource.IMDB }.value.toDouble(), 0.0001)
+        assertEquals("80%", embyOnly.ratings.first { it.source == RatingSource.ROTTEN_TOMATOES }.value)
+        assertTrue(embyOnly.ratings.none { it.source == RatingSource.METACRITIC || it.source == RatingSource.TMDB })
     }
 
     @Test

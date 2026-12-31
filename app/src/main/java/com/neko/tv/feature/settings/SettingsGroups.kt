@@ -696,9 +696,15 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
     val searchCountDisplay = stringResource(R.string.settings_value_entries, searchCount)
     val loadingText = stringResource(R.string.settings_about_server_loading)
     val retryText = stringResource(R.string.settings_about_retry)
+    val keyConfiguredText = stringResource(R.string.settings_api_key_configured)
+    val keyNotConfiguredText = stringResource(R.string.settings_api_key_not_configured)
+    val tmdbKeyDisplay = if (uiState.tmdbKeyConfigured) keyConfiguredText else keyNotConfiguredText
+    val mdblistKeyDisplay = if (uiState.mdblistKeyConfigured) keyConfiguredText else keyNotConfiguredText
     return remember(uiState.userName, uiState.isAdmin, uiState.recentSearches,
         uiState.isLoadingUser, uiState.userLoadFailed,
+        uiState.tmdbKeyConfigured, uiState.mdblistKeyConfigured,
         adminDisplay, searchCountDisplay, loadingText, retryText,
+        tmdbKeyDisplay, mdblistKeyDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -737,6 +743,21 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                         )
                     }
                 },
+            ),
+            SettingsGroup(
+                titleRes = R.string.settings_group_account_sources,
+                rows = listOf(
+                    SettingsRow.Action(
+                        key = "sources/tmdb_key",
+                        titleRes = R.string.settings_tmdb_key_title,
+                        displayValue = tmdbKeyDisplay,
+                    ),
+                    SettingsRow.Action(
+                        key = "sources/mdblist_key",
+                        titleRes = R.string.settings_mdblist_key_title,
+                        displayValue = mdblistKeyDisplay,
+                    ),
+                ),
             ),
             SettingsGroup(
                 titleRes = R.string.settings_group_account_data,

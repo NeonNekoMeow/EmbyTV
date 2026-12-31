@@ -29,6 +29,12 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
+        val mdblistApiKey = ((project.findProperty("MDBLIST_API_KEY") as String?)
+            ?: System.getenv("MDBLIST_API_KEY")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "MDBLIST_API_KEY", "\"$mdblistApiKey\"")
 
         ndk {
             // TV boxes and Android TV devices are ARM; keep both 64-bit and 32-bit ARM.

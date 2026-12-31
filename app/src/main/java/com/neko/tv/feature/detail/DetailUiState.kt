@@ -6,6 +6,7 @@ import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.DetailLoadError
 import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.detail.SeasonInfo
+import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
 
@@ -28,6 +29,7 @@ data class DetailUiState(
     val tmdb: TmdbMetadata? = null,
     val tmdbImageBase: String? = null,
     val tmdbSeasonEpisodes: Map<Int, TmdbEpisode> = emptyMap(),
+    val mdblist: MdblistRatings? = null,
 )
 
 @StringRes

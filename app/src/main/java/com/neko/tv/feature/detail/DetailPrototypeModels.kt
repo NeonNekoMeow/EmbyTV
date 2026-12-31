@@ -6,6 +6,7 @@ import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.detail.MediaSourceInfo
 import com.neko.tv.core.detail.SeasonInfo
 import com.neko.tv.core.detail.VideoSpec
+import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbSeason
@@ -49,7 +50,7 @@ object DetailLayoutPx {
     const val TRACK_PAD_TOP = 16f
     const val TRACK_PAD_BOTTOM = 48f
     const val BLOCK_GAP = 56f
-    const val BELOW_BOTTOM_PAD = 40f
+    const val BELOW_BOTTOM_PAD = 0f
     const val CARD_GAP = 24f
     const val EPISODE_CARD_WIDTH = 420f
     const val EPISODE_CARD_HEIGHT = 350f
@@ -314,11 +315,32 @@ fun ticksToMinutes(ticks: Long): Int? {
     return minutes.takeIf { it > 0 }
 }
 
+/**
+ * Rating merge priority: MDBList primary for all sources; TMDB vote_average is the fallback for
+ * the TMDB score when MDBList has no tmdb entry; Emby CommunityRating/CriticRating are the final
+ * fallback for IMDb / Rotten Tomatoes. Metacritic has no Emby fallback. Invalid/non-positive
+ * values are dropped so the UI hides the whole source.
+ */
+fun mergeDetailRatings(
+    item: DetailItem,
+    tmdb: TmdbMetadata?,
+    mdblist: MdblistRatings?,
+): MdblistRatings {
+    fun positive(value: Double?): Double? = value?.takeIf { it.isFinite() && it > 0.0 }
+    return MdblistRatings(
+        imdb = positive(mdblist?.imdb) ?: positive(item.communityRating),
+        tmdb = positive(mdblist?.tmdb) ?: positive(tmdb?.tmdbRating),
+        rottenTomatoes = positive(mdblist?.rottenTomatoes) ?: positive(item.criticRating),
+        metacritic = positive(mdblist?.metacritic),
+    )
+}
+
 fun buildDetailHeroData(
     item: DetailItem,
     tmdb: TmdbMetadata?,
     seasonsCount: Int,
     isSeriesLike: Boolean,
+    mdblist: MdblistRatings? = null,
 ): DetailHeroData {
     val heroTitle = if (item.isEpisode) {
         item.name
@@ -378,12 +400,14 @@ fun buildDetailHeroData(
         runtimeMinutes = runtimeMinutes,
         certification = tmdb?.certification?.takeIf { it.isNotBlank() }
             ?: item.officialRating?.takeIf { it.isNotBlank() },
-        ratings = buildRatings(
-            imdb = tmdb?.imdbRating ?: item.communityRating,
-            tmdb = tmdb?.tmdbRating,
-            rottenTomatoes = tmdb?.rottenTomatoes ?: item.criticRating,
-            metacritic = tmdb?.metacritic,
-        ),
+        ratings = mergeDetailRatings(item, tmdb, mdblist).let { merged ->
+            buildRatings(
+                imdb = merged.imdb,
+                tmdb = merged.tmdb,
+                rottenTomatoes = merged.rottenTomatoes,
+                metacritic = merged.metacritic,
+            )
+        },
         directors = directors,
         writers = writers,
         castNames = castNames,

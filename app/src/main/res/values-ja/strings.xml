@@ -736,4 +736,19 @@
     <string name="detail_date_year">%1$d 年</string>
     <string name="detail_date_year_month">%1$d 年 %2$d 月</string>
     <string name="detail_date_full">%1$d 年 %2$d 月 %3$d 日</string>
+    <string name="settings_group_account_sources">メタデータと評価</string>
+    <string name="settings_tmdb_key_title">TMDB API Key</string>
+    <string name="settings_mdblist_key_title">MDBList API Key</string>
+    <string name="settings_api_key_configured">設定済み</string>
+    <string name="settings_api_key_not_configured">未設定</string>
+    <string name="settings_api_key_privacy_hint">キーはこの端末にのみ保存され、詳細ページのメタデータと評価に使用されます。ログには記録されず、設定リセットやログアウトでも消去されません。</string>
+    <string name="settings_api_key_placeholder">API キーを入力（空のまま保存すると消去）</string>
+    <string name="settings_api_key_show">表示</string>
+    <string name="settings_api_key_hide">非表示</string>
+    <string name="settings_api_key_clear">クリア</string>
+    <string name="settings_api_key_save">保存</string>
+    <string name="settings_toast_api_key_saved">%1$s API キーを保存（端末内のみ・詳細メタデータ／評価用）</string>
+    <string name="settings_toast_api_key_cleared">%1$s API キーを消去しました</string>
+    <string name="settings_hint_tmdb_key">この端末にのみ保存され、詳細ページのメタデータに使用されます。空のまま保存すると消去されます</string>
+    <string name="settings_hint_mdblist_key">この端末にのみ保存され、詳細ページの評価に使用されます。空のまま保存すると消去されます</string>
 </resources>

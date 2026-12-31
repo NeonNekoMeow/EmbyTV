@@ -10,6 +10,8 @@ import com.neko.tv.core.detail.DetailRepository
 import com.neko.tv.core.detail.DetailResult
 import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.detail.SeasonInfo
+import com.neko.tv.core.mdblist.MdblistDataSource
+import com.neko.tv.core.mdblist.NoOpMdblistDataSource
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbLookupRequest
@@ -42,6 +44,7 @@ class DetailViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
     private val tmdb: TmdbDataSource = NoOpTmdbDataSource,
+    private val mdblist: MdblistDataSource = NoOpMdblistDataSource,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
@@ -52,6 +55,8 @@ class DetailViewModel @Inject constructor(
     private var tmdbJob: Job? = null
     private var tmdbSeasonJob: Job? = null
     private var tmdbSeasonKey: String? = null
+    private var mdblistJob: Job? = null
+    private var mdblistFallbackJob: Job? = null
     private val detailSeq = AtomicInteger(0)
     private val episodesSeq = AtomicInteger(0)
 
@@ -121,6 +126,8 @@ class DetailViewModel @Inject constructor(
         loadJob?.cancel()
         tmdbJob?.cancel()
         tmdbSeasonJob?.cancel()
+        mdblistJob?.cancel()
+        mdblistFallbackJob?.cancel()
         tmdbSeasonKey = null
         val seq = detailSeq.incrementAndGet()
         val userId = session.userId
@@ -142,6 +149,7 @@ class DetailViewModel @Inject constructor(
                 tmdb = null,
                 tmdbImageBase = null,
                 tmdbSeasonEpisodes = emptyMap(),
+                mdblist = null,
             )
         }
         loadJob = viewModelScope.launch {
@@ -303,6 +311,27 @@ class DetailViewModel @Inject constructor(
      */
     private fun startTmdbLoad(item: DetailItem, userId: String, seq: Int) {
         tmdbJob?.cancel()
+        mdblistJob?.cancel()
+        mdblistFallbackJob?.cancel()
+        val mediaType = if (item.isSeries || item.isEpisode) "tv" else "movie"
+        val hasInitialMdblistId = !item.isEpisode && (item.imdbId() != null || item.tmdbId() != null)
+        // MDBList starts in parallel with TMDB using Emby ProviderIds; it never waits on TMDB.
+        mdblistJob = viewModelScope.launch {
+            if (!mdblist.isConfigured()) return@launch
+            if (item.isEpisode) return@launch
+            val imdbId = item.imdbId()
+            val tmdbId = item.tmdbId()
+            if (imdbId == null && tmdbId == null) return@launch
+            val ratings = mdblist.getRatings(
+                mediaType = mdblistMediaType(item),
+                imdbId = imdbId,
+                tmdbId = tmdbId,
+                title = item.name,
+                year = item.productionYear,
+            )
+            if (seq != detailSeq.get() || ratings == null) return@launch
+            _uiState.update { it.copy(mdblist = ratings) }
+        }
         tmdbJob = viewModelScope.launch {
             if (!tmdb.isConfigured()) return@launch
             val target = if (item.isEpisode && !item.seriesId.isNullOrBlank()) {
@@ -313,7 +342,6 @@ class DetailViewModel @Inject constructor(
             } else {
                 item
             }
-            val mediaType = if (item.isSeries || item.isEpisode) "tv" else "movie"
             val metadata = tmdb.lookupMetadata(
                 TmdbLookupRequest(
                     mediaType = mediaType,
@@ -326,16 +354,48 @@ class DetailViewModel @Inject constructor(
             )
             val base = tmdb.imageBaseUrl()
             if (seq != detailSeq.get()) return@launch
-            if (metadata == null && base == null) return@launch
-            _uiState.update { it.copy(tmdb = metadata, tmdbImageBase = base) }
+            if (metadata != null || base != null) {
+                _uiState.update { it.copy(tmdb = metadata, tmdbImageBase = base) }
+            }
+            // If Emby had no usable identifier (or this is an episode), TMDB's resolved id can
+            // supply the MDBList fallback once metadata arrives. Independent of TMDB success above.
+            if (_uiState.value.mdblist == null && metadata?.tmdbId != null &&
+                (item.isEpisode || !hasInitialMdblistId)
+            ) {
+                startMdblistFallback(item, target, metadata.tmdbId, seq)
+            }
             if (item.isEpisode && !item.seriesId.isNullOrBlank()) {
-                // The page itself renders the episode's own Emby fields; season detail is only
-                // fetched for the series flow, so nothing else to request here.
                 return@launch
             }
-            maybeLoadTmdbSeason(_uiState.value.selectedSeasonId)
+            if (metadata != null || base != null) {
+                maybeLoadTmdbSeason(_uiState.value.selectedSeasonId)
+            }
         }
     }
+
+    private fun startMdblistFallback(
+        item: DetailItem,
+        target: DetailItem,
+        tmdbId: Int,
+        seq: Int,
+    ) {
+        mdblistFallbackJob?.cancel()
+        mdblistFallbackJob = viewModelScope.launch {
+            if (!mdblist.isConfigured()) return@launch
+            val ratings = mdblist.getRatings(
+                mediaType = mdblistMediaType(item),
+                imdbId = target.imdbId() ?: item.imdbId(),
+                tmdbId = tmdbId,
+                title = target.name,
+                year = target.productionYear,
+            )
+            if (seq != detailSeq.get() || ratings == null) return@launch
+            _uiState.update { it.copy(mdblist = ratings) }
+        }
+    }
+
+    private fun mdblistMediaType(item: DetailItem): String =
+        if (item.isSeries || item.isEpisode) "show" else "movie"
 
     private fun maybeLoadTmdbSeason(seasonId: String?) {
         val state = _uiState.value

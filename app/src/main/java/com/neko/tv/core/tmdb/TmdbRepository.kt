@@ -154,6 +154,10 @@ class TmdbRepository @Inject constructor(
         }
     }
 
+    override fun invalidateCache() {
+        cache.invalidateByPrefix("tmdb:")
+    }
+
     private suspend fun resolveTmdbId(
         auth: TmdbAuth,
         mediaType: String,

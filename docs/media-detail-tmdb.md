@@ -11,42 +11,60 @@
 | 剧照、选集缩略图、演职人员头像 | TMDB 图片配置 base | `/3/configuration` 的 `images.secure_base_url` + `w1280` / `w500` / `w185`；无 TMDB 图时回退 Emby 图片（`EmbyImageUrlBuilder`，必带 maxWidth）；仍没有则黑色底/中性占位，不使用彩色渐变 |
 | 季与分集（季名、年份、集数、集标题、简介、时长、缩略图） | Emby 季/集列表 + TMDB `/3/tv/{id}/season/{n}` 合并 | Emby 仍提供每集 `Id`、`UserData`（已看/进度）与 `MediaSources[0].Size`；TMDB 覆盖显示字段 |
 | 演职人员（姓名、角色/职能、头像） | TMDB `credits.cast` + `crew`（Director / Writer / Screenplay / Teleplay） | 缺失时回退 Emby `People`（含 `PrimaryImageTag`） |
-| 评分（IMDb / TMDB / 烂番茄 / M站，固定顺序） | 见下方说明 | 取不到的来源整项隐藏，不显示“暂无”、绝不编造 |
+| 评分（IMDb / TMDB / 烂番茄 / M站，固定顺序） | **MDBList 评分聚合**为主，TMDB `vote_average` / Emby 最终回退 | MDBList 独立 `core/mdblist/` 客户端：`/imdb/{movie\|show}/{id}` 优先，失败回退 `/tmdb/{movie\|show}/{id}`；缺 ProviderIds 时用 TMDB 搜索得到的 id 回退。取不到的来源整项隐藏，不显示“暂无”、绝不编造 |
 | 分级 | TMDB `content_ratings`（剧集，CN → US → 第一项）或 `release_dates`（电影，CN → US → 其他，优先 type=3 院线） | 缺失回退 Emby `OfficialRating` |
 | 首播/上映日期、国家地区、语言 | TMDB `first_air_date` / `release_date`、`production_countries`、`spoken_languages` | 缺失隐藏对应行 |
 | 播放版本 / 媒体规格 | Emby `MediaSources` + `MediaStreams` | 版本名、分辨率、帧率、编码、HDR、色彩空间/范围、音频编码/声道/采样率、大小、容器、字幕（内封/外挂计数） |
 | 已看、播放进度、收藏 | Emby `UserData` | 播放按钮文案/绿色进度条、已看完对勾；收藏切换走 `DetailRepository.setFavorite` |
 | 播放流与播放/收藏写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity` |
 
-### 评分来源说明（诚实降级）
+### 评分来源说明（MDBList 聚合 + 诚实降级）
 
-TMDB v3 详情接口真实提供的是 `vote_average`（TMDB 评分）；标准 TMDB 响应不包含 IMDb 分数、烂番茄新鲜度与
-Metacritic 分数。实现因此：
+评分统一由 `mergeDetailRatings(item, tmdb, mdblist)` 合并，首屏评分行与“详情信息”面板的“评分”两列网格共用同一份
+`hero.ratings`，切换版本/焦点移动不会重新请求：
 
-- **TMDB**：`vote_average`；
-- **IMDb**：若服务端聚合响应提供可选的 `imdb_rating` 字段则使用，否则回退 Emby `CommunityRating`；
-- **烂番茄**：可选 `rotten_tomatoes` 字段或回退 Emby `CriticRating`（0–100）；
-- **M站**：仅当响应包含可选 `metacritic` 字段时显示，否则整项隐藏。
+1. **MDBList（主）**：独立 OkHttp/Retrofit 栈请求 `https://api.mdblist.com/imdb/{movie|show}/{imdbId}`
+   或 `/tmdb/{movie|show}/{tmdbId}`，Key 仅通过官方要求的 `apikey` 查询参数传递，并带 `Accept-Language: zh-CN`。
+   解析 `ratings` 数组，按 `source` 独立映射固定四源：`imdb`(10 分制)、`tmdb`(10 分制)、
+   `tomatoes`/Rotten Tomatoes(百分制 → `%`)、`metacritic`(百分制 → `/100`)；`value` 缺失时回退 `score`
+   （10 分制取 `score/10`）；缺失、为 0、负数或超范围则该来源保持 null 并整项隐藏。
+   IMDb 请求失败时自动回退 TMDB 端点；Emby 无 ProviderIds 时 `DetailViewModel` 用 TMDB 搜索结果 id 回退。
+2. **TMDB 回退**：MDBList 无 `tmdb` 项或未配置/请求失败时，TMDB 评分使用 `vote_average`。
+3. **Emby 最终回退**：IMDb 回退 `CommunityRating`，烂番茄回退 `CriticRating`（0–100）；M站无 Emby 回退。
 
-`buildRatings()` 是纯函数（固定顺序、缺失过滤、格式 `8.6/10`、`94%`、`78/100`），单测见
-`DetailPrototypeModelsTest.ratings_fixedOrderAndMissingSourcesOmitted`。
+TMDB 请求与 MDBList 请求在 `DetailViewModel` 并行启动，任一失败只隐藏对应字段、不阻塞另一方也不抛页面错误；
+Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果复用全局有界 `TtlCache`（`mdblist:` 前缀，
+按类型+IMDb/TMDB id，TTL 12 小时），失败不缓存。`mapMdblistRatings()`、`mergeDetailRatings()` 与 `buildRatings()`
+均为纯函数（固定顺序、缺失过滤、格式 `8.6/10`、`94%`、`78/100`），单测见 `MdblistRepositoryTest` 与
+`DetailPrototypeModelsTest`。
 
-## 2. TMDB API Key 配置（不硬编码、不提交真实密钥）
+## 2. TMDB / MDBList API Key 配置（设置页填写，不硬编码、不提交真实密钥）
 
-Key 解析优先级（`core/tmdb/TmdbConfig.kt` 的 `TmdbKeyResolver`）：
+**推荐入口：设置页 → “账户”分区 → “元数据与评分”分组**：
 
-1. **运行时 DataStore 覆盖**（独立文件 `emby_tmdb_config`，key `tmdb_api_key`）：
-   `DataStoreTmdbApiKeyProvider.setApiKey("...")` 写入。设置重置（`emby_settings`）不会清除它。
-2. **构建期 Gradle 属性 / 环境变量**：在 `~/.gradle/gradle.properties` 或 CI Secret 中设置
+- **TMDB API Key** 与 **MDBList API Key** 两个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；
+- 遥控器 OK 打开编辑弹窗：输入框默认掩码显示，可切换“显示/隐藏”，支持“清空”、保存、取消；保存时自动 trim，
+  空值视为清除该 Key；无网络校验；保存后给出页内 Toast/胶囊提示（仅保存在本机，用于详情页元数据与评分）；
+- 保存后立即失效对应缓存（`tmdb:` / `mdblist:` 前缀），详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
+- 两个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）与 `emby_mdblist_config`（`mdblist_api_key`）；
+  设置重置（`emby_settings`）与退出登录都不会清除这两个 Key，除非用户主动清空。
 
-   ```properties
-   TMDB_API_KEY=<your key>
-   ```
+构建期可选注入（默认空，绝不提交真实密钥）：
 
-   或设置环境变量 `TMDB_API_KEY`（`-PTMDB_API_KEY=...` 同样生效）。
-   `app/build.gradle.kts` 把该值写入 `BuildConfig.TMDB_API_KEY`；未配置时为空字符串，默认不会提交任何真实密钥。
-3. 两者都为空 → `TmdbDataSource.isConfigured() == false`：详情页**不发出任何 TMDB HTTP 请求**，只使用 Emby 已有字段；
-   缺失的评分/国家/语言/职称等整项隐藏。
+```properties
+# ~/.gradle/gradle.properties 或环境变量 / -P 参数
+TMDB_API_KEY=<tmdb key>
+MDBLIST_API_KEY=<mdblist key>
+```
+
+解析优先级（`TmdbKeyResolver` / `MdblistKeyResolver`）：运行时 DataStore 覆盖 > `BuildConfig.TMDB_API_KEY` /
+`BuildConfig.MDBLIST_API_KEY` > 空。未配置时对应客户端 `isConfigured() == false`：TMDB 只使用 Emby 字段，
+MDBList 不发出任何请求，评分按 TMDB/Emby 可用项降级，页面不报错。
+
+TMDB 认证方式：v3 API Key（普通字符串）作为 `api_key` 查询参数；v4 API Read Access Token（JWT 形式）只放在
+`Authorization: Bearer` 请求头。MDBList Key 仅按官方要求作为 `apikey` 查询参数。两者都使用各自独立的
+OkHttp/Retrofit 栈（不带 Emby base/auth/logging 拦截器），不复用 Emby token；`retryOnConnectionFailure(false)`，
+失败不自动重试；Key 与完整 URL 不进入日志、异常消息或 DiagnosticLog。
 
 认证方式：
 
@@ -69,6 +87,11 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
 - TMDB 失败只降级隐藏对应字段，不会把详情页切到错误态；Emby 详情/季/集失败仍沿用原错误页与手动重试（不自动重试）。
 
 ## 4. 视觉 / 焦点实现要点
+
+- 下方内容（top 852）用自定义 `Layout` 以 `maxHeight = Infinity` 测量完整高度（`wrapContent` 自身高度），不受舞台剩余
+  228px 限制；实际内容高度与每行顶部位置通过 `onSizeChanged`/`onGloballyPositioned` 回传，滚动偏移按实测值计算；
+  下方渐变/底色由全舞台 `drawBehind` 层绘制并始终铺到屏幕底部（`#0A0A0D`），行缺失时其余行上移紧跟；
+  舞台根 `Box` 保持 `clipToBounds`；末行滚到底时底部距屏幕下沿 140 设计 px。
 
 - 舞台以 `BoxWithConstraints` 计算 `scale = min(w/1920, h/1080)`，全部尺寸/字号按设计 px × scale 换算 dp/sp；
   字体统一 HarmonyOS Sans SC，数值使用 `tnum` 的 `TextStyle(fontFamily = HarmonyOsFontFamily, ...)`。
@@ -96,7 +119,14 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   文件大小/帧率/编码/声道格式化、复制文本拼装、演职人员合并。
 - `TmdbRepositoryTest`：v3/v4 认证方式、Key 解析优先级、TMDB TV/Movie DTO 映射、缓存命中仅一次请求、ProviderIds
   跳过搜索、分集缓存、无 Key 零请求、失败不缓存。
+- `MdblistRepositoryTest`：`ratings` 数组四源独立映射（10 分制/百分制、value/score、无效值隐藏）、MDBList Key 解析与
+  trim/空值清除、IMDb 端点失败回退 TMDB 端点、12h 缓存与 `invalidateCache`、无 Key 零请求、失败不缓存。
+- `DetailPrototypeModelsTest`：新增评分合并优先级（MDBList > TMDB `vote_average` > Emby 最终回退、各源独立缺失隐藏）、
+  行缺失时下方行布局/背景高度/`scrollOffset` 与末行 140px 规则、下方布局纯计算回归。
 - `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试全部保留；新增 Emby MediaSources 规格映射、
-  TMDB 元数据与分集补充、季切换复用缓存且详情 GET 仍为 1、TMDB 不可用时仍正常加载 Emby 详情。
+  TMDB 元数据与分集补充、季切换复用缓存且详情 GET 仍为 1、TMDB 不可用时仍正常加载 Emby 详情、MDBList 并行加载且收藏/
+  已看本地更新不重发请求、MDBList 未配置与 TMDB 未配置两条降级路径、缺失 ProviderIds 时用 TMDB 解析 id 回退。
+- `SettingsTest` / `SettingsPureHelpersTest`：API Key 编辑弹窗保存（trim/空值清除/独立存储/取消不保存）、缓存失效、
+  Toast 不回显 Key、设置重置不清空 Key、焦点返回行键与参数/提示映射。
 - 文案：新增 key 全部同步 `values/`、`values-en/`、`values-zh-rTW/`、`values-ja/`，占位符一致，
   `ResourceStringsCompletenessTest` 校验。
