@@ -240,6 +240,9 @@ class SettingsTest {
     fun logoutDialog_requiresConfirmation_thenClearsSessionAndMemoryImageCache() = runBlocking {
         val viewModel = newViewModel()
         viewModel.start()
+        // Let the start() /System/Info request finish before logout clears the cache; otherwise
+        // the in-flight response could land in TtlCache after logout and make cache.size flaky.
+        withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingSystemInfo } }
         assertFalse(viewModel.uiState.value.showLogoutConfirm)
 
         viewModel.requestLogout()
