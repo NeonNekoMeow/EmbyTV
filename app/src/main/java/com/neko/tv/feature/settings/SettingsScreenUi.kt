@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -56,7 +55,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -573,40 +571,12 @@ private fun SettingsContent(
     Column(modifier = modifier.fillMaxHeight().padding(start = 38.dp, bottom = 60.dp)) {
         SettingsTopBar(uiState = uiState, settings = settings, section = section)
         val listState = rememberTvLazyListState()
+        // The list relies on its own viewport clipping and the top bar separator: no opaque
+        // STAGE_BG edge-fade rectangles (they hid the ambient background as hard black bands)
+        // and no Offscreen/DstIn layer (hardware artifacts / clipped rounded corners on TV GPUs).
         TvLazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithContent {
-                    drawContent()
-                    // HTML edge mask: soft top 17dp / bottom 24dp fades matching the stage base.
-                    // Painted as overlay gradients instead of an Offscreen + DstIn layer, which
-                    // clipped the last card's rounded bottom corners and left hard-edged
-                    // rectangles on TV GPUs after dialog windows opened/closed.
-                    val topFade = 17.dp.toPx()
-                    val bottomFade = 24.dp.toPx()
-                    val height = size.height
-                    if (height > topFade + bottomFade) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(SettingsHtmlColors.STAGE_BG, Color.Transparent),
-                                startY = 0f,
-                                endY = topFade,
-                            ),
-                            topLeft = Offset.Zero,
-                            size = Size(size.width, topFade),
-                        )
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, SettingsHtmlColors.STAGE_BG),
-                                startY = height - bottomFade,
-                                endY = height,
-                            ),
-                            topLeft = Offset(0f, height - bottomFade),
-                            size = Size(size.width, bottomFade),
-                        )
-                    }
-                },
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 13.dp, end = 5.dp, bottom = 30.dp),
         ) {
             groups.forEachIndexed { groupIndex, group ->
@@ -645,15 +615,16 @@ private fun SettingsContent(
                                     // (15dp corner radius + 1px inset ring), each row inset by the
                                     // card's 4dp padding with 2dp gaps between rows.
                                     val cardCorner = 15.dp.toPx()
-                                    val radii = CornerRadius(if (isFirst) cardCorner else 0f)
+                                    val topRadii = CornerRadius(if (isFirst) cardCorner else 0f)
+                                    val bottomRadii = CornerRadius(if (isLast) cardCorner else 0f)
                                     val path = Path().apply {
                                         addRoundRect(
                                             RoundRect(
                                                 rect = Rect(0f, 0f, size.width, size.height),
-                                                topLeft = radii,
-                                                topRight = if (isFirst) radii else CornerRadius.Zero,
-                                                bottomRight = if (isLast) radii else CornerRadius.Zero,
-                                                bottomLeft = if (isLast) radii else CornerRadius.Zero,
+                                                topLeft = topRadii,
+                                                topRight = topRadii,
+                                                bottomRight = bottomRadii,
+                                                bottomLeft = bottomRadii,
                                             ),
                                         )
                                     }
@@ -662,15 +633,16 @@ private fun SettingsContent(
                                     val stroke = 1f
                                     val half = stroke / 2f
                                     val ringCorner = (cardCorner - half).coerceAtLeast(0f)
-                                    val ringRadii = CornerRadius(if (isFirst) ringCorner else 0f)
+                                    val ringTopRadii = CornerRadius(if (isFirst) ringCorner else 0f)
+                                    val ringBottomRadii = CornerRadius(if (isLast) ringCorner else 0f)
                                     val ring = Path().apply {
                                         addRoundRect(
                                             RoundRect(
                                                 rect = Rect(half, half, size.width - half, size.height - half),
-                                                topLeft = ringRadii,
-                                                topRight = if (isFirst) ringRadii else CornerRadius.Zero,
-                                                bottomRight = if (isLast) ringRadii else CornerRadius.Zero,
-                                                bottomLeft = if (isLast) ringRadii else CornerRadius.Zero,
+                                                topLeft = ringTopRadii,
+                                                topRight = ringTopRadii,
+                                                bottomRight = ringBottomRadii,
+                                                bottomLeft = ringBottomRadii,
                                             ),
                                         )
                                     }
@@ -1039,6 +1011,8 @@ private fun SettingsActionRowBase(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                // Unweighted title keeps its intrinsic width first; only the auxiliary param
+                // chip shares/ellipsizes in the remaining space, so titles are never squeezed.
                 Text(
                     text = title,
                     color = rowLabelColor(isDanger = isDanger, focused = focused),
@@ -1047,10 +1021,13 @@ private fun SettingsActionRowBase(
                     letterSpacing = (-0.085).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
                 paramText?.let { param ->
-                    SettingsParamChip(text = param, focused = focused)
+                    SettingsParamChip(
+                        text = param,
+                        focused = focused,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                 }
             }
             hintRes?.let { hint ->
@@ -1113,9 +1090,13 @@ private fun rowLabelColor(isDanger: Boolean, focused: Boolean): Color {
     )
 }
 
-/** Monospace parameter chip (HTML `.param`). */
+/** Monospace parameter chip (HTML `.param`). Truncates before the main title would. */
 @Composable
-private fun SettingsParamChip(text: String, focused: Boolean) {
+private fun SettingsParamChip(
+    text: String,
+    focused: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val bg = htmlAnimatedColor(Color(0x1AFFFFFF), Color(0x17101014), focused)
     val fg = htmlAnimatedColor(Color(0xA8FFFFFF), Color(0x9E101014), focused)
     Text(
@@ -1125,7 +1106,8 @@ private fun SettingsParamChip(text: String, focused: Boolean) {
         fontSize = 10.sp,
         lineHeight = 15.sp,
         maxLines = 1,
-        modifier = Modifier
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
             .clip(RoundedCornerShape(4.dp))
             .background(bg)
             .padding(horizontal = 5.5.dp, vertical = 1.5.dp),
@@ -1187,6 +1169,8 @@ private fun SliderRowInternal(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                // Slider rows reserve the right side for the slider; the title still measures
+                // first at full width and only the param chip yields/ellipsizes in what is left.
                 Text(
                     text = title,
                     color = rowLabelColor(isDanger = false, focused = focused),
@@ -1195,9 +1179,14 @@ private fun SliderRowInternal(
                     letterSpacing = (-0.085).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                paramText?.let { param -> SettingsParamChip(text = param, focused = focused) }
+                paramText?.let { param ->
+                    SettingsParamChip(
+                        text = param,
+                        focused = focused,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
             hintRes?.let { hint ->
                 Text(

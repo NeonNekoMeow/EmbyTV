@@ -139,3 +139,9 @@
 - 设置页 `settingsHtmlFocusCard`（`SettingsHtmlComponents.kt` `settingsHtmlElev`）、登录页 `loginHtmlFocusCard`（`LoginHtmlStyle.kt` `loginHtmlElev`）与播放页原型 `PlayerRoundButton`/`PlayerControlButton`/`PanelOptionRow` 的 elevation 统一规则：仅聚焦时用 240ms tween 升起；**失焦当帧 `snap()` 到 `0.dp`**，不再与 200ms 背景淡出同时动画，避免透明/玻璃背景透出 Android 硬件阴影的深色圆角填充（失焦后 100–240ms 的按钮内深色圆角矩形残影）。
 - `LocalTvMotionEnabled=false` 时聚焦升起同样 0ms 立即到位；背景 200ms、缩放 240/200ms、边框/文字颜色、`clip = false`、shape 与 modifier 顺序均保持不变；`PlayerSkipIntroButton` 仍为瞬时 `if (focused) 18dp else 0.dp`。
 - 播放页原型同名规则同样记录于 `docs/player-prototype.md` 的动画/焦点约定章节。
+
+## 设置页 UI 修正（列表边缘、卡片圆角、标题/参数胶囊）
+
+- 删除 `SettingsContent` 中 `TvLazyColumn` 的 `drawWithContent` 顶部 17dp / 底部 24dp 不透明 `STAGE_BG` 覆盖渐变：该遮罩与 `SettingsAmbientBackground` 环境渐变颜色不一致且只覆盖列表宽度，滚动/静止时形成硬边黑色矩形带；现仅依靠列表自身视口裁剪与 `SettingsTopBar` 分隔，保留 `contentPadding(top=13dp, end=5dp, bottom=30dp)`，且不引入 `Offscreen`/`DstIn`。
+- 多行组卡片 `drawBehind` 拆分顶部/底部圆角：`topRadii = if (isFirst) 15dp else 0`、`bottomRadii = if (isLast) 15dp else 0`；1px 内描边同步拆分 `ringTopRadii`/`ringBottomRadii`。修复多行组末行 `isFirst=false` 复用 `radii` 导致底部两个角为直角的问题；单行组（first 且 last）四角 15dp，连续行描边无缝。
+- 设置行标题与参数胶囊：标题（`SettingsActionRowBase`/`SliderRowInternal`）不再带 weight，优先按固有宽度完整显示“画面缩放”等中文标题；`SettingsParamChip` 增加可选 `modifier` 并支持 `maxLines=1` + `Ellipsis`，在行内使用 `Modifier.weight(1f, fill = false)`，空间不足时只截断 `media3VideoContainerSize` 等辅助参数，不挤占标题；最小行高 49dp、焦点视觉与既有 `settings_param_*` 文案不变，未新增字符串资源。
