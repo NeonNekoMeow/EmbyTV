@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">EmbyTV</string>
+    <string name="app_name">Neko</string>
 
     <string name="home_title">ホーム</string>
     <string name="home_connected_status">%1$s に接続 - ユーザー %2$s</string>
@@ -100,7 +100,7 @@
     <string name="login_error_invalid_response">サーバーから認識できないデータが返されました</string>
     <string name="login_error_server">サーバーがエラーを返しました。しばらくしてから再試行してください</string>
     <string name="login_error_unknown">操作に失敗しました。しばらくしてから再試行してください</string>
-    <string name="session_restore_eyebrow">EMBYTV · セッション復元</string>
+    <string name="session_restore_eyebrow">NEKO · セッション復元</string>
     <string name="session_checking_title">ログイン状態を確認中…</string>
     <string name="session_restore_error_title">ログイン状態を確認できません</string>
     <string name="session_restore_error_timeout">サーバーへの接続がタイムアウトしました。ネットワークを確認して再試行してください。</string>
@@ -113,17 +113,17 @@
     <string name="placeholder_detail_title">メディア詳細</string>
     <string name="placeholder_detail_description">メディア詳細、シーズン一覧、エピソード一覧は今後の段階で実装します。ページは TTL キャッシュ、ページングの重複排除、リクエスト同時数の制限に従う必要があります。</string>
     <string name="placeholder_detail_open_player">プレーヤーのプレースホルダーを開く</string>
-    <string name="placeholder_detail_footnote">com.example.embytv.feature.detail</string>
+    <string name="placeholder_detail_footnote">com.neko.tv.feature.detail</string>
 
     <string name="placeholder_player_eyebrow">FEATURE / PLAYER</string>
     <string name="placeholder_player_title">プレーヤー</string>
     <string name="placeholder_player_description">プレーヤーモジュールは今後の段階で Media3 を基に実装します。現在は exoplayer、exoplayer-hls、datasource-okhttp、ui の依存と core/player パッケージのみ準備済みです。</string>
-    <string name="placeholder_player_footnote">com.example.embytv.feature.player</string>
+    <string name="placeholder_player_footnote">com.neko.tv.feature.player</string>
 
     <string name="placeholder_settings_eyebrow">FEATURE / SETTINGS</string>
     <string name="placeholder_settings_title">アプリ設定</string>
     <string name="placeholder_settings_description">サーバーアドレス、再生設定、キャッシュ設定は今後の段階で実装します。</string>
-    <string name="placeholder_settings_footnote">com.example.embytv.feature.settings</string>
+    <string name="placeholder_settings_footnote">com.neko.tv.feature.settings</string>
 
     <string name="home_action_search">検索</string>
     <string name="home_library_open">すべて表示</string>

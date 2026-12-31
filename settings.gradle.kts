@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "EmbyTV"
+rootProject.name = "Neko"
 include(":app")

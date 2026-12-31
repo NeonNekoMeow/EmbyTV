@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">EmbyTV</string>
+    <string name="app_name">Neko</string>
 
     <string name="home_title">Home</string>
     <string name="home_connected_status">Connected to %1$s - User %2$s</string>
@@ -100,7 +100,7 @@
     <string name="login_error_invalid_response">The server returned unrecognized data</string>
     <string name="login_error_server">The server returned an error. Please try again later.</string>
     <string name="login_error_unknown">Operation failed. Please try again later.</string>
-    <string name="session_restore_eyebrow">EMBYTV · Session restore</string>
+    <string name="session_restore_eyebrow">NEKO · Session restore</string>
     <string name="session_checking_title">Verifying sign-in…</string>
     <string name="session_restore_error_title">Cannot verify sign-in</string>
     <string name="session_restore_error_timeout">Server connection timed out. Check your network and try again.</string>
@@ -113,17 +113,17 @@
     <string name="placeholder_detail_title">Media details</string>
     <string name="placeholder_detail_description">Media details, seasons, and episodes will be implemented in a later stage. This page must follow TTL caching, pagination deduplication, and request concurrency limits.</string>
     <string name="placeholder_detail_open_player">Open player placeholder</string>
-    <string name="placeholder_detail_footnote">com.example.embytv.feature.detail</string>
+    <string name="placeholder_detail_footnote">com.neko.tv.feature.detail</string>
 
     <string name="placeholder_player_eyebrow">FEATURE / PLAYER</string>
     <string name="placeholder_player_title">Player</string>
     <string name="placeholder_player_description">The player module will be built on Media3 in a later stage. Currently only exoplayer, exoplayer-hls, datasource-okhttp, and ui dependencies and the core/player package are prepared.</string>
-    <string name="placeholder_player_footnote">com.example.embytv.feature.player</string>
+    <string name="placeholder_player_footnote">com.neko.tv.feature.player</string>
 
     <string name="placeholder_settings_eyebrow">FEATURE / SETTINGS</string>
     <string name="placeholder_settings_title">App settings</string>
     <string name="placeholder_settings_description">Server address, playback preferences, and cache settings will be implemented in a later stage.</string>
-    <string name="placeholder_settings_footnote">com.example.embytv.feature.settings</string>
+    <string name="placeholder_settings_footnote">com.neko.tv.feature.settings</string>
 
     <string name="home_action_search">Search</string>
     <string name="home_library_open">View all</string>

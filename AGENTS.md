@@ -4,12 +4,12 @@
 
 ## 1. 项目定位与当前阶段
 
-- 目标：使用 Kotlin + Jetpack Compose for TV 构建 Emby Android TV 客户端。
+- 目标：使用 Kotlin + Jetpack Compose for TV 构建名为 Neko 的 Emby Android TV 客户端。
 - **当前阶段（Stage 6：设置中心、播放体验增强与发布收尾）在 Stage 5 基础上完成收尾交付。**
   - 登录/会话、首页、详情、媒体库网格、搜索、双内核播放全屏与播放保护逻辑保持 Stage 5 行为；本阶段增量加入：播放控制菜单（音轨/字幕/倍速/画面比例/选集/章节/跳过片头）、自动连播下一集提示、设置中心（**8 分区侧栏 + 双内核分支设置：播放/视频/音频/字幕/界面/网络/账户/关于**，DataStore 持久化码率/DirectPlay/自动连播/字幕偏好/内核/硬解/缓冲/分辨率/音轨/字幕样式/主题/语言/首页布局/搜索历史/关于/脱敏日志导出/清图片缓存/退出确认等）、首页顶部栏搜索/设置入口与上下焦点往返、全局焦点与负载审计、release 构建（R8 + 资源压缩 + 本地 debug 签名）。
   - 播放类设置变更仅对下一次起播生效（起播时一次性读 `SettingsStore.snapshot()` 快照），不在设置页触发任何 PlaybackInfo 或重启当前播放；纯本地 UI 项（主题/语言/动态效果/标题显示/首页布局/隐藏已看）立即本地生效。默认内核唯一来源是 `SettingsStore.kernel`（`PlayerPreferences` 仅为旧代码兼容保留，`kernel=AUTO` 时回落 `PlayerPreferences.defaultEngine()`，默认 MEDIA3）。
   - 关键新增模块：`core/settings/`（SettingsModels/SettingsStore/SettingsRepository）、`feature/settings/`（SettingsViewModel/SettingsUiState/SettingsScreen）、`core/player/` 中 `PlayerExtrasSource`/`DefaultPlayerExtrasSource` 及增强后的 `PlaybackController`/`ProgressReporter`。
-- 单模块 `:app`，`namespace` / `applicationId` 为 `com.example.embytv`，源码根包 `com.example.embytv`，按功能/核心域分包隔离。
+- 应用显示名称为 **Neko**（`@string/app_name`）；单模块 `:app`，`namespace` / `applicationId` 为 `com.neko.tv`，源码根包 `com.neko.tv`，按功能/核心域分包隔离。内部类名（`EmbyTvApplication`、`EmbyTvTheme` 等）、Authorization `Client="EmbyTV"`、DataStore/日志文件名前缀与 `Download/EmbyTV/` 目录保持不变。
 - SDK：`minSdk = 26`，`compileSdk = 36`，`targetSdk = 36`，JVM 17。
 - 工具链版本集中在 `gradle/libs.versions.toml`（AGP 8.13.2、Kotlin 2.2.21、KSP、Hilt 2.57.2、Compose BOM、`androidx.tv:tv-material:1.0.1`、`androidx.tv:tv-foundation:1.0.0-alpha11`、Coil 3、Media3 1.8.0、`dev.jdtech.mpv:libmpv:1.0.0`、Retrofit、OkHttp、DataStore、JUnit4、coroutines-test、MockWebServer）。
 
@@ -127,7 +127,7 @@
 ## 5. 架构与包结构
 
 ```
-com.example.embytv
+com.neko.tv
 ├── EmbyTvApplication.kt        @HiltAndroidApp + Coil SingletonImageLoader
 ├── MainActivity.kt             edge-to-edge + EmbyTvTheme + 根 Surface + NavHost
 ├── navigation/                 AppRoutes、EmbyTvNavHost

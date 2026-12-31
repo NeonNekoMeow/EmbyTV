@@ -1,0 +1,203 @@
+package com.neko.tv.feature.search
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.neko.tv.core.auth.AuthState
+import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.library.GridItem
+import com.neko.tv.core.library.LibraryLoadError
+import com.neko.tv.core.library.LibraryRepository
+import com.neko.tv.core.library.LibraryResult
+import com.neko.tv.core.library.SearchFilter
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Unified search query flow:
+ * `combine(query, filter, retry)` -> `debounce(500ms)` -> `distinctUntilChanged()` ->
+ * `flatMapLatest` (blank query cancels any in-flight Retrofit call and clears results).
+ *
+ * A blank/trimmed-empty query never reaches the network, so no full-library scan is issued.
+ * Filter chip changes use the exact same flow; no separate concurrent request is started.
+ */
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class SearchViewModel @Inject constructor(
+    private val sessionManager: SessionManager,
+    private val libraryRepository: LibraryRepository,
+    private val searchHistoryStore: com.neko.tv.core.library.SearchHistoryStore =
+        com.neko.tv.core.library.InMemorySearchHistoryStore(),
+) : ViewModel() {
+
+    private val queryInput = MutableStateFlow("")
+    private val filterInput = MutableStateFlow(SearchFilter.ALL)
+    private val retryTick = MutableStateFlow(0)
+
+    private val _uiState = MutableStateFlow(SearchUiState())
+    val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+    private var searchJob: Job? = null
+    private val searchSeq = AtomicInteger(0)
+
+    fun start() {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        if (searchJob?.isActive == true) return
+        _uiState.update { it.copy(serverUrl = session.serverUrl) }
+        val userId = session.userId
+
+        // Local per-user history collection; only ever updates recentSearches (0 network).
+        viewModelScope.launch {
+            searchHistoryStore.historyForUser(userId).collect { history ->
+                _uiState.update { it.copy(recentSearches = history) }
+            }
+        }
+
+        searchJob = viewModelScope.launch {
+            combine(queryInput, filterInput, retryTick) { rawQuery, filter, _ ->
+                SearchKey(rawQuery.trim(), filter)
+            }
+                .debounce(DEBOUNCE_MILLIS)
+                .distinctUntilChanged()
+                .flatMapLatest { key ->
+                    if (key.query.isBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                results = emptyList(),
+                                isSearching = false,
+                                error = null,
+                                hasSearched = false,
+                            )
+                        }
+                        emptyFlow<SearchOutcome>()
+                    } else {
+                        flowOf(key)
+                            .filter { it.query.isNotBlank() }
+                            .flatMapLatest { valid ->
+                                flow {
+                                    val seq = searchSeq.incrementAndGet()
+                                    emit(SearchOutcome.Loading(seq))
+                                    when (
+                                        val result = libraryRepository.search(
+                                            userId = userId,
+                                            query = valid.query,
+                                            filter = valid.filter,
+                                        )
+                                    ) {
+                                        is LibraryResult.Success -> emit(
+                                            SearchOutcome.Loaded(seq, result.value),
+                                        )
+                                        is LibraryResult.Failure -> emit(
+                                            SearchOutcome.Failed(seq, result.error),
+                                        )
+                                    }
+                                }
+                            }
+                    }
+                }
+                .collect { outcome ->
+                    val state = _uiState.value
+                    if (outcome.seq != searchSeq.get()) return@collect
+                    if (outcome is SearchOutcome.Loading && state.query.isBlank()) return@collect
+                    _uiState.update {
+                        when (outcome) {
+                            is SearchOutcome.Loading -> it.copy(
+                                isSearching = true,
+                                error = null,
+                                results = emptyList(),
+                            )
+                            is SearchOutcome.Loaded -> it.copy(
+                                isSearching = false,
+                                error = null,
+                                results = outcome.results,
+                                hasSearched = true,
+                            )
+                            is SearchOutcome.Failed -> it.copy(
+                                isSearching = false,
+                                error = outcome.error,
+                                results = emptyList(),
+                                hasSearched = true,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun onQueryChange(value: String) {
+        queryInput.value = value
+        _uiState.update { it.copy(query = value, error = null) }
+    }
+
+    /**
+     * Records the query into the local per-user history (DataStore, 0 network) and forwards the
+     * click; called ONLY from result clicks, never from debounced text changes.
+     */
+    fun onResultItemClick(itemId: String, onOpenItem: (String) -> Unit) {
+        val query = _uiState.value.query.trim()
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session
+        if (query.isNotEmpty() && session != null) {
+            viewModelScope.launch {
+                searchHistoryStore.recordQuery(session.userId, query)
+            }
+        }
+        onOpenItem(itemId)
+    }
+
+    /** Fills the query box from a recent-search tag and runs the original search flow. */
+    fun onRecentSearchClick(query: String) {
+        onQueryChange(query)
+        retryTick.value += 1
+    }
+
+    /** Clears the current user's local search history; returns the real removed count via toast. */
+    fun clearHistory(onCleared: (Int) -> Unit) {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        viewModelScope.launch {
+            val outcome = searchHistoryStore.clearForUser(session.userId)
+            onCleared(outcome.clearedCount)
+        }
+    }
+
+    fun onFilterChange(filter: SearchFilter) {
+        if (filterInput.value == filter) return
+        filterInput.value = filter
+        _uiState.update { it.copy(filter = filter, error = null) }
+    }
+
+    fun retry() {
+        if (_uiState.value.query.trim().isNotBlank()) {
+            retryTick.value += 1
+        }
+    }
+
+    private data class SearchKey(val query: String, val filter: SearchFilter)
+
+    private sealed interface SearchOutcome {
+        val seq: Int
+
+        data class Loading(override val seq: Int) : SearchOutcome
+        data class Loaded(override val seq: Int, val results: List<GridItem>) : SearchOutcome
+        data class Failed(override val seq: Int, val error: LibraryLoadError) : SearchOutcome
+    }
+
+    companion object {
+        const val DEBOUNCE_MILLIS: Long = 500L
+    }
+}

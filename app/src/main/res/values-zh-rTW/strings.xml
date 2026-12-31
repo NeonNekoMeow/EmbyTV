@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">EmbyTV</string>
+    <string name="app_name">Neko</string>
 
     <string name="home_title">首頁</string>
     <string name="home_connected_status">已連線 %1$s - 使用者 %2$s</string>
@@ -100,7 +100,7 @@
     <string name="login_error_invalid_response">伺服器傳回了無法辨識的資料</string>
     <string name="login_error_server">伺服器傳回錯誤，請稍後重試</string>
     <string name="login_error_unknown">操作失敗，請稍後重試</string>
-    <string name="session_restore_eyebrow">EMBYTV · 工作階段還原</string>
+    <string name="session_restore_eyebrow">NEKO · 工作階段還原</string>
     <string name="session_checking_title">正在驗證登入狀態…</string>
     <string name="session_restore_error_title">無法驗證登入狀態</string>
     <string name="session_restore_error_timeout">連線伺服器逾時，請檢查網路後重試。</string>
@@ -113,17 +113,17 @@
     <string name="placeholder_detail_title">媒體詳情</string>
     <string name="placeholder_detail_description">媒體詳情、季列表與集列表將在後續階段實作。頁面需遵守 TTL 快取、分頁去重與請求並行限制規範。</string>
     <string name="placeholder_detail_open_player">開啟播放器佔位頁</string>
-    <string name="placeholder_detail_footnote">com.example.embytv.feature.detail</string>
+    <string name="placeholder_detail_footnote">com.neko.tv.feature.detail</string>
 
     <string name="placeholder_player_eyebrow">FEATURE / PLAYER</string>
     <string name="placeholder_player_title">播放器</string>
     <string name="placeholder_player_description">播放器模組將在後續階段基於 Media3 實作。目前僅完成 exoplayer、exoplayer-hls、datasource-okhttp 與 ui 相依套件及 core/player 套件準備。</string>
-    <string name="placeholder_player_footnote">com.example.embytv.feature.player</string>
+    <string name="placeholder_player_footnote">com.neko.tv.feature.player</string>
 
     <string name="placeholder_settings_eyebrow">FEATURE / SETTINGS</string>
     <string name="placeholder_settings_title">應用程式設定</string>
     <string name="placeholder_settings_description">伺服器位址、播放偏好與快取設定將在後續階段實作。</string>
-    <string name="placeholder_settings_footnote">com.example.embytv.feature.settings</string>
+    <string name="placeholder_settings_footnote">com.neko.tv.feature.settings</string>
 
     <string name="home_action_search">搜尋</string>
     <string name="home_library_open">查看全部</string>

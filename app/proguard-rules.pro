@@ -1,4 +1,4 @@
-# ProGuard / R8 rules for EmbyTV release builds (minifyEnabled = true, shrinkResources = true).
+# ProGuard / R8 rules for Neko release builds (minifyEnabled = true, shrinkResources = true).
 
 # ---------------------------------------------------------------------------------------------
 # kotlinx.serialization
@@ -20,9 +20,9 @@
     static **$* *;
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.example.embytv.core.network.**$$serializer { *; }
--keep,includedescriptorclasses class com.example.embytv.core.network.**$Companion { *; }
--keepclasseswithmembers class com.example.embytv.core.network.** {
+-keep,includedescriptorclasses class com.neko.tv.core.network.**$$serializer { *; }
+-keep,includedescriptorclasses class com.neko.tv.core.network.**$Companion { *; }
+-keepclasseswithmembers class com.neko.tv.core.network.** {
     @kotlinx.serialization.Serializable <fields>;
 }
 -keep class kotlinx.serialization.** { *; }
@@ -48,7 +48,7 @@
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 -keep class retrofit2.** { *; }
 -keepattributes Exceptions
--keepclasseswithmembers class com.example.embytv.core.network.EmbyApi { *; }
+-keepclasseswithmembers class com.neko.tv.core.network.EmbyApi { *; }
 # Retrofit >= 2.11 uses InvocationHandler on a dynamic proxy; keep default method support.
 -keep class * implements java.lang.reflect.InvocationHandler { *; }
 -if interface * { @retrofit2.http.* public *** *(...); }
@@ -84,9 +84,9 @@
 -keepclasseswithmembers class * {
     @javax.inject.Inject <init>(...);
 }
--keep class com.example.embytv.EmbyTvApplication { *; }
--keep class com.example.embytv.MainActivity { *; }
--keep class com.example.embytv.feature.player.PlayerActivity { *; }
+-keep class com.neko.tv.EmbyTvApplication { *; }
+-keep class com.neko.tv.MainActivity { *; }
+-keep class com.neko.tv.feature.player.PlayerActivity { *; }
 -keep class * extends android.app.Activity { *; }
 -keep class * extends android.app.Application { *; }
 

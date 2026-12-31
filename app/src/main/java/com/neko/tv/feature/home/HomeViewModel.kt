@@ -1,0 +1,608 @@
+package com.neko.tv.feature.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.neko.tv.core.auth.AuthState
+import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.common.FocusMemoryStore
+import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.datastore.AuthSession
+import com.neko.tv.core.home.HomeItem
+import com.neko.tv.core.home.HomeLoadError
+import com.neko.tv.core.home.HomeRepository
+import com.neko.tv.core.home.HomeResult
+import com.neko.tv.core.home.LibraryView
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Home state holder for the Stage 3 authenticated home page.
+ *
+ * Server-load protections:
+ * - every fetch goes through [HomeRepository] (TtlCache + NetworkRequestLimiter/Semaphore(4))
+ * - `loadHome()` is single-flight and cache hits never re-request
+ * - only the first 5 libraries load on first screen; later libraries load on visibility
+ * - `refresh()` has a 3-second click cooldown and an in-flight lock and only invalidates the
+ *   signed-in user's exact `home:` cache keys
+ * - failures are never auto-retried; retry is an explicit user action
+ */
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val sessionManager: SessionManager,
+    private val homeRepository: HomeRepository,
+    private val clock: MonotonicClock,
+    private val focusMemoryStore: FocusMemoryStore,
+    private val settingsStore: com.neko.tv.core.settings.SettingsStore,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val logoutInFlight = AtomicBoolean(false)
+    private val requestInFlight = AtomicBoolean(false)
+
+    @Volatile
+    private var lastRefreshAcceptedAt: Long? = null
+
+    private var homeGeneration: Int = 0
+
+    private var libraries: List<LibraryView> = emptyList()
+    private var resumeItems: List<HomeItem> = emptyList()
+    private var nextUpItems: List<HomeItem> = emptyList()
+    private val latestItems = LinkedHashMap<String, List<HomeItem>>()
+    private val latestLoadedIds = LinkedHashSet<String>()
+    private val latestFailedIds = LinkedHashSet<String>()
+    private val latestLoadingIds = LinkedHashSet<String>()
+    // Visibility events arriving while a first-screen load/refresh holds requestInFlight are
+    // queued here and dispatched once that round finishes, so a placeholder never stays stuck.
+    private val pendingVisibleLibraryIds = LinkedHashSet<String>()
+
+    init {
+        viewModelScope.launch {
+            sessionManager.authState.collect { state ->
+                if (state is AuthState.Authenticated) {
+                    val session = state.session
+                    _uiState.update {
+                        it.copy(
+                            serverName = session.serverName.ifBlank { session.serverUrl },
+                            serverUrl = session.serverUrl,
+                            userName = session.userName,
+                            userId = session.userId,
+                        )
+                    }
+                    focusMemoryStore.homeFocus(session.userId)?.let { focus ->
+                        _uiState.update {
+                            it.copy(
+                                focusedRowKey = focus.rowKey,
+                                focusedItemId = focus.itemId,
+                                focusedItemIndex = focus.index,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads the home screen snapshot. Repeated calls while a request round is in flight are
+     * ignored; within TTL all underlying repository calls are served from [HomeRepository]'s
+     * cache without touching the network.
+     */
+    fun loadHome() {
+        val session = currentSession() ?: return
+        if (!requestInFlight.compareAndSet(false, true)) return
+
+        val userId = session.userId
+        val hadContent = _uiState.value.rows.isNotEmpty()
+        val hasCache = homeRepository.hasFirstScreenCache(userId)
+        if (!hadContent && !hasCache) {
+            _uiState.update { it.copy(isLoading = true, error = null, notice = null) }
+        }
+        val previouslyLoaded = if (hadContent) latestLoadedIds.toSet() else emptySet()
+
+        viewModelScope.launch {
+            try {
+                val fetch = fetchHome(userId, previouslyLoaded)
+                applyLoadResult(fetch, hadContent = hadContent)
+            } finally {
+                requestInFlight.set(false)
+                drainPendingVisibleLibraries()
+            }
+        }
+    }
+
+    /** Explicit manual retry from the error state; never called automatically. */
+    fun retry() {
+        loadHome()
+    }
+
+    /**
+     * Explicit refresh from the top bar:
+     * - ignored while a refresh/load is in flight
+     * - ignored for 3 seconds after an accepted refresh (monotonic clock, injectable in tests)
+     * - clears only this user's home cache keys, then reloads the first screen
+     * - on failure keeps existing rows and shows a non-blocking notice without stealing focus
+     */
+    fun refresh() {
+        if (_uiState.value.isRefreshing) return
+        val now = clock.nowMillis()
+        val lastAccepted = lastRefreshAcceptedAt
+        if (lastAccepted != null && now - lastAccepted < REFRESH_COOLDOWN_MILLIS) return
+
+        val session = currentSession() ?: return
+        if (!requestInFlight.compareAndSet(false, true)) return
+
+        lastRefreshAcceptedAt = now
+        homeGeneration += 1
+        val userId = session.userId
+        val hadContent = _uiState.value.rows.isNotEmpty()
+
+        // Exact invalidation of this user's home rows only; unrelated caches stay intact.
+        homeRepository.invalidateHomeCache(userId)
+        latestLoadingIds.clear()
+        _uiState.update {
+            it.copy(
+                isRefreshing = true,
+                notice = null,
+                error = if (hadContent) null else it.error,
+                latestLoadingIds = emptySet(),
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val fetch = fetchHome(userId, previouslyLoadedIds = emptySet())
+                val allSucceeded = fetch.viewsResult is HomeResult.Success &&
+                    fetch.resumeResult is HomeResult.Success &&
+                    fetch.nextUpResult is HomeResult.Success &&
+                    fetch.firstScreenLibraryIds.all { fetch.latestResults[it] is HomeResult.Success }
+
+                if (allSucceeded) {
+                    applyRefreshSuccess(fetch, hadContent = hadContent)
+                } else if (hadContent) {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshing = false,
+                            isLoading = false,
+                            notice = HomeNotice.REFRESH_FAILED,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshing = false,
+                            isLoading = false,
+                            notice = null,
+                            error = firstFailure(fetch) ?: HomeLoadError.Unknown,
+                        )
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+                requestInFlight.set(false)
+                drainPendingVisibleLibraries()
+            }
+        }
+    }
+
+    /**
+     * Called by a lazy placeholder row when it becomes visible. Libraries within the first five
+     * are always loaded on the first screen and are ignored here; duplicate triggers while a
+     * library is loading or already loaded/failed are ignored.
+     */
+    fun onLatestLibraryVisible(libraryId: String) {
+        val state = _uiState.value
+        val userId = state.userId
+        if (userId.isBlank()) return
+        if (requestInFlight.get()) {
+            synchronized(pendingVisibleLibraryIds) { pendingVisibleLibraryIds += libraryId }
+            return
+        }
+
+        val libraryIndex = libraries.indexOfFirst { it.id == libraryId }
+        if (libraryIndex < FIRST_SCREEN_LIBRARY_LIMIT) return
+        if (libraryId in latestLoadedIds || libraryId in latestFailedIds || libraryId in latestLoadingIds) {
+            return
+        }
+
+        latestLoadingIds += libraryId
+        _uiState.update { it.copy(latestLoadingIds = latestLoadingIds.toSet()) }
+        val generation = homeGeneration
+
+        viewModelScope.launch {
+            val result = homeRepository.getLatestItems(userId, libraryId)
+            // A refresh (or account change) superseded this request; drop the stale result and
+            // release the loading id so this library can be requested again in the new generation.
+            if (generation != homeGeneration || _uiState.value.userId != userId) {
+                latestLoadingIds -= libraryId
+                _uiState.update { it.copy(latestLoadingIds = latestLoadingIds.toSet()) }
+                return@launch
+            }
+
+            latestLoadingIds -= libraryId
+            when (result) {
+                is HomeResult.Success -> {
+                    latestItems[libraryId] = result.value
+                    latestLoadedIds += libraryId
+                    latestFailedIds -= libraryId
+                }
+                is HomeResult.Failure -> {
+                    latestFailedIds += libraryId
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    rows = buildRows(),
+                    latestLoadingIds = latestLoadingIds.toSet(),
+                )
+            }
+        }
+    }
+
+    /** Dispatches visibility events that were deferred while the first screen was loading. */
+    private fun drainPendingVisibleLibraries() {
+        if (requestInFlight.get()) return
+        val pending = synchronized(pendingVisibleLibraryIds) {
+            val copy = pendingVisibleLibraryIds.toList()
+            pendingVisibleLibraryIds.clear()
+            copy
+        }
+        if (pending.isEmpty()) return
+        if (_uiState.value.error != null || libraries.size <= FIRST_SCREEN_LIBRARY_LIMIT) return
+        pending.forEach(::onLatestLibraryVisible)
+    }
+
+    /** Remembers the last focused card so returning to home restores it without stealing focus. */
+    fun onItemFocused(rowKey: String, itemId: String, index: Int) {
+        val current = _uiState.value
+        if (current.focusedRowKey == rowKey &&
+            current.focusedItemId == itemId &&
+            current.focusedItemIndex == index &&
+            !current.topBarFocus
+        ) {
+            return
+        }
+        _uiState.update {
+            it.copy(
+                focusedRowKey = rowKey,
+                focusedItemId = itemId,
+                focusedItemIndex = index,
+                topBarFocus = false,
+            )
+        }
+        val userId = _uiState.value.userId
+        if (userId.isNotBlank()) {
+            focusMemoryStore.saveHomeFocus(
+                userId,
+                FocusMemoryStore.RowFocus(rowKey, itemId, index),
+            )
+        }
+    }
+
+    /** Called when any top-bar button receives D-pad focus; DOWN from top bar returns to rows. */
+    fun onTopBarFocused() {
+        if (_uiState.value.topBarFocus) return
+        _uiState.update { it.copy(topBarFocus = true) }
+    }
+
+    /**
+     * Anti-double-click logout: sets the loading flag synchronously and guards with an atomic
+     * lock. SessionManager also has its own in-flight guard and always clears local state.
+     */
+    fun logout() {
+        if (_uiState.value.isLoggingOut) return
+        if (!logoutInFlight.compareAndSet(false, true)) return
+
+        _uiState.update { it.copy(isLoggingOut = true) }
+        viewModelScope.launch {
+            try {
+                sessionManager.logout()
+            } finally {
+                logoutInFlight.set(false)
+                _uiState.update { it.copy(isLoggingOut = false) }
+            }
+        }
+    }
+
+    private fun currentSession(): AuthSession? =
+        (sessionManager.authState.value as? AuthState.Authenticated)?.session
+
+    private suspend fun fetchHome(
+        userId: String,
+        previouslyLoadedIds: Set<String>,
+    ): HomeFetch {
+        val viewsResult = homeRepository.getLibraryViews(userId)
+        if (viewsResult is HomeResult.Failure) {
+            return HomeFetch(
+                viewsResult = viewsResult,
+                resumeResult = null,
+                nextUpResult = null,
+                latestResults = emptyMap(),
+                firstScreenLibraryIds = emptyList(),
+            )
+        }
+
+        val allLibraries = (viewsResult as HomeResult.Success).value
+        val firstScreen = allLibraries.take(FIRST_SCREEN_LIBRARY_LIMIT)
+        val extraPreviouslyLoaded = if (previouslyLoadedIds.isEmpty()) {
+            emptyList()
+        } else {
+            allLibraries
+                .drop(FIRST_SCREEN_LIBRARY_LIMIT)
+                .filter { it.id in previouslyLoadedIds }
+        }
+        val latestTargets = (firstScreen + extraPreviouslyLoaded).distinctBy { it.id }
+
+        return coroutineScope {
+            val resume = async { homeRepository.getResumeItems(userId) }
+            val nextUp = async { homeRepository.getNextUp(userId) }
+            val latest = latestTargets.associate { library ->
+                library.id to async { homeRepository.getLatestItems(userId, library.id) }
+            }
+            HomeFetch(
+                viewsResult = viewsResult,
+                resumeResult = resume.await(),
+                nextUpResult = nextUp.await(),
+                latestResults = latest.mapValues { (_, deferred) -> deferred.await() },
+                firstScreenLibraryIds = firstScreen.map { it.id },
+            )
+        }
+    }
+
+    private fun applyLoadResult(fetch: HomeFetch, hadContent: Boolean) {
+        val viewsResult = fetch.viewsResult
+        if (viewsResult is HomeResult.Failure) {
+            if (hadContent) {
+                _uiState.update { it.copy(isLoading = false) }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        rows = emptyList(),
+                        error = viewsResult.error,
+                        notice = null,
+                    )
+                }
+            }
+            return
+        }
+
+        libraries = (viewsResult as HomeResult.Success).value
+
+        if (!hadContent) {
+            resumeItems = (fetch.resumeResult as? HomeResult.Success)?.value.orEmpty()
+            nextUpItems = (fetch.nextUpResult as? HomeResult.Success)?.value.orEmpty()
+            latestItems.clear()
+            latestLoadedIds.clear()
+            latestFailedIds.clear()
+            latestLoadingIds.clear()
+        } else {
+            (fetch.resumeResult as? HomeResult.Success)?.let { resumeItems = it.value }
+            (fetch.nextUpResult as? HomeResult.Success)?.let { nextUpItems = it.value }
+        }
+
+        for ((libraryId, result) in fetch.latestResults) {
+            when (result) {
+                is HomeResult.Success -> {
+                    latestItems[libraryId] = result.value
+                    latestLoadedIds += libraryId
+                    latestFailedIds -= libraryId
+                    latestLoadingIds -= libraryId
+                }
+                is HomeResult.Failure -> {
+                    if (!hadContent) {
+                        latestLoadedIds -= libraryId
+                        latestFailedIds += libraryId
+                    }
+                }
+            }
+        }
+
+        val rows = buildRows()
+
+        if (!hadContent) {
+            val anyFailure = fetch.resumeResult is HomeResult.Failure ||
+                fetch.nextUpResult is HomeResult.Failure ||
+                fetch.firstScreenLibraryIds.any { fetch.latestResults[it] is HomeResult.Failure }
+
+            if (rows.none { it.items.isNotEmpty() } && anyFailure) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        rows = rows,
+                        error = firstFailure(fetch) ?: HomeLoadError.Unknown,
+                        notice = null,
+                        latestLoadingIds = emptySet(),
+                    )
+                }
+                return
+            }
+
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    rows = rows,
+                    latestLoadingIds = latestLoadingIds.toSet(),
+                    error = null,
+                    notice = null,
+                    dataVersionForFocus = it.dataVersionForFocus + 1,
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    rows = rows,
+                    latestLoadingIds = latestLoadingIds.toSet(),
+                    error = null,
+                )
+            }
+        }
+    }
+
+    private fun applyRefreshSuccess(fetch: HomeFetch, hadContent: Boolean) {
+        libraries = (fetch.viewsResult as HomeResult.Success).value
+        resumeItems = (fetch.resumeResult as? HomeResult.Success)?.value.orEmpty()
+        nextUpItems = (fetch.nextUpResult as? HomeResult.Success)?.value.orEmpty()
+        latestItems.clear()
+        latestLoadedIds.clear()
+        latestFailedIds.clear()
+        latestLoadingIds.clear()
+
+        for ((libraryId, result) in fetch.latestResults) {
+            when (result) {
+                is HomeResult.Success -> {
+                    latestItems[libraryId] = result.value
+                    latestLoadedIds += libraryId
+                }
+                is HomeResult.Failure -> {
+                    latestFailedIds += libraryId
+                }
+            }
+        }
+
+        val rows = buildRows()
+        homeGeneration += 1
+        _uiState.update {
+            it.copy(
+                isRefreshing = false,
+                isLoading = false,
+                rows = rows,
+                latestLoadingIds = emptySet(),
+                error = null,
+                notice = null,
+                dataVersionForFocus = if (hadContent) {
+                    it.dataVersionForFocus
+                } else {
+                    it.dataVersionForFocus + 1
+                },
+            )
+        }
+    }
+
+    private fun buildRows(): List<HomeRow> {
+        val rows = ArrayList<HomeRow>()
+        if (resumeItems.isNotEmpty()) {
+            rows += HomeRow(
+                key = ROW_KEY_RESUME,
+                type = HomeRowType.RESUME,
+                items = resumeItems,
+            )
+        }
+        if (nextUpItems.isNotEmpty()) {
+            rows += HomeRow(
+                key = ROW_KEY_NEXT_UP,
+                type = HomeRowType.NEXT_UP,
+                items = nextUpItems,
+            )
+        }
+
+        libraries.forEachIndexed { index, library ->
+            val key = "latest:${library.id}"
+            if (index < FIRST_SCREEN_LIBRARY_LIMIT) {
+                if (library.id in latestLoadedIds) {
+                    val items = latestItems[library.id].orEmpty()
+                    if (items.isNotEmpty()) {
+                        rows += HomeRow(
+                            key = key,
+                            type = HomeRowType.LATEST,
+                            libraryId = library.id,
+                            libraryName = library.name,
+                            items = items,
+                        )
+                    }
+                }
+            } else {
+                when {
+                    library.id in latestLoadedIds -> {
+                        val items = latestItems[library.id].orEmpty()
+                        if (items.isNotEmpty()) {
+                            rows += HomeRow(
+                                key = key,
+                                type = HomeRowType.LATEST,
+                                libraryId = library.id,
+                                libraryName = library.name,
+                                items = items,
+                            )
+                        }
+                    }
+                    library.id in latestFailedIds -> {
+                        rows += HomeRow(
+                            key = key,
+                            type = HomeRowType.LATEST,
+                            libraryId = library.id,
+                            libraryName = library.name,
+                            isPlaceholder = true,
+                            isFailed = true,
+                        )
+                    }
+                    else -> {
+                        rows += HomeRow(
+                            key = key,
+                            type = HomeRowType.LATEST,
+                            libraryId = library.id,
+                            libraryName = library.name,
+                            isPlaceholder = true,
+                        )
+                    }
+                }
+            }
+        }
+        return rows
+    }
+
+    private fun firstFailure(fetch: HomeFetch): HomeLoadError? {
+        (fetch.viewsResult as? HomeResult.Failure)?.let { return it.error }
+        (fetch.resumeResult as? HomeResult.Failure)?.let { return it.error }
+        (fetch.nextUpResult as? HomeResult.Failure)?.let { return it.error }
+        for (libraryId in fetch.firstScreenLibraryIds) {
+            (fetch.latestResults[libraryId] as? HomeResult.Failure)?.let { return it.error }
+        }
+        return fetch.latestResults.values
+            .filterIsInstance<HomeResult.Failure>()
+            .firstOrNull()
+            ?.error
+    }
+
+    private val displayRowsFlow = kotlinx.coroutines.flow.combine(
+        settingsStore.settings,
+        uiState,
+    ) { settings, state ->
+        applyHomeDisplayPreferences(
+            rows = state.rows,
+            layout = settings.homeLayout,
+            hideWatched = settings.hideWatched,
+        )
+    }
+
+    /** Downstream settings combine: layout/hideWatched re-filter locally, 0 network, no reload. */
+    val displayRows: kotlinx.coroutines.flow.Flow<List<HomeRow>> = displayRowsFlow
+
+    val settings: kotlinx.coroutines.flow.StateFlow<com.neko.tv.core.settings.AppSettings> =
+        settingsStore.settings
+
+    private data class HomeFetch(
+        val viewsResult: HomeResult<List<LibraryView>>,
+        val resumeResult: HomeResult<List<HomeItem>>?,
+        val nextUpResult: HomeResult<List<HomeItem>>?,
+        val latestResults: Map<String, HomeResult<List<HomeItem>>>,
+        val firstScreenLibraryIds: List<String>,
+    )
+
+    companion object {
+        const val FIRST_SCREEN_LIBRARY_LIMIT: Int = 5
+        const val REFRESH_COOLDOWN_MILLIS: Long = 3_000L
+
+        const val ROW_KEY_RESUME: String = "resume"
+        const val ROW_KEY_NEXT_UP: String = "nextup"
+    }
+}

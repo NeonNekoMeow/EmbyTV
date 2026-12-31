@@ -1,0 +1,247 @@
+package com.neko.tv.core.player
+
+import com.neko.tv.core.settings.AppSettings
+import com.neko.tv.core.settings.AspectSetting
+import com.neko.tv.core.settings.BufferStrategy
+import com.neko.tv.core.settings.HwDecMode
+import com.neko.tv.core.settings.RefreshRateMode
+import com.neko.tv.core.settings.SubtitlePositionMode
+import com.neko.tv.core.settings.SubtitleStyleMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EnginePlaybackConfigTest {
+
+    @Test
+    fun from_copiesAllSettings_andResolvesPassthroughPerEngine() {
+        val settings = AppSettings(
+            kernel = com.neko.tv.core.settings.KernelPreference.MPV,
+            hwDec = HwDecMode.FORCE_HW,
+            bufferStrategy = BufferStrategy.SMOOTH,
+            allowNonSecureDecoder = true,
+            maxCacheMb = 64,
+            audioOutputChannels = com.neko.tv.core.settings.AudioOutputChannels.SURROUND_5_1,
+            resolution = com.neko.tv.core.settings.ResolutionCap.P1080,
+            media3AudioPassthrough = true,
+            mpvAudioPassthrough = false,
+            audioOffload = false,
+            nightMode = true,
+            defaultVolumePercent = 65,
+            audioDelayMs = 120,
+            subtitleStyle = SubtitleStyleMode.OUTLINE,
+            subtitleSizePercent = 130,
+            subtitlePosition = SubtitlePositionMode.TOP,
+            showForcedSubtitles = true,
+            preferEmbeddedSubtitles = false,
+            assOverride = com.neko.tv.core.settings.AssOverrideMode.FORCE,
+            subtitleDelayTenths = 7,
+            aspect = AspectSetting.RATIO_4_3,
+            zoomPercent = 90,
+            refreshRateMode = RefreshRateMode.FORCE_60,
+            hdrOutput = com.neko.tv.core.settings.HdrOutputMode.OFF,
+            tunnelEnabled = false,
+            videoRenderSurface = com.neko.tv.core.settings.VideoRenderSurfaceMode.TEXTURE_VIEW,
+            mpvVideoOutput = com.neko.tv.core.settings.MpvVideoOutputMode.GPU_NEXT,
+            mpvGpuApi = com.neko.tv.core.settings.MpvGpuApiMode.VULKAN,
+            mpvTonemap = com.neko.tv.core.settings.MpvTonemapMode.BT_2390,
+            mpvScaleAlgorithm = com.neko.tv.core.settings.MpvScaleAlgorithm.SPLINE36,
+            mpvMotionInterpolation = true,
+            defaultSpeed = 1.25f,
+            seekStepSeconds = 15,
+            skipIntroThresholdSeconds = 45,
+        )
+
+        val media3 = EnginePlaybackConfig.from(settings, PlayerEngineType.MEDIA3)
+        assertTrue(media3.passthroughEnabled)
+        assertEquals(settings.kernel, media3.kernelPreference)
+        assertEquals(HwDecMode.FORCE_HW, media3.hwDec)
+        assertEquals(BufferStrategy.SMOOTH, media3.bufferStrategy)
+        assertTrue(media3.allowNonSecureDecoder)
+        assertEquals(64, media3.maxCacheMb)
+        assertEquals(6, media3.audioOutputChannels)
+        assertEquals(settings.resolution, media3.resolution)
+        assertFalse(media3.audioOffload)
+        assertTrue(media3.nightMode)
+        assertEquals(65, media3.defaultVolumePercent)
+        assertEquals(120, media3.audioDelayMs)
+        assertEquals(SubtitleStyleMode.OUTLINE, media3.subtitleStyle)
+        assertEquals(130, media3.subtitleSizePercent)
+        assertEquals(SubtitlePositionMode.TOP, media3.subtitlePosition)
+        assertTrue(media3.showForcedSubtitles)
+        assertFalse(media3.preferEmbeddedSubtitles)
+        assertEquals(com.neko.tv.core.settings.AssOverrideMode.FORCE, media3.assOverride)
+        assertEquals(7, media3.subtitleDelayTenths)
+        assertEquals(AspectSetting.RATIO_4_3, media3.aspect)
+        assertEquals(90, media3.zoomPercent)
+        assertEquals(RefreshRateMode.FORCE_60, media3.refreshRateMode)
+        assertEquals(settings.hdrOutput, media3.hdrOutput)
+        assertFalse(media3.tunnelEnabled)
+        assertEquals(settings.videoRenderSurface, media3.videoRenderSurface)
+        assertEquals(settings.mpvVideoOutput, media3.mpvVideoOutput)
+        assertEquals(settings.mpvGpuApi, media3.mpvGpuApi)
+        assertEquals(settings.mpvTonemap, media3.mpvTonemap)
+        assertEquals(settings.mpvScaleAlgorithm, media3.mpvScaleAlgorithm)
+        assertTrue(media3.mpvMotionInterpolation)
+        assertEquals(1.25f, media3.defaultSpeed, 0.0001f)
+        assertEquals(15, media3.seekStepSeconds)
+        assertEquals(45, media3.skipIntroThresholdSeconds)
+
+        val mpv = EnginePlaybackConfig.from(settings, PlayerEngineType.MPV)
+        assertFalse(mpv.passthroughEnabled)
+        assertEquals(media3.subtitleDelayTenths, mpv.subtitleDelayTenths)
+    }
+
+    @Test
+    fun mappers_audioVideoSubtitleValues() {
+        assertEquals("auto-safe", EngineConfigMappers.mpvHwdec(HwDecMode.AUTO))
+        assertEquals("mediacodec", EngineConfigMappers.mpvHwdec(HwDecMode.FORCE_HW))
+        assertEquals("no", EngineConfigMappers.mpvHwdec(HwDecMode.SOFTWARE))
+        assertEquals("stereo", EngineConfigMappers.mpvAudioChannels(2))
+        assertEquals("5.1", EngineConfigMappers.mpvAudioChannels(6))
+        assertEquals("7.1", EngineConfigMappers.mpvAudioChannels(8))
+        assertEquals("auto", EngineConfigMappers.mpvAudioChannels(0))
+        assertEquals(2, EngineConfigMappers.media3MaxAudioChannels(2))
+        assertEquals(6, EngineConfigMappers.media3MaxAudioChannels(6))
+        assertEquals(8, EngineConfigMappers.media3MaxAudioChannels(8))
+        assertNull(EngineConfigMappers.media3MaxAudioChannels(0))
+        assertEquals(0.04, EngineConfigMappers.audioDelaySeconds(40), 0.0001)
+        assertEquals(-0.04, EngineConfigMappers.audioDelaySeconds(-40), 0.0001)
+        assertTrue(EngineConfigMappers.media3PassthroughMimeTypes().contains("audio/ac3"))
+        assertTrue(EngineConfigMappers.media3PassthroughMimeTypes().contains("audio/vnd.dts"))
+
+        assertNotNull(EngineConfigMappers.media3CaptionStyle(SubtitleStyleMode.DEFAULT))
+        assertEquals(1.5f, EngineConfigMappers.media3SubtitleFraction(150), 0.0001f)
+        assertEquals(0.8f, EngineConfigMappers.media3SubtitleFraction(10), 0.0001f)
+        assertEquals(2.0f, EngineConfigMappers.media3SubtitleFraction(900), 0.0001f)
+        assertEquals(0.08f, EngineConfigMappers.media3SubtitleBottomPadding(SubtitlePositionMode.BOTTOM), 0.0001f)
+        assertEquals(0.80f, EngineConfigMappers.media3SubtitleBottomPadding(SubtitlePositionMode.TOP), 0.0001f)
+        assertTrue(EngineConfigMappers.media3ApplyEmbeddedStyles(SubtitleStyleMode.DEFAULT))
+        assertFalse(EngineConfigMappers.media3ApplyEmbeddedStyles(SubtitleStyleMode.OUTLINE))
+        assertEquals(0L, EngineConfigMappers.subtitleDelayMs(0))
+        assertEquals(300L, EngineConfigMappers.subtitleDelayMs(3))
+        assertEquals(-5000L, EngineConfigMappers.subtitleDelayMs(-999))
+
+        assertEquals(0.0, EngineConfigMappers.mpvVideoZoom(100), 0.0001)
+        assertEquals(0.25, EngineConfigMappers.mpvVideoZoom(125), 0.0001)
+        assertEquals("no", EngineConfigMappers.mpvAspectOverride(AspectSetting.AUTO))
+        assertEquals("no", EngineConfigMappers.mpvAspectOverride(AspectSetting.ORIGINAL))
+        assertEquals("16:9", EngineConfigMappers.mpvAspectOverride(AspectSetting.RATIO_16_9))
+        assertEquals("4:3", EngineConfigMappers.mpvAspectOverride(AspectSetting.RATIO_4_3))
+        assertEquals(1.25, EngineConfigMappers.mpvSubScale(125), 0.0001)
+        assertEquals("90", EngineConfigMappers.mpvSubPos(SubtitlePositionMode.BOTTOM))
+        assertEquals("12", EngineConfigMappers.mpvSubPos(SubtitlePositionMode.TOP))
+        assertEquals(-0.5, EngineConfigMappers.mpvSubDelaySeconds(-5), 0.0001)
+    }
+
+    @Test
+    fun captionStyleSpecs_neverUseBlue_andMapEdges() {
+        val default = EngineConfigMappers.media3CaptionStyleSpec(SubtitleStyleMode.DEFAULT)
+        assertEquals(0xFFFFFFFF.toInt(), default.foregroundArgb)
+        assertEquals(1, default.edgeType)
+        val translucent = EngineConfigMappers.media3CaptionStyleSpec(SubtitleStyleMode.TRANSLUCENT_BG)
+        assertEquals(0x8C000000.toInt(), translucent.backgroundArgb)
+        assertEquals(0, translucent.edgeType)
+        val pure = EngineConfigMappers.media3CaptionStyleSpec(SubtitleStyleMode.PURE_WHITE)
+        assertEquals(0, pure.edgeType)
+        assertEquals(0x00000000, pure.backgroundArgb)
+        SubtitleStyleMode.entries.forEach { mode ->
+            val spec = EngineConfigMappers.media3CaptionStyleSpec(mode)
+            val r = (spec.foregroundArgb shr 16) and 0xFF
+            val g = (spec.foregroundArgb shr 8) and 0xFF
+            val b = spec.foregroundArgb and 0xFF
+            assertEquals("style $mode must stay neutral white", r, g)
+            assertEquals(g, b)
+        }
+    }
+
+    @Test
+    fun bufferSpecs_andDecoderFilters() {
+        val balanced = EngineConfigMappers.media3BufferSpec(BufferStrategy.BALANCED, 0)
+        assertEquals(50_000, balanced.minBufferMs)
+        assertEquals(50_000, balanced.maxBufferMs)
+        assertNull(balanced.targetBufferBytes)
+        val smooth = EngineConfigMappers.media3BufferSpec(BufferStrategy.SMOOTH, 128)
+        assertEquals(30_000, smooth.minBufferMs)
+        assertEquals(90_000, smooth.maxBufferMs)
+        assertEquals(128 * 1024 * 1024, smooth.targetBufferBytes)
+        val low = EngineConfigMappers.media3BufferSpec(BufferStrategy.LOW_MEMORY, 4)
+        assertEquals(5_000, low.minBufferMs)
+        assertEquals(12_000, low.maxBufferMs)
+        assertEquals("10", EngineConfigMappers.mpvCacheSecs(BufferStrategy.BALANCED))
+        assertEquals("30", EngineConfigMappers.mpvCacheSecs(BufferStrategy.SMOOTH))
+        assertEquals("5", EngineConfigMappers.mpvCacheSecs(BufferStrategy.LOW_MEMORY))
+
+        val decoders = listOf(
+            "c2.android.avc.decoder" to false,
+            "c2.qti.avc.decoder" to true,
+            "OMX.google.h264.decoder" to false,
+        )
+        assertTrue(EngineConfigMappers.keepDecoder(HwDecMode.AUTO, "c2.android.avc.decoder", false))
+        assertTrue(EngineConfigMappers.keepDecoder(HwDecMode.FORCE_HW, "c2.qti.avc.decoder", false))
+        assertFalse(EngineConfigMappers.keepDecoder(HwDecMode.FORCE_HW, "c2.android.avc.decoder", false))
+        assertTrue(EngineConfigMappers.keepDecoder(HwDecMode.SOFTWARE, "c2.android.avc.decoder", false))
+        assertEquals(decoders, EngineConfigMappers.keepDecoderList(HwDecMode.AUTO, decoders))
+        assertEquals(
+            listOf("c2.qti.avc.decoder"),
+            EngineConfigMappers.keepDecoderList(HwDecMode.FORCE_HW, decoders).map { it.first },
+        )
+        assertEquals(
+            listOf("c2.android.avc.decoder", "OMX.google.h264.decoder"),
+            EngineConfigMappers.keepDecoderList(HwDecMode.SOFTWARE, decoders).map { it.first },
+        )
+        // Never starve the player: empty filter falls back to the original input list.
+        val softwareOnly = listOf("c2.android.avc.decoder" to false)
+        assertEquals(softwareOnly, EngineConfigMappers.keepDecoderList(HwDecMode.FORCE_HW, softwareOnly))
+        assertEquals(emptyList<Pair<String, Boolean>>(), EngineConfigMappers.keepDecoderList(HwDecMode.FORCE_HW, emptyList()))
+    }
+
+    @Test
+    fun subtitleDelayHelpers_clampAndHandleNegativeDelay() {
+        assertEquals(0L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 2000, 0))
+        assertEquals(0L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 2000, -5))
+        assertEquals(300L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 1000, 3))
+        assertEquals(100L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 1200, 3))
+        assertEquals(0L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 5000, 3))
+        assertEquals(0L, EngineConfigMappers.subtitleCueClearDelayMs(0, 1000, 3))
+        assertEquals(0L, EngineConfigMappers.subtitleCueClearDelayMs(1000, 1000, -3))
+        assertEquals(300L, EngineConfigMappers.subtitleCueClearDelayMs(1000, 1000, 3))
+        assertEquals(50L, EngineConfigMappers.subtitleCueClearDelayMs(1000, 1250, 3))
+    }
+
+    @Test
+    fun videoContainerAndDisplayModeSelection() {
+        val auto = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 100)
+        assertEquals(1920f, auto.first, 0.01f)
+        assertEquals(1080f, auto.second, 0.01f)
+        val ratio43 = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.RATIO_4_3, 100)
+        assertEquals(1440f, ratio43.first, 0.01f)
+        assertEquals(1080f, ratio43.second, 0.01f)
+        val zoom = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 150)
+        assertEquals(2880f, zoom.first, 0.01f)
+        assertEquals(1620f, zoom.second, 0.01f)
+        // Zero-width container returns the container unchanged (no division by zero).
+        assertEquals(0f to 1080f, EngineConfigMappers.media3VideoContainerSize(0f, 1080f, AspectSetting.RATIO_16_9, 150))
+
+        assertEquals(0f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.MATCH_SOURCE), 0.001f)
+        assertEquals(60f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.FORCE_60), 0.001f)
+        assertEquals(50f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.FORCE_50), 0.001f)
+        val modes = listOf(
+            EngineConfigMappers.DisplayModeCandidate(1, 23.976f),
+            EngineConfigMappers.DisplayModeCandidate(2, 50f),
+            EngineConfigMappers.DisplayModeCandidate(3, 59.94f),
+            EngineConfigMappers.DisplayModeCandidate(4, 60f),
+        )
+        assertEquals(4, EngineConfigMappers.selectDisplayModeForPreference(modes, RefreshRateMode.FORCE_60, 0f))
+        assertEquals(2, EngineConfigMappers.selectDisplayModeForPreference(modes, RefreshRateMode.FORCE_50, 0f))
+        assertEquals(1, EngineConfigMappers.selectDisplayModeForPreference(modes, RefreshRateMode.MATCH_SOURCE, 23.976f))
+        assertNull(EngineConfigMappers.selectDisplayModeForPreference(modes, RefreshRateMode.MATCH_SOURCE, 0f))
+        assertNull(EngineConfigMappers.selectDisplayModeForPreference(emptyList(), RefreshRateMode.FORCE_60, 60f))
+        // MATCH_SOURCE without a source fps leaves the mode alone; with fps picks a match/multiple.
+        assertEquals(1, EngineConfigMappers.selectDisplayMode(modes, 0f, 24f))
+        assertEquals(4, EngineConfigMappers.selectDisplayMode(modes, 0f, 30f))
+    }
+}

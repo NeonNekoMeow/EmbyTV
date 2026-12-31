@@ -10,11 +10,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.embytv"
+    namespace = "com.neko.tv"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.embytv"
+        applicationId = "com.neko.tv"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
