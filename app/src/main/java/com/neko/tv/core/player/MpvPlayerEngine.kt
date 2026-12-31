@@ -478,9 +478,10 @@ class MpvPlayerEngine(
 
     private fun currentAuthSpec(): MpvHeaderFormatter.Spec? = runCatching {
         val snapshot = sessionProvider.currentSnapshot()
+        val session = snapshot.session ?: return@runCatching null
         MpvHeaderFormatter.format(
-            token = snapshot.accessToken,
-            deviceId = snapshot.deviceId,
+            token = session.accessToken,
+            deviceId = snapshot.deviceId ?: session.deviceId,
         )
     }.getOrNull()
 
