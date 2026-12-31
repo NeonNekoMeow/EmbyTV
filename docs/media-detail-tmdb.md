@@ -15,8 +15,8 @@
 | 分级 | TMDB `content_ratings`（剧集，CN → US → 第一项）或 `release_dates`（电影，CN → US → 其他，优先 type=3 院线） | 缺失回退 Emby `OfficialRating` |
 | 首播/上映日期、国家地区、语言 | TMDB `first_air_date` / `release_date`、`production_countries`、`spoken_languages` | 缺失隐藏对应行 |
 | 播放版本 / 媒体规格 | Emby `MediaSources` + `MediaStreams` | 版本名、分辨率、帧率、编码、HDR、色彩空间/范围、音频编码/声道/采样率、大小、容器、字幕（内封/外挂计数） |
-| 已看、播放进度、收藏 | Emby `UserData` | 播放按钮文案/绿色进度条、已看完对勾；收藏切换走 `DetailRepository.setFavorite` |
-| 播放流与播放/收藏写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity` |
+| 已看、播放进度 | Emby `UserData` | 播放按钮文案/绿色进度条、已看完对勾；收藏与分享功能已移除 |
+| 播放流与播放写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity`；仅保留已看写操作 |
 
 ### 评分来源说明（MDBList 聚合 + 诚实降级）
 
@@ -96,7 +96,7 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
 - 舞台以 `BoxWithConstraints` 计算 `scale = min(w/1920, h/1080)`，全部尺寸/字号按设计 px × scale 换算 dp/sp；
   字体统一 HarmonyOS Sans SC，数值使用 `tnum` 的 `TextStyle(fontFamily = HarmonyOsFontFamily, ...)`。
 - 全幅 TMDB 剧照/Emby 背景 + 左侧与底部双层渐变压暗；无蓝色、无彩色渐变占位。
-- 固定顶栏（返回胶囊 / 收藏 / 分享 / 设置）、首屏标题区、右侧只读署名、下方可滚动内容（top 852）：
+- 固定顶栏（返回胶囊 / 设置；收藏与分享入口已移除）、首屏标题区、右侧只读署名、下方可滚动内容（top 852）：
   - 剧集：选集行（季下拉胶囊、420×236 缩略图 + 标题 + 两行简介 + 左上集号 + 右下时长 + 底部进度 + 已看绿勾）；
   - 电影：播放版本行（460×150 信息卡、当前徽标按真实 `MediaSource.id`）；
   - 演职人员行（176 圆形头像 + 居中姓名 + 角色/职能）；
@@ -123,8 +123,8 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   trim/空值清除、IMDb 端点失败回退 TMDB 端点、12h 缓存与 `invalidateCache`、无 Key 零请求、失败不缓存。
 - `DetailPrototypeModelsTest`：新增评分合并优先级（MDBList > TMDB `vote_average` > Emby 最终回退、各源独立缺失隐藏）、
   行缺失时下方行布局/背景高度/`scrollOffset` 与末行 140px 规则、下方布局纯计算回归。
-- `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试全部保留；新增 Emby MediaSources 规格映射、
-  TMDB 元数据与分集补充、季切换复用缓存且详情 GET 仍为 1、TMDB 不可用时仍正常加载 Emby 详情、MDBList 并行加载且收藏/
+- `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试保留（收藏切换测试已随功能移除删除）；新增 Emby MediaSources 规格映射、
+  TMDB 元数据与分集补充、季切换复用缓存且详情 GET 仍为 1、TMDB 不可用时仍正常加载 Emby 详情、MDBList 并行加载且
   已看本地更新不重发请求、MDBList 未配置与 TMDB 未配置两条降级路径、缺失 ProviderIds 时用 TMDB 解析 id 回退。
 - `SettingsTest` / `SettingsPureHelpersTest`：API Key 编辑弹窗保存（trim/空值清除/独立存储/取消不保存）、缓存失效、
   Toast 不回显 Key、设置重置不清空 Key、焦点返回行键与参数/提示映射。

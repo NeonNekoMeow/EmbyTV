@@ -134,8 +134,6 @@
     <string name="detail_action_continue">再生を続ける %1$s</string>
     <string name="detail_action_mark_played">視聴済みにする</string>
     <string name="detail_action_mark_unplayed">未視聴にする</string>
-    <string name="detail_action_add_favorite">お気に入りに追加</string>
-    <string name="detail_action_remove_favorite">お気に入りから削除</string>
     <string name="detail_action_failed">操作に失敗しました。しばらくしてから再試行してください</string>
     <string name="detail_play_placeholder">再生プレースホルダー：%1$s · メディアソース %2$s</string>
     <string name="detail_loading">詳細を読み込み中…</string>
@@ -663,9 +661,6 @@
     <string name="player_error_mpv_http">mpv が再生ストリームにアクセスできません（HTTP／ネットワークエラー）。再試行するかエンジンを切り替えてください。</string>
     <string name="detail_kind_series">TV シリーズ</string>
     <string name="detail_kind_movie">映画</string>
-    <string name="detail_top_favorite_add">お気に入り</string>
-    <string name="detail_top_favorite_remove">お気に入り解除</string>
-    <string name="detail_top_share">共有</string>
     <string name="detail_top_settings">設定</string>
     <string name="detail_action_more">その他</string>
     <string name="detail_action_replay">もう一度再生</string>
@@ -725,10 +720,7 @@
     <string name="detail_season_option_meta_no_year">全 %1$d 話</string>
     <string name="detail_season_current">現在</string>
     <string name="detail_season_switched">切り替えました：%1$s</string>
-    <string name="detail_toast_favorited">お気に入りに追加しました</string>
-    <string name="detail_toast_unfavorited">お気に入りから削除しました</string>
     <string name="detail_toast_more">その他の操作</string>
-    <string name="detail_toast_share">共有先…</string>
     <string name="detail_toast_copied">詳細情報をコピーしました</string>
     <string name="detail_toast_back">前のページに戻る</string>
     <string name="detail_date_year">%1$d 年</string>

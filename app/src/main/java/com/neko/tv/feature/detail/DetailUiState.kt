@@ -22,7 +22,6 @@ data class DetailUiState(
     val episodes: List<EpisodeInfo> = emptyList(),
     val isEpisodesLoading: Boolean = false,
     val playedInFlight: Boolean = false,
-    val favoriteInFlight: Boolean = false,
     @param:StringRes val actionErrorRes: Int? = null,
     val dataVersionForFocus: Int = 0,
     // TMDB enrichment (null/empty when no key or lookup failed; never blocks Emby loading).

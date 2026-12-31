@@ -236,26 +236,6 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun toggleFavorite_updatesLocalState_andDoesNotRefetchDetail() {
-        dispatcher = DetailDispatcher(movieJson())
-        server.dispatcher = dispatcher
-        startViewModel()
-
-        viewModel.load("movie-1")
-        awaitState { it.item?.id == "movie-1" }
-        viewModel.toggleFavorite()
-        awaitState { it.item?.userData?.isFavorite == true && !it.favoriteInFlight }
-        assertEquals(1, dispatcher.count("/Users/$USER_ID/FavoriteItems/movie-1"))
-        assertEquals("POST", dispatcher.lastMethod("/Users/$USER_ID/FavoriteItems/movie-1"))
-        assertEquals(1, dispatcher.count(detailPath("movie-1")))
-
-        viewModel.toggleFavorite()
-        awaitState { it.item?.userData?.isFavorite == false && !it.favoriteInFlight }
-        assertEquals(listOf("POST", "DELETE"), dispatcher.methodsFor("/Users/$USER_ID/FavoriteItems/movie-1"))
-        assertEquals(1, dispatcher.count(detailPath("movie-1")))
-    }
-
-    @Test
     fun movieMediaSources_mapVideoAudioFileSpecsAndEpisodeSizeHonestly() {
         dispatcher = DetailDispatcher(movieWithSourcesJson())
         server.dispatcher = dispatcher
@@ -393,7 +373,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun mdblistRatings_loadWithProviderIds_once_andSurviveFocusOrFavoriteUpdates() {
+    fun mdblistRatings_loadWithProviderIds_once_andSurviveLocalUpdates() {
         dispatcher = DetailDispatcher(movieWithSourcesJson())
         server.dispatcher = dispatcher
         startViewModel()
@@ -416,9 +396,7 @@ class DetailViewModelTest {
         assertEquals(155, call.tmdbId)
         assertEquals(1, fakeTmdb.lookupRequests.size)
 
-        // Favorite toggle / local progress updates must not re-trigger MDBList or TMDB.
-        viewModel.toggleFavorite()
-        awaitState { it.item?.userData?.isFavorite == true && !it.favoriteInFlight }
+        // Local progress updates must not re-trigger MDBList or TMDB.
         viewModel.togglePlayed()
         awaitState { it.item?.userData?.played == true && !it.playedInFlight }
         assertEquals(1, fakeMdblist.calls.size)
@@ -568,9 +546,7 @@ class DetailViewModelTest {
             counts.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
             methods.computeIfAbsent(path) { CopyOnWriteArrayList() }.add(request.method ?: "GET")
 
-            if (path.startsWith("/Users/$USER_ID/PlayedItems/") ||
-                path.startsWith("/Users/$USER_ID/FavoriteItems/")
-            ) {
+            if (path.startsWith("/Users/$USER_ID/PlayedItems/")) {
                 if (path == gateWritePath && writeGateArmed.compareAndSet(false, true)) {
                     writeStarted.countDown()
                     writeGate.await(5, TimeUnit.SECONDS)

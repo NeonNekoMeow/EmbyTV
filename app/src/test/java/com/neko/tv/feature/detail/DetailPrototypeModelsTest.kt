@@ -99,17 +99,17 @@ class DetailPrototypeModelsTest {
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.TOP, 0), DetailDirection.LEFT, areas, counts, 0, 0),
         )
         assertEquals(
-            DetailFocusPosition(DetailFocusArea.TOP, 3),
-            moveDetailFocus(DetailFocusPosition(DetailFocusArea.TOP, 3), DetailDirection.RIGHT, areas, counts, 3, 0),
+            DetailFocusPosition(DetailFocusArea.TOP, 1),
+            moveDetailFocus(DetailFocusPosition(DetailFocusArea.TOP, 1), DetailDirection.RIGHT, areas, counts, 1, 0),
         )
         // Down restores last action index; up restores last top index.
         assertEquals(
             DetailFocusPosition(DetailFocusArea.ACTIONS, 1),
-            moveDetailFocus(DetailFocusPosition(DetailFocusArea.TOP, 2), DetailDirection.DOWN, areas, counts, 2, 1),
+            moveDetailFocus(DetailFocusPosition(DetailFocusArea.TOP, 1), DetailDirection.DOWN, areas, counts, 1, 1),
         )
         assertEquals(
-            DetailFocusPosition(DetailFocusArea.TOP, 2),
-            moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 0), DetailDirection.UP, areas, counts, 2, 1),
+            DetailFocusPosition(DetailFocusArea.TOP, 1),
+            moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 0), DetailDirection.UP, areas, counts, 1, 1),
         )
         // Down from ACTIONS enters season 0; down from season enters episode row same index (clamped).
         assertEquals(

@@ -4,7 +4,6 @@ package com.neko.tv.feature.detail
 
 import android.content.ClipData
 import android.content.Context
-import android.content.Intent
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -129,7 +128,6 @@ fun DetailRoute(
         onBack = onBack,
         onPlay = onPlay,
         onRetry = viewModel::retry,
-        onFavoriteClick = viewModel::toggleFavorite,
         onSeasonSelect = viewModel::selectSeason,
         onOpenSettings = onOpenSettings,
         modifier = modifier,
@@ -143,7 +141,6 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (String, String?) -> Unit,
     onRetry: () -> Unit,
-    onFavoriteClick: () -> Unit,
     onSeasonSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -172,7 +169,6 @@ fun DetailScreen(
             metrics = metrics,
             onBack = onBack,
             onPlay = onPlay,
-            onFavoriteClick = onFavoriteClick,
             onSeasonSelect = onSeasonSelect,
             onOpenSettings = onOpenSettings,
         )
@@ -190,7 +186,6 @@ private val DetailGlass = Color(0x61000000)
 private val DetailGlassBorder = Color(0x1AFFFFFF)
 private val DetailGreen = Color(0xFF36C95A)
 private val DetailGreenFocus = Color(0xFF16A13A)
-private val DetailStar = Color(0xFFFFB020)
 private val DetailBelowBg = Color(0xFF0A0A0D)
 private val DetailRing = Color(0x6BFFFFFF)
 private val DetailToastBg = Color(0xF0F0F0F5)
@@ -321,7 +316,6 @@ private fun DetailStage(
     metrics: DetailMetrics,
     onBack: () -> Unit,
     onPlay: (String, String?) -> Unit,
-    onFavoriteClick: () -> Unit,
     onSeasonSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -465,14 +459,9 @@ private fun DetailStage(
         animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
         label = "detailHeroOffset",
     )
-    val favText = stringResource(R.string.detail_top_favorite_add)
-    val shareText = stringResource(R.string.detail_top_share)
     val settingsText = stringResource(R.string.detail_top_settings)
     val moreText = stringResource(R.string.detail_action_more)
-    val favoritedText = stringResource(R.string.detail_toast_favorited)
-    val unfavoritedText = stringResource(R.string.detail_toast_unfavorited)
     val moreToastText = stringResource(R.string.detail_toast_more)
-    val shareToastText = stringResource(R.string.detail_toast_share)
     val copiedText = stringResource(R.string.detail_toast_copied)
     val errorToastFallback = stringResource(R.string.detail_action_failed)
     val seasonSwitchedFmt = stringResource(R.string.detail_season_switched)
@@ -567,24 +556,7 @@ private fun DetailStage(
         when (area) {
             DetailFocusArea.TOP -> when (index) {
                 0 -> onBack()
-                1 -> {
-                    val target = !item.userData.isFavorite
-                    onFavoriteClick()
-                    showToast(if (target) favoritedText else unfavoritedText)
-                }
-                2 -> {
-                    val shareBody = buildCopyText()
-                    val launched = runCatching {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, hero.title)
-                            putExtra(Intent.EXTRA_TEXT, shareBody)
-                        }
-                        context.startActivity(Intent.createChooser(send, shareText))
-                    }.isSuccess
-                    if (!launched) showToast(shareToastText)
-                }
-                3 -> onOpenSettings()
+                1 -> onOpenSettings()
             }
             DetailFocusArea.ACTIONS -> when (index) {
                 0 -> {
@@ -935,30 +907,11 @@ private fun DetailStage(
                 DetailTopBar(
                     metrics = metrics,
                     context = context,
-                    favText = favText,
-                    shareText = shareText,
                     settingsText = settingsText,
-                    isFavorite = item.userData.isFavorite,
                     focus = focus,
                     sheetOpen = sheetOpen,
                     focusRequesters = focusRequesters,
                     onBack = onBack,
-                    onFavorite = {
-                        val target = !item.userData.isFavorite
-                        onFavoriteClick()
-                        showToast(if (target) favoritedText else unfavoritedText)
-                    },
-                    onShare = {
-                        val launched = runCatching {
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, hero.title)
-                                putExtra(Intent.EXTRA_TEXT, buildCopyText())
-                            }
-                            context.startActivity(Intent.createChooser(send, shareText))
-                        }.isSuccess
-                        if (!launched) showToast(shareToastText)
-                    },
                     onSettings = onOpenSettings,
                 )
 
@@ -1125,16 +1078,11 @@ private fun DetailBackdrop(
 private fun DetailTopBar(
     metrics: DetailMetrics,
     context: Context,
-    favText: String,
-    shareText: String,
     settingsText: String,
-    isFavorite: Boolean,
     focus: DetailFocusPosition,
     sheetOpen: Boolean,
     focusRequesters: MutableMap<String, FocusRequester>,
     onBack: () -> Unit,
-    onFavorite: () -> Unit,
-    onShare: () -> Unit,
     onSettings: () -> Unit,
 ) {
     Box(
@@ -1174,33 +1122,11 @@ private fun DetailTopBar(
             horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val favFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 1
-            DetailTopRound(
-                metrics = metrics,
-                focused = favFocused,
-                key = "TOP:1",
-                focusRequesters = focusRequesters,
-                enabled = !sheetOpen,
-                description = favText,
-                icon = LucideIcons.Star,
-                idleTint = if (isFavorite) DetailStar else Color.White,
-            )
-            val shareFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 2
-            DetailTopRound(
-                metrics = metrics,
-                focused = shareFocused,
-                key = "TOP:2",
-                focusRequesters = focusRequesters,
-                enabled = !sheetOpen,
-                description = shareText,
-                icon = LucideIcons.Share,
-                idleTint = Color.White,
-            )
-            val settingsFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 3
+            val settingsFocused = !sheetOpen && focus.area == DetailFocusArea.TOP && focus.index == 1
             DetailTopRound(
                 metrics = metrics,
                 focused = settingsFocused,
-                key = "TOP:3",
+                key = "TOP:1",
                 focusRequesters = focusRequesters,
                 enabled = !sheetOpen,
                 description = settingsText,

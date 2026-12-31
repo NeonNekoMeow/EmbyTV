@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
  * - Reads are cached for 60s and single-flight; returning to a cached detail never flashes Loading.
  * - Season selection uses `flatMapLatest` so fast left/right switching cancels the previous
  *   episode fetch and only the selected season's result can be applied.
- * - Played/favorite writes update the current StateFlow locally and invalidate only exact detail
+ * - Played writes update the current StateFlow locally and invalidate only exact detail
  *   keys plus the user's home Resume cache; no page reload follows.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -237,43 +237,6 @@ class DetailViewModel @Inject constructor(
                 }
             } finally {
                 _uiState.update { it.copy(playedInFlight = false) }
-            }
-        }
-    }
-
-    /** Toggles favorite state with an in-flight lock; updates local state without refetching. */
-    fun toggleFavorite() {
-        val state = _uiState.value
-        val item = state.item ?: return
-        if (state.favoriteInFlight) return
-        val target = !item.userData.isFavorite
-        _uiState.update { it.copy(favoriteInFlight = true, actionErrorRes = null) }
-        viewModelScope.launch {
-            try {
-                when (val result = detailRepository.setFavorite(state.userId, item.id, target)) {
-                    is DetailResult.Success -> {
-                        val newData = item.userData.copy(isFavorite = target)
-                        val updated = item.copy(userData = newData)
-                        _uiState.update { current ->
-                            current.copy(
-                                item = updated,
-                                episodes = current.episodes.map { episode ->
-                                    if (episode.id == updated.id) {
-                                        episode.copy(userData = newData)
-                                    } else {
-                                        episode
-                                    }
-                                },
-                            )
-                        }
-                        detailRepository.invalidateAfterUserDataChange(state.userId, updated)
-                    }
-                    is DetailResult.Failure -> _uiState.update {
-                        it.copy(actionErrorRes = R.string.detail_action_failed)
-                    }
-                }
-            } finally {
-                _uiState.update { it.copy(favoriteInFlight = false) }
             }
         }
     }

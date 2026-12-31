@@ -283,12 +283,6 @@ class AuthRepositoryErrorMappingTest {
         override suspend fun markUnplayed(userId: String, itemId: String): Response<Unit> =
             error("markUnplayed not configured")
 
-        override suspend fun markFavorite(userId: String, itemId: String): Response<Unit> =
-            error("markFavorite not configured")
-
-        override suspend fun markUnfavorite(userId: String, itemId: String): Response<Unit> =
-            error("markUnfavorite not configured")
-
         override suspend fun getPlaybackInfo(
             itemId: String,
             userId: String,

@@ -183,20 +183,6 @@ interface EmbyApi {
         @Query("Fields") fields: String = "PrimaryImageAspectRatio",
     ): ItemsResultDto
 
-    /** Adds an item to favorites. Never retried. */
-    @POST("Users/{userId}/FavoriteItems/{itemId}")
-    suspend fun markFavorite(
-        @Path("userId") userId: String,
-        @Path("itemId") itemId: String,
-    ): Response<Unit>
-
-    /** Removes an item from favorites. Never retried. */
-    @DELETE("Users/{userId}/FavoriteItems/{itemId}")
-    suspend fun markUnfavorite(
-        @Path("userId") userId: String,
-        @Path("itemId") itemId: String,
-    ): Response<Unit>
-
     // Stage 5: playback info and session reporting. All POSTs are never retried.
 
     /** Resolves DirectPlay / Transcode stream information for one item. */

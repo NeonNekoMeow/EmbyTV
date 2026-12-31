@@ -134,8 +134,6 @@
     <string name="detail_action_continue">Resume %1$s</string>
     <string name="detail_action_mark_played">Mark as watched</string>
     <string name="detail_action_mark_unplayed">Mark as unwatched</string>
-    <string name="detail_action_add_favorite">Favorite</string>
-    <string name="detail_action_remove_favorite">Remove favorite</string>
     <string name="detail_action_failed">Operation failed. Please try again later.</string>
     <string name="detail_play_placeholder">Play placeholder: %1$s · Media source %2$s</string>
     <string name="detail_loading">Loading details…</string>
@@ -666,9 +664,6 @@
     <string name="player_error_mpv_http">mpv could not access the playback stream (HTTP/network error). Retry or switch engine.</string>
     <string name="detail_kind_series">TV Series</string>
     <string name="detail_kind_movie">Movie</string>
-    <string name="detail_top_favorite_add">Favorite</string>
-    <string name="detail_top_favorite_remove">Remove favorite</string>
-    <string name="detail_top_share">Share</string>
     <string name="detail_top_settings">Settings</string>
     <string name="detail_action_more">More</string>
     <string name="detail_action_replay">Replay</string>
@@ -728,10 +723,7 @@
     <string name="detail_season_option_meta_no_year">%1$d episodes</string>
     <string name="detail_season_current">Current</string>
     <string name="detail_season_switched">Switched to: %1$s</string>
-    <string name="detail_toast_favorited">Added to favorites</string>
-    <string name="detail_toast_unfavorited">Removed from favorites</string>
     <string name="detail_toast_more">More actions</string>
-    <string name="detail_toast_share">Share to…</string>
     <string name="detail_toast_copied">Details copied</string>
     <string name="detail_toast_back">Back to previous page</string>
     <string name="detail_date_year">%1$d</string>

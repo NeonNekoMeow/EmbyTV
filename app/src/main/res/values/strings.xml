@@ -133,8 +133,6 @@
     <string name="detail_action_continue">继续播放 %1$s</string>
     <string name="detail_action_mark_played">标记已看</string>
     <string name="detail_action_mark_unplayed">标记未看</string>
-    <string name="detail_action_add_favorite">收藏</string>
-    <string name="detail_action_remove_favorite">取消收藏</string>
     <string name="detail_action_failed">操作失败，请稍后重试</string>
     <string name="detail_play_placeholder">播放占位：%1$s · 媒体源 %2$s</string>
     <string name="detail_loading">正在加载详情…</string>
@@ -665,9 +663,6 @@
     <string name="player_surface_texture_view">texture_view</string>
     <string name="detail_kind_series">电视剧</string>
     <string name="detail_kind_movie">电影</string>
-    <string name="detail_top_favorite_add">收藏</string>
-    <string name="detail_top_favorite_remove">取消收藏</string>
-    <string name="detail_top_share">分享</string>
     <string name="detail_top_settings">设置</string>
     <string name="detail_action_more">更多</string>
     <string name="detail_action_replay">重新播放</string>
@@ -727,10 +722,7 @@
     <string name="detail_season_option_meta_no_year">%1$d 集</string>
     <string name="detail_season_current">当前</string>
     <string name="detail_season_switched">已切换到：%1$s</string>
-    <string name="detail_toast_favorited">已收藏</string>
-    <string name="detail_toast_unfavorited">已取消收藏</string>
     <string name="detail_toast_more">更多操作</string>
-    <string name="detail_toast_share">分享到…</string>
     <string name="detail_toast_copied">已复制详情信息</string>
     <string name="detail_toast_back">返回上一页</string>
     <string name="detail_date_year">%1$d 年</string>

@@ -134,8 +134,6 @@
     <string name="detail_action_continue">繼續播放 %1$s</string>
     <string name="detail_action_mark_played">標記為已觀看</string>
     <string name="detail_action_mark_unplayed">標記為未觀看</string>
-    <string name="detail_action_add_favorite">收藏</string>
-    <string name="detail_action_remove_favorite">取消收藏</string>
     <string name="detail_action_failed">操作失敗，請稍後重試</string>
     <string name="detail_play_placeholder">播放佔位：%1$s · 媒體來源 %2$s</string>
     <string name="detail_loading">正在載入詳情…</string>
@@ -666,9 +664,6 @@
     <string name="player_error_mpv_http">mpv 無法存取播放串流（HTTP／網路錯誤），請重試或切換核心。</string>
     <string name="detail_kind_series">電視劇</string>
     <string name="detail_kind_movie">電影</string>
-    <string name="detail_top_favorite_add">收藏</string>
-    <string name="detail_top_favorite_remove">取消收藏</string>
-    <string name="detail_top_share">分享</string>
     <string name="detail_top_settings">設定</string>
     <string name="detail_action_more">更多</string>
     <string name="detail_action_replay">重新播放</string>
@@ -728,10 +723,7 @@
     <string name="detail_season_option_meta_no_year">%1$d 集</string>
     <string name="detail_season_current">目前</string>
     <string name="detail_season_switched">已切換到：%1$s</string>
-    <string name="detail_toast_favorited">已收藏</string>
-    <string name="detail_toast_unfavorited">已取消收藏</string>
     <string name="detail_toast_more">更多操作</string>
-    <string name="detail_toast_share">分享到…</string>
     <string name="detail_toast_copied">已複製詳細資訊</string>
     <string name="detail_toast_back">返回上一頁</string>
     <string name="detail_date_year">%1$d 年</string>
