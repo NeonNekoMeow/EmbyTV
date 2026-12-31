@@ -390,9 +390,9 @@ class Media3PlayerEngine(
         val width = video?.width?.takeIf { it > 0 } ?: 0
         val height = video?.height?.takeIf { it > 0 } ?: 0
         val videoCodec = video?.codecs?.takeIf { it.isNotBlank() }
-            ?: video?.sampleMimeType?.substringAfter('/', "").takeIf { it.isNotBlank() }
+            ?: video?.sampleMimeType?.substringAfter('/', "")?.takeIf { it.isNotBlank() }
         val audioCodec = audio?.codecs?.takeIf { it.isNotBlank() }
-            ?: audio?.sampleMimeType?.substringAfter('/', "").takeIf { it.isNotBlank() }
+            ?: audio?.sampleMimeType?.substringAfter('/', "")?.takeIf { it.isNotBlank() }
         val current = _state.value
         if (current.videoWidth != width || current.videoHeight != height ||
             current.videoCodec != videoCodec || current.audioCodec != audioCodec
