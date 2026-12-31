@@ -247,16 +247,19 @@ class DetailPrototypeModelsTest {
         assertTrue(fallback.ratings.isEmpty())
     }
 
+    private fun mergedEpisode(info: EpisodeInfo): DetailEpisodeUi =
+        mergeEpisodes(listOf(info), emptyMap()).single()
+
     @Test
     fun playButton_stateFollowsWatchedStateAndProgress() {
-        val unwatched = buildPlayButtonUi(seriesItem(), true, episode(1), null)
+        val unwatched = buildPlayButtonUi(seriesItem(), true, mergedEpisode(episode(1)), null)
         assertEquals(PlayButtonMode.PLAY, unwatched.mode)
         assertEquals(0f, unwatched.progressFraction, 0.001f)
 
         val inProgress = buildPlayButtonUi(
             seriesItem(),
             true,
-            episode(7, pct = 62.0),
+            mergedEpisode(episode(7, pct = 62.0)),
             null,
         )
         assertEquals(PlayButtonMode.CONTINUE, inProgress.mode)
@@ -267,12 +270,19 @@ class DetailPrototypeModelsTest {
         val viaTicks = buildPlayButtonUi(
             seriesItem(),
             true,
-            episode(4, positionTicks = 300_000_000_000L, runtimeTicks = 600_000_000_000L),
+            mergedEpisode(
+                episode(4, positionTicks = 300_000_000_000L, runtimeTicks = 600_000_000_000L),
+            ),
             null,
         )
         assertEquals(0.5f, viaTicks.progressFraction, 0.001f)
 
-        val played = buildPlayButtonUi(seriesItem(played = true, pct = 62.0), true, episode(1, played = true), null)
+        val played = buildPlayButtonUi(
+            seriesItem(played = true, pct = 62.0),
+            true,
+            mergedEpisode(episode(1, played = true)),
+            null,
+        )
         assertEquals(PlayButtonMode.REPLAY, played.mode)
         assertEquals(0f, played.progressFraction, 0.001f)
 
