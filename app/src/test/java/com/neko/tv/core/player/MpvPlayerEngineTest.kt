@@ -305,14 +305,17 @@ class MpvPlayerEngineTest {
         bridgeOverride = bridge,
     )
 
-    private fun captureErrors(engine: MpvPlayerEngine, block: () -> Unit): List<PlayerEngineError> {
+    private fun captureErrors(
+        engine: MpvPlayerEngine,
+        block: (MutableList<PlayerEngineError>) -> Unit,
+    ): List<PlayerEngineError> {
         val errors = mutableListOf<PlayerEngineError>()
         runBlocking {
             val job = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
                 engine.errors.collect { errors += it }
             }
             try {
-                block()
+                block(errors)
             } finally {
                 job.cancel()
             }
@@ -330,7 +333,7 @@ class MpvPlayerEngineTest {
         val bridge = FakeMpvBridge()
         val provider = MutableSessionProvider(token = "tok,en", deviceId = "dev-1")
         val engine = newEngine(bridge, provider)
-        val errors = captureErrors(engine) {
+        val errors = captureErrors(engine) { errors ->
             engine.prepare(plan(), 0L)
         }
         assertTrue(errors.isEmpty())
@@ -465,7 +468,7 @@ class MpvPlayerEngineTest {
     fun generationStateMachine_ignoresStaleEndFileAndRestart_andDistinguishesEofFromFailure() {
         val bridge = FakeMpvBridge()
         val engine = newEngine(bridge)
-        val errors = captureErrors(engine) {
+        val errors = captureErrors(engine) { errors ->
             engine.prepare(plan(), 0L)
             engine.play()
             assertTrue(engine.state.value.isBuffering)
@@ -520,7 +523,7 @@ class MpvPlayerEngineTest {
         val bridge = FakeMpvBridge()
         val scheduler = ManualMpvScheduler()
         val engine = newEngine(bridge, scheduler = scheduler)
-        val errors = captureErrors(engine) {
+        val errors = captureErrors(engine) { errors ->
             engine.prepare(plan(), 0L)
             assertEquals(1, scheduler.activeCount(MpvPlayerEngine.LOAD_TIMEOUT_MS))
             scheduler.fire(MpvPlayerEngine.LOAD_TIMEOUT_MS)
@@ -551,7 +554,7 @@ class MpvPlayerEngineTest {
     fun voMismatchAndVoTimeout_emitVoInitError_notInfiniteBuffering() {
         val bridge = FakeMpvBridge()
         val engine = newEngine(bridge)
-        val errors = captureErrors(engine) {
+        val errors = captureErrors(engine) { errors ->
             engine.prepare(plan(), 0L)
             engine.play()
             bridge.emitEvent(MPV_START_FILE)
@@ -572,7 +575,7 @@ class MpvPlayerEngineTest {
         bridge2.tracks = listOf(MpvTrackInfo(1, "video", codec = "hevc"), MpvTrackInfo(2, "audio", codec = "ac3"))
         val scheduler2 = ManualMpvScheduler()
         val engine2 = newEngine(bridge2, scheduler = scheduler2)
-        val errors2 = captureErrors(engine2) {
+        val errors2 = captureErrors(engine2) { errors2 ->
             engine2.prepare(plan(), 0L)
             engine2.play()
             bridge2.emitEvent(MPV_START_FILE)
@@ -595,7 +598,7 @@ class MpvPlayerEngineTest {
         bridge3.tracks = listOf(MpvTrackInfo(1, "video", codec = "hevc"))
         bridge3.stringProps["current-vo"] = "gpu-next"
         bridge3.boolProps["vo-configured"] = true
-        val errors3 = captureErrors(engine3) {
+        val errors3 = captureErrors(engine3) { errors3 ->
             engine3.prepare(plan(), 0L)
             engine3.play()
             bridge3.emitEvent(MPV_START_FILE)
@@ -650,7 +653,7 @@ class MpvPlayerEngineTest {
         engine.prepare(plan(), 0L)
         engine.play()
         loadFile(bridge)
-        val errors = captureErrors(engine) {
+        val errors = captureErrors(engine) { errors ->
             bridge.emitEvent(MPV_SHUTDOWN)
             assertEquals(1, errors.size)
             val playback = errors.single() as PlayerEngineError.Playback
@@ -668,7 +671,7 @@ class MpvPlayerEngineTest {
     fun logObserver_errorText_selectsReasonForEndFileFailure() {
         val bridge = FakeMpvBridge()
         val engine = newEngine(bridge)
-        val errors = captureErrors(engine) {
+        val errors = captureErrors(engine) { errors ->
             engine.prepare(plan(), 0L)
             bridge.emitEvent(MPV_START_FILE)
             bridge.emitLog("ao/audiotrack", 50, "Failed to initialize audio output audiotrack https://secret")
@@ -826,10 +829,10 @@ class MpvPlayerEngineTest {
     }
 
     companion object {
-        private const val MPV_EVENT_SHUTDOWN = 1
-        private const val MPV_EVENT_START_FILE = 6
-        private const val MPV_EVENT_END_FILE = 7
-        private const val MPV_EVENT_FILE_LOADED = 8
-        private const val MPV_EVENT_PLAYBACK_RESTART = 21
+        private const val MPV_SHUTDOWN = 1
+        private const val MPV_START_FILE = 6
+        private const val MPV_END_FILE = 7
+        private const val MPV_FILE_LOADED = 8
+        private const val MPV_PLAYBACK_RESTART = 21
     }
 }
