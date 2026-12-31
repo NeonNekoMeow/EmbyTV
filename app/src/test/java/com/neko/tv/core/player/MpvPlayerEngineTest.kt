@@ -1,4 +1,4 @@
-﻿package com.neko.tv.core.player
+package com.neko.tv.core.player
 
 import android.view.Surface
 import com.neko.tv.core.datastore.AuthSession
