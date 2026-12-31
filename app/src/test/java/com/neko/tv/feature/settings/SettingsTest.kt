@@ -13,6 +13,7 @@ import com.neko.tv.core.mdblist.EmptyMdblistApiKeyProvider
 import com.neko.tv.core.mdblist.MdblistApiKeyProvider
 import com.neko.tv.core.mdblist.MdblistDataSource
 import com.neko.tv.core.mdblist.MdblistRatings
+import com.neko.tv.core.mdblist.NoOpMdblistDataSource
 import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
