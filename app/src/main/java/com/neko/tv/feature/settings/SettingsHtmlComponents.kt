@@ -4,6 +4,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -166,7 +167,13 @@ internal fun Modifier.settingsHtmlFocusCard(
     )
     val elev by animateDpAsState(
         targetValue = if (focused && enabled) focusedElevation else 0.dp,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = SettingsHtmlEase),
+        // Focus in: 240ms rise. Focus out: snap to 0dp so the 200ms background fade never lets
+        // the hardware shadow's dark rounded fill show through a transparent card.
+        animationSpec = if (focused && enabled && motion) {
+            tween(durationMillis = 240, easing = SettingsHtmlEase)
+        } else {
+            snap()
+        },
         label = "settingsHtmlElev",
     )
     var result = this

@@ -133,3 +133,9 @@
 - 新增 `res/font/harmonyos_sans_sc_regular.ttf` / `_medium.ttf` / `_bold.ttf`（HarmonyOS Sans SC，原样未修改），`Type.kt` 定义 `HarmonyOsFontFamily` 并应用到 `EmbyTvTypography` 全部角色，`Theme.kt` 同时将 `HarmonyOsFontFamily` 写入 `LocalTextStyle`，覆盖所有未显式指定样式的 `Text`。
 - `TvTextField`、`LoginHtmlStyle` 的输入框样式、`LoginScreen` 的 `LocalTextStyle` 覆盖以及设置页两处 `tnum` 等宽数字样式显式携带 `HarmonyOsFontFamily`，避免 `TextStyle(...)` 替换后回退系统默认字体。
 - HarmonyOS Sans 字体许可全文内置为 `app/src/main/assets/licenses/HARMONYOS_SANS_LICENSE.txt`，设置“开源许可”弹窗四语言文案同步注明 HarmonyOS Sans 及版权归属（© Huawei Device Co., Ltd.）。
+
+## 焦点卡片阴影残影修复（设置/登录/播放页）
+
+- 设置页 `settingsHtmlFocusCard`（`SettingsHtmlComponents.kt` `settingsHtmlElev`）、登录页 `loginHtmlFocusCard`（`LoginHtmlStyle.kt` `loginHtmlElev`）与播放页原型 `PlayerRoundButton`/`PlayerControlButton`/`PanelOptionRow` 的 elevation 统一规则：仅聚焦时用 240ms tween 升起；**失焦当帧 `snap()` 到 `0.dp`**，不再与 200ms 背景淡出同时动画，避免透明/玻璃背景透出 Android 硬件阴影的深色圆角填充（失焦后 100–240ms 的按钮内深色圆角矩形残影）。
+- `LocalTvMotionEnabled=false` 时聚焦升起同样 0ms 立即到位；背景 200ms、缩放 240/200ms、边框/文字颜色、`clip = false`、shape 与 modifier 顺序均保持不变；`PlayerSkipIntroButton` 仍为瞬时 `if (focused) 18dp else 0.dp`。
+- 播放页原型同名规则同样记录于 `docs/player-prototype.md` 的动画/焦点约定章节。

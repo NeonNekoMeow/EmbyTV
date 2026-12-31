@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -237,7 +238,13 @@ internal fun Modifier.loginHtmlFocusCard(
     )
     val elev by animateDpAsState(
         targetValue = if (focused && enabled) focusedElevation else 0.dp,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = LoginHtmlEase),
+        // Focus in: 240ms rise. Focus out: snap elevation to 0 in the same frame so the 200ms
+        // background fade cannot expose the hardware shadow's dark interior fill.
+        animationSpec = if (focused && enabled && motion) {
+            tween(durationMillis = 240, easing = LoginHtmlEase)
+        } else {
+            snap()
+        },
         label = "loginHtmlElev",
     )
     val ring by animateColorAsState(

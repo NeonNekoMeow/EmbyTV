@@ -9,6 +9,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -243,7 +244,13 @@ internal fun PlayerRoundButton(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(24f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        // Shadow rises with the focus card, but drops to 0 in the same frame on blur so the
+        // hardware shadow's dark fill never shows through the fading (transparent) background.
+        animationSpec = if (focused && motion) {
+            tween(240, easing = PlayerProtoEase)
+        } else {
+            snap()
+        },
         label = "roundElev",
     )
     Box(
@@ -309,7 +316,13 @@ internal fun PlayerControlButton(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(30f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        // Blur must snap elevation to 0 immediately (see roundElev): animating it alongside the
+        // 200ms background fade exposes the hardware shadow fill as a dark rounded rectangle.
+        animationSpec = if (focused && motion) {
+            tween(240, easing = PlayerProtoEase)
+        } else {
+            snap()
+        },
         label = "controlElev",
     )
     Box(
@@ -1231,7 +1244,13 @@ private fun PanelOptionRow(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(28f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        // Focused: elevate over 240ms. Blurred: elevation snaps to 0 immediately so the panel
+        // row's fading white background cannot reveal the shadow's dark outline fill.
+        animationSpec = if (focused && motion) {
+            tween(240, easing = PlayerProtoEase)
+        } else {
+            snap()
+        },
         label = "panelOptElev",
     )
     Row(

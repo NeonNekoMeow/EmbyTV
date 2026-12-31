@@ -9,6 +9,7 @@
 - 左右/上/下边距分别取 `max(48dp, 88px*scale)`、`max(32dp, 58px*scale)`、`max(32dp, 56px*scale)`，保证位于 `TvOverscan`（48dp/32dp）以内且不小于原型边距。
 - 根背景纯黑 `#000000`；设计令牌：`#F5F5F7` / `#101014`、白 62%/38%、黑 38%、`#36C95A`、`#FF5A52`/`#D92A22`、缓动 `cubic-bezier(0.22, 0.9, 0.26, 1)`，无蓝色。Compose 无 backdrop-filter，用半透明深色 + 1px 内描边近似，不使用 `RenderEffect`。
 - 所有动画读取 `LocalTvMotionEnabled`：关闭时全部时长 0ms 立即到位；显式 `TextStyle` 均携带 `HarmonyOsFontFamily`，时间/数值使用 `fontFeatureSettings = "tnum"`。
+- **焦点阴影升降规则**：白色焦点卡片的 `.shadow(elevation)` 仅在聚焦时用 240ms 升起（`PlayerRoundButton`/`PlayerControlButton`/`PanelOptionRow` 与设置/登录焦点卡同一规则）；**失焦时 elevation 必须在当帧 `snap()` 到 `0.dp`**，禁止与 200ms 背景淡出做同长度动画，否则透明/玻璃背景会透出硬件阴影的深色圆角填充残影。`clip = false`、圆角 shape 与 modifier 顺序保持不变；`LocalTvMotionEnabled=false` 时升起同样 0ms 立即到位。
 
 ## 2. UI 还原
 
