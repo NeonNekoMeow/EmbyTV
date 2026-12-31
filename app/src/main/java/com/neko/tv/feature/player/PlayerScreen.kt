@@ -55,7 +55,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -157,7 +156,7 @@ fun PlayerScreen(
                 val preference = RefreshRateMode.fromPreference(uiState.refreshRateMode)
                 val modeId = EngineConfigMappers.selectDisplayModeForPreference(
                     candidates = candidates,
-                    preference = preference,
+                    mode = preference,
                     sourceFps = uiState.videoFrameRate,
                 )
                 if (modeId != null) {

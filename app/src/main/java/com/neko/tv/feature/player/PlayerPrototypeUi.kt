@@ -576,7 +576,7 @@ private fun PlayerBottomBar(
             val nowText = buildAnnotatedString {
                 append(prefix)
                 withStyle(
-                    TextStyle(
+                    androidx.compose.ui.text.SpanStyle(
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = HarmonyOsFontFamily,
