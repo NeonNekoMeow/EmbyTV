@@ -88,19 +88,25 @@ class PlayerPrototypeModelsTest {
     }
 
     @Test
-    fun avChoices_sixSpeedsThenTwoResizeModes_withTags() {
-        val state = PlayerUiState(playbackSpeed = 1.5f, resizeMode = VideoResizeMode.ZOOM)
+    fun avChoices_expandedSpeedsAspectsAndResizeModes_withTags() {
+        val state = PlayerUiState(playbackSpeed = 1.5f, resizeMode = VideoResizeMode.ZOOM, videoAspect = "4_3")
         val choices = buildAvChoices(state)
 
-        assertEquals(8, choices.size)
-        assertEquals(listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f), choices.take(6).map { it.speed })
-        assertTrue(choices[4].selected)
-        assertTrue(choices.take(6).all { it.tag == PlayerTrackTag.SPEED })
-        assertEquals(VideoResizeMode.FIT, choices[6].resizeMode)
-        assertFalse(choices[6].selected)
-        assertEquals(VideoResizeMode.ZOOM, choices[7].resizeMode)
-        assertTrue(choices[7].selected)
-        assertTrue(choices.drop(6).all { it.tag == PlayerTrackTag.PICTURE })
+        assertEquals(16, choices.size)
+        assertEquals(
+            listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f),
+            choices.take(10).map { it.speed },
+        )
+        assertTrue(choices[5].selected)
+        assertTrue(choices.take(10).all { it.tag == PlayerTrackTag.SPEED })
+        assertEquals(listOf("auto", "16_9", "4_3", "original"), choices.drop(10).take(4).map { it.aspect })
+        assertTrue(choices[12].selected)
+        assertTrue(choices.drop(10).take(4).all { it.tag == PlayerTrackTag.PICTURE })
+        assertEquals(VideoResizeMode.FIT, choices[14].resizeMode)
+        assertFalse(choices[14].selected)
+        assertEquals(VideoResizeMode.ZOOM, choices[15].resizeMode)
+        assertTrue(choices[15].selected)
+        assertTrue(choices.drop(14).all { it.tag == PlayerTrackTag.PICTURE })
     }
 
     @Test
@@ -108,14 +114,31 @@ class PlayerPrototypeModelsTest {
         val base = PlayerUiState(engineType = PlayerEngineType.MPV, isEpisode = false, chapters = emptyList())
         val baseChoices = buildMoreChoices(base)
         assertEquals(
-            listOf(PlayerMoreKind.INFO, PlayerMoreKind.KERNEL, PlayerMoreKind.EXIT),
+            listOf(
+                PlayerMoreKind.INFO,
+                PlayerMoreKind.KERNEL,
+                PlayerMoreKind.QUALITY,
+                PlayerMoreKind.EXIT,
+            ),
             baseChoices.map { it.kind },
         )
         assertEquals(PlayerMoreRight.Kernel(PlayerEngineType.MPV), baseChoices[1].right)
         assertTrue(baseChoices.last().danger)
 
+        val versions = listOf(
+            com.neko.tv.core.player.PlaybackMediaVersion("v1", "1080p", "mkv", "http://x/v1.mkv"),
+            com.neko.tv.core.player.PlaybackMediaVersion("v2", "720p", "mp4", "http://x/v2.mp4"),
+        )
         val rich = base.copy(
             isEpisode = true,
+            availableVersions = versions,
+            currentMediaSourceId = "v1",
+            episodes = listOf(
+                PlayerEpisode("e1", "One", seasonNumber = 1, episodeNumber = 1),
+                PlayerEpisode("e2", "Two", seasonNumber = 1, episodeNumber = 2),
+                PlayerEpisode("e3", "Three", seasonNumber = 1, episodeNumber = 3),
+            ),
+            currentEpisodeId = "e2",
             chapters = listOf(
                 com.neko.tv.core.detail.ChapterInfo(0L, "Chapter 1"),
                 com.neko.tv.core.detail.ChapterInfo(600_000_000L, "Chapter 2"),
@@ -126,14 +149,27 @@ class PlayerPrototypeModelsTest {
             listOf(
                 PlayerMoreKind.INFO,
                 PlayerMoreKind.KERNEL,
+                PlayerMoreKind.VERSIONS,
+                PlayerMoreKind.QUALITY,
+                PlayerMoreKind.PREVIOUS_EPISODE,
+                PlayerMoreKind.NEXT_EPISODE,
                 PlayerMoreKind.EPISODES,
                 PlayerMoreKind.CHAPTERS,
                 PlayerMoreKind.EXIT,
             ),
             choices.map { it.kind },
         )
-        assertEquals(PlayerMoreRight.CurrentEpisode, choices[2].right)
-        assertEquals(PlayerMoreRight.ChapterCount(2), choices[3].right)
+        assertEquals(PlayerMoreRight.Version("1080p"), choices[2].right)
+        assertEquals(PlayerMoreRight.CurrentEpisode, choices[6].right)
+        assertEquals(PlayerMoreRight.ChapterCount(2), choices[7].right)
+        assertEquals(
+            PlayerEpisode("e1", "One", seasonNumber = 1, episodeNumber = 1),
+            previousEpisodeOf(rich),
+        )
+        assertEquals(
+            PlayerEpisode("e3", "Three", seasonNumber = 1, episodeNumber = 3),
+            nextEpisodeChoiceOf(rich),
+        )
         val shown = moreChoiceWithInfoState(choices, infoOpen = true)
         assertEquals(PlayerMoreRight.InfoVisible(true), shown.first().right)
         assertEquals(PlayerMoreRight.InfoVisible(false), moreChoiceWithInfoState(choices, false).first().right)
@@ -162,6 +198,10 @@ class PlayerPrototypeModelsTest {
             selectedAudioTrack = PlayerTrack(0, 1, "English"),
             selectedSubtitleTrack = PlayerTrack(1, 2, "简体中文", "chi", isExternal = true),
             videoFrameRate = 23.976f,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            videoCodec = "avc1",
+            audioCodec = "eac3",
             positionMs = 65_000L,
             durationMs = 3_480_000L,
             videoSurfaceType = "texture_view",
@@ -173,6 +213,9 @@ class PlayerPrototypeModelsTest {
         assertEquals(PlayerInfoValue.Speed(1.25f), entries.first { it.field == PlayerInfoField.SPEED }.value)
         assertEquals(PlayerInfoValue.Resize(VideoResizeMode.ZOOM), entries.first { it.field == PlayerInfoField.ASPECT }.value)
         assertEquals(PlayerInfoValue.FrameRate(23.976f), entries.first { it.field == PlayerInfoField.FPS }.value)
+        assertEquals(PlayerInfoValue.Resolution(1920, 1080), entries.first { it.field == PlayerInfoField.RESOLUTION }.value)
+        assertEquals(PlayerInfoValue.Codec("avc1"), entries.first { it.field == PlayerInfoField.VIDEO_CODEC }.value)
+        assertEquals(PlayerInfoValue.Codec("eac3"), entries.first { it.field == PlayerInfoField.AUDIO_CODEC }.value)
         assertEquals(PlayerInfoValue.Surface("texture_view"), entries.first { it.field == PlayerInfoField.SURFACE }.value)
         assertEquals(PlayerInfoValue.Refresh("force_60"), entries.first { it.field == PlayerInfoField.REFRESH }.value)
     }
@@ -220,16 +263,29 @@ class PlayerPrototypeModelsTest {
             ),
         )
         assertEquals(
-            listOf("subtitle:3:2", "subtitle:off"),
+            listOf(
+                "subtitle:3:2",
+                "subtitle:off",
+                "sub:delay:minus",
+                "sub:delay:plus",
+                "sub:size:minus",
+                "sub:size:plus",
+                "sub:position",
+                "sub:style",
+            ),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state),
         )
         assertEquals("subtitle:3:2", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state))
         assertEquals(
-            listOf("audio:1:0"),
+            listOf("audio:1:0", "audio:volume:down", "audio:volume:up", "audio:mute"),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, state),
         )
         assertEquals("speed:0.75", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AV, state))
-        assertEquals(8, playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state).size)
+        assertEquals(
+            listOf("av:zoom:minus", "av:zoom:plus"),
+            playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state).takeLast(2),
+        )
+        assertEquals(18, playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state).size)
         assertEquals("more:info", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.MORE, state))
         assertEquals(
             listOf("episode:e1", "episode:e2"),
@@ -242,6 +298,37 @@ class PlayerPrototypeModelsTest {
         )
         assertEquals("chapter:0", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.CHAPTERS, state))
         assertTrue(playerPanelKeys(com.neko.tv.core.player.PlayerMenu.NONE, state).isEmpty())
+        val withVersion = state.copy(
+            availableVersions = listOf(
+                com.neko.tv.core.player.PlaybackMediaVersion("v1", "1080p", "mkv", "http://x/v1.mkv"),
+                com.neko.tv.core.player.PlaybackMediaVersion("v2", "720p", "mp4", "http://x/v2.mp4"),
+            ),
+            currentMediaSourceId = "v2",
+        )
+        assertEquals(
+            listOf("version:v1", "version:v2"),
+            playerPanelKeys(com.neko.tv.core.player.PlayerMenu.VERSIONS, withVersion),
+        )
+        assertEquals(
+            "version:v2",
+            initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.VERSIONS, withVersion),
+        )
+        assertEquals(
+            listOf(
+                "quality:hwdec",
+                "quality:resolution",
+                "quality:buffer",
+                "quality:channels",
+                "quality:passthrough",
+                "quality:night",
+            ),
+            playerPanelKeys(com.neko.tv.core.player.PlayerMenu.QUALITY, state),
+        )
+        val mpv = state.copy(engineType = PlayerEngineType.MPV)
+        assertTrue("sub:ass" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.SUBTITLES, mpv))
+        assertTrue("audio:delay:minus" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, mpv))
+        assertTrue("quality:tonemap" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.QUALITY, mpv))
+        assertFalse("quality:resolution" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.QUALITY, mpv))
     }
 
     @Test

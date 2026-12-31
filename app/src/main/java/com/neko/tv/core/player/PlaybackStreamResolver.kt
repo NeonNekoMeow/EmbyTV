@@ -62,6 +62,40 @@ object PlaybackStreamResolver {
             .filter { it.type.equals("Subtitle", ignoreCase = true) }
             .map { it.toPlaybackStream(serverUrl) }
 
+        // Other server-provided versions from the same PlaybackInfo response whose direct stream
+        // can be constructed locally. Transcode-only entries are intentionally excluded so
+        // switching versions never asks the server to start a transcoding job.
+        val availableVersions = if (errorResponse) {
+            emptyList()
+        } else {
+            sources.mapIndexedNotNull { index, candidate ->
+                val directCandidate = !candidate.directStreamUrl.isNullOrBlank() || candidate.supportsDirectPlay
+                if (!directCandidate) return@mapIndexedNotNull null
+                val candidateUrl = runCatching {
+                    stripSensitiveQuery(
+                        resolveDirectStreamUrl(serverUrl, itemId, candidate, response.playSessionId),
+                    )
+                }.getOrNull() ?: return@mapIndexedNotNull null
+                val candidateAudio = candidate.mediaStreams
+                    .filter { it.type.equals("Audio", ignoreCase = true) }
+                    .map { it.toPlaybackStream(serverUrl) }
+                val candidateSubtitles = candidate.mediaStreams
+                    .filter { it.type.equals("Subtitle", ignoreCase = true) }
+                    .map { it.toPlaybackStream(serverUrl) }
+                PlaybackMediaVersion(
+                    mediaSourceId = candidate.id.takeIf(String::isNotBlank) ?: itemId,
+                    name = candidate.name?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: sourceVersionFallbackName(candidate, index),
+                    container = candidate.container,
+                    streamUrl = candidateUrl,
+                    audioStreams = candidateAudio,
+                    subtitleStreams = candidateSubtitles,
+                    defaultAudioStream = pickDefaultAudio(candidateAudio, candidate),
+                    defaultSubtitleStream = pickDefaultSubtitle(candidateSubtitles, candidate),
+                )
+            }
+        }
+
         return PlaybackSessionPlan(
             itemId = itemId,
             userId = userId,
@@ -86,7 +120,21 @@ object PlaybackStreamResolver {
             } else {
                 source?.let { pickDefaultSubtitle(subtitleStreams, it) }
             },
+            availableSources = availableVersions,
         )
+    }
+
+    private fun sourceVersionFallbackName(source: MediaSourceDto, index: Int): String {
+        val video = source.mediaStreams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
+        val width = video?.width ?: 0
+        val height = video?.height ?: 0
+        val resolution = when {
+            width >= 3840 -> "4K"
+            height >= 1080 -> "1080p"
+            height >= 720 -> "720p"
+            else -> source.container.uppercase().takeIf { it.isNotBlank() }
+        }
+        return listOfNotNull(resolution, "#${index + 1}").joinToString(" ")
     }
 
     fun hasSensitiveQuery(url: String): Boolean =

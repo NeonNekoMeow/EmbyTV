@@ -193,7 +193,6 @@
     <string name="search_error_unknown">搜尋失敗，請稍後重試。</string>
 
     <string name="player_title">正在播放</string>
-    <string name="player_fallback_notice">已切換為伺服器轉碼</string>
     <string name="player_unsupported_ass_hint">目前核心暫不支援 ass/ssa 字幕，可切換為 mpv 播放</string>
     <string name="player_seek_preview">快轉/倒轉預覽</string>
     <string name="player_seek_bar_label">播放進度條，左右方向鍵倒轉或快轉</string>
@@ -236,7 +235,6 @@
     <string name="player_episodes_empty">暫無劇集列表</string>
     <string name="player_chapters_empty">暫無章節</string>
     <string name="player_chapter_unnamed">未命名章節</string>
-    <string name="player_skip_intro">跳過片頭</string>
     <string name="player_next_episode_title">下一集：%1$s</string>
     <string name="player_next_episode_countdown">%1$d 秒後自動播放</string>
     <string name="player_next_episode_play_now">立即播放</string>
@@ -754,4 +752,38 @@
     <string name="settings_toast_api_key_cleared">已清除 %1$s API Key</string>
     <string name="settings_hint_tmdb_key">僅儲存在本機，用於詳情頁中繼資料；留空儲存即清除</string>
     <string name="settings_hint_mdblist_key">僅儲存在本機，用於詳情頁評分；留空儲存即清除</string>
+    <string name="player_panel_versions_title">播放版本</string>
+    <string name="player_panel_version_count">%1$d 個版本</string>
+    <string name="player_panel_quality_title">畫質與解碼</string>
+    <string name="player_panel_quality_subtitle">本機生效，不增加伺服器負擔</string>
+    <string name="player_more_prev_episode">上一集</string>
+    <string name="player_more_next_episode">下一集</string>
+    <string name="player_toast_aspect">畫面比例：%1$s</string>
+    <string name="player_toast_version">已切換到：%1$s</string>
+    <string name="player_toast_current_version">目前使用中：%1$s</string>
+    <string name="player_aspect_auto">自動</string>
+    <string name="player_aspect_16_9">16:9</string>
+    <string name="player_aspect_4_3">4:3</string>
+    <string name="player_aspect_original">原始</string>
+    <string name="player_sub_delay_minus">字幕延遲 −0.1 秒</string>
+    <string name="player_sub_delay_plus">字幕延遲 +0.1 秒</string>
+    <string name="player_sub_size_minus">字幕字號 −10%</string>
+    <string name="player_sub_size_plus">字幕字號 +10%</string>
+    <string name="player_sub_position">字幕位置</string>
+    <string name="player_sub_style">字幕樣式</string>
+    <string name="player_sub_ass">ASS 樣式覆蓋</string>
+    <string name="player_audio_volume_down">音量 −5%</string>
+    <string name="player_audio_volume_up">音量 +5%</string>
+    <string name="player_audio_mute">靜音</string>
+    <string name="player_audio_delay_minus">音訊延遲 −50 ms</string>
+    <string name="player_audio_delay_plus">音訊延遲 +50 ms</string>
+    <string name="player_value_seconds">%1$s 秒</string>
+    <string name="player_value_ms">%1$s ms</string>
+    <string name="player_value_percent">%1$d%%</string>
+    <string name="player_value_muted">已靜音</string>
+    <string name="player_info_resolution">解析度</string>
+    <string name="player_info_video_codec">視訊編碼</string>
+    <string name="player_info_audio_codec">音訊編碼</string>
+    <string name="player_av_zoom_minus">畫面縮放 −5%</string>
+    <string name="player_av_zoom_plus">畫面縮放 +5%</string>
 </resources>

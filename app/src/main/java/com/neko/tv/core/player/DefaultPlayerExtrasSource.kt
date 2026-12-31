@@ -1,29 +1,21 @@
 package com.neko.tv.core.player
 
-import com.neko.tv.core.detail.ChapterInfo
 import com.neko.tv.core.detail.DetailRepository
 import com.neko.tv.core.detail.DetailResult
-import com.neko.tv.core.detail.IntroSegment
-import com.neko.tv.core.network.EmbyApi
-import com.neko.tv.core.network.NetworkRequestLimiter
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.CancellationException
 
 /**
  * Production extras source. Uses DetailRepository's 60s TtlCache for item metadata and the
- * series-wide episode list; `GET MediaSegments/{itemId}` is called at most once per item by the
- * controller's queried-item set. All HTTP calls are gated by [NetworkRequestLimiter].
+ * series-wide episode list; no extra per-playback metadata requests are issued here.
  */
 @Singleton
 class DefaultPlayerExtrasSource @Inject constructor(
     private val detailRepository: DetailRepository,
-    private val api: EmbyApi,
-    private val limiter: NetworkRequestLimiter,
 ) : PlayerExtrasSource {
 
     override suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext? {
@@ -60,27 +52,6 @@ class DefaultPlayerExtrasSource @Inject constructor(
         }
     }
 
-    override suspend fun loadIntroSegment(itemId: String): IntroSegment? {
-        return try {
-            val response = limiter.withPermit { api.getMediaSegments(itemId) }
-            response.items
-                .firstOrNull { segment ->
-                    segment.type.equals("Intro", ignoreCase = true) &&
-                        segment.endTicks > segment.startTicks
-                }
-                ?.let { segment ->
-                    IntroSegment(
-                        startMs = PlaybackTicks.toMs(segment.startTicks),
-                        endMs = PlaybackTicks.toMs(segment.endTicks),
-                    )
-                }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            // 404 / missing endpoint / network failures are silent: feature simply not available.
-            null
-        }
-    }
 }
 
 @Module

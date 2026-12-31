@@ -57,6 +57,9 @@ class Media3PlayerEngine(
     private var lastLoggedPlaybackState: Int = Player.STATE_IDLE
     private var nightCompressor: android.media.audiofx.DynamicsProcessing? = null
     private var nightCompressorSessionId: Int = 0
+    private var currentConfig: EnginePlaybackConfig = playbackConfig
+    private var volumePercent: Int = playbackConfig.defaultVolumePercent.coerceIn(0, 100)
+    private var mutedFlag: Boolean = false
 
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -147,10 +150,12 @@ class Media3PlayerEngine(
         override fun onEvents(player: Player, events: Player.Events) {
             refreshPosition()
             refreshVideoFrameRate()
+            refreshStats()
         }
 
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
             refreshVideoFrameRate()
+            refreshStats()
         }
 
         override fun onCues(cueGroup: CueGroup) {
@@ -220,6 +225,10 @@ class Media3PlayerEngine(
                 subtitleCues = emptyList(),
                 subtitleCuePresentationMs = 0L,
                 videoFrameRate = 0f,
+                videoWidth = 0,
+                videoHeight = 0,
+                videoCodec = null,
+                audioCodec = null,
             )
         }
         player.trackSelectionParameters = buildBaseTrackSelectionParameters()
@@ -248,8 +257,8 @@ class Media3PlayerEngine(
         )
         player.setMediaItem(mediaItem)
         player.seekTo(startPositionMs.coerceAtLeast(0L))
-        // Initial volume comes from the settings snapshot; changed settings apply next session.
-        player.volume = (playbackConfig.defaultVolumePercent / 100f).coerceIn(0f, 1f)
+        // Initial volume comes from the settings snapshot; live volume changes persist here.
+        player.volume = if (mutedFlag) 0f else (volumePercent / 100f).coerceIn(0f, 1f)
         player.prepare()
         startProgressPolling()
         _state.update {
@@ -297,25 +306,43 @@ class Media3PlayerEngine(
         if (!released.get()) player.setPlaybackSpeed(speed)
     }
 
+    override fun setVolumePercent(percent: Int, muted: Boolean) {
+        volumePercent = percent.coerceIn(0, 100)
+        mutedFlag = muted
+        if (!released.get()) {
+            player.volume = if (muted) 0f else (volumePercent / 100f)
+        }
+    }
+
+    override fun applyPlaybackConfig(config: EnginePlaybackConfig) {
+        if (released.get()) return
+        currentConfig = config
+        player.trackSelectionParameters = buildBaseTrackSelectionParameters(config)
+        bindNightCompressor(player.audioSessionId, enabled = config.nightMode)
+    }
+
     /**
      * Base track-selection parameters rebuilt from the current player state so existing
      * overrides survive: settings only add preferred sizes/languages, never wipe overrides.
      */
     private fun buildBaseTrackSelectionParameters(
-        config: EnginePlaybackConfig = playbackConfig,
+        config: EnginePlaybackConfig = currentConfig,
     ): TrackSelectionParameters {
         val builder = player.trackSelectionParameters.buildUpon()
         config.let { cfg ->
             if (cfg.resolution != ResolutionCap.AUTO_4K) {
                 builder.setMaxVideoSize(cfg.resolution.maxWidth, cfg.resolution.maxHeight)
+            } else {
+                builder.clearVideoSizeConstraints()
             }
-            EngineConfigMappers.media3MaxAudioChannels(cfg.audioOutputChannels)?.let {
-                builder.setMaxAudioChannelCount(it)
-            }
+            val maxChannels = EngineConfigMappers.media3MaxAudioChannels(cfg.audioOutputChannels)
+            builder.setMaxAudioChannelCount(maxChannels ?: Int.MAX_VALUE)
             if (cfg.passthroughEnabled) {
                 builder.setPreferredAudioMimeTypes(
                     *EngineConfigMappers.media3PassthroughMimeTypes().toTypedArray(),
                 )
+            } else {
+                builder.setPreferredAudioMimeTypes()
             }
             builder.setAudioOffloadPreferences(
                 androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
@@ -342,7 +369,7 @@ class Media3PlayerEngine(
         val subtitle = state.selectedSubtitleTrack
         DiagnosticLog.i(
             TAG,
-            "Engine ready kernel=Media3 hwDec=${playbackConfig.hwDec.preferenceValue} " +
+            "Engine ready kernel=Media3 hwDec=${currentConfig.hwDec.preferenceValue} " +
                 "audio=${audio?.let { "${it.embyIndex}:${it.language ?: "-"}" } ?: "-"} " +
                 "subtitle=${subtitle?.let { "${it.embyIndex}:${it.language ?: "-"}" } ?: "off"}",
         )
@@ -356,11 +383,36 @@ class Media3PlayerEngine(
         }
     }
 
+    private fun refreshStats() {
+        if (released.get()) return
+        val video = runCatching { player.videoFormat }.getOrNull()
+        val audio = runCatching { player.audioFormat }.getOrNull()
+        val width = video?.width?.takeIf { it > 0 } ?: 0
+        val height = video?.height?.takeIf { it > 0 } ?: 0
+        val videoCodec = video?.codecs?.takeIf { it.isNotBlank() }
+            ?: video?.sampleMimeType?.substringAfter('/', "").takeIf { it.isNotBlank() }
+        val audioCodec = audio?.codecs?.takeIf { it.isNotBlank() }
+            ?: audio?.sampleMimeType?.substringAfter('/', "").takeIf { it.isNotBlank() }
+        val current = _state.value
+        if (current.videoWidth != width || current.videoHeight != height ||
+            current.videoCodec != videoCodec || current.audioCodec != audioCodec
+        ) {
+            _state.update {
+                it.copy(
+                    videoWidth = width,
+                    videoHeight = height,
+                    videoCodec = videoCodec,
+                    audioCodec = audioCodec,
+                )
+            }
+        }
+    }
+
     /**
      * Night-mode dynamics compression via DynamicsProcessing MBC (API 28+; the platform has no
      * public Compressor API); failures are logged as class name only. Rebinds on session change.
      */
-    private fun bindNightCompressor(audioSessionId: Int, enabled: Boolean = playbackConfig.nightMode) {
+    private fun bindNightCompressor(audioSessionId: Int, enabled: Boolean = currentConfig.nightMode) {
         if (android.os.Build.VERSION.SDK_INT < 28) return
         runCatching {
             val sessionChanged = audioSessionId != nightCompressorSessionId

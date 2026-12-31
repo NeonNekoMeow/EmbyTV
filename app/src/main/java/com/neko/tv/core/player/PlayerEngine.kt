@@ -20,6 +20,11 @@ data class PlayerEngineState(
     val subtitleCues: List<SubtitleCue> = emptyList(),
     /** Presentation time of the latest cue group in stream milliseconds (0 when unknown). */
     val subtitleCuePresentationMs: Long = 0L,
+    // Real engine-decoded video/audio statistics (0/null when unavailable; never fabricated).
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoCodec: String? = null,
+    val audioCodec: String? = null,
 )
 
 /** Local picture scaling mode; never triggers network traffic. */
@@ -44,6 +49,9 @@ interface PlayerEngine {
     fun selectSubtitleTrack(track: PlayerTrack?)
     fun setPlaybackSpeed(speed: Float) {}
     fun setResizeMode(mode: VideoResizeMode) {}
+    fun setVolumePercent(percent: Int, muted: Boolean) {}
+    /** Applies live-configurable options to the running engine (never restarts the stream). */
+    fun applyPlaybackConfig(config: EnginePlaybackConfig) {}
 
     fun release()
 }

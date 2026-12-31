@@ -2,7 +2,6 @@ package com.neko.tv.core.player
 
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.detail.ChapterInfo
-import com.neko.tv.core.detail.IntroSegment
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.SubtitlePreference
 import java.util.concurrent.TimeUnit
@@ -23,7 +22,6 @@ import org.junit.Test
 /** Fake extras source with request counters and a delay gate for deterministic virtual-time tests. */
 class FakePlayerExtrasSource(
     private val episodesBySeries: Map<String, List<PlayerEpisode>> = emptyMap(),
-    private val introByItem: Map<String, IntroSegment> = emptyMap(),
     private val episodeItems: Set<String> = emptySet(),
     private val seriesByItem: Map<String, String> = emptyMap(),
     private val seriesName: String = "测试剧",
@@ -31,7 +29,6 @@ class FakePlayerExtrasSource(
     private val fetchDelayMs: Long = 0L,
 ) : PlayerExtrasSource {
     val seriesEpisodesRequests = mutableListOf<String>()
-    val introRequests = mutableListOf<String>()
     val itemContextRequests = mutableListOf<String>()
 
     override suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext? {
@@ -52,11 +49,6 @@ class FakePlayerExtrasSource(
         seriesEpisodesRequests += seriesId
         if (fetchDelayMs > 0L) delay(fetchDelayMs)
         return episodesBySeries[seriesId].orEmpty()
-    }
-
-    override suspend fun loadIntroSegment(itemId: String): IntroSegment? {
-        introRequests += itemId
-        return introByItem[itemId]
     }
 }
 
@@ -126,7 +118,6 @@ class PlaybackEnhancementsTest {
             val extras = FakePlayerExtrasSource(
                 episodesBySeries = mapOf("series-1" to episodes),
                 episodeItems = episodes.map { it.id }.toSet(),
-                introByItem = mapOf("ep-1" to IntroSegment(startMs = 10_000L, endMs = 70_000L)),
             )
             controller = createController(
                 scope = this,
@@ -141,7 +132,6 @@ class PlaybackEnhancementsTest {
 
             assertEquals(1, extras.seriesEpisodesRequests.size)
             assertEquals(1, extras.itemContextRequests.size)
-            assertEquals(1, extras.introRequests.size)
 
             val engine = factory.latest()
             var nearEndShown = false
@@ -172,52 +162,9 @@ class PlaybackEnhancementsTest {
                 extras.seriesEpisodesRequests.size <= 1,
             )
             assertEquals(1, extras.itemContextRequests.size)
-            assertEquals(1, extras.introRequests.size)
-            // Chapters/intro data was discovered from the single item context / segment request.
-            assertNotNull(controller.state.value.introSegment)
             controller.stopAndRelease()
             waitFor("Stopped") { repository.stoppedRequests.size == 1 }
         }
-
-    @Test
-    fun introSkipButton_visibleInsideSegment_andSeeksToEndWithoutRefetching() = runTest {
-        val extras = FakePlayerExtrasSource(
-            episodesBySeries = mapOf("series-1" to listOf(PlayerEpisode("ep-1", "第 1 集", seasonNumber = 1, episodeNumber = 1))),
-            episodeItems = setOf("ep-1"),
-            introByItem = mapOf("ep-1" to IntroSegment(startMs = 10_000L, endMs = 70_000L)),
-        )
-        controller = createController(scope = this, extrasSource = extras)
-        controller.start("ep-1", null, "第 1 集", "user-1")
-        waitFor("intro loaded") { controller.state.value.introSegment != null }
-        val engine = factory.latest()
-
-        // Before segment start: hidden.
-        engine.setPosition(5_000L)
-        runCurrent()
-        assertFalse(controller.state.value.showSkipIntro)
-
-        // Inside segment with > 5s remaining: visible.
-        engine.setPosition(20_000L)
-        runCurrent()
-        assertTrue(controller.state.value.showSkipIntro)
-
-        // Within last 5 seconds of the segment: hidden.
-        engine.setPosition(67_000L)
-        runCurrent()
-        assertFalse(controller.state.value.showSkipIntro)
-
-        engine.setPosition(25_000L)
-        runCurrent()
-        assertTrue(controller.state.value.showSkipIntro)
-
-        controller.seekTo(controller.state.value.introSegment!!.endMs)
-        runCurrent()
-        assertEquals(listOf(70_000L), engine.seekCalls)
-        assertEquals(1, extras.introRequests.size)
-        assertEquals(1, repository.playbackInfoRequests.size)
-        controller.stopAndRelease()
-        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
-    }
 
     @Test
     fun chapters_areExposedFromItemContext_andSeekLocallyWithZeroRequests() = runTest {
@@ -662,60 +609,202 @@ class PlaybackEnhancementsTest {
     // ---------------------------------------------------------------------------------------
 
     @Test
-    fun directPlayFallback_reusesPlaySession_suppressesProgressDuringReload_resumesFromPosition() =
-        runTest {
-            controller = createController(scope = this, defaultEngine = PlayerEngineType.MEDIA3)
-            controller.start("item-1", null, "电影", "user-1")
-            waitFor("initial direct plan") { controller.state.value.plan?.isDirectPlay == true }
-            val engine = factory.latest()
-            engine.setPosition(123_000L)
-            runCurrent()
-            val progressBeforeFallback = repository.progressEvents.size
+    fun directPlayFailure_entersError_noTranscodeAndManualRetryIsSingleFlight() = runTest {
+        controller = createController(scope = this, defaultEngine = PlayerEngineType.MEDIA3)
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial direct plan") { controller.state.value.plan?.isDirectPlay == true }
+        val engine = factory.latest()
+        engine.setPosition(123_000L)
+        runCurrent()
 
-            // Engine temporarily not ready while reloading; timeupdate loop must skip posts.
-            engine.setReady(false)
-            factory.latest().emitError()
-            waitFor("transcode fallback plan") { controller.state.value.plan?.isDirectPlay == false }
-            runCurrent()
-
-            assertEquals(2, repository.playbackInfoRequests.size)
-            assertEquals(false, repository.directPlayFlags[1])
-            assertTrue(controller.state.value.fallbackNoticeActive)
-            assertEquals(1, factory.activeCount())
-            // Same stream URL reloaded into the existing engine from the saved position.
-            assertEquals(123_000L, engine.prepareCalls.last().second)
-            // Playing was not duplicated by the reload.
-            assertEquals(1, repository.playingRequests.size)
-            // No intermediate 0ms Progress posted during the reload.
-            val duringReload = repository.progressPositions.drop(progressBeforeFallback)
-            assertTrue(
-                "reload must not post 0ms progress, was $duringReload",
-                duringReload.none { it == 0L },
-            )
-
-            // Second failure enters the full-screen error state; manual retry is required.
-            factory.latest().emitError()
-            waitFor("terminal error") {
-                controller.state.value.error == PlayerErrorKind.PLAYBACK_FAILED
-            }
-            assertEquals(2, repository.playbackInfoRequests.size)
-
-            // Rapid retry clicks: only one PlaybackInfo round is started.
-            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-            repository.fetchPlanGate = { gate.await() }
-            repeat(5) { controller.retry() }
-            runCurrent()
-            assertTrue(controller.state.value.isPreparing)
-            gate.complete(Unit)
-            waitFor("retry recovered") {
-                controller.state.value.error == null && controller.state.value.plan != null
-            }
-            runCurrent()
-            assertEquals(3, repository.playbackInfoRequests.size)
-            controller.stopAndRelease()
-            waitFor("Stopped") { repository.stoppedRequests.size >= 1 }
-            assertTrue(repository.stoppedRequests.size <= 3)
+        engine.setReady(false)
+        engine.emitError()
+        waitFor("terminal error without server transcode") {
+            controller.state.value.error == PlayerErrorKind.PLAYBACK_FAILED
         }
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(listOf(true), repository.directPlayFlags)
+        assertEquals(1, repository.playingRequests.size)
+        assertEquals(1, factory.activeCount())
+        assertFalse(controller.state.value.isReloadingStream)
+
+        // Rapid manual retry clicks: only one new PlaybackInfo round is started.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        repository.fetchPlanGate = { gate.await() }
+        repeat(5) { controller.retry() }
+        runCurrent()
+        assertTrue(controller.state.value.isPreparing)
+        gate.complete(Unit)
+        waitFor("retry recovered") {
+            controller.state.value.error == null && controller.state.value.plan != null
+        }
+        runCurrent()
+        assertEquals(2, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.isNotEmpty() }
+    }
+
+    @Test
+    fun liveLocalAdjustments_zeroNetwork_andApplyToEngine() = runTest {
+        controller = createController(scope = this)
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        val engine = factory.latest()
+
+        controller.setVolumePercent(65)
+        controller.adjustVolume(5)
+        controller.toggleMute()
+        assertEquals(70, controller.state.value.volumePercent)
+        assertTrue(controller.state.value.muted)
+        assertEquals(70 to true, engine.volumeCalls.last())
+
+        controller.adjustSubtitleDelay(3)
+        controller.adjustSubtitleSize(20)
+        controller.toggleSubtitlePosition()
+        controller.cycleSubtitleStyle()
+        controller.cycleAssOverride()
+        controller.adjustAudioDelay(100)
+        controller.setAspect("16_9")
+        controller.setZoomPercent(110)
+        runCurrent()
+
+        val state = controller.state.value
+        assertEquals(3, state.subtitleDelayTenths)
+        assertEquals(120, state.subtitleSizePercent)
+        assertEquals("top", state.subtitlePosition)
+        assertEquals("outline", state.subtitleStyle)
+        assertEquals("scale", state.assOverride)
+        assertEquals(100, state.audioDelayMs)
+        assertEquals("16_9", state.videoAspect)
+        assertEquals(110, state.videoZoomPercent)
+        val cfg = engine.configCalls.last()
+        assertEquals(3, cfg.subtitleDelayTenths)
+        assertEquals(120, cfg.subtitleSizePercent)
+        assertEquals("top", cfg.subtitlePosition.preferenceValue)
+        assertEquals("outline", cfg.subtitleStyle.preferenceValue)
+        assertEquals("scale", cfg.assOverride.preferenceValue)
+        assertEquals(100, cfg.audioDelayMs)
+        assertEquals("16_9", cfg.aspect.preferenceValue)
+        assertEquals(110, cfg.zoomPercent)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun localVersionSwitch_reusesPlan_zeroPlaybackInfoAndSinglePlaying() = runTest {
+        controller = createController(scope = this, directPlayRepository = true)
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial direct plan") { controller.state.value.plan?.isDirectPlay == true }
+        val engine = factory.latest()
+        engine.setPosition(42_000L)
+        runCurrent()
+        assertEquals(2, controller.state.value.plan!!.availableSources.size)
+
+        controller.selectMediaSource("source-2")
+        waitFor("version switched") {
+            controller.state.value.plan?.mediaSourceId == "source-2" &&
+                !controller.state.value.isReloadingStream
+        }
+        runCurrent()
+
+        assertEquals("source-2", controller.state.value.mediaSourceId)
+        assertTrue(controller.state.value.plan?.isDirectPlay == true)
+        assertTrue(engine.prepareCalls.last().first.contains("stream.mp4"))
+        assertEquals(42_000L, engine.prepareCalls.last().second)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+        assertEquals(1, factory.created.size)
+
+        // Selecting the current or an unknown version is a no-op.
+        controller.selectMediaSource("source-2")
+        controller.selectMediaSource("missing")
+        runCurrent()
+        assertEquals(2, engine.prepareCalls.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun localQualityChanges_applyLiveOrRebuildWithoutPlaybackInfo() = runTest {
+        controller = createController(scope = this)
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        val first = factory.latest()
+
+        controller.cycleResolution()
+        controller.togglePassthrough()
+        controller.toggleNightMode()
+        runCurrent()
+        assertEquals("p1080", controller.state.value.resolutionPreference)
+        assertFalse(controller.state.value.passthroughEnabled)
+        assertTrue(controller.state.value.nightMode)
+        assertEquals("p1080", first.configCalls.last().resolution.preferenceValue)
+        assertFalse(first.configCalls.last().passthroughEnabled)
+        assertTrue(first.configCalls.last().nightMode)
+        assertEquals(1, factory.created.size)
+        assertEquals(1, repository.playbackInfoRequests.size)
+
+        controller.cycleBufferStrategy()
+        waitFor("buffer rebuild") {
+            factory.created.size == 2 && !controller.state.value.isSwitchingEngine
+        }
+        assertEquals("smooth", controller.state.value.bufferStrategyPreference)
+        assertEquals("smooth", factory.configs.last().bufferStrategy.preferenceValue)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+        assertEquals(0, repository.stoppedRequests.size)
+
+        controller.cycleHwDec()
+        waitFor("hwdec rebuild") {
+            factory.created.size == 3 && !controller.state.value.isSwitchingEngine
+        }
+        assertEquals("force_hw", controller.state.value.hwDecPreference)
+        assertEquals("force_hw", factory.configs.last().hwDec.preferenceValue)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+        assertEquals(1, factory.activeCount())
+
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun previousAndNextEpisode_useLocalEpisodeList() = runTest {
+        val extras = FakePlayerExtrasSource(
+            episodesBySeries = mapOf(
+                "series-1" to listOf(
+                    PlayerEpisode("ep-1", "Ep 1", seasonNumber = 1, episodeNumber = 1),
+                    PlayerEpisode("ep-2", "Ep 2", seasonNumber = 1, episodeNumber = 2),
+                    PlayerEpisode("ep-3", "Ep 3", seasonNumber = 1, episodeNumber = 3),
+                ),
+            ),
+            episodeItems = setOf("ep-1", "ep-2", "ep-3"),
+        )
+        controller = createController(scope = this, extrasSource = extras)
+        controller.start("ep-2", null, "Ep 2", "user-1")
+        waitFor("episodes loaded") {
+            controller.state.value.plan?.itemId == "ep-2" &&
+                controller.state.value.episodes.size == 3
+        }
+        runCurrent()
+
+        controller.playPreviousEpisode()
+        waitFor("switched to ep-1") {
+            controller.state.value.plan?.itemId == "ep-1" &&
+                !controller.state.value.isEpisodeSwitching
+        }
+        controller.playNextEpisode()
+        waitFor("switched back to ep-2") {
+            controller.state.value.plan?.itemId == "ep-2" &&
+                !controller.state.value.isEpisodeSwitching
+        }
+        runCurrent()
+        assertEquals(listOf("ep-2", "ep-1", "ep-2"), repository.playingRequests.map { it.itemId })
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size >= 2 }
+    }
 
     @Test
     fun speedAndResize_areLocalOnly_zeroNetwork() = runTest {
@@ -807,42 +896,37 @@ class PlaybackEnhancementsTest {
     }
 
     /**
-     * Stage 6 AUTO-kernel rule: with kernel=AUTO, after the DirectPlay→transcode fallback is
-     * exhausted the controller switches to mpv exactly once (0 extra PlaybackInfo/Playing) and
-     * only shows the terminal error when mpv also fails or the fallback was already used.
+     * Stage 6 AUTO-kernel rule: with kernel=AUTO, a Media3 failure switches to mpv exactly once
+     * locally (reusing the same plan, 0 extra PlaybackInfo/Playing, never server transcoding).
      */
     @Test
-    fun autoKernel_media3TranscodeExhausted_fallsBackToMpvOnceThenErrors() = runTest {
+    fun autoKernel_media3Failure_fallsBackToMpvOnceWithoutServerTranscode_thenErrors() = runTest {
         controller = createController(
             scope = this,
             settings = AppSettings(kernel = com.neko.tv.core.settings.KernelPreference.AUTO),
         )
-        controller.start("item-1", null, "电影", "user-1")
+        controller.start("item-1", null, "Movie", "user-1")
         waitFor("initial direct plan") { controller.state.value.plan?.isDirectPlay == true }
         assertEquals(PlayerEngineType.MEDIA3, factory.latest().type)
 
-        // First failure: DirectPlay -> transcode (same kernel).
-        factory.latest().emitError()
-        waitFor("transcode plan") { controller.state.value.plan?.isDirectPlay == false }
-        waitFor("transcode reload settled") { !controller.state.value.isReloadingStream }
-        assertEquals(2, repository.playbackInfoRequests.size)
-
-        // Second failure: AUTO one-shot mpv fallback, reusing the plan (no new PlaybackInfo).
         factory.latest().emitError()
         waitFor("mpv engine created") {
             factory.latest().type == PlayerEngineType.MPV && !controller.state.value.isSwitchingEngine
         }
         runCurrent()
-        assertEquals(2, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playbackInfoRequests.size)
         assertEquals(1, repository.playingRequests.size)
+        assertEquals(true, controller.state.value.plan?.isDirectPlay)
+        assertEquals(1, factory.activeCount())
 
-        // mpv failing too -> terminal error; the mpv fallback is never retried.
+        // mpv failing too -> terminal error; the fallback is never retried.
         factory.latest().emitError()
         waitFor("terminal error") {
             controller.state.value.error == PlayerErrorKind.PLAYBACK_FAILED
         }
-        assertEquals(2, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
         controller.stopAndRelease()
-        waitFor("Stopped") { repository.stoppedRequests.size >= 1 }
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
     }
 }

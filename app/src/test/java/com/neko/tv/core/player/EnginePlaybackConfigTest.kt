@@ -52,7 +52,6 @@ class EnginePlaybackConfigTest {
             mpvMotionInterpolation = true,
             defaultSpeed = 1.25f,
             seekStepSeconds = 15,
-            skipIntroThresholdSeconds = 45,
         )
 
         val media3 = EnginePlaybackConfig.from(settings, PlayerEngineType.MEDIA3)
@@ -88,7 +87,6 @@ class EnginePlaybackConfigTest {
         assertTrue(media3.mpvMotionInterpolation)
         assertEquals(1.25f, media3.defaultSpeed, 0.0001f)
         assertEquals(15, media3.seekStepSeconds)
-        assertEquals(45, media3.skipIntroThresholdSeconds)
 
         val mpv = EnginePlaybackConfig.from(settings, PlayerEngineType.MPV)
         assertFalse(mpv.passthroughEnabled)

@@ -165,12 +165,6 @@ data class ChapterInfo(
     val startMs: Long get() = startPositionTicks / 10_000L
 }
 
-/** One Intro media segment mapped from `GET MediaSegments/{itemId}`. */
-data class IntroSegment(
-    val startMs: Long,
-    val endMs: Long,
-)
-
 enum class DetailLoadError {
     Timeout,
     Unreachable,

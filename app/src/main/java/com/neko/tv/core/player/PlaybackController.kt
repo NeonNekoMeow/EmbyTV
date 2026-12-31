@@ -3,11 +3,20 @@ package com.neko.tv.core.player
 import android.view.Surface
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.detail.ChapterInfo
-import com.neko.tv.core.detail.IntroSegment
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.settings.AppSettings
+import com.neko.tv.core.settings.AspectSetting
+import com.neko.tv.core.settings.AssOverrideMode
+import com.neko.tv.core.settings.AudioOutputChannels
+import com.neko.tv.core.settings.BufferStrategy
+import com.neko.tv.core.settings.HwDecMode
 import com.neko.tv.core.settings.KernelPreference
+import com.neko.tv.core.settings.MpvScaleAlgorithm
+import com.neko.tv.core.settings.MpvTonemapMode
+import com.neko.tv.core.settings.ResolutionCap
+import com.neko.tv.core.settings.SubtitlePositionMode
 import com.neko.tv.core.settings.SubtitlePreference
+import com.neko.tv.core.settings.SubtitleStyleMode
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +59,8 @@ enum class PlayerMenu {
     AUDIO,
     AV,
     MORE,
+    VERSIONS,
+    QUALITY,
 }
 
 /** Immutable session state consumed by PlayerViewModel / PlayerScreen. */
@@ -69,8 +80,6 @@ data class PlayerSessionState(
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
     val isSwitchingEngine: Boolean = false,
-    val transcodeFallbackUsed: Boolean = false,
-    val fallbackNoticeActive: Boolean = false,
     val error: PlayerErrorKind? = null,
     val audioTracks: List<PlayerTrack> = emptyList(),
     val subtitleTracks: List<PlayerTrack> = emptyList(),
@@ -93,8 +102,6 @@ data class PlayerSessionState(
     val episodesLoading: Boolean = false,
     val nextEpisode: PlayerEpisode? = null,
     val nextEpisodePrompt: NextEpisodePrompt? = null,
-    val introSegment: IntroSegment? = null,
-    val showSkipIntro: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---
     val seekStepMs: Long = 10_000L,
@@ -111,6 +118,23 @@ data class PlayerSessionState(
     val assOverride: String = "no",
     val videoAspect: String = "auto",
     val videoZoomPercent: Int = 100,
+    // --- Live local controls (never trigger PlaybackInfo or server transcoding) ---
+    val volumePercent: Int = 80,
+    val muted: Boolean = false,
+    val audioDelayMs: Int = 0,
+    val hwDecPreference: String = "auto",
+    val resolutionPreference: String = "auto_4k",
+    val bufferStrategyPreference: String = "balanced",
+    val mpvTonemapPreference: String = "auto",
+    val mpvScalePreference: String = "lanczos",
+    val audioChannelsPreference: String = "auto",
+    val passthroughEnabled: Boolean = false,
+    val nightMode: Boolean = false,
+    // Real engine statistics (0/null when unavailable).
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoCodec: String? = null,
+    val audioCodec: String? = null,
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
 }
@@ -122,9 +146,10 @@ data class NextEpisodePrompt(
 )
 
 /**
- * Owns all playback orchestration: engine lifecycle, PlaybackInfo throttling, DirectPlay fallback,
- * manual engine switching, local/transcode track switching, episode playback, intro segments,
- * seek debouncing, progress reporting and Activity lifecycle hooks.
+ * Owns all playback orchestration: engine lifecycle, one-shot PlaybackInfo throttling,
+ * manual/local engine switching, local/transcode track switching, local media-source/version
+ * switching, live local A/V adjustments, episode playback, seek debouncing, progress reporting
+ * and Activity lifecycle hooks. DirectPlay failures never request server transcoding.
  */
 class PlaybackController(
     private val repository: PlaybackRepository,
@@ -159,19 +184,16 @@ class PlaybackController(
     private var engineStateJob: Job? = null
     private var engineErrorJob: Job? = null
     private var seekDebouncer: SeekDebouncer? = null
-    private var fallbackPolicy = DirectPlayFallbackPolicy()
     private var surface: Surface? = null
     private var currentRequest: PlaybackRequest? = null
     private var playingRequested: Boolean = false
     private var wasPlayingBeforeBackground: Boolean = false
-    private var fallbackNoticeExpiresAt: Long = 0L
     private var destroyed: Boolean = false
     private var preparingFreshSession: Boolean = false
 
     // One-shot per-item / per-session guards (never reset by seek or ordinary panel actions).
     private var itemContextLoadedFor: String? = null
     private val seriesEpisodesRequestedIds = HashSet<String>()
-    private val mediaSegmentsQueriedIds = HashSet<String>()
     private var nextEpisodeCheckedFor: String? = null
     private var nextEpisodePromptDismissedFor: String? = null
     private var nextEpisodePromptFor: String? = null
@@ -191,7 +213,6 @@ class PlaybackController(
     private var settingsSnapshotForSession: Boolean = false
     private var isForeground: Boolean = true
     private var resumePlayAfterSurfaceAttach: Boolean = false
-    private val autoSkippedIntros = HashSet<String>()
     private var autoMpvFallbackUsed: Boolean = false
 
     // Pending local selection applied as soon as the engine publishes its track list.
@@ -239,14 +260,12 @@ class PlaybackController(
         currentRequest = request
         if (userId.isNotBlank()) currentUserId = userId
         destroyed = false
-        fallbackPolicy = DirectPlayFallbackPolicy()
         playingRequested = false
         resetPerItemPlaybackState()
         retryInFlight.set(false)
         hasPreferredSubtitleSelection = false
         preferredSubtitleEmbyIndex = null
         sessionSeriesId = null
-        autoSkippedIntros.clear()
         autoMpvFallbackUsed = false
         resumePlayAfterSurfaceAttach = false
         isForeground = true
@@ -270,12 +289,8 @@ class PlaybackController(
                 playbackSpeed = settingsCache.defaultSpeed,
                 seekPreviewMs = null,
                 error = null,
-                fallbackNoticeActive = false,
-                transcodeFallbackUsed = false,
                 nextEpisodePrompt = null,
                 nextEpisode = null,
-                showSkipIntro = false,
-                introSegment = null,
                 chapters = emptyList(),
                 openMenu = PlayerMenu.NONE,
                 isEpisode = false,
@@ -311,7 +326,7 @@ class PlaybackController(
         pendingSubtitleEmbyIndex = null
     }
 
-    /** Requests exactly one PlaybackInfo (plus at most one transcode fallback), never on seek. */
+    /** Requests exactly one PlaybackInfo per real session/episode start; never on seek. */
     private fun prepare(
         enableDirectPlay: Boolean,
         resumePositionMs: Long = 0L,
@@ -331,7 +346,7 @@ class PlaybackController(
         prepareJob?.cancel()
         val seq = prepareSeq.incrementAndGet()
         val isReload = !newSession && _state.value.plan != null
-        // Reloads (direct-play fallback, transcode track reload, retry) preserve the paused state;
+        // Reloads (transcode track reload, local config rebuild) preserve the paused state;
         // a fresh session/episode always starts playback.
         val shouldPlayAfterPrepare = if (isReload) {
             _state.value.isPlaying || playingRequested
@@ -352,9 +367,10 @@ class PlaybackController(
                         settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
                         settingsSnapshotForSession = true
                     }
-                    autoSkippedIntros.clear()
-                    _state.update {
-                        it.copy(
+                    _state.update { current ->
+                        val engineType = current.engineType
+                        val cfg = EnginePlaybackConfig.from(settingsCache, engineType)
+                        current.copy(
                             videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
                             refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
                             subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
@@ -366,6 +382,17 @@ class PlaybackController(
                             videoZoomPercent = settingsCache.zoomPercent,
                             seekStepMs = settingsCache.seekStepSeconds * 1000L,
                             playbackSpeed = settingsCache.defaultSpeed,
+                            volumePercent = settingsCache.defaultVolumePercent,
+                            muted = false,
+                            audioDelayMs = settingsCache.audioDelayMs,
+                            hwDecPreference = settingsCache.hwDec.preferenceValue,
+                            resolutionPreference = settingsCache.resolution.preferenceValue,
+                            bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
+                            mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
+                            mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
+                            audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
+                            passthroughEnabled = cfg.passthroughEnabled,
+                            nightMode = settingsCache.nightMode,
                         )
                     }
                 }
@@ -406,7 +433,6 @@ class PlaybackController(
                         plan = plan,
                         isPreparing = false,
                         isReloadingStream = isReload,
-                        transcodeFallbackUsed = fallbackPolicy.isUsed,
                         seekStepMs = settingsCache.seekStepSeconds * 1000L,
                         unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
                             engineType = engineType,
@@ -431,6 +457,7 @@ class PlaybackController(
                 if (seq != prepareSeq.get() || destroyed) return@launch
                 surface?.let(targetEngine::attachSurface)
                 targetEngine.prepare(plan, resumePositionMs)
+                targetEngine.setVolumePercent(_state.value.volumePercent, _state.value.muted)
                 if (shouldPlayAfterPrepare) {
                     playingRequested = true
                     targetEngine.play()
@@ -560,7 +587,6 @@ class PlaybackController(
     private fun onNewItemPlanReady(itemId: String) {
         _state.update { it.copy(currentEpisodeId = itemId) }
         loadItemContextOnce(itemId)
-        loadMediaSegmentsOnce(itemId)
     }
 
     private suspend fun ensureEngineLocked(type: PlayerEngineType): PlayerEngine {
@@ -572,6 +598,7 @@ class PlaybackController(
         bindEngine(created)
         created.setPlaybackSpeed(_state.value.playbackSpeed)
         created.setResizeMode(_state.value.resizeMode)
+        created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
         return created
     }
 
@@ -600,14 +627,16 @@ class PlaybackController(
                         subtitleCues = snapshot.subtitleCues,
                         subtitleCuePresentationMs = snapshot.subtitleCuePresentationMs,
                         videoFrameRate = snapshot.videoFrameRate,
+                        videoWidth = snapshot.videoWidth,
+                        videoHeight = snapshot.videoHeight,
+                        videoCodec = snapshot.videoCodec,
+                        audioCodec = snapshot.audioCodec,
                     )
                 }
                 if (stoppedPlaying) freezeNextEpisodeCountdown()
                 if (becamePlaying) resumeNextEpisodeCountdownIfNeeded()
                 if (snapshot.isReady) {
                     applyPendingSelections(created, snapshot)
-                    evaluateIntroVisibility()
-                    maybeAutoSkipIntro()
                 }
                 onPositionOrStateChanged(previousSnapshot, snapshot)
                 previousSnapshot = snapshot
@@ -618,25 +647,6 @@ class PlaybackController(
                 if (engine === created) onEngineError(error)
             }
         }
-    }
-
-    /**
-     * Auto skip intro: pure in-memory decision over the resolved segment; the seek goes through
-     * the ordinary local seek channel, so zero PlaybackInfo calls are involved. `0` disables it.
-     */
-    private fun maybeAutoSkipIntro() {
-        val state = _state.value
-        val segment = state.introSegment ?: return
-        val threshold = settingsCache.skipIntroThresholdSeconds
-        if (threshold <= 0) return
-        val lengthMs = segment.endMs - segment.startMs
-        if (lengthMs <= 0L || lengthMs > threshold * 1000L) return
-        val position = state.positionMs
-        if (position < segment.startMs || position >= segment.endMs - INTRO_MIN_REMAINING_MS) return
-        val key = "${state.itemId}:${segment.startMs}"
-        if (!autoSkippedIntros.add(key)) return
-        DiagnosticLog.i(TAG, "Auto skip intro at ${position}ms -> ${segment.endMs}ms")
-        seekTo(segment.endMs)
     }
 
     private fun applyPendingSelections(engine: PlayerEngine, snapshot: PlayerEngineState) {
@@ -673,21 +683,10 @@ class PlaybackController(
         }
     }
 
-    private fun evaluateIntroVisibility() {
-        val state = _state.value
-        val segment = state.introSegment ?: return
-        val position = state.positionMs
-        val visible = position >= segment.startMs && position < segment.endMs - INTRO_MIN_REMAINING_MS
-        if (visible != state.showSkipIntro) {
-            _state.update { it.copy(showSkipIntro = visible) }
-        }
-    }
-
     /** Pure-memory checks driven by engine updates; never issues a next-episode network call. */
     private fun onPositionOrStateChanged(previous: PlayerEngineState, snapshot: PlayerEngineState) {
         val state = _state.value
         if (state.isPreparing || state.isEpisodeSwitching) return
-        evaluateIntroVisibility()
         val duration = snapshot.durationMs
         val position = snapshot.positionMs
         val next = state.nextEpisode
@@ -910,18 +909,6 @@ class PlaybackController(
         _state.update { it.copy(nextEpisode = next) }
     }
 
-    /** MediaSegments/{itemId}: queried once per item per session; 404/errors silently ignored. */
-    private fun loadMediaSegmentsOnce(itemId: String) {
-        if (itemId in mediaSegmentsQueriedIds) return
-        mediaSegmentsQueriedIds += itemId
-        scope.launch {
-            val segment = extrasSource.loadIntroSegment(itemId) ?: return@launch
-            if (_state.value.currentEpisodeId != itemId) return@launch
-            _state.update { it.copy(introSegment = segment) }
-            evaluateIntroVisibility()
-        }
-    }
-
     private fun errorKindForEngineReason(reason: PlayerEngineErrorReason): PlayerErrorKind = when (reason) {
         PlayerEngineErrorReason.GENERIC, PlayerEngineErrorReason.SHUTDOWN -> PlayerErrorKind.PLAYBACK_FAILED
         PlayerEngineErrorReason.AUTH_HEADERS -> PlayerErrorKind.AUTH_HEADERS
@@ -932,38 +919,16 @@ class PlaybackController(
         PlayerEngineErrorReason.HTTP_ERROR -> PlayerErrorKind.MPV_HTTP
     }
 
-    /** Global DirectPlay -> Transcode fallback, then a one-shot AUTO kernel mpv fallback. */
+    /**
+     * Error handling: DirectPlay failures never request server transcoding. Only the one-shot
+     * AUTO-kernel local switch to mpv remains (reuses the same DirectPlay plan, 0 extra
+     * PlaybackInfo/Playing); everything else goes straight to the terminal error state.
+     */
     private fun onEngineError(error: PlayerEngineError? = null) {
         val state = _state.value
         if (state.isEpisodeSwitching || state.isPreparing ||
             state.isReloadingStream || state.isTrackSwitching
         ) {
-            return
-        }
-        val plan = state.plan
-        if (plan != null && plan.isDirectPlay && fallbackPolicy.tryConsume()) {
-            val resumeFrom = state.positionMs.coerceAtLeast(0L)
-            DiagnosticLog.w(
-                TAG,
-                "DirectPlay failed; falling back to server transcode at ${resumeFrom}ms",
-            )
-            _state.update {
-                it.copy(
-                    error = null,
-                    isPlaying = false,
-                    isReady = false,
-                    isReloadingStream = true,
-                    transcodeFallbackUsed = true,
-                    fallbackNoticeActive = true,
-                )
-            }
-            fallbackNoticeExpiresAt = clock.nowMillis() + FALLBACK_NOTICE_MILLIS
-            prepare(
-                enableDirectPlay = false,
-                resumePositionMs = resumeFrom,
-                audioStreamIndex = state.selectedAudioTrack?.embyIndex,
-                subtitleStreamIndex = selectedSubtitleEmbyIndex(state),
-            )
             return
         }
         // One-shot AUTO kernel fallback: Media3 exhausted its recoverable fallbacks and the user
@@ -994,12 +959,6 @@ class PlaybackController(
         }
     }
 
-    fun clearFallbackNoticeIfExpired() {
-        if (_state.value.fallbackNoticeActive && clock.nowMillis() >= fallbackNoticeExpiresAt) {
-            _state.update { it.copy(fallbackNoticeActive = false) }
-        }
-    }
-
     /** Manual engine switching: reuses the current plan and position with zero PlaybackInfo calls. */
     fun switchEngine() {
         switchToEngineType(_state.value.engineType.other, resumePositionMs = null)
@@ -1007,8 +966,8 @@ class PlaybackController(
 
     /**
      * Shared switch implementation for both the manual toggle and the one-shot AUTO kernel mpv
-     * fallback: reuses the current plan (0 PlaybackInfo) and position; [resumePositionMs] `null`
-     * means "read the live engine position".
+     * rebuild: reuses the current plan (0 PlaybackInfo) and position; [resumePositionMs] `null`
+     * means "read the live engine position". Never sends Playing/Stopped.
      */
     private fun switchToEngineType(target: PlayerEngineType, resumePositionMs: Long?) {
         scope.launch {
@@ -1017,7 +976,6 @@ class PlaybackController(
                 val plan = _state.value.plan
                 if (plan == null) {
                     _state.update { it.copy(engineType = target) }
-                    fallbackPolicy = DirectPlayFallbackPolicy()
                     prepare(enableDirectPlay = true, newSession = true)
                     return@withLock
                 }
@@ -1042,6 +1000,7 @@ class PlaybackController(
                     bindEngine(created)
                     created.setPlaybackSpeed(speed)
                     created.setResizeMode(resize)
+                    created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
                     surface?.let(created::attachSurface)
                     progressReporter.updateSources(
                         positionSupplier = { currentPositionMs() },
@@ -1058,12 +1017,14 @@ class PlaybackController(
                         created.pause()
                         playingRequested = false
                     }
+                    val targetConfig = EnginePlaybackConfig.from(settingsCache, target)
                     _state.update {
                         it.copy(
                             engineType = target,
                             isSwitchingEngine = false,
                             seekPreviewMs = null,
                             error = null,
+                            passthroughEnabled = targetConfig.passthroughEnabled,
                             unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
                                 engineType = target,
                                 subtitleStreams = plan.subtitleStreams,
@@ -1122,7 +1083,7 @@ class PlaybackController(
         ensureSeekDebouncer().request(target)
     }
 
-    /** Direct local seek (chapters, skip intro); still debounced so rapid OK just moves target. */
+    /** Direct local seek (chapters); still debounced so rapid OK just moves target. */
     fun seekTo(targetMs: Long) {
         if (isSeekBlocked()) return
         val duration = _state.value.durationMs
@@ -1144,7 +1105,6 @@ class PlaybackController(
             it.copy(
                 seekPreviewMs = null,
                 positionMs = targetMs,
-                showSkipIntro = false,
             )
         }
         progressReporter.markSeekReported()
@@ -1188,6 +1148,286 @@ class PlaybackController(
                 VideoResizeMode.FIT
             },
         )
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Live local adjustments (zero PlaybackInfo / zero server transcoding)
+    // ---------------------------------------------------------------------------------------
+
+    fun setVolumePercent(percent: Int) {
+        val safe = percent.coerceIn(0, 100)
+        _state.update { it.copy(volumePercent = safe) }
+        engine?.setVolumePercent(safe, _state.value.muted)
+    }
+
+    fun adjustVolume(deltaPercent: Int) = setVolumePercent(_state.value.volumePercent + deltaPercent)
+
+    fun toggleMute() {
+        val muted = !_state.value.muted
+        _state.update { it.copy(muted = muted) }
+        engine?.setVolumePercent(_state.value.volumePercent, muted)
+    }
+
+    fun adjustSubtitleDelay(deltaTenths: Int) {
+        settingsCache = settingsCache.copy(
+            subtitleDelayTenths = (settingsCache.subtitleDelayTenths + deltaTenths).coerceIn(-50, 50),
+        )
+        syncLiveConfig()
+    }
+
+    fun adjustSubtitleSize(deltaPercent: Int) {
+        settingsCache = settingsCache.copy(
+            subtitleSizePercent = (settingsCache.subtitleSizePercent + deltaPercent).coerceIn(80, 200),
+        )
+        syncLiveConfig()
+    }
+
+    fun toggleSubtitlePosition() {
+        settingsCache = settingsCache.copy(
+            subtitlePosition = if (settingsCache.subtitlePosition == SubtitlePositionMode.TOP) {
+                SubtitlePositionMode.BOTTOM
+            } else {
+                SubtitlePositionMode.TOP
+            },
+        )
+        syncLiveConfig()
+    }
+
+    fun cycleSubtitleStyle() {
+        val modes = SubtitleStyleMode.entries
+        val next = modes[(modes.indexOf(settingsCache.subtitleStyle) + 1) % modes.size]
+        settingsCache = settingsCache.copy(subtitleStyle = next)
+        syncLiveConfig()
+    }
+
+    fun cycleAssOverride() {
+        val modes = AssOverrideMode.entries
+        val next = modes[(modes.indexOf(settingsCache.assOverride) + 1) % modes.size]
+        settingsCache = settingsCache.copy(assOverride = next)
+        syncLiveConfig()
+    }
+
+    fun adjustAudioDelay(deltaMs: Int) {
+        settingsCache = settingsCache.copy(
+            audioDelayMs = (settingsCache.audioDelayMs + deltaMs).coerceIn(-500, 500),
+        )
+        syncLiveConfig()
+    }
+
+    fun setAspect(aspect: String) {
+        settingsCache = settingsCache.copy(aspect = AspectSetting.fromPreference(aspect))
+        syncLiveConfig()
+    }
+
+    fun setZoomPercent(percent: Int) {
+        settingsCache = settingsCache.copy(zoomPercent = percent.coerceIn(50, 200))
+        syncLiveConfig()
+    }
+
+    fun adjustZoomPercent(delta: Int) = setZoomPercent(settingsCache.zoomPercent + delta)
+
+    fun cycleHwDec() {
+        val modes = HwDecMode.entries
+        val next = modes[(modes.indexOf(settingsCache.hwDec) + 1) % modes.size]
+        applyLocalConfig(rebuildEngine = true) { it.copy(hwDec = next) }
+    }
+
+    fun cycleResolution() {
+        val caps = ResolutionCap.entries
+        val next = caps[(caps.indexOf(settingsCache.resolution) + 1) % caps.size]
+        applyLocalConfig(rebuildEngine = false) { it.copy(resolution = next) }
+    }
+
+    fun cycleBufferStrategy() {
+        val modes = BufferStrategy.entries
+        val next = modes[(modes.indexOf(settingsCache.bufferStrategy) + 1) % modes.size]
+        applyLocalConfig(rebuildEngine = true) { it.copy(bufferStrategy = next) }
+    }
+
+    fun cycleMpvTonemap() {
+        val modes = MpvTonemapMode.entries
+        val next = modes[(modes.indexOf(settingsCache.mpvTonemap) + 1) % modes.size]
+        applyLocalConfig(rebuildEngine = false) { it.copy(mpvTonemap = next) }
+    }
+
+    fun cycleMpvScale() {
+        val modes = MpvScaleAlgorithm.entries
+        val next = modes[(modes.indexOf(settingsCache.mpvScaleAlgorithm) + 1) % modes.size]
+        applyLocalConfig(rebuildEngine = false) { it.copy(mpvScaleAlgorithm = next) }
+    }
+
+    fun cycleAudioChannels() {
+        val modes = AudioOutputChannels.entries
+        val next = modes[(modes.indexOf(settingsCache.audioOutputChannels) + 1) % modes.size]
+        applyLocalConfig(rebuildEngine = false) { it.copy(audioOutputChannels = next) }
+    }
+
+    fun togglePassthrough() {
+        val engineType = _state.value.engineType
+        applyLocalConfig(rebuildEngine = false) { settings ->
+            when (engineType) {
+                PlayerEngineType.MEDIA3 -> settings.copy(media3AudioPassthrough = !settings.media3AudioPassthrough)
+                PlayerEngineType.MPV -> settings.copy(mpvAudioPassthrough = !settings.mpvAudioPassthrough)
+            }
+        }
+    }
+
+    fun toggleNightMode() {
+        applyLocalConfig(rebuildEngine = false) { it.copy(nightMode = !it.nightMode) }
+    }
+
+    private fun syncLiveConfig() {
+        applyStateFieldsFromSettings()
+        applyEngineConfigLive()
+    }
+
+    private fun applyEngineConfigLive() {
+        val cfg = EnginePlaybackConfig.from(settingsCache, _state.value.engineType)
+        engine?.applyPlaybackConfig(cfg)
+    }
+
+    private fun applyStateFieldsFromSettings() {
+        _state.update { current ->
+            val cfg = EnginePlaybackConfig.from(settingsCache, current.engineType)
+            current.copy(
+                refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
+                subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
+                subtitleSizePercent = settingsCache.subtitleSizePercent,
+                subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
+                subtitleDelayTenths = settingsCache.subtitleDelayTenths,
+                assOverride = settingsCache.assOverride.preferenceValue,
+                videoAspect = settingsCache.aspect.preferenceValue,
+                videoZoomPercent = settingsCache.zoomPercent,
+                audioDelayMs = settingsCache.audioDelayMs,
+                hwDecPreference = settingsCache.hwDec.preferenceValue,
+                resolutionPreference = settingsCache.resolution.preferenceValue,
+                bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
+                mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
+                mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
+                audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
+                passthroughEnabled = cfg.passthroughEnabled,
+                nightMode = settingsCache.nightMode,
+            )
+        }
+    }
+
+    /**
+     * Applies a local engine/quality preference without any PlaybackInfo/server-transcode call.
+     * Live-capable options apply to the running engine; construction-time options (hwdec/buffer)
+     * rebuild the current engine locally against the same plan and position (no Playing/Stopped).
+     */
+    private fun applyLocalConfig(
+        rebuildEngine: Boolean,
+        transform: (AppSettings) -> AppSettings,
+    ) {
+        val state = _state.value
+        if (state.isSwitchingEngine || state.isEpisodeSwitching) return
+        settingsCache = transform(settingsCache)
+        applyStateFieldsFromSettings()
+        if (rebuildEngine) {
+            if (_state.value.plan != null) {
+                switchToEngineType(state.engineType, resumePositionMs = null)
+            } else {
+                applyEngineConfigLive()
+            }
+        } else {
+            applyEngineConfigLive()
+        }
+    }
+
+    /** Switches to another server-provided, locally direct-playable MediaSource version. */
+    fun selectMediaSource(mediaSourceId: String) {
+        val state = _state.value
+        if (state.isSwitchingEngine || state.isEpisodeSwitching || state.isPreparing ||
+            state.isReloadingStream || state.isTrackSwitching || state.isTrackSwitching
+        ) {
+            return
+        }
+        val plan = state.plan ?: return
+        if (plan.mediaSourceId == mediaSourceId) return
+        val version = plan.availableSources.firstOrNull { it.mediaSourceId == mediaSourceId } ?: return
+        val newPlan = plan.copy(
+            mediaSourceId = version.mediaSourceId,
+            streamUrl = version.streamUrl,
+            isDirectPlay = true,
+            container = version.container.ifBlank { plan.container },
+            transcodingUrl = null,
+            audioStreams = version.audioStreams,
+            subtitleStreams = version.subtitleStreams,
+            defaultAudioStream = version.defaultAudioStream,
+            defaultSubtitleStream = version.defaultSubtitleStream,
+        )
+        val resumeFrom = currentPositionMs().coerceAtLeast(0L)
+        val wasPlaying = state.isPlaying || playingRequested
+        val speed = state.playbackSpeed
+        val resize = state.resizeMode
+        val savedAudio = state.selectedAudioTrack?.embyIndex
+        val savedSubtitle = selectedSubtitleEmbyIndex(state)
+        currentRequest = currentRequest?.copy(mediaSourceId = version.mediaSourceId)
+        progressReporter.replacePlan(newPlan)
+        progressReporter.updateSources(
+            positionSupplier = { currentPositionMs() },
+            tracksSupplier = { currentTrackIndexes() },
+        )
+        pendingAudioEmbyIndex = savedAudio
+        pendingSubtitleApply = true
+        pendingSubtitleEmbyIndex = savedSubtitle
+        _state.update {
+            it.copy(
+                plan = newPlan,
+                mediaSourceId = newPlan.mediaSourceId,
+                isReloadingStream = true,
+                error = null,
+                seekPreviewMs = null,
+                unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                    engineType = it.engineType,
+                    subtitleStreams = newPlan.subtitleStreams,
+                ),
+            )
+        }
+        val active = engine
+        if (active == null) {
+            applyEngineConfigLive()
+            return
+        }
+        active.setPlaybackSpeed(speed)
+        active.setResizeMode(resize)
+        active.prepare(newPlan, resumeFrom)
+        active.setVolumePercent(_state.value.volumePercent, _state.value.muted)
+        if (active.state.value.isReady) {
+            _state.update { it.copy(isReloadingStream = false) }
+        }
+        if (wasPlaying) {
+            active.play()
+            playingRequested = true
+        } else {
+            active.pause()
+            playingRequested = false
+        }
+        DiagnosticLog.i(
+            TAG,
+            "Switch media version locally source=${version.mediaSourceId.take(32)} direct=true position=${resumeFrom}ms",
+        )
+    }
+
+    fun playPreviousEpisode() {
+        val state = _state.value
+        val index = state.episodes.indexOfFirst { it.id == state.currentEpisodeId }
+        if (index > 0) {
+            val previous = state.episodes[index - 1]
+            playEpisode(previous.id, previous.name)
+        }
+    }
+
+    fun playNextEpisode() {
+        val state = _state.value
+        val index = state.episodes.indexOfFirst { it.id == state.currentEpisodeId }
+        if (index >= 0) {
+            val next = state.episodes.getOrNull(index + 1) ?: return
+            playEpisode(next.id, next.name)
+        } else {
+            state.nextEpisode?.let { playEpisode(it.id, it.name) }
+        }
     }
 
     /** Opens/closes an in-player panel; the core controls are not focus targets while open. */
@@ -1293,12 +1533,7 @@ class PlaybackController(
                 pendingAudioEmbyIndex = audioIndex
                 pendingSubtitleApply = true
                 pendingSubtitleEmbyIndex = subtitleIndex
-                _state.update {
-                    it.copy(
-                        plan = plan,
-                        transcodeFallbackUsed = fallbackPolicy.isUsed,
-                    )
-                }
+                _state.update { it.copy(plan = plan) }
                 val targetEngine = engine
                 val shouldPlayAfterReload = _state.value.isPlaying || playingRequested
                 targetEngine?.prepare(plan, resumeFrom)
@@ -1361,9 +1596,6 @@ class PlaybackController(
                 nextEpisodePrompt = null,
                 openMenu = PlayerMenu.NONE,
                 error = null,
-                fallbackNoticeActive = false,
-                showSkipIntro = false,
-                introSegment = null,
                 isTrackSwitching = false,
                 isReloadingStream = false,
                 isPreparing = true,
@@ -1378,7 +1610,6 @@ class PlaybackController(
                 // 2. Release and clear current engine/state.
                 releaseEngine()
                 playingRequested = false
-                fallbackPolicy = DirectPlayFallbackPolicy()
                 resetPerItemPlaybackState()
                 _state.update {
                     it.copy(
@@ -1395,8 +1626,11 @@ class PlaybackController(
                         selectedSubtitleTrack = null,
                         nextEpisode = null,
                         chapters = emptyList(),
-                        transcodeFallbackUsed = false,
                         isReloadingStream = false,
+                        videoWidth = 0,
+                        videoHeight = 0,
+                        videoCodec = null,
+                        audioCodec = null,
                     )
                 }
 
@@ -1404,11 +1638,11 @@ class PlaybackController(
                 settingsCache = settings
                 settingsSnapshotForSession = true
                 autoMpvFallbackUsed = false
-                autoSkippedIntros.clear()
                 val request = PlaybackRequest(episodeId, null, episodeName)
                 currentRequest = request
-                _state.update {
-                    it.copy(
+                _state.update { current ->
+                    val cfg = EnginePlaybackConfig.from(settings, current.engineType)
+                    current.copy(
                         itemId = episodeId,
                         mediaSourceId = null,
                         currentEpisodeId = episodeId,
@@ -1425,6 +1659,17 @@ class PlaybackController(
                         assOverride = settings.assOverride.preferenceValue,
                         videoAspect = settings.aspect.preferenceValue,
                         videoZoomPercent = settings.zoomPercent,
+                        volumePercent = settings.defaultVolumePercent,
+                        muted = false,
+                        audioDelayMs = settings.audioDelayMs,
+                        hwDecPreference = settings.hwDec.preferenceValue,
+                        resolutionPreference = settings.resolution.preferenceValue,
+                        bufferStrategyPreference = settings.bufferStrategy.preferenceValue,
+                        mpvTonemapPreference = settings.mpvTonemap.preferenceValue,
+                        mpvScalePreference = settings.mpvScaleAlgorithm.preferenceValue,
+                        audioChannelsPreference = settings.audioOutputChannels.preferenceValue,
+                        passthroughEnabled = cfg.passthroughEnabled,
+                        nightMode = settings.nightMode,
                     )
                 }
 
@@ -1455,7 +1700,6 @@ class PlaybackController(
                     it.copy(
                         plan = plan,
                         isPreparing = false,
-                        transcodeFallbackUsed = false,
                         unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
                             engineType = _state.value.engineType,
                             subtitleStreams = plan.subtitleStreams,
@@ -1467,6 +1711,7 @@ class PlaybackController(
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
                 surface?.let(targetEngine::attachSurface)
                 targetEngine.prepare(plan, 0L)
+                targetEngine.setVolumePercent(_state.value.volumePercent, _state.value.muted)
                 playingRequested = true
                 targetEngine.play()
                 progressReporter.markPlayingStarted()
@@ -1552,7 +1797,7 @@ class PlaybackController(
     }
 
     /**
-     * Manual retry starts a fresh session (new PlaybackInfo allowed, fallback reset).
+     * Manual retry starts a fresh session (new PlaybackInfo allowed, same DirectPlay settings).
      * Guarded by an in-flight lock; repeated OK presses while a retry is running are ignored.
      */
     fun retry() {
@@ -1588,7 +1833,6 @@ class PlaybackController(
                 // retry presses hit the isPreparing guard above.
                 progressReporter.stop()
                 releaseEngine()
-                fallbackPolicy = DirectPlayFallbackPolicy()
                 resetPerItemPlaybackState()
                 currentRequest = request
                 prepare(enableDirectPlay = true, newSession = true)
@@ -1654,12 +1898,11 @@ class PlaybackController(
 
     companion object {
         private const val TAG: String = "Playback"
-        const val FALLBACK_NOTICE_MILLIS: Long = 3_000L
         const val SEEK_STEP_MILLIS: Long = 15_000L
         const val NEXT_EPISODE_PROMPT_SECONDS: Int = 10
         const val NEXT_EPISODE_REMAINING_MS: Long = 30_000L
-        const val INTRO_MIN_REMAINING_MS: Long = 5_000L
 
-        val PLAYBACK_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val PLAYBACK_SPEEDS: List<Float> =
+            listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f)
     }
 }

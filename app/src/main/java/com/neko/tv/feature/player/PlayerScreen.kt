@@ -130,14 +130,6 @@ fun PlayerScreen(
     val topInfoFocus = remember { FocusRequester() }
     val barFocus = remember { FocusRequester() }
     val controlFocusers = remember { List(5) { FocusRequester() } }
-    val skipIntroFocus = remember { FocusRequester() }
-
-    LaunchedEffect(uiState.fallbackNoticeActive) {
-        if (uiState.fallbackNoticeActive) {
-            delay(PlaybackController.FALLBACK_NOTICE_MILLIS + 50L)
-            viewModel.clearFallbackNoticeIfExpired()
-        }
-    }
 
     // Display refresh rate selection from the start-of-playback snapshot; restored on leave.
     DisposableEffect(uiState.refreshRateMode, uiState.videoFrameRate) {
@@ -310,6 +302,18 @@ fun PlayerScreen(
     fun activatePanelItem(menu: PlayerMenu, key: String) {
         when (menu) {
             PlayerMenu.SUBTITLES -> {
+                if (key.startsWith("sub:")) {
+                    when (key) {
+                        "sub:delay:minus" -> viewModel.adjustSubtitleDelay(-1)
+                        "sub:delay:plus" -> viewModel.adjustSubtitleDelay(1)
+                        "sub:size:minus" -> viewModel.adjustSubtitleSize(-10)
+                        "sub:size:plus" -> viewModel.adjustSubtitleSize(10)
+                        "sub:position" -> viewModel.toggleSubtitlePosition()
+                        "sub:style" -> viewModel.cycleSubtitleStyle()
+                        "sub:ass" -> viewModel.cycleAssOverride()
+                    }
+                    return
+                }
                 val choice = buildSubtitleChoices(uiState).firstOrNull { it.key == key } ?: return
                 val track = choice.track
                 viewModel.selectSubtitleTrack(track)
@@ -319,6 +323,16 @@ fun PlayerScreen(
                 showToast(context.getString(R.string.player_toast_subtitle, name))
             }
             PlayerMenu.AUDIO -> {
+                if (key.startsWith("audio:")) {
+                    when (key) {
+                        "audio:volume:down" -> viewModel.adjustVolume(-5)
+                        "audio:volume:up" -> viewModel.adjustVolume(5)
+                        "audio:mute" -> viewModel.toggleMute()
+                        "audio:delay:minus" -> viewModel.adjustAudioDelay(-50)
+                        "audio:delay:plus" -> viewModel.adjustAudioDelay(50)
+                    }
+                    return
+                }
                 val choice = buildAudioChoices(uiState).firstOrNull { it.key == key } ?: return
                 val track = choice.track ?: return
                 viewModel.selectAudioTrack(track)
@@ -331,6 +345,13 @@ fun PlayerScreen(
                 )
             }
             PlayerMenu.AV -> {
+                if (key.startsWith("av:")) {
+                    when (key) {
+                        "av:zoom:minus" -> viewModel.adjustZoomPercent(-5)
+                        "av:zoom:plus" -> viewModel.adjustZoomPercent(5)
+                    }
+                    return
+                }
                 val choice = buildAvChoices(uiState).firstOrNull { it.key == key } ?: return
                 if (choice.speed != null) {
                     val speed = choice.speed
@@ -340,6 +361,16 @@ fun PlayerScreen(
                         context.getString(
                             R.string.player_toast_speed,
                             playerSpeedLabel(context, speed),
+                        ),
+                    )
+                } else if (choice.aspect != null) {
+                    val aspect = choice.aspect
+                    viewModel.setAspect(aspect)
+                    viewModel.closeMenu()
+                    showToast(
+                        context.getString(
+                            R.string.player_toast_aspect,
+                            context.getString(playerAspectLabelRes(aspect)),
                         ),
                     )
                 } else if (choice.resizeMode != null) {
@@ -371,10 +402,48 @@ fun PlayerScreen(
                             context.getString(R.string.player_toast_switch_engine, label),
                         )
                     }
+                    PlayerMoreKind.VERSIONS -> viewModel.openMenu(PlayerMenu.VERSIONS)
+                    PlayerMoreKind.QUALITY -> viewModel.openMenu(PlayerMenu.QUALITY)
+                    PlayerMoreKind.PREVIOUS_EPISODE -> {
+                        previousEpisodeOf(uiState)?.let { episode ->
+                            viewModel.selectEpisode(episode)
+                            showToast(context.getString(R.string.player_toast_episode, episode.name))
+                        }
+                    }
+                    PlayerMoreKind.NEXT_EPISODE -> {
+                        nextEpisodeChoiceOf(uiState)?.let { episode ->
+                            viewModel.selectEpisode(episode)
+                            showToast(context.getString(R.string.player_toast_episode, episode.name))
+                        }
+                    }
                     PlayerMoreKind.EPISODES -> viewModel.openMenu(PlayerMenu.EPISODES)
                     PlayerMoreKind.CHAPTERS -> viewModel.openMenu(PlayerMenu.CHAPTERS)
                     PlayerMoreKind.EXIT -> onBack()
                 }
+            }
+            PlayerMenu.VERSIONS -> {
+                val version = uiState.availableVersions
+                    .firstOrNull { "version:${it.mediaSourceId}" == key } ?: return
+                if (version.mediaSourceId == uiState.currentMediaSourceId) {
+                    showToast(context.getString(R.string.player_toast_current_version, version.name))
+                } else {
+                    viewModel.selectMediaSource(version.mediaSourceId)
+                    viewModel.closeMenu()
+                    showToast(context.getString(R.string.player_toast_version, version.name))
+                }
+            }
+            PlayerMenu.QUALITY -> {
+                when (key) {
+                    "quality:hwdec" -> viewModel.cycleHwDec()
+                    "quality:resolution" -> viewModel.cycleResolution()
+                    "quality:buffer" -> viewModel.cycleBufferStrategy()
+                    "quality:tonemap" -> viewModel.cycleMpvTonemap()
+                    "quality:scale" -> viewModel.cycleMpvScale()
+                    "quality:channels" -> viewModel.cycleAudioChannels()
+                    "quality:passthrough" -> viewModel.togglePassthrough()
+                    "quality:night" -> viewModel.toggleNightMode()
+                }
+                return
             }
             PlayerMenu.EPISODES -> {
                 val episode = uiState.episodes.firstOrNull { "episode:${it.id}" == key } ?: return
@@ -405,6 +474,18 @@ fun PlayerScreen(
                     code == android.view.KeyEvent.KEYCODE_BUTTON_A
                 when {
                     uiState.error != null || uiState.nextEpisodePrompt != null -> false
+                    !panelOpen && !uiState.isEpisodeSwitching &&
+                        (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
+                            code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT) -> {
+                        if (down) {
+                            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+                                viewModel.playPreviousEpisode()
+                            } else {
+                                viewModel.playNextEpisode()
+                            }
+                        }
+                        true
+                    }
                     panelOpen -> when {
                         code == android.view.KeyEvent.KEYCODE_DPAD_UP ||
                             code == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -631,19 +712,6 @@ fun PlayerScreen(
                 }
             }
 
-            if (uiState.showSkipIntro && !uiState.hasBlockingOverlay) {
-                PlayerSkipIntroButton(
-                    metrics = metrics,
-                    focusRequester = skipIntroFocus,
-                    onClick = viewModel::skipIntro,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(
-                            start = metrics.horizontalInset,
-                            bottom = metrics.bottomInset + metrics.d(330f),
-                        ),
-                )
-            }
         }
 
         PlayerToastHost(

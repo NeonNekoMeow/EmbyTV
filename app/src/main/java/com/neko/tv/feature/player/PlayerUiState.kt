@@ -1,16 +1,17 @@
 package com.neko.tv.feature.player
 
+import androidx.annotation.StringRes
 import com.neko.tv.R
 import com.neko.tv.core.detail.ChapterInfo
-import com.neko.tv.core.detail.IntroSegment
 import com.neko.tv.core.player.NextEpisodePrompt
+import com.neko.tv.core.player.PlaybackMediaVersion
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerErrorKind
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerSessionState
-import com.neko.tv.core.player.SubtitleCue
 import com.neko.tv.core.player.PlayerTrack
+import com.neko.tv.core.player.SubtitleCue
 import com.neko.tv.core.player.VideoResizeMode
 import java.util.Locale
 
@@ -29,7 +30,6 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
     val isSwitchingEngine: Boolean = false,
-    val fallbackNoticeActive: Boolean = false,
     val error: PlayerErrorKind? = null,
     val audioTracks: List<PlayerTrack> = emptyList(),
     val subtitleTracks: List<PlayerTrack> = emptyList(),
@@ -52,8 +52,6 @@ data class PlayerUiState(
     val episodesLoading: Boolean = false,
     val currentEpisodeId: String = "",
     val nextEpisodePrompt: NextEpisodePrompt? = null,
-    val introSegment: IntroSegment? = null,
-    val showSkipIntro: Boolean = false,
     val isRetrying: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---
@@ -70,6 +68,24 @@ data class PlayerUiState(
     val assOverride: String = "no",
     val videoAspect: String = "auto",
     val videoZoomPercent: Int = 100,
+    // --- Live local controls / local version switching / real playback stats ---
+    val volumePercent: Int = 80,
+    val muted: Boolean = false,
+    val audioDelayMs: Int = 0,
+    val hwDecPreference: String = "auto",
+    val resolutionPreference: String = "auto_4k",
+    val bufferStrategyPreference: String = "balanced",
+    val mpvTonemapPreference: String = "auto",
+    val mpvScalePreference: String = "lanczos",
+    val audioChannelsPreference: String = "auto",
+    val passthroughEnabled: Boolean = false,
+    val nightMode: Boolean = false,
+    val availableVersions: List<PlaybackMediaVersion> = emptyList(),
+    val currentMediaSourceId: String = "",
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoCodec: String? = null,
+    val audioCodec: String? = null,
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
@@ -97,7 +113,6 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     durationMs = durationMs,
     seekPreviewMs = seekPreviewMs,
     isSwitchingEngine = isSwitchingEngine,
-    fallbackNoticeActive = fallbackNoticeActive,
     error = error,
     audioTracks = audioTracks,
     subtitleTracks = subtitleTracks,
@@ -119,8 +134,6 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     episodesLoading = episodesLoading,
     currentEpisodeId = currentEpisodeId,
     nextEpisodePrompt = nextEpisodePrompt,
-    introSegment = introSegment,
-    showSkipIntro = showSkipIntro,
     isRetrying = isPreparing && error == null && previous.error != null,
     autoPlayNextEnabled = autoPlayNextEnabled,
     subtitleCues = subtitleCues,
@@ -136,6 +149,23 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     assOverride = assOverride,
     videoAspect = videoAspect,
     videoZoomPercent = videoZoomPercent,
+    volumePercent = volumePercent,
+    muted = muted,
+    audioDelayMs = audioDelayMs,
+    hwDecPreference = hwDecPreference,
+    resolutionPreference = resolutionPreference,
+    bufferStrategyPreference = bufferStrategyPreference,
+    mpvTonemapPreference = mpvTonemapPreference,
+    mpvScalePreference = mpvScalePreference,
+    audioChannelsPreference = audioChannelsPreference,
+    passthroughEnabled = passthroughEnabled,
+    nightMode = nightMode,
+    availableVersions = plan?.availableSources.orEmpty(),
+    currentMediaSourceId = plan?.mediaSourceId.orEmpty(),
+    videoWidth = videoWidth,
+    videoHeight = videoHeight,
+    videoCodec = videoCodec,
+    audioCodec = audioCodec,
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {
@@ -148,6 +178,12 @@ fun PlayerErrorKind.textRes(): Int = when (this) {
     PlayerErrorKind.MPV_DECODE -> R.string.player_error_mpv_decode
     PlayerErrorKind.MPV_AUDIO_OUTPUT -> R.string.player_error_mpv_audio
     PlayerErrorKind.MPV_HTTP -> R.string.player_error_mpv_http
+}
+
+@StringRes
+fun playerResizeModeLabelRes(mode: VideoResizeMode): Int = when (mode) {
+    VideoResizeMode.FIT -> R.string.player_resize_fit
+    VideoResizeMode.ZOOM -> R.string.player_resize_zoom
 }
 
 /** Formats milliseconds as HH:mm:ss for the player control bar. */

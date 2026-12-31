@@ -193,7 +193,6 @@
     <string name="search_error_unknown">検索に失敗しました。しばらくしてから再試行してください。</string>
 
     <string name="player_title">再生中</string>
-    <string name="player_fallback_notice">サーバー側トランスコードに切り替えました</string>
     <string name="player_unsupported_ass_hint">現在のコアは ass/ssa 字幕に対応していません。mpv に切り替えて再生できます</string>
     <string name="player_seek_preview">早送り/巻き戻しプレビュー</string>
     <string name="player_seek_bar_label">再生プログレスバー。左右キーで巻き戻し/早送り</string>
@@ -236,7 +235,6 @@
     <string name="player_episodes_empty">エピソード一覧がありません</string>
     <string name="player_chapters_empty">チャプターがありません</string>
     <string name="player_chapter_unnamed">名称未設定のチャプター</string>
-    <string name="player_skip_intro">オープニングをスキップ</string>
     <string name="player_next_episode_title">次のエピソード：%1$s</string>
     <string name="player_next_episode_countdown">%1$d 秒後に自動再生</string>
     <string name="player_next_episode_play_now">今すぐ再生</string>
@@ -751,4 +749,38 @@
     <string name="settings_toast_api_key_cleared">%1$s API キーを消去しました</string>
     <string name="settings_hint_tmdb_key">この端末にのみ保存され、詳細ページのメタデータに使用されます。空のまま保存すると消去されます</string>
     <string name="settings_hint_mdblist_key">この端末にのみ保存され、詳細ページの評価に使用されます。空のまま保存すると消去されます</string>
+    <string name="player_panel_versions_title">再生バージョン</string>
+    <string name="player_panel_version_count">%1$d バージョン</string>
+    <string name="player_panel_quality_title">画質とデコード</string>
+    <string name="player_panel_quality_subtitle">端末内で適用（サーバー負荷なし）</string>
+    <string name="player_more_prev_episode">前のエピソード</string>
+    <string name="player_more_next_episode">次のエピソード</string>
+    <string name="player_toast_aspect">画面比率：%1$s</string>
+    <string name="player_toast_version">切り替えました：%1$s</string>
+    <string name="player_toast_current_version">現在使用中：%1$s</string>
+    <string name="player_aspect_auto">自動</string>
+    <string name="player_aspect_16_9">16:9</string>
+    <string name="player_aspect_4_3">4:3</string>
+    <string name="player_aspect_original">オリジナル</string>
+    <string name="player_sub_delay_minus">字幕遅延 −0.1 秒</string>
+    <string name="player_sub_delay_plus">字幕遅延 +0.1 秒</string>
+    <string name="player_sub_size_minus">字幕サイズ −10%</string>
+    <string name="player_sub_size_plus">字幕サイズ +10%</string>
+    <string name="player_sub_position">字幕位置</string>
+    <string name="player_sub_style">字幕スタイル</string>
+    <string name="player_sub_ass">ASS スタイル上書き</string>
+    <string name="player_audio_volume_down">音量 −5%</string>
+    <string name="player_audio_volume_up">音量 +5%</string>
+    <string name="player_audio_mute">ミュート</string>
+    <string name="player_audio_delay_minus">音声遅延 −50 ms</string>
+    <string name="player_audio_delay_plus">音声遅延 +50 ms</string>
+    <string name="player_value_seconds">%1$s 秒</string>
+    <string name="player_value_ms">%1$s ms</string>
+    <string name="player_value_percent">%1$d%%</string>
+    <string name="player_value_muted">ミュート中</string>
+    <string name="player_info_resolution">解像度</string>
+    <string name="player_info_video_codec">映像コーデック</string>
+    <string name="player_info_audio_codec">音声コーデック</string>
+    <string name="player_av_zoom_minus">画面ズーム −5%</string>
+    <string name="player_av_zoom_plus">画面ズーム +5%</string>
 </resources>

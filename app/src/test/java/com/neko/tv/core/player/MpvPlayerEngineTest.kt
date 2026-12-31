@@ -346,7 +346,7 @@ class MpvPlayerEngineTest {
         assertTrue(bridge.optionCalls.any { it == "keep-open" to "yes" })
         assertTrue(bridge.optionCalls.any { it == "idle" to "yes" })
         assertTrue(bridge.optionCalls.any { it == "force-window" to "no" })
-        assertTrue(bridge.runtimeOptionCalls.isEmpty())
+        assertTrue(bridge.runtimeOptionCalls.none { it.first == "http-header-fields" })
         val firstLoad = bridge.commands.first { it.first() == "loadfile" }
         assertTrue(firstLoad.contains("replace"))
         assertFalse(firstLoad.any { it.startsWith("start=") })

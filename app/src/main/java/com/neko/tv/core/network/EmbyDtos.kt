@@ -112,19 +112,6 @@ data class ChapterDto(
     @SerialName("Name") val name: String = "",
 )
 
-/** One media segment (Intro / Recap / Outro ...) returned by `GET MediaSegments/{itemId}`. */
-@Serializable
-data class MediaSegmentDto(
-    @SerialName("Type") val type: String = "",
-    @SerialName("StartTicks") val startTicks: Long = 0L,
-    @SerialName("EndTicks") val endTicks: Long = 0L,
-)
-
-@Serializable
-data class MediaSegmentsResponseDto(
-    @SerialName("Items") val items: List<MediaSegmentDto> = emptyList(),
-)
-
 @Serializable
 data class ImageTagsDto(
     @SerialName("Primary") val primary: String = "",

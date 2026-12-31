@@ -65,6 +65,9 @@ class MpvPlayerEngine(
     }
 
     // ---- Serial-executor confined state ----------------------------------------------------
+    private var currentConfig: EnginePlaybackConfig = playbackConfig
+    private var volumePercent: Int = playbackConfig.defaultVolumePercent.coerceIn(0, 100)
+    private var mutedFlag: Boolean = false
     private var initialized = false
     private var observersAdded = false
     private var logObserverAdded = false
@@ -248,6 +251,21 @@ class MpvPlayerEngine(
         }
     }
 
+    override fun setVolumePercent(percent: Int, muted: Boolean) {
+        post {
+            volumePercent = percent.coerceIn(0, 100)
+            mutedFlag = muted
+            if (initialized) bridge?.let { applyVolumeChecked(it) }
+        }
+    }
+
+    override fun applyPlaybackConfig(config: EnginePlaybackConfig) {
+        post {
+            currentConfig = config
+            if (initialized) bridge?.let { applyMpvRuntimeProperties(it) }
+        }
+    }
+
     override fun release() {
         if (!released.compareAndSet(false, true)) return
         try {
@@ -322,6 +340,10 @@ class MpvPlayerEngine(
                 selectedAudioTrack = null,
                 selectedSubtitleTrack = null,
                 videoFrameRate = 0f,
+                videoWidth = 0,
+                videoHeight = 0,
+                videoCodec = null,
+                audioCodec = null,
             )
         }
         if (b == null) {
@@ -381,7 +403,7 @@ class MpvPlayerEngine(
 
         if (!applyAuthHeadersPreInit(b, gen)) return false
 
-        val options = MpvInitOptions.build(playbackConfig)
+        val options = MpvInitOptions.build(currentConfig)
         for (option in options) {
             var rc = safeSetOption(b, option.name, option.value)
             var attempt = 0
@@ -429,8 +451,8 @@ class MpvPlayerEngine(
         DiagnosticLog.i(
             TAG,
             "Init ok kernel=mpv vo=${MpvInitOptions.TARGET_VO} " +
-                "gpu-api=${playbackConfig.mpvGpuApi.mpvValue} " +
-                "hwdec=${EngineConfigMappers.mpvHwdec(playbackConfig.hwDec)} " +
+                "gpu-api=${currentConfig.mpvGpuApi.mpvValue} " +
+                "hwdec=${EngineConfigMappers.mpvHwdec(currentConfig.hwDec)} " +
                 "version=${version ?: "unknown"}",
         )
         return true
@@ -527,6 +549,7 @@ class MpvPlayerEngine(
         applyMpvRuntimeProperties(b)
         addExternalSubtitles(b, gen)
         readTrackList(b, gen)
+        refreshMpvStats(b)
         // Refresh cached buffering flags from the freshly loaded file before publishing state.
         coreIdle = safeGetBoolean(b, "core-idle") ?: false
         pausedForCache = safeGetBoolean(b, "paused-for-cache") ?: false
@@ -545,6 +568,7 @@ class MpvPlayerEngine(
     }
 
     private fun handlePlaybackRestart() {
+        bridge?.let { refreshMpvStats(it) }
         if (phase != LoadPhase.LOADED || fileLoadedGeneration != loadGeneration ||
             hasError || ended
         ) {
@@ -846,14 +870,37 @@ class MpvPlayerEngine(
         applyMpvVideoSync(b)
     }
 
+    private fun refreshMpvStats(b: MpvBridge) {
+        val width = safeGetInt(b, "width")?.takeIf { it > 0 } ?: 0
+        val height = safeGetInt(b, "height")?.takeIf { it > 0 } ?: 0
+        val videoCodec = safeGetString(b, "video-codec")?.takeIf { it.isNotBlank() }
+        val audioCodec = safeGetString(b, "audio-codec")?.takeIf { it.isNotBlank() }
+        val current = _state.value
+        if (current.videoWidth != width || current.videoHeight != height ||
+            current.videoCodec != videoCodec || current.audioCodec != audioCodec
+        ) {
+            _state.update {
+                it.copy(
+                    videoWidth = width,
+                    videoHeight = height,
+                    videoCodec = videoCodec,
+                    audioCodec = audioCodec,
+                )
+            }
+        }
+    }
+
     private fun applyMpvRuntimeProperties(b: MpvBridge) {
-        val config = playbackConfig
+        val config = currentConfig
         setPropertyDoubleChecked(b, "video-zoom", EngineConfigMappers.mpvVideoZoom(config.zoomPercent))
         setPropertyStringChecked(
             b,
             "video-aspect-override",
             EngineConfigMappers.mpvAspectOverride(config.aspect),
         )
+        setPropertyStringChecked(b, "tone-mapping", config.mpvTonemap.mpvValue)
+        setPropertyStringChecked(b, "scale", config.mpvScaleAlgorithm.mpvValue)
+        setRuntimeOptionChecked(b, "sub-ass-override", config.assOverride.mpvValue)
         setPropertyStringChecked(
             b,
             "audio-channels",
@@ -872,13 +919,17 @@ class MpvPlayerEngine(
     }
 
     private fun applyVolumeChecked(b: MpvBridge) {
-        val base = playbackConfig.defaultVolumePercent.toDouble()
-        val volume = if (ducked) base * 0.3 else base
+        val base = volumePercent.toDouble()
+        val volume = when {
+            mutedFlag -> 0.0
+            ducked -> base * 0.3
+            else -> base
+        }
         setPropertyDoubleChecked(b, "volume", volume)
     }
 
     private fun applyMpvSubtitleProperties(b: MpvBridge) {
-        val config = playbackConfig
+        val config = currentConfig
         setPropertyDoubleChecked(b, "sub-scale", EngineConfigMappers.mpvSubScale(config.subtitleSizePercent))
         setPropertyStringChecked(b, "sub-pos", EngineConfigMappers.mpvSubPos(config.subtitlePosition))
         setPropertyDoubleChecked(
@@ -916,8 +967,8 @@ class MpvPlayerEngine(
     }
 
     private fun applyMpvVideoSync(b: MpvBridge) {
-        val interpolation = playbackConfig.mpvMotionInterpolation
-        val matchSource = playbackConfig.refreshRateMode ==
+        val interpolation = currentConfig.mpvMotionInterpolation
+        val matchSource = currentConfig.refreshRateMode ==
             com.neko.tv.core.settings.RefreshRateMode.MATCH_SOURCE
         setPropertyStringChecked(
             b,
@@ -973,6 +1024,12 @@ class MpvPlayerEngine(
     private fun setPropertyStringChecked(b: MpvBridge, name: String, value: String): Boolean {
         val rc = runCatching { b.setPropertyString(name, value) }.getOrElse { -1 }
         if (rc != 0) DiagnosticLog.w(TAG, "Set property failed name=$name rc=$rc")
+        return rc == 0
+    }
+
+    private fun setRuntimeOptionChecked(b: MpvBridge, name: String, value: String): Boolean {
+        val rc = runCatching { b.setRuntimeOptionString(name, value) }.getOrElse { -1 }
+        if (rc != 0) DiagnosticLog.w(TAG, "Set runtime option failed name=$name rc=$rc")
         return rc == 0
     }
 

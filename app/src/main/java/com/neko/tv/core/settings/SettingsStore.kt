@@ -122,7 +122,6 @@ object SettingsPreferencesMapping {
         hwDec = HwDecMode.fromPreference(prefs[Keys.HW_DEC]),
         bufferStrategy = BufferStrategy.fromPreference(prefs[Keys.BUFFER_STRATEGY]),
         allowNonSecureDecoder = prefs[Keys.ALLOW_NON_SECURE_DECODER] ?: false,
-        skipIntroThresholdSeconds = prefs[Keys.SKIP_INTRO_THRESHOLD_SECONDS] ?: 30,
         seekStepSeconds = prefs[Keys.SEEK_STEP_SECONDS] ?: 10,
         defaultSpeed = prefs[Keys.DEFAULT_SPEED]?.toFloatOrNull() ?: 1.0f,
         resolution = ResolutionCap.fromPreference(prefs[Keys.RESOLUTION]),
@@ -174,7 +173,6 @@ object SettingsPreferencesMapping {
             prefs[Keys.HW_DEC] = hwDec.preferenceValue
             prefs[Keys.BUFFER_STRATEGY] = bufferStrategy.preferenceValue
             prefs[Keys.ALLOW_NON_SECURE_DECODER] = allowNonSecureDecoder
-            prefs[Keys.SKIP_INTRO_THRESHOLD_SECONDS] = skipIntroThresholdSeconds
             prefs[Keys.SEEK_STEP_SECONDS] = seekStepSeconds
             prefs[Keys.DEFAULT_SPEED] = defaultSpeed.toString()
             prefs[Keys.RESOLUTION] = resolution.preferenceValue
@@ -225,7 +223,6 @@ object SettingsPreferencesMapping {
         val HW_DEC = stringPreferencesKey("hw_dec")
         val BUFFER_STRATEGY = stringPreferencesKey("buffer_strategy")
         val ALLOW_NON_SECURE_DECODER = booleanPreferencesKey("allow_non_secure_decoder")
-        val SKIP_INTRO_THRESHOLD_SECONDS = intPreferencesKey("skip_intro_threshold_seconds")
         val SEEK_STEP_SECONDS = intPreferencesKey("seek_step_seconds")
         val DEFAULT_SPEED = stringPreferencesKey("default_speed")
         val RESOLUTION = stringPreferencesKey("resolution")

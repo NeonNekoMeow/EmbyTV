@@ -5,7 +5,6 @@ import com.neko.tv.core.network.ItemsResultDto
 import com.neko.tv.core.network.LoginRequestDto
 import com.neko.tv.core.network.LoginResponseDto
 import com.neko.tv.core.network.MediaItemDto
-import com.neko.tv.core.network.MediaSegmentsResponseDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.PlaybackInfoRequestDto
 import com.neko.tv.core.network.PlaybackInfoResponseDto
@@ -310,8 +309,5 @@ class AuthRepositoryErrorMappingTest {
             userId: String,
             fields: String,
         ): ItemsResultDto = error("getSeriesEpisodes not configured")
-
-        override suspend fun getMediaSegments(itemId: String): MediaSegmentsResponseDto =
-            error("getMediaSegments not configured")
     }
 }

@@ -117,50 +117,46 @@ class PlaybackProtectionTest {
     }
 
     @Test
-    fun directPlayFailure_media3Default_fallsBackToTranscodeAtMostOnce() = runTest {
+    fun directPlayFailure_media3_entersErrorWithoutServerTranscode() = runTest {
         setUp()
-        verifySingleTranscodeFallback(this, PlayerEngineType.MEDIA3)
+        verifyNoServerTranscodeFallback(this, PlayerEngineType.MEDIA3)
     }
 
     @Test
-    fun directPlayFailure_mpvDefault_fallsBackToTranscodeAtMostOnce() = runTest {
+    fun directPlayFailure_mpv_entersErrorWithoutServerTranscode() = runTest {
         setUp()
-        verifySingleTranscodeFallback(this, PlayerEngineType.MPV)
+        verifyNoServerTranscodeFallback(this, PlayerEngineType.MPV)
     }
 
-    private suspend fun verifySingleTranscodeFallback(
+    private suspend fun verifyNoServerTranscodeFallback(
         scope: CoroutineScope,
         defaultEngine: PlayerEngineType,
     ) {
-        // Explicit kernel: the Stage 5 rule is at most one transcode fallback and then the
-        // terminal error; no cross-kernel auto switching ever happens for a fixed kernel.
         controller = createController(
             scope,
             defaultEngine,
             settings = com.neko.tv.core.settings.AppSettings(
-                kernel = com.neko.tv.core.settings.KernelPreference.valueOf(
-                    defaultEngine.name,
-                ),
+                kernel = com.neko.tv.core.settings.KernelPreference.valueOf(defaultEngine.name),
             ),
         )
         controller.start("item-1", null)
         waitFor("initial DirectPlay plan") { controller.state.value.plan?.isDirectPlay == true }
         assertEquals(defaultEngine, factory.latest().type)
+        assertEquals(1, repository.playbackInfoRequests.size)
 
         factory.latest().emitError()
-        waitFor("transcode fallback plan") { controller.state.value.plan?.isDirectPlay == false }
-        // Errors emitted while the reloaded stream is still switching are intentionally ignored.
-        waitFor("transcode reload settled") { !controller.state.value.isReloadingStream }
-        assertEquals(2, repository.playbackInfoRequests.size)
-        assertEquals(false, repository.directPlayFlags[1])
-        assertTrue(controller.state.value.fallbackNoticeActive)
-        assertEquals(1, factory.activeCount())
-
-        factory.latest().emitError()
-        waitFor("final playback error") {
+        waitFor("terminal error without transcode fallback") {
             controller.state.value.error == PlayerErrorKind.PLAYBACK_FAILED
         }
-        assertEquals(2, repository.playbackInfoRequests.size)
+        // DirectPlay failure no longer requests PlaybackInfo or triggers server transcoding.
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(listOf(true), repository.directPlayFlags)
+        assertEquals(1, repository.playingRequests.size)
+        assertEquals(1, factory.activeCount())
+        // A second error while already in error state never loops.
+        factory.latest().emitError()
+        runCurrent()
+        assertEquals(1, repository.playbackInfoRequests.size)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
     }

@@ -160,6 +160,36 @@ class PlaybackStreamResolverTest {
     }
 
     @Test
+    fun availableSources_includeOnlyLocallyDirectPlayableVersions() {
+        val base = response.mediaSources.single()
+        val second = base.copy(
+            id = "source-2",
+            name = "1080p HEVC",
+            container = "mkv",
+            directStreamUrl = "/Videos/item-1/stream.mkv?Static=true&MediaSourceId=source-2",
+        )
+        val transcodeOnly = base.copy(
+            id = "source-3",
+            name = "480p transcode",
+            directStreamUrl = null,
+            supportsDirectPlay = false,
+            transcodingUrl = "/Videos/item-1/master.m3u8?MediaSourceId=source-3",
+        )
+        val plan = PlaybackStreamResolver.resolve(
+            serverUrl = "https://emby.example.com/emby",
+            userId = "user-1",
+            itemId = "item-1",
+            response = response.copy(mediaSources = listOf(base, second, transcodeOnly)),
+        )
+        assertEquals(listOf("source-1", "source-2"), plan.availableSources.map { it.mediaSourceId })
+        assertEquals("1080p HEVC", plan.availableSources[1].name)
+        assertEquals("mkv", plan.availableSources[1].container)
+        assertTrue(plan.availableSources.none { it.mediaSourceId == "source-3" })
+        assertFalse(PlaybackStreamResolver.hasSensitiveQuery(plan.availableSources[1].streamUrl))
+        assertEquals(0, plan.availableSources[1].defaultAudioStream?.embyIndex)
+    }
+
+    @Test
     fun ticksConversion_handlesBoundaries() {
         assertEquals(0L, PlaybackTicks.fromMs(0L))
         assertEquals(10_000L, PlaybackTicks.fromMs(1L))

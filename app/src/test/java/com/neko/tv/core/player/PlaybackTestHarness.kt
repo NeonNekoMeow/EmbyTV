@@ -82,6 +82,8 @@ class FakePlayerEngine(
     val selectedSubtitleCalls = mutableListOf<Int?>()
     val speedCalls = mutableListOf<Float>()
     val resizeCalls = mutableListOf<VideoResizeMode>()
+    val volumeCalls = mutableListOf<Pair<Int, Boolean>>()
+    val configCalls = mutableListOf<EnginePlaybackConfig>()
     var released: Boolean = false
     var surfaceAttached: Boolean = false
     var autoReady: Boolean = true
@@ -169,6 +171,14 @@ class FakePlayerEngine(
         resizeCalls += mode
     }
 
+    override fun setVolumePercent(percent: Int, muted: Boolean) {
+        volumeCalls += percent to muted
+    }
+
+    override fun applyPlaybackConfig(config: EnginePlaybackConfig) {
+        configCalls += config
+    }
+
     override fun release() {
         released = true
         playing = false
@@ -197,6 +207,12 @@ class FakeEngineFactory(
     var durationMs: Long = 600_000L,
 ) : PlayerEngineFactory {
     val created = mutableListOf<FakePlayerEngine>()
+    val configs = mutableListOf<EnginePlaybackConfig>()
+
+    override fun create(type: PlayerEngineType, config: EnginePlaybackConfig): PlayerEngine {
+        configs += config
+        return create(type)
+    }
 
     override fun create(type: PlayerEngineType): PlayerEngine {
         if (createFails) throw IllegalStateException("engine creation failed")
@@ -383,6 +399,29 @@ class RecordingPlaybackRepository(
             -1 -> null
             else -> subtitles.firstOrNull { it.embyIndex == subtitleStreamIndex }
         }
+        val altAudio = PlaybackStream(embyIndex = 4, type = "Audio", codec = "aac", displayTitle = "Audio Alt")
+        val versions = if (isDirect) listOf(
+            PlaybackMediaVersion(
+                mediaSourceId = "source-1",
+                name = "1080p",
+                container = "mkv",
+                streamUrl = "http://emby.invalid/Videos/$itemId/stream.mkv?Static=true",
+                audioStreams = listOf(audio, audio2),
+                subtitleStreams = subtitles,
+                defaultAudioStream = audio,
+                defaultSubtitleStream = subtitles.first(),
+            ),
+            PlaybackMediaVersion(
+                mediaSourceId = "source-2",
+                name = "720p",
+                container = "mp4",
+                streamUrl = "http://emby.invalid/Videos/$itemId/stream.mp4?Static=true",
+                audioStreams = listOf(audio, audio2, altAudio),
+                subtitleStreams = subtitles,
+                defaultAudioStream = audio,
+                defaultSubtitleStream = subtitles.first(),
+            ),
+        ) else emptyList()
         return PlaybackSessionPlan(
             itemId = itemId,
             userId = "user-1",
@@ -400,6 +439,7 @@ class RecordingPlaybackRepository(
             subtitleStreams = subtitles,
             defaultAudioStream = selectedAudio,
             defaultSubtitleStream = selectedSubtitle,
+            availableSources = versions,
         )
     }
 

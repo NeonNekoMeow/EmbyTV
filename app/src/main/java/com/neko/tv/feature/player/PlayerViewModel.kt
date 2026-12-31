@@ -167,6 +167,33 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleResizeMode() = controller.toggleResizeMode()
 
+    fun setVolumePercent(percent: Int) = controller.setVolumePercent(percent)
+    fun adjustVolume(deltaPercent: Int) = controller.adjustVolume(deltaPercent)
+    fun toggleMute() = controller.toggleMute()
+    fun adjustSubtitleDelay(deltaTenths: Int) = controller.adjustSubtitleDelay(deltaTenths)
+    fun adjustSubtitleSize(deltaPercent: Int) = controller.adjustSubtitleSize(deltaPercent)
+    fun toggleSubtitlePosition() = controller.toggleSubtitlePosition()
+    fun cycleSubtitleStyle() = controller.cycleSubtitleStyle()
+    fun cycleAssOverride() = controller.cycleAssOverride()
+    fun adjustAudioDelay(deltaMs: Int) = controller.adjustAudioDelay(deltaMs)
+    fun setAspect(aspect: String) = controller.setAspect(aspect)
+    fun setZoomPercent(percent: Int) = controller.setZoomPercent(percent)
+    fun adjustZoomPercent(delta: Int) = controller.adjustZoomPercent(delta)
+    fun cycleHwDec() = controller.cycleHwDec()
+    fun cycleResolution() = controller.cycleResolution()
+    fun cycleBufferStrategy() = controller.cycleBufferStrategy()
+    fun cycleMpvTonemap() = controller.cycleMpvTonemap()
+    fun cycleMpvScale() = controller.cycleMpvScale()
+    fun cycleAudioChannels() = controller.cycleAudioChannels()
+    fun togglePassthrough() = controller.togglePassthrough()
+    fun toggleNightMode() = controller.toggleNightMode()
+    fun selectMediaSource(mediaSourceId: String) {
+        wakeControls()
+        controller.selectMediaSource(mediaSourceId)
+    }
+    fun playPreviousEpisode() = controller.playPreviousEpisode()
+    fun playNextEpisode() = controller.playNextEpisode()
+
     fun selectEpisode(episode: PlayerEpisode) {
         controller.closeMenu()
         controller.playEpisode(episode.id, episode.name)
@@ -175,11 +202,6 @@ class PlayerViewModel @Inject constructor(
     fun seekToChapter(chapter: ChapterInfo) {
         controller.closeMenu()
         controller.seekTo(chapter.startMs)
-    }
-
-    fun skipIntro() {
-        val segment = _uiState.value.introSegment ?: return
-        controller.seekTo(segment.endMs)
     }
 
     fun confirmNextEpisode() = controller.confirmNextEpisode()
@@ -207,7 +229,6 @@ class PlayerViewModel @Inject constructor(
         controller.onStart()
         if (_uiState.value.isPlaying && _uiState.value.controlsVisible) scheduleAutoHide()
     }
-    fun clearFallbackNoticeIfExpired() = controller.clearFallbackNoticeIfExpired()
     fun stopAndRelease() = controller.stopAndRelease()
 
     override fun onCleared() {

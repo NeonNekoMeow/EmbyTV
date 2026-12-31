@@ -219,12 +219,6 @@ interface EmbyApi {
     @POST("Sessions/Playing/Stopped")
     suspend fun reportStopped(@Body request: PlayingStoppedRequestDto): Response<Unit>
 
-    // Stage 5 enhancements: media segments (intro skipping). GET only, never retried.
-
-    /** Intro/recap/outro segments for an episode; 404 is a normal "no segments" answer. */
-    @GET("MediaSegments/{itemId}")
-    suspend fun getMediaSegments(@Path("itemId") itemId: String): MediaSegmentsResponseDto
-
     companion object {
         // Exact Stage 4 contract: keep the Fields list/order stable for cached detail requests.
         // Chapters are parsed when a server includes them even though not requested explicitly.

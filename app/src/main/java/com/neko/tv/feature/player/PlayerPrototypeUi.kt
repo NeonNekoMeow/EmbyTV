@@ -198,6 +198,79 @@ internal fun playerResizeLabelRes(mode: VideoResizeMode): Int = when (mode) {
     VideoResizeMode.ZOOM -> R.string.player_resize_zoom
 }
 
+internal fun playerAspectLabelRes(aspect: String): Int = when (aspect) {
+    "16_9" -> R.string.player_aspect_16_9
+    "4_3" -> R.string.player_aspect_4_3
+    "original" -> R.string.player_aspect_original
+    else -> R.string.player_aspect_auto
+}
+
+private fun playerHwDecLabelRes(pref: String): Int = when (pref) {
+    "force_hw" -> R.string.settings_hwdec_force
+    "software" -> R.string.settings_hwdec_software
+    else -> R.string.settings_hwdec_auto
+}
+
+private fun playerResolutionLabelRes(pref: String): Int = when (pref) {
+    "p1080" -> R.string.settings_resolution_1080
+    "p720" -> R.string.settings_resolution_720
+    "p480" -> R.string.settings_resolution_480
+    else -> R.string.settings_resolution_auto
+}
+
+private fun playerBufferLabelRes(pref: String): Int = when (pref) {
+    "smooth" -> R.string.settings_buffer_smooth
+    "low_memory" -> R.string.settings_buffer_low
+    else -> R.string.settings_buffer_balanced
+}
+
+private fun playerTonemapLabelRes(pref: String): Int = when (pref) {
+    "bt_2390" -> R.string.settings_tonemap_bt2390
+    "clip" -> R.string.settings_tonemap_clip
+    "linear" -> R.string.settings_tonemap_linear
+    else -> R.string.settings_tonemap_auto
+}
+
+private fun playerScaleLabelRes(pref: String): Int = when (pref) {
+    "bilinear" -> R.string.settings_scale_bilinear
+    "spline36" -> R.string.settings_scale_spline36
+    "nearest" -> R.string.settings_scale_nearest
+    else -> R.string.settings_scale_lanczos
+}
+
+private fun playerChannelsLabelRes(pref: String): Int = when (pref) {
+    "stereo" -> R.string.settings_channels_stereo
+    "5_1" -> R.string.settings_channels_5_1
+    "7_1" -> R.string.settings_channels_7_1
+    else -> R.string.settings_channels_auto
+}
+
+private fun playerSubtitleStyleLabelRes(pref: String): Int = when (pref) {
+    "outline" -> R.string.settings_style_outline
+    "translucent_bg" -> R.string.settings_style_bg
+    "pure_white" -> R.string.settings_style_white
+    else -> R.string.settings_style_default
+}
+
+private fun playerAssOverrideLabelRes(pref: String): Int = when (pref) {
+    "scale" -> R.string.settings_ass_scale
+    "force" -> R.string.settings_ass_force
+    else -> R.string.settings_ass_no
+}
+
+private fun playerSubtitlePositionLabelRes(pref: String): Int =
+    if (pref == "top") R.string.settings_position_top else R.string.settings_position_bottom
+
+private fun signedSecondsText(context: Context, tenths: Int): String {
+    val number = String.format(java.util.Locale.US, "%+.1f", tenths / 10.0)
+    return context.getString(R.string.player_value_seconds, number)
+}
+
+private fun signedMsText(context: Context, ms: Int): String {
+    val number = String.format(java.util.Locale.US, "%+d", ms)
+    return context.getString(R.string.player_value_ms, number)
+}
+
 internal fun playerRefreshLabelRes(preferenceValue: String): Int = when (RefreshRateMode.fromPreference(preferenceValue)) {
     RefreshRateMode.MATCH_SOURCE -> R.string.settings_refresh_match
     RefreshRateMode.FORCE_60 -> R.string.settings_refresh_60
@@ -489,9 +562,6 @@ private fun PlayerTopBar(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = metrics.d(7f)),
                 )
-            }
-            if (uiState.fallbackNoticeActive) {
-                PlayerTitleHint(metrics, context.getString(R.string.player_fallback_notice))
             }
             if (uiState.unsupportedSubtitleHint) {
                 PlayerTitleHint(metrics, context.getString(R.string.player_unsupported_ass_hint))
@@ -1033,6 +1103,40 @@ private fun PlayerSidePanelContent(
                             onClick = { onActivate(choice.key) },
                         )
                     }
+                    subtitleAdjustmentKeys(uiState).forEach { key ->
+                        val (labelRes, rightValue) = when (key) {
+                            "sub:delay:minus" -> R.string.player_sub_delay_minus to
+                                signedSecondsText(context, uiState.subtitleDelayTenths)
+                            "sub:delay:plus" -> R.string.player_sub_delay_plus to
+                                signedSecondsText(context, uiState.subtitleDelayTenths)
+                            "sub:size:minus" -> R.string.player_sub_size_minus to
+                                context.getString(R.string.player_value_percent, uiState.subtitleSizePercent)
+                            "sub:size:plus" -> R.string.player_sub_size_plus to
+                                context.getString(R.string.player_value_percent, uiState.subtitleSizePercent)
+                            "sub:position" -> R.string.player_sub_position to
+                                context.getString(
+                                    playerSubtitlePositionLabelRes(uiState.subtitlePosition),
+                                )
+                            "sub:style" -> R.string.player_sub_style to
+                                context.getString(playerSubtitleStyleLabelRes(uiState.subtitleStyle))
+                            else -> R.string.player_sub_ass to
+                                context.getString(playerAssOverrideLabelRes(uiState.assOverride))
+                        }
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = key,
+                            title = context.getString(labelRes),
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = rightValue,
+                            selected = false,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(key) },
+                        )
+                    }
                 }
                 PlayerMenu.AUDIO -> {
                     buildAudioChoices(uiState).forEach { choice ->
@@ -1052,10 +1156,44 @@ private fun PlayerSidePanelContent(
                             onClick = { onActivate(choice.key) },
                         )
                     }
+                    audioAdjustmentKeys(uiState).forEach { key ->
+                        val volumeRight = if (uiState.muted) {
+                            context.getString(R.string.player_value_muted)
+                        } else {
+                            context.getString(R.string.player_value_percent, uiState.volumePercent)
+                        }
+                        val (labelRes, rightValue) = when (key) {
+                            "audio:volume:down" -> R.string.player_audio_volume_down to volumeRight
+                            "audio:volume:up" -> R.string.player_audio_volume_up to volumeRight
+                            "audio:mute" -> R.string.player_audio_mute to
+                                context.getString(
+                                    if (uiState.muted) R.string.player_value_muted else R.string.settings_off,
+                                )
+                            "audio:delay:minus" -> R.string.player_audio_delay_minus to
+                                signedMsText(context, uiState.audioDelayMs)
+                            else -> R.string.player_audio_delay_plus to
+                                signedMsText(context, uiState.audioDelayMs)
+                        }
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = key,
+                            title = context.getString(labelRes),
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = rightValue,
+                            selected = false,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(key) },
+                        )
+                    }
                 }
                 PlayerMenu.AV -> {
                     buildAvChoices(uiState).forEach { choice ->
                         val label = choice.speed?.let { playerSpeedLabel(context, it) }
+                            ?: choice.aspect?.let { context.getString(playerAspectLabelRes(it)) }
                             ?: choice.resizeMode?.let { context.getString(playerResizeLabelRes(it)) }
                             ?: ""
                         PanelOptionRow(
@@ -1073,6 +1211,30 @@ private fun PlayerSidePanelContent(
                             onClick = { onActivate(choice.key) },
                         )
                     }
+                    avAdjustmentKeys().forEach { key ->
+                        val labelRes = if (key == "av:zoom:minus") {
+                            R.string.player_av_zoom_minus
+                        } else {
+                            R.string.player_av_zoom_plus
+                        }
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = key,
+                            title = context.getString(labelRes),
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = context.getString(
+                                R.string.player_value_percent,
+                                uiState.videoZoomPercent,
+                            ),
+                            selected = false,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(key) },
+                        )
+                    }
                 }
                 PlayerMenu.MORE -> {
                     val choices = moreChoiceWithInfoState(buildMoreChoices(uiState), infoOpen)
@@ -1083,6 +1245,10 @@ private fun PlayerSidePanelContent(
                             PlayerMoreKind.EPISODES -> R.string.player_panel_episodes_title
                             PlayerMoreKind.CHAPTERS -> R.string.player_panel_chapters_title
                             PlayerMoreKind.EXIT -> R.string.player_more_exit
+                            PlayerMoreKind.VERSIONS -> R.string.player_panel_versions_title
+                            PlayerMoreKind.QUALITY -> R.string.player_panel_quality_title
+                            PlayerMoreKind.PREVIOUS_EPISODE -> R.string.player_more_prev_episode
+                            PlayerMoreKind.NEXT_EPISODE -> R.string.player_more_next_episode
                         }
                         val right = when (val right = choice.right) {
                             is PlayerMoreRight.InfoVisible -> context.getString(
@@ -1092,6 +1258,7 @@ private fun PlayerSidePanelContent(
                             PlayerMoreRight.CurrentEpisode -> currentEpisodeRightLabel(uiState)
                             is PlayerMoreRight.ChapterCount ->
                                 context.getString(R.string.player_panel_chapter_count, right.count)
+                            is PlayerMoreRight.Version -> right.name
                             PlayerMoreRight.None -> null
                         }
                         PanelOptionRow(
@@ -1161,6 +1328,80 @@ private fun PlayerSidePanelContent(
                         }
                     }
                 }
+                PlayerMenu.VERSIONS -> {
+                    uiState.availableVersions.forEach { version ->
+                        val key = "version:${version.mediaSourceId}"
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = key,
+                            title = version.name,
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = if (version.container.isNotBlank()) {
+                                version.container.uppercase(java.util.Locale.US)
+                            } else {
+                                null
+                            },
+                            selected = version.mediaSourceId == uiState.currentMediaSourceId,
+                            danger = false,
+                            enabled = panelOpen && !uiState.isBusyReloading,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(key) },
+                        )
+                    }
+                }
+                PlayerMenu.QUALITY -> {
+                    qualityPanelKeys(uiState).forEach { key ->
+                        val labelRes = when (key) {
+                            "quality:hwdec" -> R.string.settings_hwdec_title
+                            "quality:resolution" -> R.string.settings_resolution_title
+                            "quality:buffer" -> R.string.settings_buffer_title
+                            "quality:tonemap" -> R.string.settings_mpv_tonemap_title
+                            "quality:scale" -> R.string.settings_mpv_scale_title
+                            "quality:channels" -> R.string.settings_channels_title
+                            "quality:night" -> R.string.settings_night_title
+                            else -> if (uiState.engineType == PlayerEngineType.MEDIA3) {
+                                R.string.settings_passthrough_media3_title
+                            } else {
+                                R.string.settings_passthrough_mpv_title
+                            }
+                        }
+                        val rightValue = when (key) {
+                            "quality:hwdec" -> context.getString(playerHwDecLabelRes(uiState.hwDecPreference))
+                            "quality:resolution" ->
+                                context.getString(playerResolutionLabelRes(uiState.resolutionPreference))
+                            "quality:buffer" ->
+                                context.getString(playerBufferLabelRes(uiState.bufferStrategyPreference))
+                            "quality:tonemap" ->
+                                context.getString(playerTonemapLabelRes(uiState.mpvTonemapPreference))
+                            "quality:scale" ->
+                                context.getString(playerScaleLabelRes(uiState.mpvScalePreference))
+                            "quality:channels" ->
+                                context.getString(playerChannelsLabelRes(uiState.audioChannelsPreference))
+                            "quality:passthrough" -> context.getString(
+                                if (uiState.passthroughEnabled) R.string.settings_on else R.string.settings_off,
+                            )
+                            else -> context.getString(
+                                if (uiState.nightMode) R.string.settings_on else R.string.settings_off,
+                            )
+                        }
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = key,
+                            title = context.getString(labelRes),
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = rightValue,
+                            selected = false,
+                            danger = false,
+                            enabled = panelOpen && !uiState.isBusyReloading,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(key) },
+                        )
+                    }
+                }
                 else -> Unit
             }
         }
@@ -1181,6 +1422,10 @@ private fun panelHeader(context: Context, menu: PlayerMenu, uiState: PlayerUiSta
             context.getString(R.string.player_panel_episode_count, uiState.episodes.size)
         PlayerMenu.CHAPTERS -> R.string.player_panel_chapters_title to
             context.getString(R.string.player_panel_chapter_count, uiState.chapters.size)
+        PlayerMenu.VERSIONS -> R.string.player_panel_versions_title to
+            context.getString(R.string.player_panel_version_count, uiState.availableVersions.size)
+        PlayerMenu.QUALITY -> R.string.player_panel_quality_title to
+            context.getString(R.string.player_panel_quality_subtitle)
         else -> R.string.player_panel_more_title to ""
     }
 
@@ -1420,6 +1665,9 @@ internal fun PlayerInfoOverlay(
                     PlayerInfoField.AUDIO -> R.string.player_info_audio
                     PlayerInfoField.SUBTITLE -> R.string.player_info_subtitle
                     PlayerInfoField.FPS -> R.string.player_info_fps
+                    PlayerInfoField.RESOLUTION -> R.string.player_info_resolution
+                    PlayerInfoField.VIDEO_CODEC -> R.string.player_info_video_codec
+                    PlayerInfoField.AUDIO_CODEC -> R.string.player_info_audio_codec
                     PlayerInfoField.PROGRESS -> R.string.player_info_progress
                     PlayerInfoField.SURFACE -> R.string.player_info_surface
                     PlayerInfoField.REFRESH -> R.string.player_info_refresh
@@ -1440,6 +1688,9 @@ internal fun PlayerInfoOverlay(
                         ?: context.getString(R.string.player_subtitle_off)
                     is PlayerInfoValue.FrameRate ->
                         context.getString(R.string.player_info_fps_value, formatPlayerFrameRate(value.fps))
+                    is PlayerInfoValue.Resolution ->
+                        "${value.width} × ${value.height}"
+                    is PlayerInfoValue.Codec -> value.value
                     is PlayerInfoValue.Progress ->
                         "${formatPlaybackClock(value.positionMs)} / ${formatPlaybackClock(value.durationMs)}"
                     is PlayerInfoValue.Surface -> context.getString(playerSurfaceLabelRes(value.preferenceValue))
@@ -1582,63 +1833,4 @@ internal fun PlayerToastHost(
     }
 }
 
-/** Glass capsule skip-intro action; white-card focus treatment per the player prototype exception. */
-@Composable
-internal fun PlayerSkipIntroButton(
-    metrics: PlayerMetrics,
-    focusRequester: FocusRequester,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val motion = LocalTvMotionEnabled.current
-    val bg = playerAnimatedColor(PlayerProtoColors.Glass, PlayerProtoColors.FocusBg, focused)
-    val fg = playerAnimatedColor(Color.White, PlayerProtoColors.FocusText, focused)
-    val border = playerAnimatedColor(PlayerProtoColors.GlassBorder, Color.Transparent, focused)
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
-        label = "skipIntroScale",
-    )
-    Row(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(
-                elevation = if (focused) metrics.d(18f) else 0.dp,
-                shape = RoundedCornerShape(999.dp),
-                clip = false,
-                ambientColor = Color.Black,
-                spotColor = Color.Black,
-            )
-            .background(bg, RoundedCornerShape(999.dp))
-            .border(1.dp, border, RoundedCornerShape(999.dp))
-            .focusRequester(focusRequester)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = metrics.d(28f), vertical = metrics.d(14f)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
-    ) {
-        Icon(
-            imageVector = PhosphorBoldIcons.SkipForward,
-            contentDescription = null,
-            tint = fg,
-            modifier = Modifier.size(metrics.d(26f)),
-        )
-        Text(
-            text = stringResource(R.string.player_skip_intro),
-            color = fg,
-            fontSize = metrics.s(24f),
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
-}
+

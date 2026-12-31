@@ -58,7 +58,6 @@ data class EnginePlaybackConfig(
     val mpvMotionInterpolation: Boolean = false,
     val defaultSpeed: Float = 1.0f,
     val seekStepSeconds: Int = 10,
-    val skipIntroThresholdSeconds: Int = 0,
 ) {
     companion object {
         val DEFAULT: EnginePlaybackConfig = EnginePlaybackConfig()
@@ -101,7 +100,6 @@ data class EnginePlaybackConfig(
                 mpvMotionInterpolation = settings.mpvMotionInterpolation,
                 defaultSpeed = settings.defaultSpeed,
                 seekStepSeconds = settings.seekStepSeconds,
-                skipIntroThresholdSeconds = settings.skipIntroThresholdSeconds,
             )
     }
 }

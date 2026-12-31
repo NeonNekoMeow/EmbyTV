@@ -302,7 +302,6 @@ data class AppSettings(
     val hwDec: HwDecMode = HwDecMode.AUTO,
     val bufferStrategy: BufferStrategy = BufferStrategy.BALANCED,
     val allowNonSecureDecoder: Boolean = false,
-    val skipIntroThresholdSeconds: Int = 30,
     val seekStepSeconds: Int = 10,
     val defaultSpeed: Float = 1.0f,
     val resolution: ResolutionCap = ResolutionCap.AUTO_4K,

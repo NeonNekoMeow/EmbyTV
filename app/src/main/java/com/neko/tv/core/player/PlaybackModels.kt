@@ -14,6 +14,18 @@ data class PlaybackStream(
     val isForced: Boolean = false,
 )
 
+/** One server-provided version from the same PlaybackInfo response; switchable locally. */
+data class PlaybackMediaVersion(
+    val mediaSourceId: String,
+    val name: String,
+    val container: String = "",
+    val streamUrl: String,
+    val audioStreams: List<PlaybackStream> = emptyList(),
+    val subtitleStreams: List<PlaybackStream> = emptyList(),
+    val defaultAudioStream: PlaybackStream? = null,
+    val defaultSubtitleStream: PlaybackStream? = null,
+)
+
 /**
  * Complete, kernel-independent playback plan for one session.
  *
@@ -36,6 +48,8 @@ data class PlaybackSessionPlan(
     val subtitleStreams: List<PlaybackStream> = emptyList(),
     val defaultAudioStream: PlaybackStream? = null,
     val defaultSubtitleStream: PlaybackStream? = null,
+    /** Directly playable server versions from the same PlaybackInfo response (no transcode). */
+    val availableSources: List<PlaybackMediaVersion> = emptyList(),
 ) {
     val playMethod: String get() = if (isDirectPlay) "DirectPlay" else "Transcode"
 
@@ -114,13 +128,11 @@ data class PlayerItemContext(
     val isEpisode: Boolean get() = type.equals("Episode", ignoreCase = true)
 }
 
-/** Where the player gets item metadata, series episodes and Intro segments (cached/faked). */
+/** Where the player gets item metadata and series episodes (cached/faked). */
 interface PlayerExtrasSource {
     suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext?
 
     suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode>
-
-    suspend fun loadIntroSegment(itemId: String): com.neko.tv.core.detail.IntroSegment?
 }
 
 /** Default used only when a caller constructs PlaybackController without extras support. */
@@ -129,7 +141,4 @@ object NoOpPlayerExtrasSource : PlayerExtrasSource {
 
     override suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode> =
         emptyList()
-
-    override suspend fun loadIntroSegment(itemId: String): com.neko.tv.core.detail.IntroSegment? =
-        null
 }

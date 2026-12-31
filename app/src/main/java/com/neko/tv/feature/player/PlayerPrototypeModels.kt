@@ -1,6 +1,7 @@
 package com.neko.tv.feature.player
 
 import com.neko.tv.core.player.PlayerEngineType
+import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.settings.AssOverrideMode
@@ -132,11 +133,15 @@ data class PlayerAvChoice(
     val key: String,
     val speed: Float? = null,
     val resizeMode: VideoResizeMode? = null,
+    val aspect: String? = null,
     val selected: Boolean,
     val tag: PlayerTrackTag,
 )
 
-/** Picture & speed panel: the six real playback speeds followed by the two resize modes. */
+/** Aspect presets applied locally via Media3 container sizing / mpv aspect override. */
+val PLAYER_ASPECT_OPTIONS: List<String> = listOf("auto", "16_9", "4_3", "original")
+
+/** Picture & speed panel: expanded local speeds, aspect presets, then FIT/ZOOM. */
 fun buildAvChoices(uiState: PlayerUiState): List<PlayerAvChoice> = buildList {
     PlayerViewModel.PLAYBACK_SPEEDS.forEach { speed ->
         add(
@@ -145,6 +150,16 @@ fun buildAvChoices(uiState: PlayerUiState): List<PlayerAvChoice> = buildList {
                 speed = speed,
                 selected = uiState.playbackSpeed == speed,
                 tag = PlayerTrackTag.SPEED,
+            ),
+        )
+    }
+    PLAYER_ASPECT_OPTIONS.forEach { aspect ->
+        add(
+            PlayerAvChoice(
+                key = "aspect:$aspect",
+                aspect = aspect,
+                selected = uiState.videoAspect == aspect,
+                tag = PlayerTrackTag.PICTURE,
             ),
         )
     }
@@ -166,6 +181,10 @@ enum class PlayerMoreKind {
     EPISODES,
     CHAPTERS,
     EXIT,
+    VERSIONS,
+    QUALITY,
+    PREVIOUS_EPISODE,
+    NEXT_EPISODE,
 }
 
 sealed interface PlayerMoreRight {
@@ -173,6 +192,7 @@ sealed interface PlayerMoreRight {
     data class Kernel(val engine: PlayerEngineType) : PlayerMoreRight
     data object CurrentEpisode : PlayerMoreRight
     data class ChapterCount(val count: Int) : PlayerMoreRight
+    data class Version(val name: String) : PlayerMoreRight
     data object None : PlayerMoreRight
 }
 
@@ -198,7 +218,45 @@ fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList
             right = PlayerMoreRight.Kernel(uiState.engineType),
         ),
     )
+    if (uiState.availableVersions.size > 1) {
+        val currentName = uiState.availableVersions
+            .firstOrNull { it.mediaSourceId == uiState.currentMediaSourceId }
+            ?.name
+            .orEmpty()
+        add(
+            PlayerMoreChoice(
+                key = "more:versions",
+                kind = PlayerMoreKind.VERSIONS,
+                right = if (currentName.isNotBlank()) PlayerMoreRight.Version(currentName) else PlayerMoreRight.None,
+            ),
+        )
+    }
+    add(
+        PlayerMoreChoice(
+            key = "more:quality",
+            kind = PlayerMoreKind.QUALITY,
+            right = PlayerMoreRight.None,
+        ),
+    )
     if (uiState.isEpisode) {
+        if (previousEpisodeOf(uiState) != null) {
+            add(
+                PlayerMoreChoice(
+                    key = "more:prev_episode",
+                    kind = PlayerMoreKind.PREVIOUS_EPISODE,
+                    right = PlayerMoreRight.None,
+                ),
+            )
+        }
+        if (nextEpisodeChoiceOf(uiState) != null) {
+            add(
+                PlayerMoreChoice(
+                    key = "more:next_episode",
+                    kind = PlayerMoreKind.NEXT_EPISODE,
+                    right = PlayerMoreRight.None,
+                ),
+            )
+        }
         add(
             PlayerMoreChoice(
                 key = "more:episodes",
@@ -226,6 +284,55 @@ fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList
     )
 }
 
+fun previousEpisodeOf(uiState: PlayerUiState): PlayerEpisode? {
+    val index = uiState.episodes.indexOfFirst { it.id == uiState.currentEpisodeId }
+    return if (index > 0) uiState.episodes[index - 1] else null
+}
+
+fun nextEpisodeChoiceOf(uiState: PlayerUiState): PlayerEpisode? {
+    val index = uiState.episodes.indexOfFirst { it.id == uiState.currentEpisodeId }
+    return if (index >= 0) uiState.episodes.getOrNull(index + 1) else null
+}
+
+/** Fixed keys for the local subtitle adjustment rows shown below the track list. */
+fun subtitleAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
+    add("sub:delay:minus")
+    add("sub:delay:plus")
+    add("sub:size:minus")
+    add("sub:size:plus")
+    add("sub:position")
+    add("sub:style")
+    if (uiState.engineType == PlayerEngineType.MPV) add("sub:ass")
+}
+
+/** Fixed keys for the live local audio adjustment rows shown below the track list. */
+fun audioAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
+    add("audio:volume:down")
+    add("audio:volume:up")
+    add("audio:mute")
+    if (uiState.engineType == PlayerEngineType.MPV) {
+        add("audio:delay:minus")
+        add("audio:delay:plus")
+    }
+}
+
+/** Local zoom adjustment rows for the picture & speed panel. */
+fun avAdjustmentKeys(): List<String> = listOf("av:zoom:minus", "av:zoom:plus")
+
+/** Local decode/quality adjustment keys available for the active engine. */
+fun qualityPanelKeys(uiState: PlayerUiState): List<String> = buildList {
+    add("quality:hwdec")
+    if (uiState.engineType == PlayerEngineType.MEDIA3) add("quality:resolution")
+    add("quality:buffer")
+    if (uiState.engineType == PlayerEngineType.MPV) {
+        add("quality:tonemap")
+        add("quality:scale")
+    }
+    add("quality:channels")
+    add("quality:passthrough")
+    add("quality:night")
+}
+
 /** More-panel info row right label state; supplied from the PlayerScreen-local overlay flag. */
 fun moreChoiceWithInfoState(choices: List<PlayerMoreChoice>, infoOpen: Boolean): List<PlayerMoreChoice> =
     choices.map { choice ->
@@ -244,6 +351,9 @@ enum class PlayerInfoField {
     AUDIO,
     SUBTITLE,
     FPS,
+    RESOLUTION,
+    VIDEO_CODEC,
+    AUDIO_CODEC,
     PROGRESS,
     SURFACE,
     REFRESH,
@@ -257,6 +367,8 @@ sealed interface PlayerInfoValue {
     data class Audio(val track: PlayerTrack) : PlayerInfoValue
     data class Subtitle(val track: PlayerTrack?) : PlayerInfoValue
     data class FrameRate(val fps: Float) : PlayerInfoValue
+    data class Resolution(val width: Int, val height: Int) : PlayerInfoValue
+    data class Codec(val value: String) : PlayerInfoValue
     data class Progress(val positionMs: Long, val durationMs: Long) : PlayerInfoValue
     data class Surface(val preferenceValue: String) : PlayerInfoValue
     data class Refresh(val preferenceValue: String) : PlayerInfoValue
@@ -284,6 +396,20 @@ fun buildPlayerInfoEntries(uiState: PlayerUiState): List<PlayerInfoEntry> = buil
     add(PlayerInfoEntry(PlayerInfoField.SUBTITLE, PlayerInfoValue.Subtitle(uiState.selectedSubtitleTrack)))
     if (uiState.videoFrameRate > 0f) {
         add(PlayerInfoEntry(PlayerInfoField.FPS, PlayerInfoValue.FrameRate(uiState.videoFrameRate)))
+    }
+    if (uiState.videoWidth > 0 && uiState.videoHeight > 0) {
+        add(
+            PlayerInfoEntry(
+                PlayerInfoField.RESOLUTION,
+                PlayerInfoValue.Resolution(uiState.videoWidth, uiState.videoHeight),
+            ),
+        )
+    }
+    uiState.videoCodec?.takeIf { it.isNotBlank() }?.let { codec ->
+        add(PlayerInfoEntry(PlayerInfoField.VIDEO_CODEC, PlayerInfoValue.Codec(codec)))
+    }
+    uiState.audioCodec?.takeIf { it.isNotBlank() }?.let { codec ->
+        add(PlayerInfoEntry(PlayerInfoField.AUDIO_CODEC, PlayerInfoValue.Codec(codec)))
     }
     if (uiState.durationMs > 0L) {
         add(
@@ -353,13 +479,18 @@ fun computeSeekDeltaSeconds(baseMs: Long, targetMs: Long): Int? {
 /** Ordered row keys of the currently open side panel (empty for NONE/unknown). */
 fun playerPanelKeys(menu: com.neko.tv.core.player.PlayerMenu, uiState: PlayerUiState): List<String> =
     when (menu) {
-        com.neko.tv.core.player.PlayerMenu.SUBTITLES -> buildSubtitleChoices(uiState).map { it.key }
-        com.neko.tv.core.player.PlayerMenu.AUDIO -> buildAudioChoices(uiState).map { it.key }
-        com.neko.tv.core.player.PlayerMenu.AV -> buildAvChoices(uiState).map { it.key }
+        com.neko.tv.core.player.PlayerMenu.SUBTITLES ->
+            buildSubtitleChoices(uiState).map { it.key } + subtitleAdjustmentKeys(uiState)
+        com.neko.tv.core.player.PlayerMenu.AUDIO ->
+            buildAudioChoices(uiState).map { it.key } + audioAdjustmentKeys(uiState)
+        com.neko.tv.core.player.PlayerMenu.AV -> buildAvChoices(uiState).map { it.key } + avAdjustmentKeys()
         com.neko.tv.core.player.PlayerMenu.MORE -> buildMoreChoices(uiState).map { it.key }
         com.neko.tv.core.player.PlayerMenu.EPISODES -> uiState.episodes.map { "episode:${it.id}" }
         com.neko.tv.core.player.PlayerMenu.CHAPTERS ->
             uiState.chapters.map { "chapter:${it.startPositionTicks}" }
+        com.neko.tv.core.player.PlayerMenu.VERSIONS ->
+            uiState.availableVersions.map { "version:${it.mediaSourceId}" }
+        com.neko.tv.core.player.PlayerMenu.QUALITY -> qualityPanelKeys(uiState)
         else -> emptyList()
     }
 
@@ -381,6 +512,12 @@ fun initialPlayerPanelKey(menu: com.neko.tv.core.player.PlayerMenu, uiState: Pla
                 )?.let { "episode:${it.id}" }
         com.neko.tv.core.player.PlayerMenu.CHAPTERS ->
             uiState.chapters.firstOrNull()?.let { "chapter:${it.startPositionTicks}" }
+        com.neko.tv.core.player.PlayerMenu.VERSIONS ->
+            uiState.availableVersions
+                .firstOrNull { it.mediaSourceId == uiState.currentMediaSourceId }
+                ?.let { "version:${it.mediaSourceId}" }
+        com.neko.tv.core.player.PlayerMenu.QUALITY ->
+            qualityPanelKeys(uiState).firstOrNull()
         else -> null
     }
 
