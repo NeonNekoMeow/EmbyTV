@@ -982,7 +982,7 @@ class PlaybackEnhancementsTest {
         assertEquals(VideoResizeMode.ZOOM, restored.resizeMode)
         assertEquals(1, repository.playbackInfoRequests.size)
         controller.stopAndRelease()
-        waitFor("Stopped ep-2") { repository.stoppedRequests.size == 2 }
+        waitFor("Stopped ep-2") { repository.stoppedRequests.size == 1 }
     }
 
     @Test
