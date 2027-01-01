@@ -4,66 +4,70 @@ import com.neko.tv.core.auth.AuthRepository
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.datastore.AuthSession
-import com.neko.tv.core.datastore.SessionPersistence
-import com.neko.tv.core.datastore.SessionSnapshot
 import com.neko.tv.core.library.LibraryRepository
+import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.SearchFilter
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.EmbyAuthInterceptor
 import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyDefaults
+import com.neko.tv.core.network.ImageTagsDto
+import com.neko.tv.core.network.ItemsResultDto
+import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.Dispatchers
+import com.neko.tv.testutil.FakeEmbyApi
+import com.neko.tv.testutil.FakeSessionPersistence
+import com.neko.tv.testutil.MainDispatcherRule
+import com.neko.tv.testutil.SearchApiCall
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /**
- * JVM tests for the unified 500ms-debounced search query flow against MockWebServer.
+ * JVM tests for the unified 500ms-debounced search query flow.
+ *
+ * ViewModel behavior uses the in-memory [FakeEmbyApi] with a StandardTestDispatcher so the
+ * 500ms debounce and page gates run on virtual time (no Thread.sleep, no real network wait).
+ * One Retrofit contract test keeps the exact URL/query parameter assertion against MockWebServer.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModelTest {
 
-    private lateinit var server: MockWebServer
+    @get:Rule
+    val mainRule = MainDispatcherRule()
+
+    private lateinit var api: FakeEmbyApi
     private lateinit var store: FakeSessionPersistence
     private lateinit var libraryRepository: LibraryRepository
     private lateinit var manager: SessionManager
     private lateinit var viewModel: SearchViewModel
-    private lateinit var dispatcher: SearchDispatcher
-    private lateinit var serverUrl: String
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        server = MockWebServer()
-        server.start()
-        serverUrl = server.url("/").toString().trimEnd('/')
-
+        api = FakeEmbyApi()
         store = FakeSessionPersistence(
             initial = AuthSession(
-                serverUrl = serverUrl,
+                serverUrl = "http://emby.test",
                 serverName = "Living Room",
                 serverId = "server-1",
                 sessionId = "session-1",
@@ -76,362 +80,354 @@ class SearchViewModelTest {
         )
         val cache = TtlCache<String, Any>()
         val limiter = NetworkRequestLimiter()
-        val client = OkHttpClient.Builder()
-            .retryOnConnectionFailure(false)
-            .addInterceptor(EmbyBaseUrlInterceptor(store))
-            .addInterceptor(EmbyAuthInterceptor(store))
-            .build()
-        val json = Json {
-            ignoreUnknownKeys = true
-            coerceInputValues = true
-        }
-        val api = Retrofit.Builder()
-            .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
-            .client(client)
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build()
-            .create(EmbyApi::class.java)
-
         val authRepository = AuthRepository(api = api, cache = cache, limiter = limiter)
         libraryRepository = LibraryRepository(api = api, cache = cache, limiter = limiter)
         manager = SessionManager(repository = authRepository, sessionStore = store, cache = cache)
-        dispatcher = SearchDispatcher()
-        server.dispatcher = dispatcher
+        runBlocking {
+            manager.start()
+            withTimeout(5_000L) { manager.authState.first { it is AuthState.Authenticated } }
+        }
+        api.onSearchItems = { call ->
+            when (call.searchTerm) {
+                "superman" -> itemsResult(listOf(item("s1", "超人")))
+                else -> itemsResult(listOf(item("batman-1", "蝙蝠侠")))
+            }
+        }
     }
 
-    @After
-    fun tearDown() {
-        server.shutdown()
-        Dispatchers.resetMain()
+    private fun startTest(block: suspend TestScope.() -> Unit) = runTest(mainRule.testDispatcher) {
+        viewModel = SearchViewModel(manager, libraryRepository)
+        viewModel.start()
+        runCurrent()
+        block()
+    }
+
+    private suspend fun TestScope.settleDebounce() {
+        advanceTimeBy(SearchViewModel.DEBOUNCE_MILLIS)
+        runCurrent()
     }
 
     @Test
-    fun rapidBatmanTyping_debounce500ms_sendsExactlyOneValidSearchRequest() {
-        startViewModel()
+    fun rapidBatmanTyping_debounce500ms_sendsExactlyOneValidSearchRequest() = startTest {
         for (length in 1.."batman".length) {
             viewModel.onQueryChange("batman".substring(0, length))
-            Thread.sleep(25L)
+            advanceTimeBy(100L)
         }
-        awaitSearchRequests(1)
-        Thread.sleep(300L)
+        advanceTimeBy(399L)
+        runCurrent()
+        assertTrue("debounce must not fire before 500ms", api.searchCalls.isEmpty())
 
-        assertEquals(1, dispatcher.totalSearchRequests())
-        assertEquals(
-            "/Users/$USER_ID/Items?SearchTerm=batman&Recursive=true&IncludeItemTypes=Movie%2CSeries" +
-                "&StartIndex=0&Limit=40&Fields=PrimaryImageAspectRatio%2CGenres%2CProductionYear",
-            dispatcher.requests.single(),
-        )
+        advanceTimeBy(1L)
+        runCurrent()
+
+        assertEquals(1, api.searchCalls.size)
+        val call = api.searchCalls.single()
+        assertEquals(USER_ID, call.userId)
+        assertEquals("batman", call.searchTerm)
+        assertEquals(true, call.recursive)
+        assertEquals("Movie,Series", call.includeItemTypes)
+        assertEquals(0, call.startIndex)
+        assertEquals(LibraryRepository.SEARCH_LIMIT, call.limit)
+        assertEquals(EmbyApi.SEARCH_FIELDS, call.fields)
         assertEquals(1, viewModel.uiState.value.results.size)
         assertEquals("蝙蝠侠", viewModel.uiState.value.results.first().name)
+
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(1, api.searchCalls.size)
     }
 
     @Test
-    fun blankQuery_neverSendsRequest_andClearsExistingResults() {
-        startViewModel()
+    fun blankQuery_neverSendsRequest_andClearsExistingResults() = startTest {
         viewModel.onQueryChange("   ")
-        Thread.sleep(700L)
-        assertEquals(0, dispatcher.totalSearchRequests())
+        settleDebounce()
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(0, api.searchCalls.size)
         assertTrue(viewModel.uiState.value.results.isEmpty())
         assertFalse(viewModel.uiState.value.hasSearched)
 
         viewModel.onQueryChange("batman")
-        awaitSearchRequests(1)
-        awaitState { it.results.isNotEmpty() }
+        settleDebounce()
+        assertEquals(1, api.searchCalls.size)
         assertEquals(1, viewModel.uiState.value.results.size)
 
         viewModel.onQueryChange("  ")
-        Thread.sleep(700L)
-        assertEquals(1, dispatcher.totalSearchRequests())
+        settleDebounce()
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(1, api.searchCalls.size)
         assertTrue(viewModel.uiState.value.results.isEmpty())
         assertFalse(viewModel.uiState.value.hasSearched)
     }
 
     @Test
-    fun filterChanges_useSameDebouncedFlow_andCancelStaleResults() {
-        startViewModel()
-        dispatcher.delayFirstRequestMs = 350L
+    fun filterChanges_useSameDebouncedFlow_andCancelStaleResults() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        val firstStarted = CompletableDeferred<Unit>()
+        api.onSearchItems = { call ->
+            if (call.includeItemTypes == "Movie,Series") {
+                firstStarted.complete(Unit)
+                gate.await()
+            }
+            if (call.includeItemTypes == "Series") {
+                itemsResult(listOf(item("series-1", "剧集")))
+            } else {
+                itemsResult(listOf(item("batman-1", "蝙蝠侠")))
+            }
+        }
         viewModel.onQueryChange("batman")
-        awaitSearchRequests(1)
-        // Switch the type filter quickly; only one new request should follow the debounce.
-        viewModel.onFilterChange(SearchFilter.MOVIE)
-        Thread.sleep(50L)
-        viewModel.onFilterChange(SearchFilter.SERIES)
-        Thread.sleep(50L)
-        viewModel.onFilterChange(SearchFilter.MOVIE)
-        awaitSearchRequests(2)
-        awaitState { it.results.isNotEmpty() && !it.isSearching }
-        Thread.sleep(300L)
+        settleDebounce()
+        assertTrue(firstStarted.isCompleted)
 
-        assertEquals(2, dispatcher.totalSearchRequests())
-        assertTrue(
-            dispatcher.requests.last().contains("IncludeItemTypes=Movie") &&
-                !dispatcher.requests.last().contains("Movie%2CSeries"),
-        )
+        viewModel.onFilterChange(SearchFilter.MOVIE)
+        advanceTimeBy(50L)
+        viewModel.onFilterChange(SearchFilter.SERIES)
+        advanceTimeBy(50L)
+        viewModel.onFilterChange(SearchFilter.MOVIE)
+        settleDebounce()
+        advanceTimeBy(300L)
+        runCurrent()
+
+        assertEquals(2, api.searchCalls.size)
+        assertEquals("Movie", api.searchCalls.last().includeItemTypes)
         assertEquals("蝙蝠侠", viewModel.uiState.value.results.first().name)
+        gate.complete(Unit)
     }
 
     @Test
-    fun retryAfterFailure_withSameQuery_sendsANewRequest() {
-        dispatcher.failSearches = true
-        startViewModel()
+    fun retryAfterFailure_withSameQuery_sendsANewRequest() = startTest {
+        var failSearches = true
+        api.onSearchItems = {
+            if (failSearches) error("simulated search failure")
+            itemsResult(listOf(item("batman-1", "蝙蝠侠")))
+        }
         viewModel.onQueryChange("batman")
-        awaitSearchRequests(1)
-        awaitState { it.error != null && !it.isSearching }
+        settleDebounce()
+        assertTrue(viewModel.uiState.value.error != null)
         assertTrue(viewModel.uiState.value.results.isEmpty())
+        assertEquals(1, api.searchCalls.size)
 
-        dispatcher.failSearches = false
+        failSearches = false
         viewModel.retry()
-        awaitSearchRequests(2)
-        awaitState { it.error == null && it.results.isNotEmpty() }
-        assertEquals(2, dispatcher.totalSearchRequests())
+        settleDebounce()
+        assertEquals(2, api.searchCalls.size)
+        assertEquals(null, viewModel.uiState.value.error)
         assertEquals("batman-1", viewModel.uiState.value.results.first().id)
     }
 
     @Test
-    fun recentSearchClick_withSameQuery_forcesANewRequest() {
-        startViewModel()
+    fun recentSearchClick_withSameQuery_forcesANewRequest() = startTest {
         viewModel.onQueryChange("batman")
-        awaitSearchRequests(1)
-        awaitState { it.results.isNotEmpty() }
+        settleDebounce()
+        assertEquals(1, api.searchCalls.size)
 
         viewModel.onRecentSearchClick("batman")
-        awaitSearchRequests(2)
-        assertEquals(2, dispatcher.totalSearchRequests())
+        settleDebounce()
+        assertEquals(2, api.searchCalls.size)
     }
 
     @Test
-    fun loadMore_requestsNextStartIndex_andAppendsDedupedItems() {
-        dispatcher.pageIds = listOf("p1", "p2", "p3", "p4")
-        dispatcher.pageSize = 2
-        startViewModel()
+    fun loadMore_requestsNextStartIndex_andAppendsDedupedItems() = startTest {
+        configurePaged(api, listOf("p1", "p2", "p3", "p4"), pageSize = 2)
         viewModel.onQueryChange("bat")
-        awaitState { it.hasSearched && it.results.size == 2 && it.totalRecordCount == 4 }
+        settleDebounce()
+        assertEquals(listOf("p1", "p2"), viewModel.uiState.value.results.map { it.id })
         assertTrue(viewModel.uiState.value.hasMore)
 
         viewModel.loadMore()
-        awaitState { it.results.size == 4 && !it.isLoadingMore }
+        runCurrent()
         assertEquals(listOf("p1", "p2", "p3", "p4"), viewModel.uiState.value.results.map { it.id })
-        assertTrue(
-            dispatcher.requests.last().contains("StartIndex=2") &&
-                dispatcher.requests.last().contains("Limit=40"),
-        )
+        assertEquals(2, api.searchCalls.size)
+        assertEquals(2, api.searchCalls.last().startIndex)
+        assertEquals(40, api.searchCalls.last().limit)
         assertFalse(viewModel.uiState.value.hasMore)
 
         // No further requests once the server total is fully loaded.
         viewModel.loadMore()
-        Thread.sleep(300L)
-        assertEquals(2, dispatcher.totalSearchRequests())
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(2, api.searchCalls.size)
     }
 
     @Test
-    fun loadMore_withDuplicateIdsAcrossPages_keepsResultsDistinct() {
-        dispatcher.pageIds = listOf("p1", "p2", "p2", "p3")
-        dispatcher.pageSize = 2
-        startViewModel()
+    fun loadMore_withDuplicateIdsAcrossPages_keepsResultsDistinct() = startTest {
+        configurePaged(api, listOf("p1", "p2", "p2", "p3"), pageSize = 2)
         viewModel.onQueryChange("bat")
-        awaitState { it.results.size == 2 }
+        settleDebounce()
         viewModel.loadMore()
-        awaitState { it.results.size == 3 && !it.isLoadingMore }
+        runCurrent()
         assertEquals(listOf("p1", "p2", "p3"), viewModel.uiState.value.results.map { it.id })
     }
 
     @Test
-    fun loadMore_repeatedCallsWhilePageInFlight_sendSingleRequest() {
-        dispatcher.pageIds = listOf("p1", "p2", "p3", "p4")
-        dispatcher.pageSize = 2
-        dispatcher.delayNextPagesMs = 300L
-        startViewModel()
+    fun loadMore_repeatedCallsWhilePageInFlight_sendSingleRequest() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        val pageStarted = CompletableDeferred<Unit>()
+        val pageIds = listOf("p1", "p2", "p3", "p4")
+        api.onSearchItems = { call ->
+            if (call.startIndex > 0) {
+                pageStarted.complete(Unit)
+                gate.await()
+            }
+            itemsResult(
+                pageIds.drop(call.startIndex).take(2).map { item(it, "Title $it") },
+                total = pageIds.size,
+            )
+        }
         viewModel.onQueryChange("bat")
-        awaitState { it.results.size == 2 }
-        assertEquals(1, dispatcher.totalSearchRequests())
+        settleDebounce()
+        assertEquals(1, api.searchCalls.size)
 
         viewModel.loadMore()
-        Thread.sleep(50L)
+        runCurrent()
+        assertTrue(pageStarted.isCompleted)
+        assertEquals(2, api.searchCalls.size)
+
         viewModel.loadMore()
         viewModel.loadMore()
-        awaitState { it.results.size == 4 && !it.isLoadingMore }
-        Thread.sleep(200L)
-        assertEquals(2, dispatcher.totalSearchRequests())
+        runCurrent()
+        assertEquals(2, api.searchCalls.size)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("p1", "p2", "p3", "p4"), viewModel.uiState.value.results.map { it.id })
     }
 
     @Test
-    fun loadMore_stalePageAfterQueryChange_isDiscarded() {
-        dispatcher.pageIds = listOf("p1", "p2", "p3", "p4")
-        dispatcher.pageSize = 2
-        dispatcher.delayNextPagesMs = 400L
-        startViewModel()
+    fun loadMore_stalePageAfterQueryChange_isDiscarded() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        val pageStarted = CompletableDeferred<Unit>()
+        val pageIds = listOf("p1", "p2", "p3", "p4")
+        api.onSearchItems = { call ->
+            when {
+                call.searchTerm == "superman" -> itemsResult(listOf(item("s1", "超人")))
+                call.startIndex > 0 -> {
+                    pageStarted.complete(Unit)
+                    gate.await()
+                    itemsResult(
+                        pageIds.drop(call.startIndex).take(2).map { item(it, "Title $it") },
+                        total = pageIds.size,
+                    )
+                }
+                else -> itemsResult(
+                    pageIds.take(2).map { item(it, "Title $it") },
+                    total = pageIds.size,
+                )
+            }
+        }
         viewModel.onQueryChange("bat")
-        awaitState { it.results.size == 2 }
-
+        settleDebounce()
         viewModel.loadMore()
-        Thread.sleep(50L)
+        runCurrent()
+        assertTrue(pageStarted.isCompleted)
+
         viewModel.onQueryChange("superman")
-        awaitState { it.results.map { item -> item.id } == listOf("s1") && !it.isSearching }
-        Thread.sleep(500L)
+        settleDebounce()
+        assertEquals(listOf("s1"), viewModel.uiState.value.results.map { it.id })
+        gate.complete(Unit)
+        runCurrent()
+        advanceTimeBy(500L)
+        runCurrent()
         assertEquals(listOf("s1"), viewModel.uiState.value.results.map { it.id })
         assertEquals("superman", viewModel.uiState.value.query)
     }
 
     @Test
-    fun loadMore_shortNextPage_stopsPrefetch() {
-        dispatcher.pageIds = listOf("p1", "p2", "p3")
-        dispatcher.pageSize = 2
-        startViewModel()
+    fun loadMore_shortNextPage_stopsPrefetch() = startTest {
+        configurePaged(api, listOf("p1", "p2", "p3"), pageSize = 2)
         viewModel.onQueryChange("bat")
-        awaitState { it.results.size == 2 && it.totalRecordCount == 3 }
+        settleDebounce()
         viewModel.loadMore()
-        awaitState { it.results.size == 3 && !it.isLoadingMore }
+        runCurrent()
+        assertEquals(listOf("p1", "p2", "p3"), viewModel.uiState.value.results.map { it.id })
         assertFalse(viewModel.uiState.value.hasMore)
-        val requestsAfterLastPage = dispatcher.totalSearchRequests()
+        val callsAfterLastPage = api.searchCalls.size
+
         viewModel.loadMore()
-        Thread.sleep(300L)
-        assertEquals(requestsAfterLastPage, dispatcher.totalSearchRequests())
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(callsAfterLastPage, api.searchCalls.size)
     }
 
     @Test
-    fun loadMore_withBlankQuery_neverSendsRequest() {
-        startViewModel()
+    fun loadMore_withBlankQuery_neverSendsRequest() = startTest {
         viewModel.loadMore()
-        Thread.sleep(300L)
-        assertEquals(0, dispatcher.totalSearchRequests())
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(0, api.searchCalls.size)
     }
 
-    private fun startViewModel() {
-        manager.start()
-        runBlocking {
-            withTimeout(5_000L) {
-                manager.authState.first { it is AuthState.Authenticated }
-            }
+    @Test
+    fun searchRepository_retrofitContract_usesExactQueryParameters() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val session = AuthSession(
+                serverUrl = server.url("/").toString().trimEnd('/'),
+                serverName = "Living Room",
+                serverId = "server-1",
+                sessionId = "session-1",
+                userId = USER_ID,
+                userName = "Alice",
+                accessToken = "access-token-123",
+                deviceId = DEVICE_ID,
+            )
+            val persistence = FakeSessionPersistence(initial = session, deviceId = DEVICE_ID)
+            val client = OkHttpClient.Builder()
+                .retryOnConnectionFailure(false)
+                .addInterceptor(EmbyBaseUrlInterceptor(persistence))
+                .addInterceptor(EmbyAuthInterceptor(persistence))
+                .build()
+            val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+            val retrofitApi = Retrofit.Builder()
+                .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
+                .client(client)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(EmbyApi::class.java)
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"Items":[{"Id":"batman-1","Name":"蝙蝠侠","Type":"Movie"}],"TotalRecordCount":1}"""),
+            )
+            val repository = LibraryRepository(retrofitApi, TtlCache(), NetworkRequestLimiter())
+            val result = repository.search(USER_ID, "batman", SearchFilter.ALL, 0, LibraryRepository.SEARCH_LIMIT)
+            assertTrue(result is LibraryResult.Success)
+            val request = server.takeRequest()
+            assertEquals(
+                "/Users/$USER_ID/Items?SearchTerm=batman&Recursive=true&IncludeItemTypes=Movie%2CSeries" +
+                    "&StartIndex=0&Limit=40&Fields=PrimaryImageAspectRatio%2CGenres%2CProductionYear",
+                request.path,
+            )
+        } finally {
+            server.shutdown()
         }
-        viewModel = SearchViewModel(manager, libraryRepository)
-        viewModel.start()
     }
 
-    private fun awaitState(timeoutMs: Long = 4_000L, predicate: (SearchUiState) -> Boolean): SearchUiState {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var last: SearchUiState? = null
-        while (System.currentTimeMillis() < deadline) {
-            last = viewModel.uiState.value
-            if (predicate(last)) return last
-            Thread.sleep(10L)
-        }
-        throw AssertionError("Timed out waiting for search state; last=$last")
-    }
-
-    private fun awaitSearchRequests(expected: Int, timeoutMs: Long = 4_000L) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (dispatcher.totalSearchRequests() >= expected) return
-            Thread.sleep(10L)
-        }
-        throw AssertionError(
-            "Expected $expected search requests, got ${dispatcher.totalSearchRequests()}",
-        )
-    }
-
-    private class SearchDispatcher : Dispatcher() {
-        val requests = CopyOnWriteArrayList<String>()
-        val counts = ConcurrentHashMap<String, AtomicInteger>()
-
-        @Volatile
-        var delayFirstRequestMs: Long = 0L
-
-        @Volatile
-        var failSearches: Boolean = false
-
-        /** When non-empty, search results are generated from these ids using [pageSize]. */
-        @Volatile
-        var pageIds: List<String> = emptyList()
-
-        @Volatile
-        var pageSize: Int = 2
-
-        @Volatile
-        var delayNextPagesMs: Long = 0L
-
-        fun totalSearchRequests(): Int = counts.values.sumOf { it.get() }
-
-        override fun dispatch(request: RecordedRequest): MockResponse {
-            val path = request.path ?: ""
-            if (request.method == "GET" && path == "/Users/$USER_ID") {
-                return jsonResponse("""{"Id":"$USER_ID","Name":"Alice"}""")
-            }
-            if (!path.startsWith("/Users/$USER_ID/Items?")) return MockResponse().setResponseCode(404)
-            requests += path
-            val count = counts.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
-            if (path.contains("SearchTerm=superman")) {
-                return jsonResponse(
-                    """{"Items":[{"Id":"s1","Name":"超人","Type":"Movie","ImageTags":{"Primary":"tag-superman"}}],"TotalRecordCount":1}""",
-                )
-            }
-            val startIndex = Regex("StartIndex=(\\d+)").find(path)
-                ?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (pageIds.isNotEmpty()) {
-                if (count == 1 && startIndex > 0 && delayNextPagesMs > 0L) {
-                    Thread.sleep(delayNextPagesMs)
-                }
-                if (failSearches) {
-                    return MockResponse().setResponseCode(500).setBody("{}")
-                }
-                val slice = pageIds.drop(startIndex).take(pageSize)
-                val items = slice.joinToString(",") { id ->
-                    """{"Id":"$id","Name":"Title $id","Type":"Movie","ImageTags":{"Primary":"tag-$id","Thumb":"thumb-$id"},"ProductionYear":2024,"Genres":["科幻"]}"""
-                }
-                return jsonResponse(
-                    """{"Items":[$items],"TotalRecordCount":${pageIds.size}}""",
-                )
-            }
-            if (count == 1 && delayFirstRequestMs > 0L) {
-                Thread.sleep(delayFirstRequestMs)
-            }
-            if (failSearches) {
-                return MockResponse().setResponseCode(500).setBody("{}")
-            }
-            return jsonResponse(
-                """{"Items":[{"Id":"batman-1","Name":"蝙蝠侠","Type":"Movie","ImageTags":{"Primary":"tag-batman"}}],"TotalRecordCount":1}""",
+    private fun configurePaged(api: FakeEmbyApi, pageIds: List<String>, pageSize: Int) {
+        api.onSearchItems = { call ->
+            itemsResult(
+                pageIds.drop(call.startIndex).take(pageSize).map { item(it, "Title $it") },
+                total = pageIds.size,
             )
         }
     }
 
+    private fun itemsResult(items: List<MediaItemDto>, total: Int = items.size) =
+        ItemsResultDto(items = items, totalRecordCount = total)
+
+    private fun item(id: String, name: String) = MediaItemDto(
+        id = id,
+        name = name,
+        type = "Movie",
+        imageTags = ImageTagsDto(primary = "tag-$id", thumb = "thumb-$id"),
+        productionYear = 2024,
+        genres = listOf("科幻"),
+    )
+
     private companion object {
         const val USER_ID = "user-1"
         const val DEVICE_ID = "device-uuid-1234"
-
-        fun jsonResponse(body: String): MockResponse = MockResponse()
-            .setResponseCode(200)
-            .setHeader("Content-Type", "application/json")
-            .setBody(body)
-    }
-
-    private class FakeSessionPersistence(
-        initial: AuthSession? = null,
-        var deviceId: String? = DEVICE_ID,
-    ) : SessionPersistence {
-        @Volatile
-        var session: AuthSession? = initial
-
-        override fun currentSnapshot(): SessionSnapshot =
-            SessionSnapshot(session = session, deviceId = deviceId)
-
-        override suspend fun getOrCreateDeviceId(): String {
-            deviceId?.let { return it }
-            return "generated-device-uuid".also { deviceId = it }
-        }
-
-        override suspend fun loadSession(): AuthSession? = session
-
-        override suspend fun saveSession(session: AuthSession) {
-            this.session = session
-            if (deviceId == null) deviceId = session.deviceId
-        }
-
-        override suspend fun saveSessionInMemory(session: AuthSession) {
-            this.session = session
-            if (deviceId == null) deviceId = session.deviceId
-        }
-
-        override suspend fun clearSession() {
-            session = null
-        }
     }
 }
