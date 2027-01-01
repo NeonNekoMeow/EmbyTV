@@ -19,16 +19,30 @@ class HomePrototypeModelsTest {
         position: Long = 0L,
         genres: List<String> = emptyList(),
         year: Int? = null,
+        seriesId: String? = null,
+        seriesName: String? = null,
+        seriesPrimaryTag: String? = null,
+        seriesBackdropTag: String? = null,
+        seriesLogoTag: String? = null,
+        overview: String? = null,
+        rating: Double? = null,
     ) = HomeItem(
         id = id,
         name = name,
         type = type,
+        seriesName = seriesName,
         seasonNumber = season,
         episodeNumber = episode,
         runTimeTicks = runtime,
         playbackPositionTicks = position,
         genres = genres,
         productionYear = year,
+        overview = overview,
+        communityRating = rating,
+        seriesId = seriesId,
+        seriesPrimaryImageTag = seriesPrimaryTag,
+        seriesBackdropImageTag = seriesBackdropTag,
+        seriesLogoImageTag = seriesLogoTag,
     )
 
     @Test
@@ -216,17 +230,112 @@ class HomePrototypeModelsTest {
             ),
         )
         val candidates = heroCandidates(rows)
-        assertEquals(listOf("a", "b", "c"), candidates.map { it.id })
+        assertEquals(listOf("a", "b", "c"), candidates.map { it.item.id })
+        assertEquals(listOf("a", "b", "c"), candidates.map { it.playItemId })
 
-        assertEquals("a", heroItemAt(candidates, 0)?.id)
-        assertEquals("a", heroItemAt(candidates, 3)?.id)
-        assertEquals("c", heroItemAt(candidates, 2)?.id)
+        assertEquals("a", heroItemAt(candidates, 0)?.item?.id)
+        assertEquals("a", heroItemAt(candidates, 3)?.item?.id)
+        assertEquals("c", heroItemAt(candidates, 2)?.item?.id)
         assertNull(heroItemAt(emptyList(), 0))
 
         assertEquals(2, stepHeroIndex(0, -1, 3))
         assertEquals(0, stepHeroIndex(2, 1, 3))
         assertEquals(0, stepHeroIndex(1, 1, 1))
         assertEquals(0, stepHeroIndex(5, 1, 0))
+    }
+
+    @Test
+    fun heroCandidates_episodeMapsToParentSeries_withoutEpisodeMetadata() {
+        val episode = item(
+            id = "ep-1",
+            name = "单集标题",
+            type = "Episode",
+            season = 1,
+            episode = 2,
+            runtime = 2_000L,
+            position = 1_000L,
+            genres = listOf("单集类型"),
+            year = 2020,
+            seriesId = "series-1",
+            seriesName = "所属剧集",
+            seriesPrimaryTag = "series-primary",
+            seriesBackdropTag = "series-backdrop",
+            seriesLogoTag = "series-logo",
+            overview = "单集简介",
+            rating = 7.5,
+        )
+        val rows = listOf(
+            HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(episode)),
+        )
+
+        val candidate = heroCandidates(rows).single()
+        val hero = candidate.item
+        assertEquals("series-1", hero.id)
+        assertEquals("Series", hero.type)
+        assertEquals("所属剧集", hero.name)
+        assertEquals("series-primary", hero.imageTag)
+        assertEquals("series-backdrop", hero.backdropTag)
+        assertEquals("series-logo", hero.logoTag)
+        assertNull(hero.thumbTag)
+        assertNull(hero.overview)
+        assertNull(hero.communityRating)
+        assertNull(hero.productionYear)
+        assertNull(hero.genres.firstOrNull())
+        assertEquals(0L, hero.runTimeTicks)
+        assertTrue(hero.hasProgress)
+        assertEquals("ep-1", candidate.playItemId)
+        assertEquals("series-1", homeDetailTargetId(hero))
+        assertTrue(heroCandidates(rows).none { it.item.id == "ep-1" })
+    }
+
+    @Test
+    fun heroCandidates_prefersRealSeries_andKeepsFirstEpisodeAsPlayTarget() {
+        val episode = item(
+            id = "ep-1",
+            name = "单集标题",
+            type = "Episode",
+            seriesId = "series-1",
+            seriesName = "所属剧集",
+            seriesBackdropTag = "series-backdrop",
+        )
+        val realSeries = item(
+            id = "series-1",
+            name = "所属剧集",
+            type = "Series",
+            overview = "剧集简介",
+            year = 2024,
+        )
+        val rows = listOf(
+            HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(episode)),
+            HomeRow(key = "latest:lib-1", type = HomeRowType.LATEST, items = listOf(realSeries, item("movie-1"))),
+        )
+
+        val candidates = heroCandidates(rows)
+        assertEquals(listOf("series-1", "movie-1"), candidates.map { it.item.id })
+        val series = candidates[0]
+        assertEquals("剧集简介", series.item.overview)
+        assertEquals(2024, series.item.productionYear)
+        assertEquals("ep-1", series.playItemId)
+        assertEquals("movie-1", candidates[1].playItemId)
+    }
+
+    @Test
+    fun heroCandidates_skipsEpisodesWithoutSeriesInfo() {
+        val rows = listOf(
+            HomeRow(
+                key = "resume",
+                type = HomeRowType.RESUME,
+                items = listOf(
+                    item("ep-1", type = "Episode", seriesName = "无 ID 剧集"),
+                    item("ep-2", type = "Episode", seriesId = "series-2"),
+                    item("ep-3", type = "Episode", seriesId = "series-3", seriesName = "有效剧集"),
+                ),
+            ),
+        )
+
+        val candidates = heroCandidates(rows)
+        assertEquals(listOf("series-3"), candidates.map { it.item.id })
+        assertEquals(listOf("ep-3"), candidates.map { it.playItemId })
     }
 
     @Test

@@ -110,6 +110,10 @@ data class MediaItemDto(
     @SerialName("OriginalTitle") val originalTitle: String? = null,
     @SerialName("PremiereDate") val premiereDate: String? = null,
     @SerialName("CriticRating") val criticRating: Double? = null,
+    // Parent (series) artwork tags included on Episode responses; parsed even when not requested.
+    @SerialName("SeriesPrimaryImageTag") val seriesPrimaryImageTag: String? = null,
+    @SerialName("ParentBackdropImageTags") val parentBackdropImageTags: List<String> = emptyList(),
+    @SerialName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
 )
 
 @Serializable

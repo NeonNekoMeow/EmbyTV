@@ -179,6 +179,9 @@ class HomeRepository @Inject constructor(
             genres = genres,
             originalTitle = originalTitle?.takeIf { it.isNotBlank() },
             seriesId = seriesId?.takeIf { it.isNotBlank() },
+            seriesPrimaryImageTag = seriesPrimaryImageTag?.takeIf { it.isNotBlank() },
+            seriesBackdropImageTag = parentBackdropImageTags.firstOrNull { it.isNotBlank() },
+            seriesLogoImageTag = parentLogoImageTag?.takeIf { it.isNotBlank() },
         )
     }
 }

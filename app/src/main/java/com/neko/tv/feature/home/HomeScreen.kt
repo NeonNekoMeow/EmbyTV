@@ -334,7 +334,8 @@ fun HomeScreen(
     }
 
     val displayHeroIndex = stepHeroIndex(heroIndex, 0, candidates.size)
-    val heroItem = heroItemAt(candidates, displayHeroIndex)
+    val heroCandidate = heroItemAt(candidates, displayHeroIndex)
+    val heroItem = heroCandidate?.item
 
     val isDeep = hasContent && isRowsDeep(activeFocus)
     val deepProgress by animateFloatAsState(
@@ -380,15 +381,16 @@ fun HomeScreen(
         if (candidates.isEmpty()) return
         val next = stepHeroIndex(displayHeroIndex, delta, candidates.size)
         heroIndex = next
-        candidates.getOrNull(next)?.let { postToast(it.name) }
+        candidates.getOrNull(next)?.let { postToast(it.item.name) }
     }
 
     fun activateHero(index: Int) {
-        val item = heroItem ?: return
+        val candidate = heroCandidate ?: return
+        val item = candidate.item
         when (homeHeroAction(index)) {
             HomeHeroAction.PREV -> stepHero(-1)
             HomeHeroAction.NEXT -> stepHero(1)
-            HomeHeroAction.PLAY -> onPlayItem(item.id)
+            HomeHeroAction.PLAY -> onPlayItem(candidate.playItemId)
             HomeHeroAction.DETAIL -> onItemClick(homeDetailTargetId(item))
             null -> Unit
         }
@@ -535,7 +537,9 @@ fun HomeScreen(
                         focusIndex = activeFocus.position.index,
                         deep = deepProgress,
                         motion = motion,
-                        onPlay = { item -> onPlayItem(item.id) },
+                        onPlay = { item ->
+                            onPlayItem(heroCandidate?.playItemId ?: item.id)
+                        },
                         onDetail = { item -> onItemClick(homeDetailTargetId(item)) },
                     )
 

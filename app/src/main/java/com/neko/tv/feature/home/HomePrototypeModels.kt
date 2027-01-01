@@ -323,14 +323,88 @@ fun moveHomeStatusFocus(
     }
 }
 
-/** Hero candidates: all real items across rows, de-duplicated by id in row order. */
-fun heroCandidates(rows: List<HomeRow>): List<HomeItem> = rows.asSequence()
-    .filter { !it.isPlaceholder }
-    .flatMap { it.items.asSequence() }
-    .distinctBy { it.id }
-    .toList()
+/**
+ * One series-level hero entry. [item] is what the hero displays (title, backdrop, logo,
+ * metadata) while [playItemId] is the item handed to the player: the source episode for a
+ * series surfaced from Continue Watching / Next Up, otherwise the item's own id.
+ */
+data class HomeHeroCandidate(
+    val item: HomeItem,
+    val playItemId: String,
+)
 
-fun heroItemAt(candidates: List<HomeItem>, index: Int): HomeItem? {
+/**
+ * Hero candidates across real rows in row order.
+ *
+ * Episodes are never displayed directly: an Episode is mapped to its parent Series using
+ * `SeriesId` / `SeriesName` and the parent artwork tags carried by the episode response, with no
+ * episode-only metadata (overview, runtime, rating, year, genres). When a real Series entry
+ * exists in any row it wins for display, but the first episode of that series is still kept as
+ * the play target. Episodes without a `seriesId`/`seriesName` are skipped.
+ */
+fun heroCandidates(rows: List<HomeRow>): List<HomeHeroCandidate> {
+    val order = LinkedHashSet<String>()
+    val displayById = HashMap<String, HomeItem>()
+    val episodeBySeriesId = HashMap<String, HomeItem>()
+
+    rows.asSequence()
+        .filter { !it.isPlaceholder }
+        .flatMap { it.items.asSequence() }
+        .forEach { item ->
+            if (item.type.equals("Episode", ignoreCase = true)) {
+                val seriesId = item.seriesId?.takeIf { it.isNotBlank() } ?: return@forEach
+                val seriesName = item.seriesName?.takeIf { it.isNotBlank() } ?: return@forEach
+                if (seriesId !in episodeBySeriesId) episodeBySeriesId[seriesId] = item
+                if (seriesId !in displayById) {
+                    displayById[seriesId] = item.toHeroSeriesCandidate(seriesId, seriesName)
+                    order.add(seriesId)
+                }
+            } else {
+                if (item.id.isBlank()) return@forEach
+                if (item.id !in displayById) order.add(item.id)
+                // A real Series/Movie item always wins over an episode-derived placeholder.
+                displayById[item.id] = item
+            }
+        }
+
+    return order.mapNotNull { id ->
+        val item = displayById[id] ?: return@mapNotNull null
+        val episodeSource = if (item.type.equals("Series", ignoreCase = true)) {
+            episodeBySeriesId[id]
+        } else {
+            null
+        }
+        HomeHeroCandidate(item = item, playItemId = episodeSource?.id ?: item.id)
+    }
+}
+
+private fun HomeItem.toHeroSeriesCandidate(seriesId: String, seriesName: String): HomeItem =
+    copy(
+        id = seriesId,
+        name = seriesName,
+        type = "Series",
+        seriesName = null,
+        seasonNumber = null,
+        episodeNumber = null,
+        runTimeTicks = 0L,
+        imageTag = seriesPrimaryImageTag,
+        thumbTag = null,
+        logoTag = seriesLogoImageTag,
+        backdropTag = seriesBackdropImageTag,
+        overview = null,
+        primaryImageAspectRatio = null,
+        isPlayed = false,
+        communityRating = null,
+        productionYear = null,
+        genres = emptyList(),
+        originalTitle = null,
+        seriesId = null,
+        seriesPrimaryImageTag = null,
+        seriesBackdropImageTag = null,
+        seriesLogoImageTag = null,
+    )
+
+fun heroItemAt(candidates: List<HomeHeroCandidate>, index: Int): HomeHeroCandidate? {
     if (candidates.isEmpty()) return null
     val size = candidates.size
     return candidates[((index % size) + size) % size]

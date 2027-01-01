@@ -250,6 +250,32 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun loadHome_mapsParentSeriesArtworkTagsFromEpisodeResponses() = startTest {
+        libraries = listOf("lib-1" to "剧集")
+        resumeItems = listOf(
+            TestItem(
+                id = "ep-1",
+                name = "单集",
+                type = "Episode",
+                seriesName = "所属剧集",
+                seriesId = "series-1",
+                seriesPrimaryTag = "series-primary",
+                parentBackdropTags = listOf("", "series-backdrop"),
+                parentLogoTag = "series-logo",
+            ),
+        )
+
+        viewModel.loadHome()
+        runCurrent()
+
+        val episode = viewModel.uiState.value.rows.first { it.key == "resume" }.items.single()
+        assertEquals("series-1", episode.seriesId)
+        assertEquals("series-primary", episode.seriesPrimaryImageTag)
+        assertEquals("series-backdrop", episode.seriesBackdropImageTag)
+        assertEquals("series-logo", episode.seriesLogoImageTag)
+    }
+
+    @Test
     fun loadHome_afterTtlExpiry_refetchesOnlyExpiredHomeRowsOnExplicitCall() = startTest {
         libraries = listOf("lib-1" to "电影", "lib-2" to "剧集")
         resumeItems = listOf(TestItem(id = "resume-1", name = "继续"))
@@ -701,12 +727,20 @@ class HomeViewModelTest {
         val originalTitle: String? = null,
         val thumbTag: String? = null,
         val logoTag: String? = null,
+        val seriesId: String? = null,
+        val seriesPrimaryTag: String? = null,
+        val parentBackdropTags: List<String> = emptyList(),
+        val parentLogoTag: String? = null,
     ) {
         fun toDto(): MediaItemDto = MediaItemDto(
             id = id,
             name = name,
             type = type,
+            seriesId = seriesId,
             seriesName = seriesName,
+            seriesPrimaryImageTag = seriesPrimaryTag,
+            parentBackdropImageTags = parentBackdropTags,
+            parentLogoImageTag = parentLogoTag,
             parentIndexNumber = season,
             indexNumber = episode,
             runTimeTicks = runtime,

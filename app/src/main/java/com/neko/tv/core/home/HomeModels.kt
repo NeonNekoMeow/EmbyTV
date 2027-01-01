@@ -34,6 +34,10 @@ data class HomeItem(
     val originalTitle: String? = null,
     /** Series id for Episode items (from Emby `SeriesId`), used for series detail navigation. */
     val seriesId: String? = null,
+    /** Parent series artwork tags carried by Episode responses; used for series-level hero art. */
+    val seriesPrimaryImageTag: String? = null,
+    val seriesBackdropImageTag: String? = null,
+    val seriesLogoImageTag: String? = null,
 ) {
     val hasProgress: Boolean
         get() = playbackPositionTicks > 0L
