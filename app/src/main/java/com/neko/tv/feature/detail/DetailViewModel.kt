@@ -15,6 +15,7 @@ import com.neko.tv.core.mdblist.NoOpMdblistDataSource
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbLookupRequest
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -57,6 +58,7 @@ class DetailViewModel @Inject constructor(
     private var tmdbSeasonKey: String? = null
     private var mdblistJob: Job? = null
     private var mdblistFallbackJob: Job? = null
+    private var recommendationJob: Job? = null
     private val detailSeq = AtomicInteger(0)
     private val episodesSeq = AtomicInteger(0)
 
@@ -128,6 +130,7 @@ class DetailViewModel @Inject constructor(
         tmdbSeasonJob?.cancel()
         mdblistJob?.cancel()
         mdblistFallbackJob?.cancel()
+        recommendationJob?.cancel()
         tmdbSeasonKey = null
         val seq = detailSeq.incrementAndGet()
         val userId = session.userId
@@ -150,6 +153,9 @@ class DetailViewModel @Inject constructor(
                 tmdbImageBase = null,
                 tmdbSeasonEpisodes = emptyMap(),
                 mdblist = null,
+                recommendationResolving = false,
+                recommendationMessageRes = null,
+                recommendationOpenItemId = null,
             )
         }
         loadJob = viewModelScope.launch {
@@ -170,6 +176,74 @@ class DetailViewModel @Inject constructor(
     fun retry() {
         val itemId = _uiState.value.itemId
         if (itemId.isNotBlank()) load(itemId)
+    }
+
+    /**
+     * Resolves a TMDB recommendation against the Emby library on demand. Only one resolution
+     * runs at a time; a successful hit publishes a one-shot [DetailUiState.recommendationOpenItemId]
+     * consumed by the route to navigate to the matching detail page.
+     */
+    fun resolveRecommendation(recommendation: TmdbRecommendation) {
+        val state = _uiState.value
+        val item = state.item ?: return
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        if (state.recommendationResolving) return
+        val userId = state.userId.ifBlank { session.userId }
+        if (userId.isBlank()) return
+        val seq = detailSeq.get()
+        val excludeIds = buildSet {
+            add(item.id)
+            if (item.isEpisode) item.seriesId?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        recommendationJob?.cancel()
+        _uiState.update { it.copy(recommendationResolving = true) }
+        recommendationJob = viewModelScope.launch {
+            val result = detailRepository.findLibraryItemForRecommendation(
+                userId = userId,
+                recommendation = recommendation,
+                excludeItemIds = excludeIds,
+            )
+            if (seq != detailSeq.get()) return@launch
+            when (result) {
+                is DetailResult.Success -> {
+                    val targetId = result.value
+                    if (targetId != null) {
+                        _uiState.update {
+                            it.copy(
+                                recommendationResolving = false,
+                                recommendationOpenItemId = targetId,
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                recommendationResolving = false,
+                                recommendationMessageRes = R.string.detail_recommendation_not_found,
+                                recommendationMessageSeq = it.recommendationMessageSeq + 1,
+                            )
+                        }
+                    }
+                }
+                is DetailResult.Failure -> _uiState.update {
+                    it.copy(
+                        recommendationResolving = false,
+                        recommendationMessageRes = R.string.detail_recommendation_lookup_failed,
+                        recommendationMessageSeq = it.recommendationMessageSeq + 1,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Clears the one-shot recommendation navigation target after the route consumed it. */
+    fun consumeRecommendationOpen() {
+        _uiState.update { current ->
+            if (current.recommendationOpenItemId == null) {
+                current
+            } else {
+                current.copy(recommendationOpenItemId = null)
+            }
+        }
     }
 
     fun selectSeason(seasonId: String) {

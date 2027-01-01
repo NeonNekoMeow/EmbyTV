@@ -177,7 +177,7 @@ class SettingsTest {
             lookups += 1
             return TmdbMetadata(tmdbId = 1)
         }
-        override fun invalidateCache() {
+        override suspend fun invalidateCache() {
             invalidations += 1
         }
     }
@@ -196,7 +196,7 @@ class SettingsTest {
             lookups += 1
             return MdblistRatings(imdb = 8.0)
         }
-        override fun invalidateCache() {
+        override suspend fun invalidateCache() {
             invalidations += 1
         }
     }
@@ -641,17 +641,17 @@ class SettingsTest {
         var clearAllCalls = 0
         var clearDiskCalls = 0
 
-        override fun clearMemory() {
+        override suspend fun clearMemory() {
             clearMemoryCalls++
         }
 
-        override fun clearAll() {
+        override suspend fun clearAll() {
             clearAllCalls++
             clearMemoryCalls++
             clearDiskCalls++
         }
 
-        override fun clearDisk() {
+        override suspend fun clearDisk() {
             clearDiskCalls++
         }
     }

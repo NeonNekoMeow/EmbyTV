@@ -1,5 +1,6 @@
 package com.neko.tv.feature.detail
 
+import com.neko.tv.R
 import com.neko.tv.core.auth.AuthRepository
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
@@ -21,6 +22,7 @@ import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbLookupRequest
 import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.tmdb.TmdbSeason
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -482,6 +484,136 @@ class DetailViewModelTest {
         assertEquals("第五集剧情", item.overview)
     }
 
+    @Test
+    fun recommendationResolve_navigatesOnLibraryHit_andIgnoresRepeatedClicksWhileInFlight() {
+        val providerJson = """{"Items":[{"Id":"movie-9","Name":"相关电影","Type":"Movie","ProductionYear":2010}],"TotalRecordCount":1}"""
+        dispatcher = DetailDispatcher(movieJson(), providerItemsJson = providerJson).apply {
+            gateProvider = true
+        }
+        server.dispatcher = dispatcher
+        startViewModel()
+        val rec = TmdbRecommendation(tmdbId = 777, mediaType = "movie", title = "相关电影", year = 2010)
+        val fakeTmdb = FakeTmdbDataSource(
+            metadata = TmdbMetadata(
+                tmdbId = 155,
+                mediaType = "movie",
+                title = "蝙蝠侠",
+                recommendations = listOf(rec),
+            ),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb)
+        viewModel.load("movie-1")
+        val loaded = awaitState { it.item?.id == "movie-1" && it.tmdb?.recommendations?.size == 1 }
+        assertEquals(listOf(rec), loaded.tmdb?.recommendations)
+
+        viewModel.resolveRecommendation(rec)
+        assertTrue(dispatcher.providerStarted.await(5, TimeUnit.SECONDS))
+        assertTrue(viewModel.uiState.value.recommendationResolving)
+        // Repeated OK while the first lookup is in flight is ignored (still one request).
+        viewModel.resolveRecommendation(rec)
+        assertTrue(viewModel.uiState.value.recommendationResolving)
+        dispatcher.releaseProviderGate()
+
+        val opened = awaitState { it.recommendationOpenItemId == "movie-9" }
+        assertFalse(opened.recommendationResolving)
+        assertEquals(1, dispatcher.requests.count { it.contains("AnyProviderIdEquals=tmdb.777") })
+        assertTrue(dispatcher.requests.none { it.contains("SearchTerm=") })
+
+        viewModel.consumeRecommendationOpen()
+        assertNull(viewModel.uiState.value.recommendationOpenItemId)
+    }
+
+    @Test
+    fun recommendationResolve_missingShowsMessage_andCachesMiss() {
+        dispatcher = DetailDispatcher(
+            movieJson(),
+            providerItemsJson = """{"Items":[],"TotalRecordCount":0}""",
+            searchItemsJson = """{"Items":[],"TotalRecordCount":0}""",
+        )
+        server.dispatcher = dispatcher
+        startViewModel()
+        val rec = TmdbRecommendation(tmdbId = 778, mediaType = "movie", title = "库中没有的片", year = 2010)
+        val fakeTmdb = FakeTmdbDataSource(
+            metadata = TmdbMetadata(tmdbId = 155, mediaType = "movie", title = "蝙蝠侠", recommendations = listOf(rec)),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, fakeTmdb)
+        viewModel.load("movie-1")
+        awaitState { it.item?.id == "movie-1" && it.tmdb?.recommendations?.size == 1 }
+
+        viewModel.resolveRecommendation(rec)
+        val missing = awaitState { it.recommendationMessageSeq == 1 }
+        assertNull(missing.recommendationOpenItemId)
+        assertFalse(missing.recommendationResolving)
+        assertEquals(R.string.detail_recommendation_not_found, missing.recommendationMessageRes)
+        assertEquals(1, dispatcher.requests.count { it.contains("AnyProviderIdEquals=tmdb.778") })
+        assertEquals(1, dispatcher.requests.count { it.contains("SearchTerm=") })
+
+        // Confirmed miss is cached: a second OK repeats the toast without another request.
+        viewModel.resolveRecommendation(rec)
+        val second = awaitState { it.recommendationMessageSeq == 2 }
+        assertEquals(R.string.detail_recommendation_not_found, second.recommendationMessageRes)
+        assertEquals(1, dispatcher.requests.count { it.contains("AnyProviderIdEquals=tmdb.778") })
+        assertEquals(1, dispatcher.requests.count { it.contains("SearchTerm=") })
+    }
+
+    @Test
+    fun recommendationResolve_lookupFailureShowsFailureMessage() {
+        dispatcher = DetailDispatcher(
+            movieJson(),
+            providerItemsJson = """{"Items":[],"TotalRecordCount":0}""",
+            searchItemsStatus = 500,
+        )
+        server.dispatcher = dispatcher
+        startViewModel()
+        val rec = TmdbRecommendation(tmdbId = 779, mediaType = "movie", title = "会失败的片", year = 2010)
+        viewModel = DetailViewModel(
+            manager,
+            detailRepository,
+            FakeTmdbDataSource(
+                metadata = TmdbMetadata(tmdbId = 155, mediaType = "movie", title = "蝙蝠侠", recommendations = listOf(rec)),
+            ),
+        )
+        viewModel.load("movie-1")
+        awaitState { it.item?.id == "movie-1" }
+
+        viewModel.resolveRecommendation(rec)
+        val failed = awaitState { it.recommendationMessageSeq == 1 }
+        assertEquals(R.string.detail_recommendation_lookup_failed, failed.recommendationMessageRes)
+        assertNull(failed.recommendationOpenItemId)
+        assertFalse(failed.recommendationResolving)
+    }
+
+    @Test
+    fun recommendationResolve_staleResultIsDiscardedAfterItemChanges() {
+        val providerJson = """{"Items":[{"Id":"movie-9","Name":"相关电影","Type":"Movie","ProductionYear":2010}],"TotalRecordCount":1}"""
+        dispatcher = DetailDispatcher(movieJson(), providerItemsJson = providerJson).apply {
+            gateProvider = true
+        }
+        server.dispatcher = dispatcher
+        startViewModel()
+        val rec = TmdbRecommendation(tmdbId = 780, mediaType = "movie", title = "相关电影", year = 2010)
+        viewModel = DetailViewModel(
+            manager,
+            detailRepository,
+            FakeTmdbDataSource(
+                metadata = TmdbMetadata(tmdbId = 155, mediaType = "movie", title = "蝙蝠侠", recommendations = listOf(rec)),
+            ),
+        )
+        viewModel.load("movie-1")
+        awaitState { it.item?.id == "movie-1" && it.tmdb?.recommendations?.size == 1 }
+
+        viewModel.resolveRecommendation(rec)
+        assertTrue(dispatcher.providerStarted.await(5, TimeUnit.SECONDS))
+        viewModel.load("movie-2")
+        awaitState { it.itemId == "movie-2" }
+        dispatcher.releaseProviderGate()
+        Thread.sleep(200L)
+        val state = viewModel.uiState.value
+        assertNull(state.recommendationOpenItemId)
+        assertEquals(0, state.recommendationMessageSeq)
+        assertFalse(state.recommendationResolving)
+    }
+
     private fun startViewModel() {
         manager.start()
         runBlocking {
@@ -507,6 +639,9 @@ class DetailViewModelTest {
         private val itemJson: String,
         private val seasonsJson: String = """{"Items":[],"TotalRecordCount":0}""",
         private val episodesBySeason: Map<String, List<Pair<String, String>>> = emptyMap(),
+        private val providerItemsJson: String = """{"Items":[],"TotalRecordCount":0}""",
+        private val searchItemsJson: String = """{"Items":[],"TotalRecordCount":0}""",
+        private val searchItemsStatus: Int = 200,
     ) : Dispatcher() {
 
         val requests = CopyOnWriteArrayList<String>()
@@ -514,6 +649,15 @@ class DetailViewModelTest {
         val methods = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
         val episodeStarted = CountDownLatch(1)
         val writeStarted = CountDownLatch(1)
+        val providerStarted = CountDownLatch(1)
+        private val providerGate = CountDownLatch(1)
+
+        @Volatile
+        var gateProvider: Boolean = false
+
+        fun releaseProviderGate() {
+            providerGate.countDown()
+        }
 
         @Volatile
         var gateEpisodeSeason: String? = null
@@ -535,6 +679,7 @@ class DetailViewModelTest {
         fun releaseAll() {
             episodeGate.countDown()
             writeGate.countDown()
+            providerGate.countDown()
         }
 
         override fun dispatch(request: RecordedRequest): MockResponse {
@@ -576,6 +721,25 @@ class DetailViewModelTest {
             }
             if (path.startsWith("/Users/$USER_ID/Items/")) {
                 return jsonResponse(itemJson)
+            }
+            if (path.startsWith("/Users/$USER_ID/Items?")) {
+                return when {
+                    path.contains("AnyProviderIdEquals=") -> {
+                        if (gateProvider) {
+                            providerStarted.countDown()
+                            providerGate.await(5, TimeUnit.SECONDS)
+                        }
+                        jsonResponse(providerItemsJson)
+                    }
+                    path.contains("SearchTerm=") -> {
+                        if (searchItemsStatus >= 400) {
+                            MockResponse().setResponseCode(searchItemsStatus).setBody("{}")
+                        } else {
+                            jsonResponse(searchItemsJson)
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
             }
             return MockResponse().setResponseCode(404)
         }

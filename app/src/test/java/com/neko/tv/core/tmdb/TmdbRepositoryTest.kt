@@ -1,7 +1,8 @@
 package com.neko.tv.core.tmdb
 
+import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.network.ExternalRequestLimiter
-import com.neko.tv.core.network.cache.TtlCache
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -133,7 +134,7 @@ class TmdbRepositoryTest {
     fun repository_cachesConfigurationDetailsSearchAndSeason_andMatchesAuth() = runBlocking {
         val api = FakeTmdbApi()
         val keyProvider = FixedKeyProvider("v3-key")
-        val repo = TmdbRepository(api, ExternalRequestLimiter(), keyProvider, TtlCache())
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), keyProvider, newCacheStore())
 
         assertTrue(repo.isConfigured())
         assertEquals("https://image.tmdb.org/t/p/", repo.imageBaseUrl())
@@ -176,7 +177,7 @@ class TmdbRepositoryTest {
         // v4/JWT keys use Bearer only.
         val bearerApi = FakeTmdbApi()
         val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"
-        val bearerRepo = TmdbRepository(bearerApi, ExternalRequestLimiter(), FixedKeyProvider(jwt), TtlCache())
+        val bearerRepo = TmdbRepository(bearerApi, ExternalRequestLimiter(), FixedKeyProvider(jwt), newCacheStore())
         bearerRepo.imageBaseUrl()
         assertNull(bearerApi.lastApiKey)
         assertEquals("Bearer $jwt", bearerApi.lastAuthorization)
@@ -185,7 +186,7 @@ class TmdbRepositoryTest {
     @Test
     fun repository_missingKeyIsGracefulZeroCalls_andFailureIsNotCached() = runBlocking {
         val api = FakeTmdbApi()
-        val noKeyRepo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider(""), TtlCache())
+        val noKeyRepo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider(""), newCacheStore())
         assertTrue(!noKeyRepo.isConfigured())
         assertNull(noKeyRepo.lookupMetadata(TmdbLookupRequest("tv", tmdbId = 603, title = "x")))
         assertNull(noKeyRepo.imageBaseUrl())
@@ -194,12 +195,179 @@ class TmdbRepositoryTest {
 
         // First detail request fails -> null; the failure is not cached so the next call retries.
         val flakyApi = FakeTmdbApi().apply { failNextDetail = true }
-        val repo = TmdbRepository(flakyApi, ExternalRequestLimiter(), FixedKeyProvider("k"), TtlCache())
+        val repo = TmdbRepository(flakyApi, ExternalRequestLimiter(), FixedKeyProvider("k"), newCacheStore())
         val request = TmdbLookupRequest("tv", tmdbId = 603, title = "x")
         assertNull(repo.lookupMetadata(request))
         val recovered = repo.lookupMetadata(request)
         assertEquals(603, recovered?.tmdbId)
         assertEquals(2, flakyApi.tvDetailCalls)
+    }
+
+    @Test
+    fun mapper_recommendationsFilterDedupeExcludeSelfAndMapFields() {
+        val dto = json.decodeFromString<TmdbDetailsDto>(
+            """
+            {
+              "id": 100,
+              "name": "长夜行",
+              "recommendations": {
+                "results": [
+                  {"id": 100, "media_type": "tv", "name": "自身"},
+                  {"id": 0, "media_type": "tv", "name": "无效"},
+                  {"id": 1, "media_type": "tv", "name": "  "},
+                  {"id": 2, "media_type": "tv", "name": "推荐一", "first_air_date": "2023-05-01", "vote_average": 8.6, "backdrop_path": "/b1.jpg", "overview": "  简介  ", "adult": false},
+                  {"id": 2, "media_type": "tv", "name": "重复"},
+                  {"id": 3, "media_type": "tv", "name": "成人内容", "adult": true},
+                  {"id": 4, "name": "无类型推荐", "first_air_date": "2022-01-01", "vote_average": 0},
+                  {"id": 5, "media_type": "movie", "title": "跨类电影", "original_title": "Cross Movie", "release_date": "2021-02-03", "poster_path": "/p.jpg", "vote_average": 7.15}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val meta = TmdbMappers.toMetadata(dto, "tv")
+        assertEquals(3, meta.recommendations.size)
+        val first = meta.recommendations[0]
+        assertEquals(2, first.tmdbId)
+        assertEquals("tv", first.mediaType)
+        assertEquals("推荐一", first.title)
+        assertEquals(2023, first.year)
+        assertEquals(8.6, first.rating!!, 0.0001)
+        assertEquals("/b1.jpg", first.backdropPath)
+        assertEquals("简介", first.overview)
+
+        val noType = meta.recommendations[1]
+        assertEquals(4, noType.tmdbId)
+        assertEquals("tv", noType.mediaType)
+        assertEquals(2022, noType.year)
+        assertNull(noType.rating)
+
+        val crossType = meta.recommendations[2]
+        assertEquals(5, crossType.tmdbId)
+        assertEquals("movie", crossType.mediaType)
+        assertEquals("跨类电影", crossType.title)
+        assertEquals("Cross Movie", crossType.originalTitle)
+        assertEquals(2021, crossType.year)
+        assertEquals("/p.jpg", crossType.posterPath)
+
+        val many = TmdbRecommendationsDto(
+            results = (1..20).map { TmdbRecommendationDto(id = it, mediaType = "movie", title = "M$it") },
+        )
+        assertEquals(
+            TmdbMappers.RECOMMENDATION_LIMIT,
+            TmdbMappers.toRecommendations(many, "movie").size,
+        )
+    }
+
+    @Test
+    fun repository_appendsRecommendations_andFallsBackToSimilarOnceWhenEmpty() = runBlocking {
+        val api = FakeTmdbApi()
+        api.recommendationResults = listOf(
+            TmdbRecommendationDto(id = 601, mediaType = "tv", name = "推荐 A", firstAirDate = "2024-01-01"),
+        )
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), newCacheStore())
+        val metadata = repo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(listOf("推荐 A"), metadata?.recommendations?.map { it.title })
+        assertTrue(api.lastAppendToResponse.orEmpty().contains("recommendations"))
+        assertEquals(0, api.similarCalls)
+        repo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(1, api.tvDetailCalls)
+        assertEquals(0, api.similarCalls)
+
+        val emptyApi = FakeTmdbApi().apply {
+            similarResults = listOf(
+                TmdbRecommendationDto(id = 604, mediaType = "tv", name = "相似 B"),
+                TmdbRecommendationDto(id = 605, mediaType = "tv", name = "自身", adult = false),
+            )
+        }
+        val emptyRepo = TmdbRepository(emptyApi, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), newCacheStore())
+        val fallback = emptyRepo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(listOf("相似 B", "自身"), fallback?.recommendations?.map { it.title })
+        assertEquals(1, emptyApi.similarCalls)
+        emptyRepo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(1, emptyApi.similarCalls)
+        assertEquals(1, emptyApi.tvDetailCalls)
+
+        val failingSimilarApi = FakeTmdbApi().apply { failSimilar = true }
+        val failingRepo = TmdbRepository(failingSimilarApi, ExternalRequestLimiter(), FixedKeyProvider("k"), newCacheStore())
+        val degraded = failingRepo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(603, degraded?.tmdbId)
+        assertTrue(degraded?.recommendations.isNullOrEmpty())
+        assertEquals(1, failingSimilarApi.similarCalls)
+        // The degraded metadata (with empty recommendations) is still cached as the detail result.
+        failingRepo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(1, failingSimilarApi.similarCalls)
+        assertEquals(1, failingSimilarApi.tvDetailCalls)
+    }
+
+    @Test
+    fun repository_cachePersistsAcrossRestartFor24Hours_andExpiresAtBoundary() = runBlocking {
+        val file = tempCacheFile()
+        val start = 1_700_000_000_000L
+        val clock = FakeWallClock(start)
+        val api = FakeTmdbApi()
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), TmdbCacheStore(file, clock))
+        assertEquals("https://image.tmdb.org/t/p/", repo.imageBaseUrl())
+        val request = TmdbLookupRequest(mediaType = "tv", title = "长夜行", year = 2024)
+        val metadata = repo.lookupMetadata(request)
+        val season = repo.getSeasonEpisodes(603, 1)
+        assertTrue(metadata != null)
+        assertTrue(season.isNotEmpty())
+        assertTrue(!file.readText().contains("v3-key"))
+
+        // Simulate a process restart 23h59m later: every value is still served from disk.
+        clock.now = start + TmdbCacheStore.TTL_MILLIS - 1_000L
+        val offlineApi = FakeTmdbApi()
+        val restarted = TmdbRepository(
+            offlineApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("v3-key"),
+            TmdbCacheStore(file, clock),
+        )
+        assertEquals("https://image.tmdb.org/t/p/", restarted.imageBaseUrl())
+        assertEquals(metadata, restarted.lookupMetadata(request))
+        assertEquals(season, restarted.getSeasonEpisodes(603, 1))
+        assertEquals(0, offlineApi.configCalls + offlineApi.searchTvCalls + offlineApi.tvDetailCalls + offlineApi.seasonCalls)
+
+        // Reads at 23h59m did not extend the TTL; exactly 24h after the write everything refetches once.
+        clock.now = start + TmdbCacheStore.TTL_MILLIS
+        val expiredApi = FakeTmdbApi()
+        val expired = TmdbRepository(
+            expiredApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("v3-key"),
+            TmdbCacheStore(file, clock),
+        )
+        assertEquals("https://image.tmdb.org/t/p/", expired.imageBaseUrl())
+        assertTrue(expired.lookupMetadata(request) != null)
+        assertEquals(season, expired.getSeasonEpisodes(603, 1))
+        assertEquals(1, expiredApi.configCalls)
+        assertEquals(1, expiredApi.searchTvCalls)
+        assertEquals(1, expiredApi.tvDetailCalls)
+        assertEquals(1, expiredApi.seasonCalls)
+
+        // Key invalidation clears memory and disk, so a new store instance misses.
+        expired.invalidateCache()
+        clock.now = start + TmdbCacheStore.TTL_MILLIS + 1_000L
+        val clearedApi = FakeTmdbApi()
+        val cleared = TmdbRepository(
+            clearedApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("v3-key"),
+            TmdbCacheStore(file, clock),
+        )
+        assertTrue(cleared.lookupMetadata(request) != null)
+        assertEquals(1, clearedApi.tvDetailCalls)
+    }
+
+    private fun tempCacheFile(): File =
+        File.createTempFile("tmdb-cache-", ".json").also { it.delete() }
+
+    private fun newCacheStore(): TmdbCacheStore =
+        TmdbCacheStore(tempCacheFile(), FakeWallClock(1_700_000_000_000L))
+
+    private class FakeWallClock(var now: Long) : WallClock {
+        override fun nowMillis(): Long = now
     }
 
     private class FixedKeyProvider(private val key: String) : TmdbApiKeyProvider {
@@ -211,10 +379,15 @@ class TmdbRepositoryTest {
         var searchTvCalls = 0
         var tvDetailCalls = 0
         var seasonCalls = 0
+        var similarCalls = 0
         var lastApiKey: String? = null
         var lastAuthorization: String? = null
         var lastLanguage: String? = null
         var lastSeasonPathId: String? = null
+        var lastAppendToResponse: String? = null
+        var recommendationResults: List<TmdbRecommendationDto> = emptyList()
+        var similarResults: List<TmdbRecommendationDto> = emptyList()
+        var failSimilar = false
         var failNextDetail = false
 
         override suspend fun getConfiguration(apiKey: String?, authorization: String?): TmdbConfigurationDto {
@@ -237,6 +410,7 @@ class TmdbRepositoryTest {
             lastApiKey = apiKey
             lastAuthorization = authorization
             lastLanguage = language
+            lastAppendToResponse = appendToResponse
             if (failNextDetail) {
                 failNextDetail = false
                 throw IOException("boom")
@@ -248,6 +422,11 @@ class TmdbRepositoryTest {
                 episodeRunTime = listOf(52),
                 firstAirDate = "2024-09-13",
                 voteAverage = 8.2,
+                recommendations = if (recommendationResults.isNotEmpty()) {
+                    TmdbRecommendationsDto(recommendationResults)
+                } else {
+                    null
+                },
             )
         }
 
@@ -301,6 +480,28 @@ class TmdbRepositoryTest {
                     TmdbEpisodeDto(episodeNumber = 2, name = "渡口", runtime = 49, stillPath = "/s2.jpg"),
                 ),
             )
+        }
+
+        override suspend fun getSimilarTv(
+            id: Int,
+            apiKey: String?,
+            authorization: String?,
+            language: String,
+        ): TmdbRecommendationsDto {
+            similarCalls += 1
+            if (failSimilar) throw IOException("similar failed")
+            return TmdbRecommendationsDto(similarResults)
+        }
+
+        override suspend fun getSimilarMovie(
+            id: Int,
+            apiKey: String?,
+            authorization: String?,
+            language: String,
+        ): TmdbRecommendationsDto {
+            similarCalls += 1
+            if (failSimilar) throw IOException("similar failed")
+            return TmdbRecommendationsDto(similarResults)
         }
     }
 }

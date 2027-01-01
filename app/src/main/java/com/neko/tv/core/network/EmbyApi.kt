@@ -187,6 +187,20 @@ interface EmbyApi {
         @Query("Fields") fields: String = SEARCH_FIELDS,
     ): ItemsResultDto
 
+    /**
+     * Looks up library items by provider id in the form `{provider}.{id}` (e.g. `tmdb.603`).
+     * Used on demand when resolving a TMDB recommendation to a library item.
+     */
+    @GET("Users/{userId}/Items")
+    suspend fun getItemsByProviderId(
+        @Path("userId") userId: String,
+        @Query("AnyProviderIdEquals") providerId: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String,
+        @Query("Limit") limit: Int = 5,
+        @Query("Fields") fields: String = "ProductionYear",
+    ): ItemsResultDto
+
     /** Marks an item played. Never retried. */
     @POST("Users/{userId}/PlayedItems/{itemId}")
     suspend fun markPlayed(

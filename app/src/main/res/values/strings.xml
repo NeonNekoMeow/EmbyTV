@@ -730,6 +730,12 @@
     <string name="detail_version_switched">已切换到：%1$s</string>
     <string name="detail_cast_row_title">演职人员</string>
     <string name="detail_cast_count">%1$d 人</string>
+    <string name="detail_recommendations_row_title">相关推荐</string>
+    <string name="detail_recommendations_count">%1$d 部</string>
+    <string name="detail_recommendation_type_tv">剧集</string>
+    <string name="detail_recommendation_resolving">正在媒体库中查找…</string>
+    <string name="detail_recommendation_not_found">媒体库中未找到该片</string>
+    <string name="detail_recommendation_lookup_failed">查找失败，请稍后重试</string>
     <string name="detail_cast_actor">演员</string>
     <string name="detail_cast_role_separator">" / "</string>
     <string name="detail_info_row_title">详情信息</string>

@@ -7,6 +7,7 @@ import com.neko.tv.core.network.MediaSourceDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.EmbyCacheTtls
 import com.neko.tv.core.network.cache.TtlCache
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -151,6 +152,119 @@ class DetailRepository @Inject constructor(
 
     fun hasCachedEpisodes(userId: String, seriesId: String, seasonId: String): Boolean =
         cache.get(DetailCacheKeys.episodes(userId, seriesId, seasonId)) != null
+
+    /**
+     * Resolves a TMDB recommendation to an Emby library item on demand (only when the user
+     * activates a recommendation card). Provider-id lookup runs first; empty/failed lookups fall
+     * back to title (+ original title) search with year/type matching. Positive hits cache 10 min
+     * and confirmed misses 2 min; network failures are never cached.
+     *
+     * @return [DetailResult.Success] with the Emby item id, or null when confirmed absent.
+     */
+    suspend fun findLibraryItemForRecommendation(
+        userId: String,
+        recommendation: TmdbRecommendation,
+        excludeItemIds: Set<String> = emptySet(),
+    ): DetailResult<String?> {
+        val mediaType = if (recommendation.mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val expectedType = RecommendationMatcher.expectedItemType(mediaType)
+        val key = DetailCacheKeys.recommendationMatch(userId, mediaType, recommendation.tmdbId)
+        (cache.get(key) as? String)?.let { cached ->
+            return DetailResult.Success(cached.ifEmpty { null })
+        }
+
+        var providerLookupFailed = false
+        if (recommendation.tmdbId > 0) {
+            try {
+                val response = limiter.withPermit {
+                    api.getItemsByProviderId(
+                        userId = userId,
+                        providerId = "tmdb.${recommendation.tmdbId}",
+                        includeItemTypes = expectedType,
+                        fields = RECOMMENDATION_FIELDS,
+                    )
+                }
+                val match = response.items.firstOrNull { item ->
+                    item.id.isNotBlank() &&
+                        item.id !in excludeItemIds &&
+                        item.type.equals(expectedType, ignoreCase = true)
+                }
+                if (match != null) {
+                    cache.put(key, match.id, RECOMMENDATION_MATCH_TTL_MILLIS)
+                    return DetailResult.Success(match.id)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                providerLookupFailed = true
+            }
+        }
+
+        val title = recommendation.title.trim()
+        val queries = buildList {
+            title.takeIf { it.isNotEmpty() }?.let(::add)
+            recommendation.originalTitle
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it != title }
+                ?.let(::add)
+        }.distinct()
+        if (queries.isEmpty()) {
+            return if (providerLookupFailed) {
+                DetailResult.Failure(DetailLoadError.Unknown)
+            } else {
+                cache.put(key, MATCH_MISS, RECOMMENDATION_MISS_TTL_MILLIS)
+                DetailResult.Success(null)
+            }
+        }
+
+        var hadSearchFailure = false
+        var lastError: Throwable? = null
+        for (query in queries) {
+            val response = try {
+                limiter.withPermit {
+                    api.searchItems(
+                        userId = userId,
+                        searchTerm = query,
+                        includeItemTypes = expectedType,
+                        limit = 10,
+                        fields = RECOMMENDATION_FIELDS,
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                hadSearchFailure = true
+                lastError = throwable
+                continue
+            }
+            val candidates = response.items.map { it.toRecommendationCandidate() }
+            val matched = RecommendationMatcher.selectBestMatch(
+                candidates = candidates,
+                recommendation = recommendation,
+                excludeIds = excludeItemIds,
+            )
+            if (matched != null) {
+                cache.put(key, matched, RECOMMENDATION_MATCH_TTL_MILLIS)
+                return DetailResult.Success(matched)
+            }
+        }
+        if (hadSearchFailure) {
+            return DetailResult.Failure(
+                mapError(lastError ?: IOException("recommendation lookup failed")),
+            )
+        }
+        cache.put(key, MATCH_MISS, RECOMMENDATION_MISS_TTL_MILLIS)
+        return DetailResult.Success(null)
+    }
+
+    private fun MediaItemDto.toRecommendationCandidate(): LibraryRecommendationCandidate =
+        LibraryRecommendationCandidate(
+            id = id,
+            name = name,
+            type = type,
+            productionYear = productionYear,
+            originalTitle = originalTitle,
+        )
 
     suspend fun setPlayed(userId: String, itemId: String, played: Boolean): DetailResult<Unit> =
         try {
@@ -369,5 +483,12 @@ class DetailRepository @Inject constructor(
             com.neko.tv.core.network.TransportErrorCategory.UNREACHABLE ->
                 if (throwable is IOException) DetailLoadError.Unreachable else DetailLoadError.Unknown
         }
+    }
+
+    companion object {
+        const val RECOMMENDATION_MATCH_TTL_MILLIS = 10L * 60L * 1000L
+        const val RECOMMENDATION_MISS_TTL_MILLIS = 2L * 60L * 1000L
+        private const val MATCH_MISS = ""
+        private const val RECOMMENDATION_FIELDS = "ProductionYear,OriginalTitle"
     }
 }

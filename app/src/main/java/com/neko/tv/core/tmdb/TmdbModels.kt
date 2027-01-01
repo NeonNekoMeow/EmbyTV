@@ -39,7 +39,24 @@ data class TmdbMetadata(
     val seasons: List<TmdbSeason> = emptyList(),
     // Raw crew entries with TMDB person ids/profile paths for cast-card avatars.
     val crew: List<TmdbCrewMember> = emptyList(),
+    // TMDB recommendations (fallback to /similar when the detail append returns none).
+    val recommendations: List<TmdbRecommendation> = emptyList(),
 )
+
+/** One TMDB recommendation shown on the detail page (all display fields nullable/missing-safe). */
+data class TmdbRecommendation(
+    val tmdbId: Int,
+    val mediaType: String,
+    val title: String,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val overview: String? = null,
+    val posterPath: String? = null,
+    val backdropPath: String? = null,
+    val rating: Double? = null,
+) {
+    val key: String get() = "$mediaType:$tmdbId"
+}
 
 data class TmdbCastMember(
     val name: String,
@@ -83,7 +100,7 @@ interface TmdbDataSource {
 
     suspend fun getSeasonEpisodes(tmdbId: Int, seasonNumber: Int): Map<Int, TmdbEpisode> = emptyMap()
 
-    fun invalidateCache() {}
+    suspend fun invalidateCache() {}
 }
 
 object NoOpTmdbDataSource : TmdbDataSource {
@@ -208,6 +225,28 @@ data class TmdbSearchResponseDto(
 )
 
 @Serializable
+data class TmdbRecommendationsDto(
+    val results: List<TmdbRecommendationDto> = emptyList(),
+)
+
+@Serializable
+data class TmdbRecommendationDto(
+    val id: Int = 0,
+    @SerialName("media_type") val mediaType: String? = null,
+    val name: String? = null,
+    val title: String? = null,
+    @SerialName("original_name") val originalName: String? = null,
+    @SerialName("original_title") val originalTitle: String? = null,
+    val overview: String? = null,
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("backdrop_path") val backdropPath: String? = null,
+    @SerialName("vote_average") val voteAverage: Double? = null,
+    @SerialName("release_date") val releaseDate: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    val adult: Boolean? = null,
+)
+
+@Serializable
 data class TmdbDetailsDto(
     val id: Int = 0,
     val name: String? = null,
@@ -234,6 +273,8 @@ data class TmdbDetailsDto(
     val metacritic: Double? = null,
     @SerialName("production_countries") val productionCountries: List<TmdbCountryDto> = emptyList(),
     @SerialName("spoken_languages") val spokenLanguages: List<TmdbLanguageDto> = emptyList(),
+    // Present when `append_to_response` includes `recommendations`.
+    val recommendations: TmdbRecommendationsDto? = null,
 )
 
 @Serializable
@@ -340,7 +381,69 @@ object TmdbMappers {
             writers = writers,
             seasons = seasons,
             crew = crew,
+            recommendations = toRecommendations(
+                dto = dto.recommendations,
+                parentMediaType = if (isTv) "tv" else "movie",
+                excludeTmdbId = dto.id.takeIf { it > 0 },
+            ),
         )
+    }
+
+    const val RECOMMENDATION_LIMIT = 12
+
+    /**
+     * Maps TMDB `/recommendations` (or `/similar`) results into UI cards.
+     * Filters adult/invalid/untitled/self entries, fills the media type from the parent when a
+     * recommendation omits `media_type`, deduplicates by `mediaType:id` and caps at 12 items.
+     */
+    fun toRecommendations(
+        dto: TmdbRecommendationsDto?,
+        parentMediaType: String,
+        excludeTmdbId: Int? = null,
+        limit: Int = RECOMMENDATION_LIMIT,
+    ): List<TmdbRecommendation> {
+        if (limit <= 0) return emptyList()
+        val parentType = if (parentMediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val seen = HashSet<String>()
+        val result = ArrayList<TmdbRecommendation>()
+        for (item in dto?.results.orEmpty()) {
+            if (result.size >= limit) break
+            if (item.adult == true) continue
+            val id = item.id
+            if (id <= 0) continue
+            val rawType = item.mediaType?.trim()?.lowercase()
+            val mediaType = if (rawType == "movie" || rawType == "tv") rawType else parentType
+            if (mediaType == parentType && excludeTmdbId != null && id == excludeTmdbId) continue
+            val isTv = mediaType == "tv"
+            val title = (if (isTv) item.name else item.title)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: item.title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: item.name?.trim()?.takeIf { it.isNotEmpty() }
+                ?: continue
+            val candidateOriginal = ((if (isTv) item.originalName else item.originalTitle)
+                ?: item.originalTitle
+                ?: item.originalName)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it != title }
+            val candidateDate = ((if (isTv) item.firstAirDate else item.releaseDate)
+                ?: item.releaseDate
+                ?: item.firstAirDate)
+                ?.trim()
+            val year = candidateDate?.take(4)?.toIntOrNull()?.takeIf { it > 1800 }
+            val key = "$mediaType:$id"
+            if (!seen.add(key)) continue
+            result += TmdbRecommendation(
+                tmdbId = id,
+                mediaType = mediaType,
+                title = title,
+                originalTitle = candidateOriginal,
+                year = year,
+                overview = item.overview?.trim()?.takeIf { it.isNotEmpty() },
+                posterPath = item.posterPath?.takeIf { it.isNotBlank() },
+                backdropPath = item.backdropPath?.takeIf { it.isNotBlank() },
+                rating = item.voteAverage?.takeIf { it.isFinite() && it > 0.0 },
+            )
+        }
+        return result
     }
 
     fun toEpisode(dto: TmdbEpisodeDto): TmdbEpisode? {

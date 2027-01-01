@@ -9,6 +9,7 @@ import com.neko.tv.core.detail.VideoSpec
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.tmdb.TmdbSeason
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -21,6 +22,7 @@ enum class DetailFocusArea {
     EPISODES,
     VERSIONS,
     CAST,
+    RECOMMENDATIONS,
     INFO,
 }
 
@@ -58,6 +60,8 @@ object DetailLayoutPx {
     const val VERSION_CARD_HEIGHT = 150f
     const val CAST_CARD_WIDTH = 196f
     const val CAST_CARD_HEIGHT = 260f
+    const val RECOMMENDATION_CARD_WIDTH = 420f
+    const val RECOMMENDATION_CARD_HEIGHT = 380f
     const val INFO_CARD_WIDTH = 1728f
     const val INFO_CARD_HEIGHT = 478f
     const val INFO_CARD_MIN_HEIGHT = 220f
@@ -74,10 +78,12 @@ data class BelowRow(
 fun detailBelowRowAreas(
     isSeries: Boolean,
     hasCast: Boolean,
+    hasRecommendations: Boolean,
     hasInfo: Boolean,
 ): List<DetailFocusArea> = buildList {
     add(if (isSeries) DetailFocusArea.EPISODES else DetailFocusArea.VERSIONS)
     if (hasCast) add(DetailFocusArea.CAST)
+    if (hasRecommendations) add(DetailFocusArea.RECOMMENDATIONS)
     if (hasInfo) add(DetailFocusArea.INFO)
 }
 
@@ -85,6 +91,7 @@ fun detailCardHeight(area: DetailFocusArea): Float = when (area) {
     DetailFocusArea.EPISODES -> DetailLayoutPx.EPISODE_CARD_HEIGHT
     DetailFocusArea.VERSIONS -> DetailLayoutPx.VERSION_CARD_HEIGHT
     DetailFocusArea.CAST -> DetailLayoutPx.CAST_CARD_HEIGHT
+    DetailFocusArea.RECOMMENDATIONS -> DetailLayoutPx.RECOMMENDATION_CARD_HEIGHT
     DetailFocusArea.INFO -> DetailLayoutPx.INFO_CARD_HEIGHT
     else -> 0f
 }
@@ -158,12 +165,13 @@ fun detailScrollOffsetPx(
         ).coerceIn(0f, maxOffset)
 }
 
-/** Focus order top -> actions -> season -> first row -> cast -> info (only available regions). */
+/** Focus order top -> actions -> season -> first row -> cast -> recommendations -> info. */
 fun detailFocusAreas(
     isSeries: Boolean,
     hasEpisodes: Boolean,
     hasVersions: Boolean,
     hasCast: Boolean,
+    hasRecommendations: Boolean,
     hasInfo: Boolean,
 ): List<DetailFocusArea> = buildList {
     add(DetailFocusArea.TOP)
@@ -175,6 +183,7 @@ fun detailFocusAreas(
         add(DetailFocusArea.VERSIONS)
     }
     if (hasCast) add(DetailFocusArea.CAST)
+    if (hasRecommendations) add(DetailFocusArea.RECOMMENDATIONS)
     if (hasInfo) add(DetailFocusArea.INFO)
 }
 
@@ -237,6 +246,7 @@ data class RowScrollSpec(
 val EpisodeRowScrollSpec = RowScrollSpec(DetailLayoutPx.EPISODE_CARD_WIDTH)
 val VersionRowScrollSpec = RowScrollSpec(DetailLayoutPx.VERSION_CARD_WIDTH)
 val CastRowScrollSpec = RowScrollSpec(DetailLayoutPx.CAST_CARD_WIDTH)
+val RecommendationRowScrollSpec = RowScrollSpec(DetailLayoutPx.RECOMMENDATION_CARD_WIDTH)
 
 /**
  * Prototype horizontal shift: keep 56px on both sides of the focused card inside the 1824px
@@ -295,6 +305,16 @@ data class DetailRating(
 }
 
 fun formatOneDecimal(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+/** Recommendation card meta parts in order: year · type label · TMDB rating (missing hidden). */
+fun recommendationMetaParts(recommendation: TmdbRecommendation, typeLabel: String): List<String> =
+    buildList {
+        recommendation.year?.takeIf { it > 0 }?.let { add(it.toString()) }
+        typeLabel.trim().takeIf { it.isNotEmpty() }?.let(::add)
+        recommendation.rating
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { add(formatOneDecimal(it.coerceAtMost(10.0))) }
+    }
 
 /** Fixed order IMDb / TMDB / RottenTomatoes / Metacritic; missing sources are omitted. */
 fun buildRatings(

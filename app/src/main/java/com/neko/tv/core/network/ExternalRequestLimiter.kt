@@ -1,21 +1,9 @@
 package com.neko.tv.core.network
 
 import javax.inject.Inject
-import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-
-/** Qualifier for the TtlCache instance dedicated to external enrichment data. */
-@Qualifier
-@Retention(AnnotationRetention.BINARY)
-@Target(
-    AnnotationTarget.FIELD,
-    AnnotationTarget.VALUE_PARAMETER,
-    AnnotationTarget.FUNCTION,
-    AnnotationTarget.PROPERTY_GETTER,
-)
-annotation class ExternalCache
 
 /**
  * Concurrency gate for third-party enrichment calls (TMDB, MDBList, OpenSubtitles). Kept separate

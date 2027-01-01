@@ -193,4 +193,7 @@ object DetailCacheKeys {
 
     fun seriesEpisodes(userId: String, seriesId: String): String =
         "detail:series-episodes:$userId:$seriesId"
+
+    fun recommendationMatch(userId: String, mediaType: String, tmdbId: Int): String =
+        "detail:recommendation-match:$userId:$mediaType:$tmdbId"
 }

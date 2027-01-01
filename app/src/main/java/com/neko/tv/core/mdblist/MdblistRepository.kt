@@ -1,8 +1,6 @@
 package com.neko.tv.core.mdblist
 
-import com.neko.tv.core.network.ExternalCache
 import com.neko.tv.core.network.ExternalRequestLimiter
-import com.neko.tv.core.network.cache.TtlCache
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -47,7 +45,7 @@ interface MdblistDataSource {
         year: Int?,
     ): MdblistRatings? = null
 
-    fun invalidateCache() {}
+    suspend fun invalidateCache() {}
 }
 
 object NoOpMdblistDataSource : MdblistDataSource {
@@ -55,8 +53,8 @@ object NoOpMdblistDataSource : MdblistDataSource {
 }
 
 /**
- * Cached MDBList ratings client using the global bounded TtlCache (`mdblist:` prefix) and
- * NetworkRequestLimiter Semaphore(4). The key/URL are never logged; failures are not cached
+ * Cached MDBList ratings client using the persistent 24h [MdblistCacheStore] and
+ * ExternalRequestLimiter Semaphore(2). The key/URL are never logged; failures are not cached
  * and never surface to the user. IMDb lookup first, TMDB endpoint as identifier fallback.
  */
 @Singleton
@@ -64,7 +62,7 @@ class MdblistRepository @Inject constructor(
     private val api: MdblistApi,
     private val limiter: ExternalRequestLimiter,
     private val keyProvider: MdblistApiKeyProvider,
-    @param:ExternalCache private val cache: TtlCache<String, Any>,
+    private val cache: MdblistCacheStore,
 ) : MdblistDataSource {
 
     override suspend fun isConfigured(): Boolean = keyProvider.apiKey().trim().isNotEmpty()
@@ -87,14 +85,14 @@ class MdblistRepository @Inject constructor(
         val tmdb = tmdbId?.takeIf { it > 0 }
         if (imdb == null && tmdb == null) return null
         val cacheKey = cacheKey(type, imdb, tmdb)
-        (cache.get(cacheKey) as? MdblistCache)?.let { return it.ratings }
+        cache.getRatings(cacheKey)?.let { return it }
 
         if (imdb != null) {
             when (val outcome = fetchSafely { api.getByImdb(type, imdb, apiKey) }) {
                 is FetchOutcome.Success -> {
                     val ratings = mapMdblistRatings(outcome.dto)
                     if (ratings.hasAny) {
-                        cache.put(cacheKey, MdblistCache(ratings), RATINGS_TTL_MILLIS)
+                        cache.putRatings(cacheKey, ratings)
                         return ratings
                     }
                     // Empty IMDb payload is an explicit "not found": try the TMDB identifier.
@@ -108,7 +106,7 @@ class MdblistRepository @Inject constructor(
                 is FetchOutcome.Success -> {
                     val ratings = mapMdblistRatings(outcome.dto)
                     if (ratings.hasAny) {
-                        cache.put(cacheKey, MdblistCache(ratings), RATINGS_TTL_MILLIS)
+                        cache.putRatings(cacheKey, ratings)
                         return ratings
                     }
                 }
@@ -118,8 +116,8 @@ class MdblistRepository @Inject constructor(
         return null
     }
 
-    override fun invalidateCache() {
-        cache.invalidateByPrefix(PREFIX)
+    override suspend fun invalidateCache() {
+        cache.clear()
     }
 
     private sealed interface FetchOutcome {
@@ -139,11 +137,9 @@ class MdblistRepository @Inject constructor(
         FetchOutcome.Failed
     }
 
-    private data class MdblistCache(val ratings: MdblistRatings)
-
     companion object {
         const val PREFIX = "mdblist:"
-        const val RATINGS_TTL_MILLIS = 12L * 60L * 60L * 1000L
+        const val RATINGS_TTL_MILLIS = MdblistCacheStore.TTL_MILLIS
 
         fun cacheKey(type: String, imdbId: String?, tmdbId: Int?): String =
             "mdblist:ratings:$type:${imdbId.orEmpty()}:${tmdbId?.toString().orEmpty()}"

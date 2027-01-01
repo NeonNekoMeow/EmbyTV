@@ -323,6 +323,15 @@ class AuthRepositoryErrorMappingTest {
             fields: String,
         ): ItemsResultDto = error("searchItems not configured")
 
+        override suspend fun getItemsByProviderId(
+            userId: String,
+            providerId: String,
+            recursive: Boolean,
+            includeItemTypes: String,
+            limit: Int,
+            fields: String,
+        ): ItemsResultDto = error("getItemsByProviderId not configured")
+
         override suspend fun markPlayed(userId: String, itemId: String): Response<Unit> =
             error("markPlayed not configured")
 

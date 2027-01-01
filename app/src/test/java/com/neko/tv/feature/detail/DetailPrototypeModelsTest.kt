@@ -13,6 +13,7 @@ import com.neko.tv.core.tmdb.TmdbCastMember
 import com.neko.tv.core.tmdb.TmdbCrewMember
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.tmdb.TmdbSeason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,9 +71,17 @@ class DetailPrototypeModelsTest {
                 DetailFocusArea.SEASON,
                 DetailFocusArea.EPISODES,
                 DetailFocusArea.CAST,
+                DetailFocusArea.RECOMMENDATIONS,
                 DetailFocusArea.INFO,
             ),
-            detailFocusAreas(isSeries = true, hasEpisodes = true, hasVersions = false, hasCast = true, hasInfo = true),
+            detailFocusAreas(
+                isSeries = true,
+                hasEpisodes = true,
+                hasVersions = false,
+                hasCast = true,
+                hasRecommendations = true,
+                hasInfo = true,
+            ),
         )
         assertEquals(
             listOf(
@@ -81,13 +90,43 @@ class DetailPrototypeModelsTest {
                 DetailFocusArea.VERSIONS,
                 DetailFocusArea.INFO,
             ),
-            detailFocusAreas(isSeries = false, hasEpisodes = false, hasVersions = true, hasCast = false, hasInfo = true),
+            detailFocusAreas(
+                isSeries = false,
+                hasEpisodes = false,
+                hasVersions = true,
+                hasCast = false,
+                hasRecommendations = false,
+                hasInfo = true,
+            ),
+        )
+        assertEquals(
+            listOf(
+                DetailFocusArea.EPISODES,
+                DetailFocusArea.CAST,
+                DetailFocusArea.RECOMMENDATIONS,
+                DetailFocusArea.INFO,
+            ),
+            detailBelowRowAreas(
+                isSeries = true,
+                hasCast = true,
+                hasRecommendations = true,
+                hasInfo = true,
+            ),
+        )
+        assertEquals(
+            listOf(DetailFocusArea.VERSIONS, DetailFocusArea.INFO),
+            detailBelowRowAreas(
+                isSeries = false,
+                hasCast = false,
+                hasRecommendations = false,
+                hasInfo = true,
+            ),
         )
     }
 
     @Test
     fun focusMovement_doesNotWrapAndRestoresTopActionIndices() {
-        val areas = detailFocusAreas(true, true, false, true, true)
+        val areas = detailFocusAreas(true, true, false, true, false, true)
         val counts = mapOf(DetailFocusArea.EPISODES to 10, DetailFocusArea.CAST to 8)
         // Up at TOP clamps.
         assertEquals(
@@ -175,7 +214,9 @@ class DetailPrototypeModelsTest {
 
     @Test
     fun scrollOffset_putsRowHeadAt168_andClampsBottomWith140Inset() {
-        val rows = detailBelowRows(detailBelowRowAreas(isSeries = true, hasCast = true, hasInfo = true))
+        val rows = detailBelowRows(
+            detailBelowRowAreas(isSeries = true, hasCast = true, hasRecommendations = false, hasInfo = true),
+        )
         val belowHeight = detailBelowHeightPx(rows)
         assertEquals(0f, detailScrollOffsetPx(DetailFocusArea.TOP, rows, belowHeight), 0.001f)
         assertEquals(0f, detailScrollOffsetPx(DetailFocusArea.ACTIONS, rows, belowHeight), 0.001f)
@@ -191,7 +232,9 @@ class DetailPrototypeModelsTest {
         val contentBottomAtMax = DetailLayoutPx.BELOW_TOP + (infoRow.topPx + infoRow.heightPx) - maxOffset
         assertEquals(DetailLayoutPx.STAGE_HEIGHT - 140f, contentBottomAtMax, 0.01f)
         // Sparse rows (cast missing) pack upward; scroll clamp still obeys the 140px rule.
-        val sparseRows = detailBelowRows(detailBelowRowAreas(isSeries = true, hasCast = false, hasInfo = true))
+        val sparseRows = detailBelowRows(
+            detailBelowRowAreas(isSeries = true, hasCast = false, hasRecommendations = false, hasInfo = true),
+        )
         assertEquals(listOf(DetailFocusArea.EPISODES, DetailFocusArea.INFO), sparseRows.map { it.area })
         assertEquals(
             sparseRows[0].heightPx + DetailLayoutPx.BLOCK_GAP,
@@ -715,7 +758,12 @@ class DetailPrototypeModelsTest {
         assertTrue(richHeight > shortHeight)
         assertTrue(shortHeight >= DetailLayoutPx.INFO_CARD_MIN_HEIGHT)
 
-        val areas = detailBelowRowAreas(isSeries = false, hasCast = false, hasInfo = true)
+        val areas = detailBelowRowAreas(
+            isSeries = false,
+            hasCast = false,
+            hasRecommendations = false,
+            hasInfo = true,
+        )
         val defaultRows = detailBelowRows(areas)
         val adaptiveRows = detailBelowRows(areas, infoCardHeightPx = shortHeight)
         val defaultInfo = defaultRows.first { it.area == DetailFocusArea.INFO }
@@ -764,5 +812,86 @@ class DetailPrototypeModelsTest {
         assertEquals(CastRoleKind.CHARACTER, fallback[0].roleKind)
         assertEquals("p1", fallback[0].embyId)
         assertEquals(CastRoleKind.DIRECTOR, fallback[1].roleKind)
+    }
+
+    @Test
+    fun recommendations_rowSitsBetweenCastAndInfo_withLayoutHeightAndMetaParts() {
+        val areas = detailBelowRowAreas(
+            isSeries = false,
+            hasCast = true,
+            hasRecommendations = true,
+            hasInfo = true,
+        )
+        assertEquals(
+            listOf(
+                DetailFocusArea.VERSIONS,
+                DetailFocusArea.CAST,
+                DetailFocusArea.RECOMMENDATIONS,
+                DetailFocusArea.INFO,
+            ),
+            areas,
+        )
+        val rows = detailBelowRows(areas)
+        val recRow = rows.first { it.area == DetailFocusArea.RECOMMENDATIONS }
+        assertEquals(DetailLayoutPx.RECOMMENDATION_CARD_HEIGHT, detailCardHeight(DetailFocusArea.RECOMMENDATIONS), 0.01f)
+        val expectedHeight = DetailLayoutPx.ROW_HEAD_HEIGHT +
+            DetailLayoutPx.TRACK_PAD_TOP +
+            DetailLayoutPx.RECOMMENDATION_CARD_HEIGHT +
+            DetailLayoutPx.TRACK_PAD_BOTTOM
+        assertEquals(expectedHeight, recRow.heightPx, 0.01f)
+        assertTrue(recRow.topPx > rows.first { it.area == DetailFocusArea.CAST }.topPx)
+        assertTrue(recRow.topPx < rows.first { it.area == DetailFocusArea.INFO }.topPx)
+
+        val focusAreas = detailFocusAreas(
+            isSeries = false,
+            hasEpisodes = false,
+            hasVersions = true,
+            hasCast = true,
+            hasRecommendations = true,
+            hasInfo = true,
+        )
+        val counts = mapOf(DetailFocusArea.RECOMMENDATIONS to 3)
+        assertEquals(
+            DetailFocusPosition(DetailFocusArea.RECOMMENDATIONS, 2),
+            moveDetailFocus(
+                DetailFocusPosition(DetailFocusArea.CAST, 2),
+                DetailDirection.DOWN,
+                focusAreas,
+                counts,
+                0,
+                0,
+            ),
+        )
+        assertEquals(
+            DetailFocusPosition(DetailFocusArea.RECOMMENDATIONS, 0),
+            moveDetailFocus(
+                DetailFocusPosition(DetailFocusArea.INFO, 0),
+                DetailDirection.UP,
+                focusAreas,
+                counts,
+                0,
+                0,
+            ),
+        )
+
+        val recommendation = TmdbRecommendation(
+            tmdbId = 603,
+            mediaType = "tv",
+            title = "长夜行",
+            year = 2024,
+            rating = 8.24,
+        )
+        assertEquals(listOf("2024", "剧集", "8.2"), recommendationMetaParts(recommendation, "剧集"))
+        assertEquals(
+            listOf("剧集"),
+            recommendationMetaParts(
+                recommendation.copy(year = null, rating = 0.0, mediaType = "tv"),
+                "剧集",
+            ),
+        )
+        assertEquals(
+            emptyList<String>(),
+            recommendationMetaParts(recommendation.copy(year = null, rating = null), " "),
+        )
     }
 }

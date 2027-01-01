@@ -31,6 +31,11 @@
     @kotlinx.serialization.Serializable <fields>;
 }
 -keep class com.neko.tv.core.tmdb.TmdbApi { *; }
+-keep,includedescriptorclasses class com.neko.tv.core.mdblist.**$$serializer { *; }
+-keep,includedescriptorclasses class com.neko.tv.core.mdblist.**$Companion { *; }
+-keepclasseswithmembers class com.neko.tv.core.mdblist.** {
+    @kotlinx.serialization.Serializable <fields>;
+}
 -keep class kotlinx.serialization.** { *; }
 -dontwarn kotlinx.serialization.**
 

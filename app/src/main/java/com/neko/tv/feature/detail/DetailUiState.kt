@@ -29,6 +29,11 @@ data class DetailUiState(
     val tmdbImageBase: String? = null,
     val tmdbSeasonEpisodes: Map<Int, TmdbEpisode> = emptyMap(),
     val mdblist: MdblistRatings? = null,
+    // Recommendation library-resolution flow (on-demand only, never prefetched).
+    val recommendationResolving: Boolean = false,
+    @param:StringRes val recommendationMessageRes: Int? = null,
+    val recommendationMessageSeq: Int = 0,
+    val recommendationOpenItemId: String? = null,
 )
 
 @StringRes

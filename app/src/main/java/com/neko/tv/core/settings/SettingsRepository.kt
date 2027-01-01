@@ -9,6 +9,7 @@ import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.SystemInfoDto
 import com.neko.tv.core.network.UserDto
 import com.neko.tv.core.network.cache.EmbyCacheTtls
+import com.neko.tv.core.network.cache.ImageCacheFreshnessIndex
 import com.neko.tv.core.network.cache.TtlCache
 import dagger.Binds
 import dagger.Module
@@ -184,26 +185,29 @@ data class ClearHistoryResult(
 
 /** Thin wrapper around Coil caches so settings cache clearing is testable without Android. */
 interface ImageCacheCleaner {
-    fun clearMemory()
-    fun clearAll()
-    fun clearDisk()
+    suspend fun clearMemory()
+    suspend fun clearAll()
+    suspend fun clearDisk()
 }
 
 @Singleton
 class CoilImageCacheCleaner @Inject constructor(
     private val imageLoader: ImageLoader,
+    private val freshnessIndex: ImageCacheFreshnessIndex,
 ) : ImageCacheCleaner {
-    override fun clearMemory() {
+    override suspend fun clearMemory() {
         imageLoader.memoryCache?.clear()
     }
 
-    override fun clearAll() {
+    override suspend fun clearAll() {
         imageLoader.memoryCache?.clear()
         imageLoader.diskCache?.clear()
+        freshnessIndex.clear()
     }
 
-    override fun clearDisk() {
+    override suspend fun clearDisk() {
         imageLoader.diskCache?.clear()
+        freshnessIndex.clear()
     }
 }
 

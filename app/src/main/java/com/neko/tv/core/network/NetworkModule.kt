@@ -8,12 +8,16 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.common.WallClock
+import com.neko.tv.core.network.cache.ImageCacheFreshnessIndex
 import com.neko.tv.core.network.cache.TtlCache
+import com.neko.tv.core.network.image.ImageCacheFreshnessInterceptor
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
@@ -31,7 +35,8 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
  * Coil's [ImageLoader] derives its client from the singleton [OkHttpClient], so image requests
  * share the connection pool and interceptors (Emby auth is host-scoped) while a dedicated
  * Dispatcher caps image concurrency at [MAX_CONCURRENT_IMAGE_REQUESTS].
- * Caches are bounded: memory cache uses ~15% of available app memory, disk cache is 128 MiB.
+ * Caches are bounded: memory cache uses ~15% of available app memory, disk cache is 256 MiB
+ * under filesDir and follows a persisted 24h image freshness window.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -39,8 +44,8 @@ object NetworkModule {
 
     private const val IMAGE_MEMORY_CACHE_FRACTION = 0.15
 
-    /** 128 MiB, above the 100 MB minimum required for artwork. */
-    internal const val IMAGE_DISK_CACHE_BYTES: Long = 128L * 1024L * 1024L
+    /** 256 MiB persistent image disk cache (kept in filesDir so restarts keep cached artwork). */
+    internal const val IMAGE_DISK_CACHE_BYTES: Long = 256L * 1024L * 1024L
 
     /** Maximum concurrent Coil image requests, enforced by the image client's Dispatcher. */
     internal const val MAX_CONCURRENT_IMAGE_REQUESTS: Int = 4
@@ -82,15 +87,21 @@ object NetworkModule {
     @Singleton
     fun provideEmbyCache(): TtlCache<String, Any> = TtlCache()
 
-    /** Separate bounded cache so TMDB/MDBList entries never evict Emby home/detail entries. */
-    @Provides
-    @Singleton
-    @ExternalCache
-    fun provideExternalCache(): TtlCache<String, Any> = TtlCache()
-
     @Provides
     @Singleton
     fun provideMonotonicClock(): MonotonicClock = MonotonicClock { SystemClock.elapsedRealtime() }
+
+    @Provides
+    @Singleton
+    fun provideWallClock(): WallClock = WallClock { System.currentTimeMillis() }
+
+    @Provides
+    @Singleton
+    fun provideImageCacheFreshnessIndex(
+        @ApplicationContext context: Context,
+    ): ImageCacheFreshnessIndex = ImageCacheFreshnessIndex.create(
+        File(context.filesDir, ImageCacheFreshnessIndex.FILE_RELATIVE_PATH),
+    )
 
     /**
      * Five primary Emby/Auth interceptors are shared by both clients; only the transport retry
@@ -233,9 +244,11 @@ object NetworkModule {
     fun provideImageLoader(
         @ApplicationContext context: Context,
         okHttpClient: OkHttpClient,
+        freshnessInterceptor: ImageCacheFreshnessInterceptor,
     ): ImageLoader = ImageLoader.Builder(context)
         .components {
             add(OkHttpNetworkFetcherFactory(callFactory = buildImageHttpClient(okHttpClient)))
+            add(freshnessInterceptor)
         }
         .memoryCache {
             MemoryCache.Builder()
@@ -244,7 +257,7 @@ object NetworkModule {
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(context.cacheDir.resolve("emby_image_cache").toOkioPath())
+                .directory(context.filesDir.resolve("emby_image_cache").toOkioPath())
                 .maxSizeBytes(IMAGE_DISK_CACHE_BYTES)
                 .build()
         }

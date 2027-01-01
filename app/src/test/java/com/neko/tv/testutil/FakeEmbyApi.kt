@@ -55,6 +55,15 @@ data class HistoryItemsApiCall(
     val includeItemTypes: String,
 )
 
+data class ProviderIdApiCall(
+    val userId: String,
+    val providerId: String,
+    val recursive: Boolean,
+    val includeItemTypes: String,
+    val limit: Int,
+    val fields: String,
+)
+
 /**
  * Configurable in-memory [EmbyApi] for fast deterministic ViewModel/repository tests.
  * Handlers are `suspend` so tests can gate calls with CompletableDeferred (no real sleeps).
@@ -98,6 +107,7 @@ class FakeEmbyApi : EmbyApi {
     var onSearchItems: suspend (SearchApiCall) -> ItemsResultDto = {
         error("searchItems not configured")
     }
+    var onProviderIdItems: suspend (ProviderIdApiCall) -> ItemsResultDto = { ItemsResultDto() }
     var onMarkPlayed: suspend (String, String) -> Response<Unit> = { _, _ -> Response.success(Unit) }
     var onMarkUnplayed: suspend (String, String) -> Response<Unit> = { _, _ -> Response.success(Unit) }
     var onPing: suspend () -> Response<ResponseBody> = {
@@ -123,6 +133,8 @@ class FakeEmbyApi : EmbyApi {
         Collections.synchronizedList(mutableListOf<LibraryItemsApiCall>())
     val historyCalls: MutableList<HistoryItemsApiCall> =
         Collections.synchronizedList(mutableListOf<HistoryItemsApiCall>())
+    val providerIdCalls: MutableList<ProviderIdApiCall> =
+        Collections.synchronizedList(mutableListOf<ProviderIdApiCall>())
 
     override suspend fun getPublicSystemInfo(url: String): PublicSystemInfoDto = onPublicInfo(url)
 
@@ -257,6 +269,19 @@ class FakeEmbyApi : EmbyApi {
         )
         searchCalls += call
         return onSearchItems(call)
+    }
+
+    override suspend fun getItemsByProviderId(
+        userId: String,
+        providerId: String,
+        recursive: Boolean,
+        includeItemTypes: String,
+        limit: Int,
+        fields: String,
+    ): ItemsResultDto {
+        val call = ProviderIdApiCall(userId, providerId, recursive, includeItemTypes, limit, fields)
+        providerIdCalls += call
+        return onProviderIdItems(call)
     }
 
     override suspend fun markPlayed(userId: String, itemId: String): Response<Unit> =

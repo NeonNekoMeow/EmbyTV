@@ -106,6 +106,7 @@ import com.neko.tv.core.detail.MediaSourceInfo
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -122,11 +123,14 @@ fun DetailRoute(
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    @Suppress("UNUSED_VARIABLE")
-    val unusedOpenItem = onOpenItem
 
     LaunchedEffect(itemId) {
         viewModel.load(itemId)
+    }
+    LaunchedEffect(uiState.recommendationOpenItemId) {
+        val targetId = uiState.recommendationOpenItemId ?: return@LaunchedEffect
+        viewModel.consumeRecommendationOpen()
+        onOpenItem(targetId)
     }
 
     DetailScreen(
@@ -136,6 +140,7 @@ fun DetailRoute(
         onRetry = viewModel::retry,
         onSeasonSelect = viewModel::selectSeason,
         onOpenSettings = onOpenSettings,
+        onRecommendationClick = viewModel::resolveRecommendation,
         modifier = modifier,
     )
 }
@@ -149,6 +154,7 @@ fun DetailScreen(
     onRetry: () -> Unit,
     onSeasonSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onRecommendationClick: (TmdbRecommendation) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val item = uiState.item
@@ -177,6 +183,7 @@ fun DetailScreen(
             onPlay = onPlay,
             onSeasonSelect = onSeasonSelect,
             onOpenSettings = onOpenSettings,
+            onRecommendationClick = onRecommendationClick,
         )
     }
 }
@@ -341,6 +348,7 @@ private fun DetailStage(
     onPlay: (String, String?) -> Unit,
     onSeasonSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onRecommendationClick: (TmdbRecommendation) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = LocalTvMotionEnabled.current
@@ -348,6 +356,7 @@ private fun DetailStage(
     val imageBase = uiState.tmdbImageBase
     val isSeries = item.isSeries
     val isSeriesLike = item.isSeries || item.isEpisode
+    val recommendations = remember(tmdb) { tmdb?.recommendations.orEmpty() }
 
     val mdblist = uiState.mdblist
     val hero = remember(item, tmdb, uiState.seasons.size, mdblist) {
@@ -447,15 +456,22 @@ private fun DetailStage(
         hasEpisodes = episodesUi.isNotEmpty(),
         hasVersions = versions.isNotEmpty(),
         hasCast = castUi.isNotEmpty(),
+        hasRecommendations = recommendations.isNotEmpty(),
         hasInfo = infoHasContent,
     )
     val counts = mapOf(
         DetailFocusArea.EPISODES to episodesUi.size,
         DetailFocusArea.VERSIONS to versions.size,
         DetailFocusArea.CAST to castUi.size,
+        DetailFocusArea.RECOMMENDATIONS to recommendations.size,
     )
 
-    val rowAreas = detailBelowRowAreas(isSeries, castUi.isNotEmpty(), infoHasContent)
+    val rowAreas = detailBelowRowAreas(
+        isSeries = isSeries,
+        hasCast = castUi.isNotEmpty(),
+        hasRecommendations = recommendations.isNotEmpty(),
+        hasInfo = infoHasContent,
+    )
     val infoCardHeight = remember(aboutRows, hero.ratings, infoMediaGroups) {
         detailInfoCardHeightPx(
             aboutRowCount = aboutRows.size,
@@ -532,6 +548,14 @@ private fun DetailStage(
                     focusIndex = next.index,
                     itemCount = castUi.size,
                     spec = CastRowScrollSpec,
+                )
+            }
+            DetailFocusArea.RECOMMENDATIONS -> {
+                rowShifts["RECOMMENDATIONS"] = updateRowShiftPx(
+                    currentShiftPx = rowShifts["RECOMMENDATIONS"] ?: 0f,
+                    focusIndex = next.index,
+                    itemCount = recommendations.size,
+                    spec = RecommendationRowScrollSpec,
                 )
             }
             else -> Unit
@@ -628,6 +652,13 @@ private fun DetailStage(
                 val role = castRoleText(context, member)
                 showToast(if (role.isNullOrBlank()) member.name else "${member.name} · $role")
             }
+            DetailFocusArea.RECOMMENDATIONS -> {
+                val recommendation = recommendations.getOrNull(index) ?: return
+                showToast(context.getString(R.string.detail_recommendation_resolving))
+                if (!uiState.recommendationResolving) {
+                    onRecommendationClick(recommendation)
+                }
+            }
             DetailFocusArea.INFO -> {
                 val text = buildCopyText()
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
@@ -684,6 +715,12 @@ private fun DetailStage(
     LaunchedEffect(uiState.actionErrorRes) {
         val errorRes = uiState.actionErrorRes ?: return@LaunchedEffect
         showToast(context.getString(errorRes))
+    }
+
+    LaunchedEffect(uiState.recommendationMessageSeq) {
+        if (uiState.recommendationMessageSeq == 0) return@LaunchedEffect
+        val messageRes = uiState.recommendationMessageRes ?: return@LaunchedEffect
+        showToast(context.getString(messageRes))
     }
 
     LaunchedEffect(focusTick) {
@@ -875,6 +912,7 @@ private fun DetailStage(
                                 selectedVersion = selectedVersion,
                                 infoEpisode = infoEpisode,
                                 castUi = castUi,
+                                recommendations = recommendations,
                                 infoMediaGroups = infoMediaGroups,
                                 aboutRows = aboutRows,
                                 focus = focus,
@@ -1673,6 +1711,7 @@ private fun DetailBelowContent(
     selectedVersion: MediaSourceInfo?,
     infoEpisode: DetailEpisodeUi?,
     castUi: List<DetailCastUi>,
+    recommendations: List<TmdbRecommendation>,
     infoMediaGroups: List<MediaGroupUi>,
     aboutRows: List<Pair<String, String>>,
     focus: DetailFocusPosition,
@@ -1887,6 +1926,66 @@ private fun DetailBelowContent(
                             focused = !sheetOpen && focus.area == DetailFocusArea.CAST &&
                                 focus.index == index,
                             key = "CAST:$index",
+                            focusRequesters = focusRequesters,
+                            enabled = !sheetOpen,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
+        }
+    }
+
+    if (recommendations.isNotEmpty()) {
+        if (renderedAny) Spacer(Modifier.height(blockGap))
+        renderedAny = true
+        DetailMeasuredRow(area = DetailFocusArea.RECOMMENDATIONS, metrics = metrics, onRowTop = onRowTop) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = metrics.safeX, end = metrics.safeX)
+                    .height(metrics.d(DetailLayoutPx.ROW_HEAD_HEIGHT)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_recommendations_row_title),
+                    color = Color.White,
+                    fontSize = metrics.s(38f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(38f * 0.01f),
+                    maxLines = 1,
+                )
+                val countAlpha by animateFloatAsState(
+                    targetValue = if (activeArea == DetailFocusArea.RECOMMENDATIONS) 1f else 0f,
+                    animationSpec = tween(detailMotion(250)),
+                    label = "recCountAlpha",
+                )
+                Text(
+                    text = context.getString(R.string.detail_recommendations_count, recommendations.size),
+                    color = DetailText3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                )
+            }
+            Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
+            val recShift = rowShifts["RECOMMENDATIONS"] ?: 0f
+            DetailScrollRow(
+                metrics = metrics,
+                shiftPx = recShift,
+                showLeftFade = recShift > 0.5f,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(metrics.d(DetailLayoutPx.CARD_GAP))) {
+                    recommendations.forEachIndexed { index, recommendation ->
+                        DetailRecommendationCard(
+                            metrics = metrics,
+                            context = context,
+                            imageBase = imageBase,
+                            recommendation = recommendation,
+                            focused = !sheetOpen && focus.area == DetailFocusArea.RECOMMENDATIONS &&
+                                focus.index == index,
+                            key = "RECOMMENDATIONS:$index",
                             focusRequesters = focusRequesters,
                             enabled = !sheetOpen,
                         )
@@ -2252,6 +2351,147 @@ private fun DetailEpisodeCard(
                 color = descColor,
                 fontSize = metrics.s(21f),
                 lineHeight = metrics.s(21f * 1.42f),
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailRecommendationCard(
+    metrics: DetailMetrics,
+    context: Context,
+    imageBase: String?,
+    recommendation: TmdbRecommendation,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+) {
+    val motion = LocalTvMotionEnabled.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        label = "recCardScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        label = "recCardElev",
+    )
+    val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
+    val metaColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
+    val descColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
+    val imageUrl = remember(imageBase, recommendation.backdropPath, recommendation.posterPath) {
+        tmdbImageUrl(imageBase, "w500", recommendation.backdropPath ?: recommendation.posterPath)
+    }
+    val typeLabel = context.getString(
+        if (recommendation.mediaType.equals("tv", ignoreCase = true)) {
+            R.string.detail_recommendation_type_tv
+        } else {
+            R.string.search_filter_movie
+        },
+    )
+    val metaParts = remember(recommendation, typeLabel) {
+        recommendationMetaParts(recommendation, typeLabel)
+    }
+    Column(
+        modifier = Modifier
+            .width(metrics.d(DetailLayoutPx.RECOMMENDATION_CARD_WIDTH))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .detailFocusTarget(key, focusRequesters, enabled),
+    ) {
+        val thumbShape = RoundedCornerShape(metrics.d(16f))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(DetailLayoutPx.RECOMMENDATION_CARD_WIDTH))
+                .height(metrics.d(236f))
+                .shadow(elevation, thumbShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                .detailOuterRing(focused, radius = metrics.d(16f))
+                .clip(thumbShape)
+                .background(Color(0xFF15161B)),
+        ) {
+            if (imageUrl != null) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = recommendation.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = recommendation.title.trim().take(1),
+                        color = Color(0x61FFFFFF),
+                        fontSize = metrics.s(76f),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0x57000000),
+                            0.34f to Color(0x00000000),
+                            0.58f to Color(0x00000000),
+                            1f to Color(0x99000000),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = metrics.d(14f), top = metrics.d(14f))
+                    .background(Color(0x8C000000), RoundedCornerShape(metrics.d(9f)))
+                    .padding(horizontal = metrics.d(12f), vertical = metrics.d(4f)),
+            ) {
+                Text(
+                    text = typeLabel,
+                    color = Color(0xEBFFFFFF),
+                    fontSize = metrics.s(20f),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.d(12f)))
+        Text(
+            text = recommendation.title,
+            color = titleColor,
+            fontSize = metrics.s(26f),
+            lineHeight = metrics.s(26f * 1.25f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (metaParts.isNotEmpty()) {
+            Spacer(Modifier.height(metrics.d(4f)))
+            Text(
+                text = metaParts.joinToString(" · "),
+                color = metaColor,
+                fontSize = metrics.s(20f),
+                lineHeight = metrics.s(20f * 1.3f),
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!recommendation.overview.isNullOrBlank()) {
+            Spacer(Modifier.height(metrics.d(4f)))
+            Text(
+                text = recommendation.overview,
+                color = descColor,
+                fontSize = metrics.s(20f),
+                lineHeight = metrics.s(20f * 1.42f),
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

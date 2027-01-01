@@ -17,6 +17,7 @@
 | 播放版本 / 媒体规格 | Emby `MediaSources` + `MediaStreams` | 版本名、分辨率、帧率、编码、HDR、色彩空间/范围、音频编码/声道/采样率、大小、容器、字幕（内封/外挂计数） |
 | 已看、播放进度 | Emby `UserData` | 播放按钮文案/绿色进度条、已看完对勾；收藏与分享功能已移除 |
 | 播放流与播放写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity`；仅保留已看写操作 |
+| 相关推荐（横版剧照卡） | TMDB `recommendations`（空时 `/similar` 兜底）+ Emby 库内匹配 | 详情 `append_to_response` 附带推荐，随 `TmdbCacheStore` 详情缓存（24h）保存；点击 OK 时按 `tmdb.{id}` ProviderId 优先、标题+原名/年份 ±1 回退匹配 Emby 条目，命中跳转详情页，未找到/失败仅 Toast |
 
 ### 评分来源说明（MDBList 聚合 + 诚实降级）
 
@@ -33,8 +34,9 @@
 3. **Emby 最终回退**：IMDb 回退 `CommunityRating`，烂番茄回退 `CriticRating`（0–100）；M站无 Emby 回退。
 
 TMDB 请求与 MDBList 请求在 `DetailViewModel` 并行启动，任一失败只隐藏对应字段、不阻塞另一方也不抛页面错误；
-Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果复用全局有界 `TtlCache`（`mdblist:` 前缀，
-按类型+IMDb/TMDB id，TTL 12 小时），失败不缓存。`mapMdblistRatings()`、`mergeDetailRatings()` 与 `buildRatings()`
+Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果写入持久化 `MdblistCacheStore`
+（`filesDir/external_cache/mdblist_v1.json`，按类型+IMDb/TMDB id，**24 小时**从写入时刻起算、读取不续期、
+进程/设备重启后按剩余有效期命中，最多 500 条 LRU），失败不缓存。`mapMdblistRatings()`、`mergeDetailRatings()` 与 `buildRatings()`
 均为纯函数（固定顺序、缺失过滤、格式 `8.6/10`、`94%`、`78/100`），单测见 `MdblistRepositoryTest` 与
 `DetailPrototypeModelsTest`。
 
@@ -44,7 +46,7 @@ Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果�
 
 - **TMDB API Key** 与 **MDBList API Key** 两个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；
 - 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（`0-9a-fA-F` 十六进制：TMDB 32 位、MDBList 32 位、OpenSubtitles 16 位），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
-- 保存/清除后立即失效对应缓存（`tmdb:` / `mdblist:` 前缀），详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
+- 保存/清除后调用对应 `invalidateCache()`（`suspend`），立即清空内存缓存并删除 `tmdb_v1.json` / `mdblist_v1.json`，详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
 - 两个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）与 `emby_mdblist_config`（`mdblist_api_key`）；
   设置重置（`emby_settings`）与退出登录都不会清除这两个 Key，除非用户主动清空。
 
@@ -77,12 +79,14 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
 
 - 匹配：优先 Emby `ProviderIds["Tmdb"]`；缺失时用片名 + 年份（`productionYear`）调用
   `/3/search/tv` 或 `/3/search/movie`（`language=zh-CN`）。剧集分集页会读取已缓存的父剧集详情后匹配 TMDB 剧集。
-- 详情：`/3/tv|movie/{id}?append_to_response=credits,external_ids,content_ratings|release_dates,images&language=zh-CN`。
+- 详情：`/3/tv|movie/{id}?append_to_response=credits,external_ids,content_ratings|release_dates,images,recommendations&language=zh-CN`。
+- 相关推荐：随详情 `recommendations` 一并返回（`TmdbMappers.toRecommendations` 过滤 adult/无效/无标题/自身、去重并截取最多 12 条），推荐为空时再请求一次 `/3/{type}/{id}/similar` 兜底；失败只隐藏该行。
 - 分集：`/3/tv/{id}/season/{n}?language=zh-CN`；仅在当前季变化时读取一次。
-- 缓存：复用全局有界 `TtlCache`（`tmdb:` 前缀）与 `NetworkRequestLimiter`（Semaphore 4）：
-  - `tmdb:config` 24h；
-  - `tmdb:detail:{type}:{id}` / `tmdb:search:{type}:{title}:{year}` / `tmdb:season:{id}:{n}` 各 10 分钟；
+- 缓存：持久化 `TmdbCacheStore`（`filesDir/external_cache/tmdb_v1.json`，`version=1`，最多 500 条 LRU，墙钟 `WallClock` 计算 `storedAt/expiresAt`，原子替换，损坏/旧版本静默重建）与 `ExternalRequestLimiter`（Semaphore 2）：
+  - `tmdb:config`、`tmdb:detail:{type}:{id}`（含 `recommendations`）、`tmdb:search:{type}:{title}:{year}`、`tmdb:season:{id}:{n}` 全部 **24 小时**，从写入时刻起算，读取不续期；进程/设备重启后按剩余有效期命中；
+  - 写入在返回结果前 await 落盘；回拨时钟/`storedAt > now` 或超 24h 的条目加载时丢弃；文件只保存领域快照，不保存 API Key/请求 URL；
   - 失败不缓存；焦点移动、版本切换、演职人员聚焦、复制详情均不触发任何网络请求。
+- 相关推荐库内匹配（仅点击时发生，不预取）：先 `GET Users/{userId}/Items?AnyProviderIdEquals=tmdb.{id}&Recursive=true&IncludeItemTypes=Movie|Series`（`NetworkRequestLimiter`），无匹配/异常时回退 `searchItems` 标题搜索与原名搜索，由纯函数 `RecommendationMatcher.selectBestMatch` 按类型 + 年份 ±1 选优并排除当前条目（单集同时排除所属剧集）；命中 `detail:recommendation-match:{userId}:{type}:{tmdbId}` 缓存 10 分钟、确认未找到缓存 2 分钟，失败不缓存不重试；命中通过 `detail/recommendationOpenItemId` 一次性事件调用路由 `onOpenItem` 打开 Emby 详情，未找到/失败分别 Toast，不触发 `PlaybackInfo`。
 - TMDB 失败只降级隐藏对应字段，不会把详情页切到错误态；Emby 详情/季/集失败仍沿用原错误页与手动重试（不自动重试）。
 
 ## 4. 视觉 / 焦点实现要点
@@ -99,9 +103,10 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   - 剧集：选集行（季下拉胶囊、420×236 缩略图 + 标题 + 两行简介 + 左上集号 + 右下时长 + 底部进度 + 已看绿勾）；
   - 电影：播放版本行（460×150 信息卡、当前徽标按真实 `MediaSource.id`）；
   - 演职人员行（176 圆形头像 + 居中姓名 + 角色/职能）；
+  - 相关推荐行（420×380 横版剧照卡：w500 backdrop 缺图回退 poster/中性首字占位、类型角标、片名、年份 · 类型 · 评分、两行简介；无推荐时整行隐藏）；
   - 详情信息面板（1728 宽、圆角 28、单一焦点项）：左侧关于 + 评分两列，右侧媒体信息四组；OK 复制
     `buildDetailCopyText()` 拼装的文本并弹出“已复制详情信息”；剧集“当集大小”随选集行焦点移动刷新，离开保持最后选中集。
-- 区域顺序：`TOP → ACTIONS → [SEASON] → 选集/播放版本 → CAST → INFO`，上下不循环、左右夹紧、顶栏/按钮行恢复上次索引；
+- 区域顺序：`TOP → ACTIONS → [SEASON] → 选集/播放版本 → CAST → RECOMMENDATIONS → INFO`，上下不循环、左右夹紧、顶栏/按钮行恢复上次索引；
   初始焦点“播放”；回退（BACK）逐级回上一区域，在顶栏时返回上一页。季下拉打开时焦点锁定弹层、底层焦点态清除、背景模糊。
 - 焦点态仅白/中性色：顶栏胶囊与圆形按钮 1.08 白卡黑字 + 4px 外环；主按钮 1.06（三点“更多”按钮暂时移除）；图片类卡片 1.06 + 4px 白环 +
   投影 + 文字提亮（不用白底）；版本信息卡 1.05 白底黑字；详情信息面板 1.004 白色外环。`LocalTvMotionEnabled=false` 时
@@ -117,9 +122,16 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   评分顺序与过滤、Hero 数据合并/降级、播放按钮三种状态与进度、默认集选择、季/集 TMDB 合并、媒体规格分组与缺失隐藏、
   文件大小/帧率/编码/声道格式化、复制文本拼装、演职人员合并。
 - `TmdbRepositoryTest`：v3/v4 认证方式、Key 解析优先级、TMDB TV/Movie DTO 映射、缓存命中仅一次请求、ProviderIds
-  跳过搜索、分集缓存、无 Key 零请求、失败不缓存。
+  跳过搜索、分集缓存、无 Key 零请求、失败不缓存；推荐映射过滤/去重/排除自身/上限 12、append 含 `recommendations`、空推荐触发一次 `/similar` 兜底并缓存、similar 失败不影响元数据。
+- `RecommendationMatcherTest` + `DetailRepositoryRecommendationTest`：类型/标题/原名/年份 ±1 匹配、ProviderId 命中零搜索、异常或类型不符回退标题搜索、确认未找到短期缓存、失败不缓存且可恢复、按用户隔离缓存 key。
+- `DetailViewModelTest` 新增：推荐解析中连点仅一轮请求、命中写一次性跳转目标并可消费、未找到/失败 Toast 文案与序号、切换条目后丢弃陈旧结果。
 - `MdblistRepositoryTest`：`ratings` 数组四源独立映射（10 分制/百分制、value/score、无效值隐藏）、MDBList Key 解析与
-  trim/空值清除、IMDb 端点失败回退 TMDB 端点、12h 缓存与 `invalidateCache`、无 Key 零请求、失败不缓存。
+  trim/空值清除、IMDb 端点失败回退 TMDB 端点、24h 缓存（含重启命中/边界过期）与 `invalidateCache`、无 Key 零请求、失败不缓存。
+- `TmdbCacheStoreTest` / `MdblistCacheStoreTest` / `ImageCacheFreshnessIndexTest`：24h 边界、读取不续期、跨重启加载、
+  时钟回拨、LRU 上限、损坏/旧版本文件容错、清空删除磁盘文件；图片策略首次/新鲜/过期判定与仅存 URL 哈希。
+- 图片缓存：Coil 磁盘缓存位于 `filesDir/emby_image_cache`（256 MiB）；`ImageCacheFreshnessInterceptor` 依据
+  `ImageCacheFreshnessIndex`（`filesDir/external_cache/image_freshness_v1.json`）对 24h 内 URL 走正常缓存、超过 24h
+  强制网络刷新并在成功后重置时间戳；设置页「清除图片缓存」同时清空 memory/disk 与时间戳索引。
 - `DetailPrototypeModelsTest`：新增评分合并优先级（MDBList > TMDB `vote_average` > Emby 最终回退、各源独立缺失隐藏）、
   行缺失时下方行布局/背景高度/`scrollOffset` 与末行 140px 规则、下方布局纯计算回归。
 - `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试保留（收藏切换测试已随功能移除删除）；新增 Emby MediaSources 规格映射、

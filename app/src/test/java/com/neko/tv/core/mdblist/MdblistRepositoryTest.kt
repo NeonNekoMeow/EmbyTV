@@ -1,7 +1,8 @@
 package com.neko.tv.core.mdblist
 
+import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.network.ExternalRequestLimiter
-import com.neko.tv.core.network.cache.TtlCache
+import java.io.File
 import java.io.IOException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -89,7 +90,7 @@ class MdblistRepositoryTest {
     fun repository_cachesByItemType_imdbThenTmdbFallback_noKeyZeroCalls() = runBlocking {
         val api = FakeMdblistApi()
         val key = FixedKeyProvider("mdblist-key")
-        val cache = TtlCache<String, Any>()
+        val cache = newCacheStore()
         val repo = MdblistRepository(api, ExternalRequestLimiter(), key, cache)
         assertTrue(repo.isConfigured())
 
@@ -119,7 +120,7 @@ class MdblistRepositoryTest {
 
         // Unconfigured key -> zero calls and null result.
         val noKeyApi = FakeMdblistApi()
-        val noKeyRepo = MdblistRepository(noKeyApi, ExternalRequestLimiter(), FixedKeyProvider(""), TtlCache())
+        val noKeyRepo = MdblistRepository(noKeyApi, ExternalRequestLimiter(), FixedKeyProvider(""), newCacheStore())
         assertFalse(noKeyRepo.isConfigured())
         assertNull(noKeyRepo.getRatings("movie", "tt1", 1, "x", 2024))
         assertEquals(0, noKeyApi.imdbCalls + noKeyApi.tmdbCalls)
@@ -131,7 +132,7 @@ class MdblistRepositoryTest {
     @Test
     fun repository_failureReturnsNullAndIsNotCached() = runBlocking {
         val api = FakeMdblistApi().apply { failImdb = true; failTmdb = true }
-        val repo = MdblistRepository(api, ExternalRequestLimiter(), FixedKeyProvider("k"), TtlCache())
+        val repo = MdblistRepository(api, ExternalRequestLimiter(), FixedKeyProvider("k"), newCacheStore())
         assertNull(repo.getRatings("movie", "tt1", 10, "x", 2024))
         assertEquals(1, api.imdbCalls)
         // Network/IO failures are not an explicit "not found": no second fallback request.
@@ -143,10 +144,72 @@ class MdblistRepositoryTest {
 
         // An explicit 404 on both endpoints is also not cached.
         val notFoundApi = FakeMdblistApi().apply { notFoundImdb = true; notFoundTmdb = true }
-        val notFoundRepo = MdblistRepository(notFoundApi, ExternalRequestLimiter(), FixedKeyProvider("k"), TtlCache())
+        val notFoundRepo = MdblistRepository(notFoundApi, ExternalRequestLimiter(), FixedKeyProvider("k"), newCacheStore())
         assertNull(notFoundRepo.getRatings("movie", "tt1", 10, "x", 2024))
         assertEquals(1, notFoundApi.imdbCalls)
         assertEquals(1, notFoundApi.tmdbCalls)
+    }
+
+    @Test
+    fun repository_ratingsPersistAcrossRestartFor24Hours_andExpireAtBoundary() = runBlocking {
+        val file = tempCacheFile()
+        val start = 1_700_000_000_000L
+        val clock = FakeWallClock(start)
+        val api = FakeMdblistApi()
+        val repo = MdblistRepository(
+            api,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("mdblist-key"),
+            MdblistCacheStore(file, clock),
+        )
+        val first = repo.getRatings("movie", "tt123", 603, "Movie", 2024)
+        assertEquals(8.6, first?.imdb!!, 0.0001)
+        assertEquals(1, api.imdbCalls)
+        assertTrue(!file.readText().contains("mdblist-key"))
+
+        clock.now = start + MdblistCacheStore.TTL_MILLIS - 1_000L
+        val offlineApi = FakeMdblistApi()
+        val restarted = MdblistRepository(
+            offlineApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("mdblist-key"),
+            MdblistCacheStore(file, clock),
+        )
+        assertEquals(first, restarted.getRatings("movie", "tt123", 603, "Movie", 2024))
+        assertEquals(0, offlineApi.imdbCalls + offlineApi.tmdbCalls)
+
+        clock.now = start + MdblistCacheStore.TTL_MILLIS
+        val expiredApi = FakeMdblistApi()
+        val expired = MdblistRepository(
+            expiredApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("mdblist-key"),
+            MdblistCacheStore(file, clock),
+        )
+        assertEquals(first, expired.getRatings("movie", "tt123", 603, "Movie", 2024))
+        assertEquals(1, expiredApi.imdbCalls)
+
+        expired.invalidateCache()
+        clock.now = start + MdblistCacheStore.TTL_MILLIS + 1_000L
+        val clearedApi = FakeMdblistApi()
+        val cleared = MdblistRepository(
+            clearedApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("mdblist-key"),
+            MdblistCacheStore(file, clock),
+        )
+        assertTrue(cleared.getRatings("movie", "tt123", 603, "Movie", 2024) != null)
+        assertEquals(1, clearedApi.imdbCalls)
+    }
+
+    private fun tempCacheFile(): File =
+        File.createTempFile("mdblist-cache-", ".json").also { it.delete() }
+
+    private fun newCacheStore(): MdblistCacheStore =
+        MdblistCacheStore(tempCacheFile(), FakeWallClock(1_700_000_000_000L))
+
+    private class FakeWallClock(var now: Long) : WallClock {
+        override fun nowMillis(): Long = now
     }
 
     private class FixedKeyProvider(private val key: String) : MdblistApiKeyProvider {
