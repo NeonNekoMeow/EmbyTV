@@ -8,6 +8,7 @@ import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.library.LibraryCacheKeys
+import com.neko.tv.core.library.LibraryPage
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.network.EmbyApi
@@ -17,6 +18,7 @@ import com.neko.tv.core.network.EmbyDefaults
 import com.neko.tv.core.network.ItemsResultDto
 import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.UserItemDataDto
 import com.neko.tv.core.network.cache.TtlCache
 import com.neko.tv.testutil.FakeEmbyApi
 import com.neko.tv.testutil.FakeSessionPersistence
@@ -121,6 +123,7 @@ class RecentViewModelTest {
                         name = "影片 $id",
                         type = "Episode",
                         imageTags = com.neko.tv.core.network.ImageTagsDto(primary = "tag-$id"),
+                        userData = UserItemDataDto(played = true),
                     )
                 },
                 totalRecordCount = totalRecordCount,
@@ -308,9 +311,59 @@ class RecentViewModelTest {
                 "/Users/$USER_ID/Items?Recursive=true&IncludeItemTypes=Movie%2CEpisode" +
                     "&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&StartIndex=0&Limit=50" +
                     "&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks%2CGenres%2CProductionYear" +
-                    "%2CCommunityRating%2CMediaSources&ImageTypeLimit=1&EnableImageTypes=Primary%2CThumb",
+                    "%2CCommunityRating%2CMediaSources&ImageTypeLimit=1&EnableImageTypes=Primary%2CThumb" +
+                    "&EnableUserData=true",
                 request.path,
             )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun historyRepository_filtersOutUnplayedItemsReturnedByServer() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val session = AuthSession(
+                serverUrl = server.url("/").toString().trimEnd('/'),
+                serverName = "Living Room",
+                serverId = "server-1",
+                sessionId = "session-1",
+                userId = USER_ID,
+                userName = "Alice",
+                accessToken = "access-token-123",
+                deviceId = DEVICE_ID,
+            )
+            val persistence = FakeSessionPersistence(initial = session, deviceId = DEVICE_ID)
+            val client = OkHttpClient.Builder()
+                .retryOnConnectionFailure(false)
+                .addInterceptor(EmbyBaseUrlInterceptor(persistence))
+                .addInterceptor(EmbyAuthInterceptor(persistence))
+                .build()
+            val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+            val retrofitApi = Retrofit.Builder()
+                .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
+                .client(client)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(EmbyApi::class.java)
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"Items":[""" +
+                            """{"Id":"watched","Name":"看过的","Type":"Movie","UserData":{"Played":true}},""" +
+                            """{"Id":"unwatched","Name":"没看过的","Type":"Movie","UserData":{"Played":false}}""" +
+                            """],"TotalRecordCount":2}""",
+                    ),
+            )
+            val repo = LibraryRepository(retrofitApi, TtlCache(), NetworkRequestLimiter())
+            val result = repo.getHistoryPage(USER_ID, 0)
+            assertTrue(result is LibraryResult.Success)
+            val items = (result as LibraryResult.Success<LibraryPage>).value.items
+            assertEquals(listOf("watched"), items.map { it.id })
+            assertTrue(items.single().played)
         } finally {
             server.shutdown()
         }

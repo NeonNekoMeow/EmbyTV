@@ -310,6 +310,7 @@ class AuthRepositoryErrorMappingTest {
             fields: String,
             imageTypeLimit: Int,
             enableImageTypes: String,
+            enableUserData: Boolean,
         ): ItemsResultDto = error("getHistoryItems not configured")
 
         override suspend fun searchItems(

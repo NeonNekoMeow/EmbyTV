@@ -172,6 +172,7 @@ interface EmbyApi {
         @Query("Fields") fields: String = LIBRARY_ITEM_FIELDS,
         @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
         @Query("EnableImageTypes") enableImageTypes: String = LIBRARY_IMAGE_TYPES,
+        @Query("EnableUserData") enableUserData: Boolean = true,
     ): ItemsResultDto
 
     /** Search with a mandatory non-blank [searchTerm]. */

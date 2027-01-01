@@ -4,9 +4,9 @@
 
 ## 数据与接口
 
-- `GET Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&StartIndex={start}&Limit=50&Fields=PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,MediaSources&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb`
-  （`EmbyApi.getHistoryItems`，`Fields` 复用 `LIBRARY_ITEM_FIELDS`，`EnableImageTypes` 复用 `LIBRARY_IMAGE_TYPES`）。
-- `LibraryRepository.getHistoryPage(userId, startIndex, limit = 50)`：按页缓存 30s（`EmbyCacheTtls.FIRST_PAGE_MILLIS`），key `history:page:{userId}:{startIndex}`（`LibraryCacheKeys.historyPage/historyPrefix`）；失败不缓存、不自动重试；`invalidateHistoryCache(userId)` 只清该用户历史前缀并用 epoch 阻止失效前的在途响应回写。
+- `GET Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&StartIndex={start}&Limit=50&Fields=PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,MediaSources&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb&EnableUserData=true`
+  （`EmbyApi.getHistoryItems`，`Fields` 复用 `LIBRARY_ITEM_FIELDS`，`EnableImageTypes` 复用 `LIBRARY_IMAGE_TYPES`；显式 `EnableUserData=true` 确保响应携带 `UserData.Played`）。
+- `LibraryRepository.getHistoryPage(userId, startIndex, limit = 50)`：服务端 `Filters=IsPlayed` 之外再在客户端按 `UserData.Played == true` 过滤（防止忽略 Filters 的 Emby 兼容服务器把未看条目混入最近播放），按页缓存 30s（`EmbyCacheTtls.FIRST_PAGE_MILLIS`），key `history:page:{userId}:{startIndex}`（`LibraryCacheKeys.historyPage/historyPrefix`）；失败不缓存、不自动重试；`invalidateHistoryCache(userId)` 只清该用户历史前缀并用 epoch 阻止失效前的在途响应回写。
 - `RecentViewModel`：与 `LibraryViewModel` 同款翻页守卫（单一 `pageJob`、已加载 StartIndex 集合、`loadSeq` 序列号守卫、空页/`<50`/`TotalRecordCount` 停页）、`refresh()` 3s 冷却（`MonotonicClock`）只失效历史缓存、`FocusMemoryStore` key `recent`、`focusRestoreToken` 恢复；`HomeRepository.getLibraryViews` 仅用于顶栏「媒体库」页签打开第一个库（失败则 Toast「暂无媒体库」）。
 - `RecentUiState`：`items / isLoading / isLoadingMore / canLoadMore / error / loadMoreError / focusedItemId / focusRestoreToken / libraries / serverName / serverUrl / userId`。
 
@@ -20,6 +20,6 @@
 
 ## 差异
 
-- 历史只包含已播放（`UserData.Played`）的电影与单集，按 `DatePlayed` 倒序；观看中未看完的条目仍只在首页「继续观看」行展示，本页不合并 Resume 数据。
+- 历史只包含已播放（`UserData.Played == true`）的电影与单集，按 `DatePlayed` 倒序；客户端会再次校验 `UserData.Played`，服务器返回的未播放条目一律丢弃；观看中未看完的条目仍只在首页「继续观看」行展示，本页不合并 Resume 数据。
 - 原型的「类型/排序」工具行不适用于历史页，未提供；网格固定 6 列（不提供列表视图）。
 - 服务器胶囊进入服务器切换页，而不是直接进关于页（关于页由切换页内按钮进入）。

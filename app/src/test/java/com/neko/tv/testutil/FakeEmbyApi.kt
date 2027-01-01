@@ -234,6 +234,7 @@ class FakeEmbyApi : EmbyApi {
         fields: String,
         imageTypeLimit: Int,
         enableImageTypes: String,
+        enableUserData: Boolean,
     ): ItemsResultDto {
         val call = HistoryItemsApiCall(
             userId, startIndex, limit, filters, sortBy, sortOrder, includeItemTypes,

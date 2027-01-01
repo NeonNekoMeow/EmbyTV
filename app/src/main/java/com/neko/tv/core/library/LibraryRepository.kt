@@ -52,8 +52,14 @@ class LibraryRepository @Inject constructor(
             val response = limiter.withPermit {
                 api.getHistoryItems(userId = userId, startIndex = startIndex, limit = limit)
             }
+            // Server-side `Filters=IsPlayed` is the primary filter, but some Emby-compatible
+            // servers ignore it and return unplayed items sorted by DatePlayed. Verify the user
+            // data locally so never-watched items can never leak into the recent-played page.
             val page = LibraryPage(
-                items = response.items.mapNotNull { it.toGridItem() }.distinctBy { it.id },
+                items = response.items
+                    .filter { it.userData?.played == true }
+                    .mapNotNull { it.toGridItem() }
+                    .distinctBy { it.id },
                 totalRecordCount = response.totalRecordCount,
             )
             if (epoch == historyInvalidationEpoch.get()) {
