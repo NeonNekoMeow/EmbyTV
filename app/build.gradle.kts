@@ -99,6 +99,9 @@ android {
             // libmpv bundles libc++_shared.so for every ABI; keep a single copy if another
             // native dependency contributes the same runtime library.
             pickFirsts += listOf("**/libc++_shared.so")
+            // AkDanmaku is vendored from source and only uses pure-Java libGDX/Ashley classes;
+            // exclude the legacy 4KB-aligned libgdx.so so no unpadded native library can ship.
+            excludes += "**/libgdx.so"
         }
     }
 }
@@ -164,6 +167,10 @@ dependencies {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
     }
     implementation(libs.mpv.lib)
+
+    // Forked AkDanmaku danmaku engine: pure-Java libGDX/Ashley classes only (no native libgdx.so).
+    implementation(libs.gdx.core)
+    implementation(libs.ashley)
 
     // Unit tests. MockWebServer + coroutines-test are ready for request-count / TTL guards.
     testImplementation(libs.junit)

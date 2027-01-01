@@ -576,7 +576,7 @@
     <string name="settings_update_body">当前版本 %1$s。未配置在线更新源，请使用 adb install -r 侧载新版本 APK。</string>
     <string name="settings_licenses_action_title">开源许可</string>
     <string name="settings_licenses_title">开源许可</string>
-    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore（Apache-2.0）；libmpv-android 绑定与 mpv 本体（GPL-2.0+）；HarmonyOS Sans 字体（HarmonyOS Sans Fonts License Agreement，© Huawei Device Co., Ltd.，许可全文见 assets/licenses/HARMONYOS_SANS_LICENSE.txt）；界面图标来自 Lucide（ISC）与 Phosphor Bold（MIT），许可全文见 assets/licenses/LUCIDE_LICENSE.txt、PHOSPHOR_LICENSE.txt。</string>
+    <string name="settings_licenses_body">Compose for TV / Media3 / Coil / OkHttp / Retrofit / Hilt / kotlinx.serialization / DataStore / libGDX / Ashley（Apache-2.0）；libmpv-android 绑定与 mpv 本体（GPL-2.0+）；AkDanmaku fork（MIT，许可全文见 assets/licenses/AKDANMAKU_LICENSE.txt）；HarmonyOS Sans 字体（HarmonyOS Sans Fonts License Agreement，© Huawei Device Co., Ltd.，许可全文见 assets/licenses/HARMONYOS_SANS_LICENSE.txt）；界面图标来自 Lucide（ISC）与 Phosphor Bold（MIT），许可全文见 assets/licenses/LUCIDE_LICENSE.txt、PHOSPHOR_LICENSE.txt。</string>
     <string name="settings_export_logs_title">导出日志</string>
     <string name="settings_clear_image_cache_title">清除图片缓存</string>
     <string name="settings_logout_title">退出当前账号</string>

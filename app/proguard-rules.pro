@@ -137,3 +137,15 @@
 # Keep Kotlin metadata for reflection-based libraries (Hilt/Compose compiler output).
 -keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
 -keep class kotlin.Metadata { *; }
+# ---------------------------------------------------------------------------------------------
+# AkDanmaku fork (MIT) + pure-Java libGDX/Ashley (Apache-2.0)
+# ---------------------------------------------------------------------------------------------
+-keep class com.neko.tv.core.danmaku.engine.** { *; }
+-keep interface com.neko.tv.core.danmaku.engine.** { *; }
+-dontwarn com.badlogic.gdx.**
+-dontwarn com.badlogic.ashley.**
+-dontwarn com.badlogic.gdx.backends.android.AndroidFragmentApplication
+-dontwarn com.badlogic.gdx.utils.GdxBuild
+-dontwarn com.badlogic.gdx.jnigen.BuildTarget*
+-dontwarn com.badlogic.gdx.graphics.g2d.freetype.FreetypeBuild
+-keep class com.badlogic.gdx.controllers.android.AndroidControllers

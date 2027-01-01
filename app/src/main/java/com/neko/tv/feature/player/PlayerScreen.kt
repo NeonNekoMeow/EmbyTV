@@ -843,7 +843,7 @@ fun PlayerScreen(
             }
         }
 
-        // Video + subtitles + pause veil are always present underneath the HUD.
+        // Video + subtitles + danmaku + pause veil are always present underneath the HUD.
         PlayerVideoLayer(uiState = uiState, viewModel = viewModel)
         if (uiState.engineType == PlayerEngineType.MEDIA3) {
             PlayerSubtitleOverlay(
@@ -851,6 +851,13 @@ fun PlayerScreen(
                 progressFlow = progressFlow,
                 hudVisible = hudVisible && !panelOpen,
                 rightInset = if (panelOpen) metrics.d(800f) else 0.dp,
+            )
+        }
+        if (uiState.error == null) {
+            PlayerDanmakuOverlay(
+                uiState = uiState,
+                progressFlow = progressFlow,
+                modifier = Modifier.fillMaxSize(),
             )
         }
         Box(
