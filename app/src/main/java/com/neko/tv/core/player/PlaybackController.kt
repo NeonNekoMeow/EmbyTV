@@ -14,10 +14,21 @@ import com.neko.tv.core.settings.KernelPreference
 import com.neko.tv.core.settings.MpvScaleAlgorithm
 import com.neko.tv.core.settings.MpvTonemapMode
 import com.neko.tv.core.settings.ResolutionCap
+import com.neko.tv.core.settings.SkipModeSetting
 import com.neko.tv.core.settings.SubtitlePositionMode
 import com.neko.tv.core.settings.SubtitlePreference
 import com.neko.tv.core.settings.SubtitleStyleMode
+import com.neko.tv.core.skip.NoOpSkipSegmentSource
+import com.neko.tv.core.skip.SkipLookupRequestFactory
+import com.neko.tv.core.skip.SkipLookupResult
+import com.neko.tv.core.skip.SkipSegment
+import com.neko.tv.core.skip.SkipSegmentKind
+import com.neko.tv.core.skip.SkipSegmentSource
 import com.neko.tv.core.subtitles.DownloadedSubtitle
+import com.neko.tv.core.trakt.NoOpTraktScrobbleSink
+import com.neko.tv.core.trakt.TraktScrobbleSink
+import com.neko.tv.core.trakt.TraktScrobbleSession
+import com.neko.tv.core.trakt.traktMediaFromItem
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -139,6 +150,9 @@ data class PlayerSessionState(
     val audioCodec: String? = null,
     val videoDynamicRange: String? = null,
     val audioChannels: Int = 0,
+    // --- Online intro/credits skip (opt-in; all local once timestamps are loaded) ---
+    val skipPrompt: SkipPrompt? = null,
+    val skipNotice: SkipNotice? = null,
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
 }
@@ -147,6 +161,20 @@ data class PlayerSessionState(
 data class NextEpisodePrompt(
     val episode: PlayerEpisode,
     val secondsRemaining: Int,
+)
+
+/** One active intro/credits prompt. [autoSkip] distinguishes countdown mode from one-click popup. */
+data class SkipPrompt(
+    val segmentId: String,
+    val kind: SkipSegmentKind,
+    val autoSkip: Boolean,
+    val secondsRemaining: Int,
+)
+
+/** One-shot UI toast trigger published after a local skip seek. */
+data class SkipNotice(
+    val id: Long,
+    val kind: SkipSegmentKind,
 )
 
 /**
@@ -167,6 +195,8 @@ class PlaybackController(
     private val settingsSnapshot: suspend () -> AppSettings = { AppSettings() },
     private val seekDebounceMillis: Long = SeekDebouncer.DEFAULT_DEBOUNCE_MILLIS,
     private val playbackPreferences: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
+    private val skipSegmentSource: SkipSegmentSource = NoOpSkipSegmentSource,
+    private val traktScrobbleSink: TraktScrobbleSink = NoOpTraktScrobbleSink,
 ) {
     private val _state = MutableStateFlow(PlayerSessionState())
     val state: StateFlow<PlayerSessionState> = _state.asStateFlow()
@@ -207,6 +237,20 @@ class PlaybackController(
     // the switch happens so each episode still requests PlaybackInfo at most once in total.
     private var nextEpisodePrefetchJob: Job? = null
     private var prefetchedNextEpisodePlan: Pair<String, PlaybackSessionPlan>? = null
+
+    // Online intro/credits skip state for the current item.
+    private var skipLookupJob: Job? = null
+    private var skipCountdownJob: Job? = null
+    private var skipLookupFor: String? = null
+    private var skipSegments: List<SkipSegment> = emptyList()
+    private val skipHandledIds = HashSet<String>()
+    private var skipPrimaryActionFocused: Boolean = true
+    private var skipNoticeSeq: Long = 0L
+    private var skipSuppressNextPromptFor: String? = null
+
+    // Trakt scrobble state for the current playback session (pure dedup state machine; the sink
+    // is fire-and-forget and never blocks playback or alters Emby reporting).
+    private val traktSession = TraktScrobbleSession()
 
     // Remembered user selection for the current session (same series keeps subtitle choice).
     private var sessionSeriesId: String? = null
@@ -280,7 +324,9 @@ class PlaybackController(
         if (userId.isNotBlank()) currentUserId = userId
         destroyed = false
         playingRequested = false
+        traktNotifyStopped(ended = false)
         resetPerItemPlaybackState()
+        resetSkipStateForNewItem()
         retryInFlight.set(false)
         hasPreferredSubtitleSelection = false
         preferredSubtitleEmbyIndex = null
@@ -315,6 +361,8 @@ class PlaybackController(
                 seekPreviewMs = null,
                 error = null,
                 nextEpisodePrompt = null,
+                skipPrompt = null,
+                skipNotice = null,
                 nextEpisode = null,
                 chapters = emptyList(),
                 openMenu = PlayerMenu.NONE,
@@ -475,6 +523,7 @@ class PlaybackController(
                         tracksSupplier = { currentTrackIndexes() },
                     )
                 } else {
+                    traktSession.begin(null)
                     progressReporter.setReadinessCheck { isReadyForProgress() }
                     progressReporter.startSession(
                         plan = plan,
@@ -707,6 +756,36 @@ class PlaybackController(
             requestSeriesEpisodesOnce(userId, seriesId)
             resolveNextEpisodeIfNeeded(itemId)
         }
+        maybeLoadSkipSegments(itemId, context)
+        traktUpdateMedia(itemId, context)
+    }
+
+    private fun traktUpdateMedia(itemId: String, context: PlayerItemContext) {
+        val state = _state.value
+        if (itemId != state.itemId && itemId != state.currentEpisodeId) return
+        traktSession.updateMedia(traktMediaFromItem(context.type, context.providerIds))
+        if (state.isPlaying) traktNotifyPlayingWith(state.positionMs, state.durationMs)
+    }
+
+    private fun traktNotifyPlaying() {
+        traktNotifyPlayingWith(currentPositionMs(), _state.value.durationMs)
+    }
+
+    private fun traktNotifyPlayingWith(positionMs: Long, durationMs: Long) {
+        traktSession.onPlaying(positionMs, durationMs)?.let(traktScrobbleSink::onScrobble)
+    }
+
+    private fun traktNotifyPaused() {
+        traktSession.onPaused(currentPositionMs(), _state.value.durationMs)
+            ?.let(traktScrobbleSink::onScrobble)
+    }
+
+    private fun traktNotifyStopped(ended: Boolean) {
+        traktNotifyStoppedWith(currentPositionMs(), _state.value.durationMs, ended)
+    }
+
+    private fun traktNotifyStoppedWith(positionMs: Long, durationMs: Long, ended: Boolean) {
+        traktSession.onStopped(positionMs, durationMs, ended)?.let(traktScrobbleSink::onScrobble)
     }
 
     private suspend fun ensureEngineLocked(type: PlayerEngineType): PlayerEngine {
@@ -754,6 +833,9 @@ class PlaybackController(
                         videoDynamicRange = snapshot.videoDynamicRange,
                         audioChannels = snapshot.audioChannels,
                     )
+                }
+                if (snapshot.isPlaying) {
+                    traktNotifyPlayingWith(snapshot.positionMs, snapshot.durationMs)
                 }
                 if (stoppedPlaying) freezeNextEpisodeCountdown()
                 if (becamePlaying) resumeNextEpisodeCountdownIfNeeded()
@@ -813,20 +895,26 @@ class PlaybackController(
     private fun onPositionOrStateChanged(previous: PlayerEngineState, snapshot: PlayerEngineState) {
         val state = _state.value
         if (state.isPreparing || state.isEpisodeSwitching) return
+        // Skip reconciliation runs first: an intro/credits prompt has priority over the
+        // end-of-episode next prompt when both become eligible on the same update.
+        reconcileSkipPrompt()
+        val afterSkip = _state.value
         val duration = snapshot.durationMs
         val position = snapshot.positionMs
-        val next = state.nextEpisode
-        if (state.isEpisode && next != null && duration > 0L && !state.isReloadingStream &&
-            isForeground && state.isPlaying
+        val next = afterSkip.nextEpisode
+        if (afterSkip.isEpisode && next != null && duration > 0L && !afterSkip.isReloadingStream &&
+            isForeground && afterSkip.isPlaying && afterSkip.error == null &&
+            afterSkip.skipPrompt == null
         ) {
             val remaining = duration - position
             if (
                 remaining <= NEXT_EPISODE_REMAINING_MS &&
                 remaining >= 0L &&
-                state.autoPlayNextEnabled &&
-                state.nextEpisodePrompt == null &&
-                state.currentEpisodeId != nextEpisodePromptDismissedFor &&
-                state.currentEpisodeId != nextEpisodePromptFor
+                afterSkip.autoPlayNextEnabled &&
+                afterSkip.nextEpisodePrompt == null &&
+                afterSkip.currentEpisodeId != nextEpisodePromptDismissedFor &&
+                afterSkip.currentEpisodeId != nextEpisodePromptFor &&
+                afterSkip.currentEpisodeId != skipSuppressNextPromptFor
             ) {
                 showNextEpisodePrompt(next)
             }
@@ -836,6 +924,7 @@ class PlaybackController(
             engine?.setResizeMode(state.resizeMode)
         }
         if (snapshot.ended && !previous.ended) {
+            traktNotifyStoppedWith(snapshot.positionMs, snapshot.durationMs, ended = true)
             onPlaybackEnded()
         }
     }
@@ -929,6 +1018,304 @@ class PlaybackController(
         val next = state.nextEpisode ?: return
         DiagnosticLog.i(TAG, "Playback ended; auto-playing next episode")
         playEpisode(next.id, next.name)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Opt-in online intro/credits skipping. Timestamps are fetched once per item in the background;
+    // every skip action below is a local engine seek (zero PlaybackInfo / Playing / Stopped).
+    // ---------------------------------------------------------------------------------------------
+
+    private fun enabledSkipKinds(): Set<SkipSegmentKind> = buildSet {
+        if (settingsCache.skipIntro) add(SkipSegmentKind.INTRO)
+        if (settingsCache.skipOutro) add(SkipSegmentKind.CREDITS)
+    }
+
+    private fun resetSkipStateForNewItem() {
+        skipLookupJob?.cancel()
+        skipLookupJob = null
+        skipCountdownJob?.cancel()
+        skipCountdownJob = null
+        skipLookupFor = null
+        skipSegments = emptyList()
+        skipHandledIds.clear()
+        skipPrimaryActionFocused = true
+        skipSuppressNextPromptFor = null
+        if (_state.value.skipPrompt != null) {
+            _state.update { it.copy(skipPrompt = null) }
+        }
+    }
+
+    private fun maybeLoadSkipSegments(itemId: String, context: PlayerItemContext) {
+        if (settingsCache.skipMode == SkipModeSetting.OFF) return
+        if (enabledSkipKinds().isEmpty()) return
+        if (skipLookupFor == itemId) return
+        if (!context.isEpisode && !context.isMovie) return
+        if (context.isEpisode && (context.seriesId.isNullOrBlank() ||
+                context.seasonNumber == null || context.episodeNumber == null)
+        ) {
+            return
+        }
+        skipLookupFor = itemId
+        skipLookupJob?.cancel()
+        val userId = currentUserId
+        val isEpisode = context.isEpisode
+        val seriesId = context.seriesId
+        val seasonNumber = context.seasonNumber
+        val episodeNumber = context.episodeNumber
+        val episodeTitle = context.name
+        val providerIds = context.providerIds
+        val runtimeMs = context.runTimeMs
+        skipLookupJob = scope.launch {
+            val ids = if (isEpisode) {
+                if (seriesId.isNullOrBlank()) return@launch
+                runCatching { extrasSource.loadSeriesProviderIds(userId, seriesId) }
+                    .getOrNull()
+                    .orEmpty()
+            } else {
+                providerIds
+            }
+            if (_state.value.itemId != itemId || skipLookupFor != itemId) return@launch
+            val duration = _state.value.durationMs.takeIf { it > 0L } ?: runtimeMs.takeIf { it > 0L } ?: 0L
+            val request = SkipLookupRequestFactory.create(
+                isEpisode = isEpisode,
+                providerIds = ids,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                episodeTitle = if (isEpisode) episodeTitle else null,
+                durationMs = duration,
+            ) ?: return@launch
+            val result = try {
+                skipSegmentSource.lookup(request)
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                SkipLookupResult.Failure
+            }
+            if (_state.value.itemId != itemId || skipLookupFor != itemId) return@launch
+            if (result is SkipLookupResult.Success) {
+                skipSegments = result.segments
+                DiagnosticLog.i(TAG, "Skip segments loaded count=${result.segments.size}")
+                reconcileSkipPrompt()
+            } else {
+                DiagnosticLog.i(TAG, "Skip segments unavailable result=${result.labelForLog()}")
+            }
+        }
+    }
+
+    private fun SkipLookupResult.labelForLog(): String = when (this) {
+        is SkipLookupResult.Success -> "ok"
+        SkipLookupResult.NoData -> "no_data"
+        SkipLookupResult.Failure -> "failure"
+    }
+
+    /** Pure-memory trigger check driven by engine updates and by late-arriving segment data. */
+    private fun reconcileSkipPrompt() {
+        val state = _state.value
+        if (state.error != null) return
+        val prompt = state.skipPrompt
+        val duration = state.durationMs
+        val kinds = enabledSkipKinds()
+        if (prompt != null) {
+            val segment = SkipSegmentPolicy.effectiveSegments(skipSegments, duration, kinds)
+                .firstOrNull { it.id == prompt.segmentId }
+            if (duration <= 0L || segment == null ||
+                state.positionMs < segment.startMs || state.positionMs >= segment.endMs!!
+            ) {
+                dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
+            }
+            return
+        }
+        if (settingsCache.skipMode == SkipModeSetting.OFF) return
+        if (skipSegments.isEmpty() || !canTriggerSkipPrompt(state, kinds)) return
+        val segment = SkipSegmentPolicy.eligibleSegment(
+            segments = skipSegments,
+            positionMs = state.positionMs,
+            durationMs = duration,
+            enabledKinds = kinds,
+            handledIds = skipHandledIds,
+        ) ?: return
+        showSkipPrompt(segment)
+    }
+
+    private fun canTriggerSkipPrompt(state: PlayerSessionState, kinds: Set<SkipSegmentKind>): Boolean {
+        if (kinds.isEmpty() || state.durationMs <= 0L) return false
+        if (!isForeground || !state.isPlaying || !state.isReady || state.isBuffering) return false
+        if (state.isPreparing || state.isReloadingStream || state.isEpisodeSwitching ||
+            state.isSwitchingEngine || state.isTrackSwitching || state.isEnded
+        ) {
+            return false
+        }
+        if (state.openMenu != PlayerMenu.NONE || state.nextEpisodePrompt != null) return false
+        if (state.seekPreviewMs != null) return false
+        return true
+    }
+
+    private fun showSkipPrompt(segment: SkipSegment) {
+        val autoSkip = settingsCache.skipMode == SkipModeSetting.COUNTDOWN
+        val seconds = if (autoSkip) {
+            SkipModeSetting.validCountdownSeconds(settingsCache.skipCountdownSeconds)
+        } else {
+            SkipSegmentPolicy.PROMPT_VISIBLE_SECONDS
+        }
+        skipPrimaryActionFocused = true
+        _state.update {
+            it.copy(
+                skipPrompt = SkipPrompt(
+                    segmentId = segment.id,
+                    kind = segment.kind,
+                    autoSkip = autoSkip,
+                    secondsRemaining = seconds,
+                ),
+            )
+        }
+        DiagnosticLog.i(
+            TAG,
+            "Skip prompt kind=${segment.kind.name} auto=$autoSkip seconds=$seconds",
+        )
+        startSkipCountdown(segment.id, seconds)
+    }
+
+    private fun startSkipCountdown(segmentId: String, startSeconds: Int) {
+        skipCountdownJob?.cancel()
+        skipCountdownJob = scope.launch {
+            var remaining = startSeconds.coerceAtLeast(1)
+            while (isActive) {
+                delay(1_000L)
+                val current = _state.value
+                val prompt = current.skipPrompt ?: return@launch
+                if (prompt.segmentId != segmentId) return@launch
+                if (!canSkipCountdownTick(current, prompt)) continue
+                val next = remaining - 1
+                if (next <= 0) {
+                    if (prompt.autoSkip) {
+                        commitSkip(segmentId)
+                    } else {
+                        dismissSkipPromptInternal(segmentId, markHandled = true)
+                    }
+                    return@launch
+                }
+                remaining = next
+                _state.update { latest ->
+                    val active = latest.skipPrompt
+                    if (active != null && active.segmentId == segmentId) {
+                        latest.copy(skipPrompt = active.copy(secondsRemaining = next))
+                    } else {
+                        latest
+                    }
+                }
+            }
+        }
+    }
+
+    private fun canSkipCountdownTick(state: PlayerSessionState, prompt: SkipPrompt): Boolean {
+        if (!isForeground || !state.isPlaying || !state.isReady || state.isBuffering) return false
+        if (state.isPreparing || state.isReloadingStream || state.isEpisodeSwitching ||
+            state.isSwitchingEngine || state.isTrackSwitching || state.isEnded
+        ) {
+            return false
+        }
+        if (state.error != null || state.openMenu != PlayerMenu.NONE ||
+            state.nextEpisodePrompt != null || state.seekPreviewMs != null
+        ) {
+            return false
+        }
+        // Navigating to "do not skip" must never race an auto-skip countdown.
+        if (prompt.autoSkip && !skipPrimaryActionFocused) return false
+        val segment = SkipSegmentPolicy.effectiveSegments(
+            skipSegments,
+            state.durationMs,
+            enabledSkipKinds(),
+        ).firstOrNull { it.id == prompt.segmentId } ?: return false
+        return state.positionMs >= segment.startMs && state.positionMs < segment.endMs!!
+    }
+
+    /** UI reports which prompt button owns focus; leaving "skip now" freezes auto-skip only. */
+    fun setSkipPrimaryActionFocused(focused: Boolean) {
+        skipPrimaryActionFocused = focused
+    }
+
+    /** User pressed "skip now" (OK on the default focused button). */
+    fun confirmSkipSegment() {
+        val prompt = _state.value.skipPrompt ?: return
+        commitSkip(prompt.segmentId)
+    }
+
+    /** User pressed BACK or "do not skip this time"; the segment is never offered again. */
+    fun dismissSkipPromptByUser() {
+        val prompt = _state.value.skipPrompt ?: return
+        DiagnosticLog.i(TAG, "Skip prompt dismissed kind=${prompt.kind.name}")
+        dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
+    }
+
+    private fun dismissSkipPromptInternal(segmentId: String, markHandled: Boolean) {
+        val prompt = _state.value.skipPrompt ?: return
+        if (prompt.segmentId != segmentId) return
+        if (markHandled) skipHandledIds += segmentId
+        skipCountdownJob?.cancel()
+        skipCountdownJob = null
+        skipPrimaryActionFocused = true
+        _state.update { latest ->
+            if (latest.skipPrompt?.segmentId == segmentId) latest.copy(skipPrompt = null) else latest
+        }
+    }
+
+    private fun commitSkip(segmentId: String) {
+        val state = _state.value
+        val prompt = state.skipPrompt ?: return
+        if (prompt.segmentId != segmentId) return
+        val kinds = enabledSkipKinds()
+        val segment = SkipSegmentPolicy.effectiveSegments(skipSegments, state.durationMs, kinds)
+            .firstOrNull { it.id == segmentId }
+        // Mark handled before seeking: engine position updates lag behind the seek and must never
+        // re-open the same prompt.
+        skipHandledIds += segmentId
+        skipCountdownJob?.cancel()
+        skipCountdownJob = null
+        skipPrimaryActionFocused = true
+        if (segment == null) {
+            _state.update { latest ->
+                if (latest.skipPrompt?.segmentId == segmentId) latest.copy(skipPrompt = null) else latest
+            }
+            return
+        }
+        val target = SkipSegmentPolicy.skipTargetMs(segment, state.durationMs, state.positionMs)
+        if (target == null) {
+            _state.update { latest ->
+                if (latest.skipPrompt?.segmentId == segmentId) latest.copy(skipPrompt = null) else latest
+            }
+            return
+        }
+        val nearEnd = segment.kind == SkipSegmentKind.CREDITS &&
+            SkipSegmentPolicy.isNearEnd(target, state.durationMs)
+        val seekTarget = if (nearEnd) {
+            // Skipping the credits to EOF lets the normal ended flow auto-play the next episode
+            // without a second "next episode" prompt.
+            skipSuppressNextPromptFor = state.currentEpisodeId
+            SkipSegmentPolicy.endSeekTargetMs(state.durationMs, state.positionMs)
+        } else {
+            target
+        }
+        seekDebouncer?.cancel()
+        seekDebouncer = null
+        skipNoticeSeq += 1L
+        _state.update { latest ->
+            if (latest.skipPrompt?.segmentId != segmentId) latest else latest.copy(
+                skipPrompt = null,
+                skipNotice = SkipNotice(id = skipNoticeSeq, kind = segment.kind),
+            )
+        }
+        if (seekTarget > state.positionMs) {
+            engine?.seekTo(seekTarget)
+        }
+        DiagnosticLog.i(
+            TAG,
+            "Skip segment kind=${segment.kind.name} auto=${prompt.autoSkip} nearEnd=$nearEnd",
+        )
+    }
+
+    private fun dismissSkipPromptForManualSeek() {
+        val prompt = _state.value.skipPrompt ?: return
+        dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
     }
 
     /**
@@ -1120,6 +1507,7 @@ class PlaybackController(
         }
         DiagnosticLog.e(TAG, "Playback failed; showing error state")
         retryInFlight.set(false)
+        traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
         val errorKind = error?.let { engineError ->
             (engineError as? PlayerEngineError.Playback)?.let { errorKindForEngineReason(it.reason) }
@@ -1227,6 +1615,7 @@ class PlaybackController(
         if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return
         val active = engine ?: return
         if (_state.value.isPlaying) {
+            traktNotifyPaused()
             active.pause()
             playingRequested = false
             freezeNextEpisodeCountdown()
@@ -1234,6 +1623,7 @@ class PlaybackController(
         } else {
             active.play()
             playingRequested = true
+            traktNotifyPlaying()
             scope.launch {
                 progressReporter.markPlayingStarted()
                 progressReporter.reportEvent("unpause")
@@ -1244,6 +1634,7 @@ class PlaybackController(
     /** Updates only the seek preview target; actual seekTo is debounced by 500ms. */
     fun previewSeekBy(deltaMs: Long) {
         if (isSeekBlocked()) return
+        dismissSkipPromptForManualSeek()
         val duration = _state.value.durationMs
         val base = _state.value.seekPreviewMs ?: _state.value.positionMs
         val target = (base + deltaMs).coerceAtLeast(0L).let {
@@ -1260,6 +1651,7 @@ class PlaybackController(
     /** Direct local seek (chapters); still debounced so rapid OK just moves target. */
     fun seekTo(targetMs: Long) {
         if (isSeekBlocked()) return
+        dismissSkipPromptForManualSeek()
         val duration = _state.value.durationMs
         val target = targetMs.coerceAtLeast(0L).let {
             if (duration > 0L) it.coerceAtMost(duration) else it
@@ -1820,10 +2212,12 @@ class PlaybackController(
         seekDebouncer?.cancel()
         seekDebouncer = null
         progressReporter.cancelLoop()
+        resetSkipStateForNewItem()
         _state.update {
             it.copy(
                 isEpisodeSwitching = true,
                 nextEpisodePrompt = null,
+                skipPrompt = null,
                 openMenu = PlayerMenu.NONE,
                 error = null,
                 isTrackSwitching = false,
@@ -1836,6 +2230,8 @@ class PlaybackController(
             try {
                 // 1. Cancel the old periodic loop (already done) and send old Stopped once.
                 progressReporter.stop()
+                traktNotifyStopped(ended = false)
+                traktSession.begin(null)
 
                 // 2. Release and clear current engine/state.
                 releaseEngine()
@@ -2029,6 +2425,7 @@ class PlaybackController(
         DiagnosticLog.d(TAG, "App backgrounded; pausing playback")
         isForeground = false
         wasPlayingBeforeBackground = _state.value.isPlaying || playingRequested
+        if (wasPlayingBeforeBackground) traktNotifyPaused()
         freezeNextEpisodeCountdown()
         engine?.pause()
         scope.launch { progressReporter.reportBackgroundPause() }
@@ -2044,6 +2441,7 @@ class PlaybackController(
             progressReporter.resumeFromBackground()
             engine?.play()
             playingRequested = true
+            traktNotifyPlaying()
         }
         resumeNextEpisodeCountdownIfNeeded()
     }
@@ -2061,6 +2459,7 @@ class PlaybackController(
         freezeNextEpisodeCountdown()
         seekDebouncer?.cancel()
         seekDebouncer = null
+        traktNotifyStopped(ended = false)
         _state.update {
             it.copy(
                 error = null,
@@ -2113,6 +2512,7 @@ class PlaybackController(
         prepareJob?.cancel()
         seekDebouncer?.cancel()
         seekDebouncer = null
+        traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
         cleanupScope.launch { progressReporter.stop() }
         releaseEngine()

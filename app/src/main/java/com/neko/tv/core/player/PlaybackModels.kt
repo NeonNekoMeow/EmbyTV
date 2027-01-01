@@ -141,8 +141,12 @@ data class PlayerItemContext(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val chapters: List<com.neko.tv.core.detail.ChapterInfo> = emptyList(),
+    // Metadata used only by the opt-in online intro/credits skip lookup.
+    val providerIds: Map<String, String> = emptyMap(),
+    val runTimeMs: Long = 0L,
 ) {
     val isEpisode: Boolean get() = type.equals("Episode", ignoreCase = true)
+    val isMovie: Boolean get() = type.equals("Movie", ignoreCase = true)
 }
 
 /** Where the player gets item metadata and series episodes (cached/faked). */
@@ -150,6 +154,12 @@ interface PlayerExtrasSource {
     suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext?
 
     suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode>
+
+    /**
+     * Series-level external ids for the opt-in skip lookup. Default is empty so existing fakes
+     * and the feature-off path never issue an extra request.
+     */
+    suspend fun loadSeriesProviderIds(userId: String, seriesId: String): Map<String, String> = emptyMap()
 }
 
 /** Default used only when a caller constructs PlaybackController without extras support. */

@@ -273,6 +273,14 @@
     <string name="player_episodes_empty">暂无剧集列表</string>
     <string name="player_chapters_empty">暂无章节</string>
     <string name="player_chapter_unnamed">未命名章节</string>
+    <string name="player_skip_intro_title">跳过片头</string>
+    <string name="player_skip_outro_title">跳过片尾</string>
+    <string name="player_skip_auto_countdown">%1$d 秒后自动跳过</string>
+    <string name="player_skip_prompt_countdown">%1$d 秒后关闭提示</string>
+    <string name="player_skip_action">立即跳过</string>
+    <string name="player_skip_dismiss">本次不跳过</string>
+    <string name="player_skip_toast_intro">已跳过片头</string>
+    <string name="player_skip_toast_outro">已跳过片尾</string>
     <string name="player_next_episode_title">下一集：%1$s</string>
     <string name="player_next_episode_countdown">%1$d 秒后自动播放</string>
     <string name="player_next_episode_play_now">立即播放</string>
@@ -363,6 +371,10 @@
     <string name="settings_sheet_options_count">%1$d 个选项</string>
     <!-- HTML prototype row hints (feature/settings UI-layer mapping by row key) -->
     <string name="settings_hint_kernel">自动：优先 Media3，遇到不支持的封装或编码时回退 mpv</string>
+    <string name="settings_hint_skip_mode">根据 TheIntroDB 的在线时间戳跳过片头与片尾；开启后会向 theintrodb.org 发送影片的外部 ID、季集和时长，不发送服务器地址或账号。数据缺失或网络失败时不会影响播放。</string>
+    <string name="settings_hint_skip_intro">识别到片头时按所选方式跳过；关闭上方总开关后不生效。</string>
+    <string name="settings_hint_skip_outro">跳过片尾字幕；若片尾后还有内容，会停在片尾结束处。仅对支持在线数据的条目生效。</string>
+    <string name="settings_hint_skip_countdown">倒计时只在正常播放时进行；暂停、打开面板或切到后台时会冻结。设置变更从下一次播放开始生效。</string>
     <string name="settings_hint_autoplay_next">当前剧集播放结束后直接开始下一集</string>
     <string name="settings_hint_wifi_only">使用蜂窝网络时自动降低画质</string>
     <string name="settings_hint_hwdec">通过系统 MediaCodec 硬解，失败时回退软解</string>
@@ -400,6 +412,7 @@
     <string name="settings_test_tls_failed">连接失败：服务器证书不受信任</string>
     <string name="settings_group_core">播放内核</string>
     <string name="settings_group_playback_experience">播放体验</string>
+    <string name="settings_group_skip">片头片尾</string>
     <string name="settings_group_video_decoding">解码与缓冲</string>
     <string name="settings_group_video_picture">画面</string>
     <string name="settings_group_video_advanced">mpv 高级</string>
@@ -424,7 +437,15 @@
     <string name="settings_direct_play_title">优先 DirectPlay</string>
     <string name="settings_autoplay_next_title">自动连播下一集</string>
     <string name="settings_seek_step_title">快进快退步长</string>
+    <string name="settings_skip_mode_title">片头片尾跳过</string>
+    <string name="settings_skip_mode_off">关闭</string>
+    <string name="settings_skip_mode_prompt">弹窗一键跳过</string>
+    <string name="settings_skip_mode_countdown">倒计时自动跳过</string>
+    <string name="settings_skip_intro_title">跳过片头</string>
+    <string name="settings_skip_outro_title">跳过片尾</string>
+    <string name="settings_skip_countdown_title">自动跳过倒计时</string>
     <string name="settings_wifi_only_title">移动网络限 8 Mbps</string>
+    <string name="settings_value_seconds_3">3 秒</string>
     <string name="settings_value_seconds_5">5 秒</string>
     <string name="settings_value_seconds_10">10 秒</string>
     <string name="settings_value_seconds_15">15 秒</string>

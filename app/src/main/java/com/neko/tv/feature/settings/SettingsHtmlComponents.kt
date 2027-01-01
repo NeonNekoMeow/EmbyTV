@@ -670,6 +670,10 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "playback/direct" -> R.string.settings_prefer_direct_hint
     "playback/autoplay_next" -> R.string.settings_hint_autoplay_next
     "playback/wifi_only" -> R.string.settings_hint_wifi_only
+    "playback/skip_mode" -> R.string.settings_hint_skip_mode
+    "playback/skip_intro" -> R.string.settings_hint_skip_intro
+    "playback/skip_outro" -> R.string.settings_hint_skip_outro
+    "playback/skip_countdown" -> R.string.settings_hint_skip_countdown
     "video/hwdec" -> if (isMpv) R.string.settings_hint_hwdec_mpv else R.string.settings_hint_hwdec
     "video/buffer" -> R.string.settings_hint_buffer
     "video/resolution" -> R.string.settings_hint_resolution

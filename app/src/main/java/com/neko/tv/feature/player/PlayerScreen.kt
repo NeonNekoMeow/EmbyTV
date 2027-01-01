@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -78,6 +79,7 @@ import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvOverscan
 import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.theme.EmbyTvColors
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
@@ -87,7 +89,9 @@ import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerTrack
+import com.neko.tv.core.player.SkipPrompt
 import com.neko.tv.core.player.SubtitleCue
+import com.neko.tv.core.skip.SkipSegmentKind
 import com.neko.tv.core.settings.AspectSetting
 import com.neko.tv.core.settings.AssOverrideMode
 import com.neko.tv.core.settings.RefreshRateMode
@@ -275,13 +279,16 @@ fun PlayerScreen(
             activeSelectKey != null -> selectOpenKey = null
             infoOpen -> infoOpen = false
             uiState.openMenu != PlayerMenu.NONE -> viewModel.closeMenu()
+            uiState.skipPrompt != null -> viewModel.dismissSkipPrompt()
             uiState.nextEpisodePrompt != null -> viewModel.cancelNextEpisodePrompt()
             uiState.controlsVisible && uiState.nextEpisodePrompt == null &&
+                uiState.skipPrompt == null &&
                 uiState.error == null && focusPos.area != PlayerFocusArea.BAR -> {
                 focusPos = PlayerFocusPosition(PlayerFocusArea.BAR, 0)
                 focusRequestTick++
             }
             uiState.controlsVisible && uiState.nextEpisodePrompt == null &&
+                uiState.skipPrompt == null &&
                 uiState.error == null -> viewModel.hideControls()
             else -> onBack()
         }
@@ -289,12 +296,31 @@ fun PlayerScreen(
 
     val hudVisible = uiState.controlsVisible &&
         uiState.nextEpisodePrompt == null &&
+        uiState.skipPrompt == null &&
         uiState.error == null
     val hudInteractive = hudVisible && !panelOpen
 
     fun showToast(text: String) {
         toastSeq += 1L
         toast = PlayerToast(toastSeq, text)
+    }
+
+    LaunchedEffect(uiState.skipPrompt?.segmentId) {
+        if (uiState.skipPrompt != null) infoOpen = false
+    }
+
+    LaunchedEffect(uiState.skipNotice?.id) {
+        val notice = uiState.skipNotice ?: return@LaunchedEffect
+        if (notice.id <= 0L) return@LaunchedEffect
+        showToast(
+            context.getString(
+                if (notice.kind == SkipSegmentKind.INTRO) {
+                    R.string.player_skip_toast_intro
+                } else {
+                    R.string.player_skip_toast_outro
+                },
+            ),
+        )
     }
 
     fun togglePlayWithToast() {
@@ -628,11 +654,13 @@ fun PlayerScreen(
         uiState.openMenu,
         uiState.error,
         uiState.nextEpisodePrompt,
+        uiState.skipPrompt,
         uiState.isEpisodeSwitching,
         uiState.subtitleSearch.open,
     ) {
         if (uiState.openMenu != PlayerMenu.NONE || uiState.error != null ||
-            uiState.nextEpisodePrompt != null || uiState.isEpisodeSwitching ||
+            uiState.nextEpisodePrompt != null || uiState.skipPrompt != null ||
+            uiState.isEpisodeSwitching ||
             uiState.subtitleSearch.open
         ) {
             cancelHolds()
@@ -669,7 +697,8 @@ fun PlayerScreen(
                     }
                 }
                 when {
-                    uiState.error != null || uiState.nextEpisodePrompt != null -> false
+                    uiState.error != null || uiState.nextEpisodePrompt != null ||
+                        uiState.skipPrompt != null -> false
                     !panelOpen && !uiState.isEpisodeSwitching &&
                         (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
                             code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT) -> {
@@ -976,6 +1005,20 @@ fun PlayerScreen(
                 danmakuState = danmakuState,
             )
 
+            if (uiState.skipPrompt != null) {
+                TvOverscan {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        SkipSegmentCard(
+                            prompt = uiState.skipPrompt,
+                            viewModel = viewModel,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = metrics.d(20f)),
+                        )
+                    }
+                }
+            }
+
             if (uiState.nextEpisodePrompt != null) {
                 TvOverscan {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1259,6 +1302,86 @@ private fun SubtitleCue.toMedia3Cue(): Cue {
     // inside [text] carry them. windowColor is applied when explicitly set (null means unset).
     windowColor?.let { builder.setWindowColor(it) }
     return builder.build()
+}
+
+@Composable
+private fun SkipSegmentCard(
+    prompt: SkipPrompt,
+    viewModel: PlayerViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val skipFocus = remember(prompt.segmentId) { FocusRequester() }
+    val dismissFocus = remember(prompt.segmentId) { FocusRequester() }
+
+    LaunchedEffect(prompt.segmentId) {
+        viewModel.setSkipPrimaryActionFocused(true)
+        try {
+            skipFocus.requestFocus()
+        } catch (_: IllegalStateException) {
+            try {
+                dismissFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                Unit
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .width(460.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xF2171A21))
+            .border(1.dp, EmbyTvColors.Outline, RoundedCornerShape(14.dp))
+            .padding(18.dp),
+    ) {
+        Text(
+            text = stringResource(
+                if (prompt.kind == SkipSegmentKind.INTRO) {
+                    R.string.player_skip_intro_title
+                } else {
+                    R.string.player_skip_outro_title
+                },
+            ),
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(
+                if (prompt.autoSkip) R.string.player_skip_auto_countdown
+                else R.string.player_skip_prompt_countdown,
+                prompt.secondsRemaining.coerceAtLeast(0),
+            ),
+            color = EmbyTvColors.OnSurfaceMuted,
+            fontSize = 15.sp,
+            fontFamily = HarmonyOsFontFamily,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MenuButton(
+                text = stringResource(R.string.player_skip_action),
+                icon = PhosphorBoldIcons.SkipForward,
+                onClick = viewModel::confirmSkipSegment,
+                enabled = true,
+                modifier = Modifier
+                    .focusRequester(skipFocus)
+                    .onFocusChanged { if (it.isFocused) viewModel.setSkipPrimaryActionFocused(true) },
+            )
+            MenuButton(
+                text = stringResource(R.string.player_skip_dismiss),
+                icon = PhosphorBoldIcons.X,
+                onClick = viewModel::dismissSkipPrompt,
+                enabled = true,
+                modifier = Modifier
+                    .focusRequester(dismissFocus)
+                    .onFocusChanged { if (it.isFocused) viewModel.setSkipPrimaryActionFocused(false) },
+            )
+        }
+    }
 }
 
 @Composable

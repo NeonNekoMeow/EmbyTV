@@ -159,6 +159,10 @@ object SettingsPreferencesMapping {
         hideWatched = prefs[Keys.HIDE_WATCHED] ?: false,
         wifiOnlyHighDef = prefs[Keys.WIFI_ONLY_HIGH_DEF] ?: true,
         maxCacheMb = prefs[Keys.MAX_CACHE_MB] ?: 128,
+        skipMode = SkipModeSetting.fromPreference(prefs[Keys.SKIP_MODE]),
+        skipIntro = prefs[Keys.SKIP_INTRO] ?: true,
+        skipOutro = prefs[Keys.SKIP_OUTRO] ?: true,
+        skipCountdownSeconds = SkipModeSetting.validCountdownSeconds(prefs[Keys.SKIP_COUNTDOWN_SECONDS]),
     )
 
     /** Writes [settings] into [prefs]; used by PreferencesSettingsStore inside one edit block. */
@@ -209,6 +213,10 @@ object SettingsPreferencesMapping {
             prefs[Keys.HIDE_WATCHED] = hideWatched
             prefs[Keys.WIFI_ONLY_HIGH_DEF] = wifiOnlyHighDef
             prefs[Keys.MAX_CACHE_MB] = maxCacheMb
+            prefs[Keys.SKIP_MODE] = skipMode.preferenceValue
+            prefs[Keys.SKIP_INTRO] = skipIntro
+            prefs[Keys.SKIP_OUTRO] = skipOutro
+            prefs[Keys.SKIP_COUNTDOWN_SECONDS] = SkipModeSetting.validCountdownSeconds(skipCountdownSeconds)
         }
     }
 
@@ -258,6 +266,10 @@ object SettingsPreferencesMapping {
         val HIDE_WATCHED = booleanPreferencesKey("hide_watched")
         val WIFI_ONLY_HIGH_DEF = booleanPreferencesKey("wifi_only_high_def")
         val MAX_CACHE_MB = intPreferencesKey("max_cache_mb")
+        val SKIP_MODE = stringPreferencesKey("skip_mode")
+        val SKIP_INTRO = booleanPreferencesKey("skip_intro")
+        val SKIP_OUTRO = booleanPreferencesKey("skip_outro")
+        val SKIP_COUNTDOWN_SECONDS = intPreferencesKey("skip_countdown_seconds")
     }
 }
 

@@ -170,6 +170,8 @@ internal fun toggleRow(settings: AppSettings, key: String): AppSettings = when (
     "playback/direct" -> settings.copy(preferDirectPlay = !settings.preferDirectPlay)
     "playback/autoplay_next" -> settings.copy(autoPlayNext = !settings.autoPlayNext)
     "playback/wifi_only" -> settings.copy(wifiOnlyHighDef = !settings.wifiOnlyHighDef)
+    "playback/skip_intro" -> settings.copy(skipIntro = !settings.skipIntro)
+    "playback/skip_outro" -> settings.copy(skipOutro = !settings.skipOutro)
     "video/non_secure" -> settings.copy(allowNonSecureDecoder = !settings.allowNonSecureDecoder)
     "video/tunnel" -> settings.copy(tunnelEnabled = !settings.tunnelEnabled)
     "video/motion" -> settings.copy(mpvMotionInterpolation = !settings.mpvMotionInterpolation)
@@ -298,6 +300,13 @@ internal object LayoutEntries {
         HomeLayoutMode.entries.firstOrNull { it.preferenceValue == value } ?: HomeLayoutMode.STANDARD
 }
 
+internal object SkipModeEntries {
+    fun from(value: String): com.neko.tv.core.settings.SkipModeSetting =
+        com.neko.tv.core.settings.SkipModeSetting.entries
+            .firstOrNull { it.preferenceValue == value }
+            ?: com.neko.tv.core.settings.SkipModeSetting.OFF
+}
+
 /** Pure select dispatch: machine `preferenceValue` in, typed field out; zero network. */
 internal fun applyOption(settings: AppSettings, key: String, optionValue: String): AppSettings =
     when (key) {
@@ -305,6 +314,12 @@ internal fun applyOption(settings: AppSettings, key: String, optionValue: String
         "playback/quality" -> settings.copy(playbackQuality = PlaybackQualityEntries.from(optionValue))
         "playback/seek_step" -> settings.copy(
             seekStepSeconds = optionValue.toIntOrNull() ?: settings.seekStepSeconds,
+        )
+        "playback/skip_mode" -> settings.copy(skipMode = SkipModeEntries.from(optionValue))
+        "playback/skip_countdown" -> settings.copy(
+            skipCountdownSeconds = com.neko.tv.core.settings.SkipModeSetting.validCountdownSeconds(
+                optionValue.toIntOrNull(),
+            ),
         )
         "video/hwdec" -> settings.copy(hwDec = HwDecEntries.from(optionValue))
         "video/buffer" -> settings.copy(bufferStrategy = BufferEntries.from(optionValue))

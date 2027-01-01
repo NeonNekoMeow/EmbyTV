@@ -53,6 +53,17 @@ private fun rememberPlaybackGroups(
         if (settings.autoPlayNext) R.string.settings_on else R.string.settings_off,
     )
     val seekStepDisplay = stringResource(R.string.settings_value_seconds_int, settings.seekStepSeconds)
+    val skipModeDisplay = stringResource(
+        when (settings.skipMode) {
+            com.neko.tv.core.settings.SkipModeSetting.OFF -> R.string.settings_skip_mode_off
+            com.neko.tv.core.settings.SkipModeSetting.PROMPT -> R.string.settings_skip_mode_prompt
+            com.neko.tv.core.settings.SkipModeSetting.COUNTDOWN -> R.string.settings_skip_mode_countdown
+        },
+    )
+    val skipCountdownDisplay = stringResource(
+        R.string.settings_value_seconds_int,
+        settings.skipCountdownSeconds,
+    )
     val danmakuServerDisplay = stringResource(
         if (danmaku.configured) R.string.settings_danmaku_server_configured
         else R.string.settings_danmaku_server_not_configured,
@@ -68,7 +79,8 @@ private fun rememberPlaybackGroups(
     val danmakuFontDisplay = stringResource(R.string.settings_value_percent, danmaku.fontSizePercent)
     val danmakuSpeedDisplay = stringResource(R.string.settings_value_percent, danmaku.speedPercent)
     return remember(settings.kernel, settings.autoPlayNext, settings.seekStepSeconds,
-        kernelDisplay, autoNextDisplay, seekStepDisplay,
+        settings.skipMode, settings.skipIntro, settings.skipOutro, settings.skipCountdownSeconds,
+        kernelDisplay, autoNextDisplay, seekStepDisplay, skipModeDisplay, skipCountdownDisplay,
         danmaku.enabled, danmaku.configured, danmaku.displayArea, danmaku.opacityPercent,
         danmaku.fontSizePercent, danmaku.speedPercent,
         danmakuServerDisplay, danmakuAreaDisplay, danmakuOpacityDisplay, danmakuFontDisplay,
@@ -110,6 +122,47 @@ private fun rememberPlaybackGroups(
                         ),
                         selectedValue = settings.seekStepSeconds.toString(),
                         displayValue = seekStepDisplay,
+                    ),
+                ),
+            ),
+            SettingsGroup(
+                titleRes = R.string.settings_group_skip,
+                rows = listOf(
+                    SettingsRow.Select(
+                        key = "playback/skip_mode",
+                        titleRes = R.string.settings_skip_mode_title,
+                        options = listOf(
+                            SettingsOption("off", R.string.settings_skip_mode_off),
+                            SettingsOption("prompt", R.string.settings_skip_mode_prompt),
+                            SettingsOption("countdown", R.string.settings_skip_mode_countdown),
+                        ),
+                        selectedValue = settings.skipMode.preferenceValue,
+                        displayValue = skipModeDisplay,
+                    ),
+                    SettingsRow.Toggle(
+                        key = "playback/skip_intro",
+                        titleRes = R.string.settings_skip_intro_title,
+                        checked = settings.skipIntro,
+                        isEnabled = settings.skipMode != com.neko.tv.core.settings.SkipModeSetting.OFF,
+                    ),
+                    SettingsRow.Toggle(
+                        key = "playback/skip_outro",
+                        titleRes = R.string.settings_skip_outro_title,
+                        checked = settings.skipOutro,
+                        isEnabled = settings.skipMode != com.neko.tv.core.settings.SkipModeSetting.OFF,
+                    ),
+                    SettingsRow.Select(
+                        key = "playback/skip_countdown",
+                        titleRes = R.string.settings_skip_countdown_title,
+                        options = listOf(
+                            SettingsOption("3", R.string.settings_value_seconds_3),
+                            SettingsOption("5", R.string.settings_value_seconds_5),
+                            SettingsOption("10", R.string.settings_value_seconds_10),
+                        ),
+                        selectedValue = settings.skipCountdownSeconds.toString(),
+                        displayValue = skipCountdownDisplay,
+                        isEnabled = settings.skipMode ==
+                            com.neko.tv.core.settings.SkipModeSetting.COUNTDOWN,
                     ),
                 ),
             ),

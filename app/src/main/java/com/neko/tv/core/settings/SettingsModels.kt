@@ -261,6 +261,21 @@ enum class UiThemeSetting(val preferenceValue: String) {
     }
 }
 
+/** Online intro/credits skip behavior. Default OFF keeps all third-party lookups opt-in. */
+enum class SkipModeSetting(val preferenceValue: String) {
+    OFF("off"),
+    PROMPT("prompt"),
+    COUNTDOWN("countdown");
+
+    companion object {
+        fun fromPreference(value: String?): SkipModeSetting =
+            entries.firstOrNull { it.preferenceValue == value } ?: OFF
+
+        fun validCountdownSeconds(value: Int?): Int =
+            value?.takeIf { it == 3 || it == 5 || it == 10 } ?: 5
+    }
+}
+
 /** Home screen row layout. STANDARD keeps the original order and card sizes. */
 enum class HomeLayoutMode(val preferenceValue: String) {
     STANDARD("standard"),
@@ -326,6 +341,11 @@ data class AppSettings(
     val hideWatched: Boolean = false,
     val wifiOnlyHighDef: Boolean = true,
     val maxCacheMb: Int = 128,
+    // Online intro/credits skip (opt-in; read once at playback start).
+    val skipMode: SkipModeSetting = SkipModeSetting.OFF,
+    val skipIntro: Boolean = true,
+    val skipOutro: Boolean = true,
+    val skipCountdownSeconds: Int = 5,
 ) {
     val maxStreamingBitrate: Long get() = playbackQuality.bitrate
 }

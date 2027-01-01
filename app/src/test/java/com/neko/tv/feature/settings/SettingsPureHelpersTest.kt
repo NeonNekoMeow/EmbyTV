@@ -140,5 +140,17 @@ class SettingsPureHelpersTest {
         assertEquals(com.neko.tv.core.settings.VideoRenderSurfaceMode.TEXTURE_VIEW, surface.videoRenderSurface)
         assertEquals(200, applyOption(base, "video/zoom", "200").zoomPercent)
         assertEquals(30, applyOption(base, "interface/saver", "30").screenSaverMinutes)
+
+        // Intro/credits skip is opt-in by default, stores machine values and clamps countdown.
+        assertEquals(com.neko.tv.core.settings.SkipModeSetting.OFF, base.skipMode)
+        val prompt = applyOption(base, "playback/skip_mode", "prompt")
+        assertEquals(com.neko.tv.core.settings.SkipModeSetting.PROMPT, prompt.skipMode)
+        val countdown = applyOption(base, "playback/skip_mode", "countdown")
+        assertEquals(com.neko.tv.core.settings.SkipModeSetting.COUNTDOWN, countdown.skipMode)
+        assertEquals(5, applyOption(base, "playback/skip_countdown", "7").skipCountdownSeconds)
+        assertEquals(10, applyOption(base, "playback/skip_countdown", "10").skipCountdownSeconds)
+        assertEquals(false, toggleRow(base, "playback/skip_intro").skipIntro)
+        assertEquals(false, toggleRow(base, "playback/skip_outro").skipOutro)
+        assertEquals(R.string.settings_hint_skip_mode, settingsRowHintRes("playback/skip_mode", false))
     }
 }

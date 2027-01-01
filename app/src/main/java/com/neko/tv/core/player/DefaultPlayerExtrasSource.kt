@@ -35,7 +35,17 @@ class DefaultPlayerExtrasSource @Inject constructor(
             seasonNumber = item.seasonNumber,
             episodeNumber = item.episodeNumber,
             chapters = chapters,
+            providerIds = item.providerIds,
+            runTimeMs = item.runTimeTicks / 10_000L,
         )
+    }
+
+    override suspend fun loadSeriesProviderIds(userId: String, seriesId: String): Map<String, String> {
+        if (seriesId.isBlank()) return emptyMap()
+        return when (val result = detailRepository.getItem(userId, seriesId)) {
+            is DetailResult.Success -> result.value.providerIds
+            is DetailResult.Failure -> emptyMap()
+        }
     }
 
     override suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode> {

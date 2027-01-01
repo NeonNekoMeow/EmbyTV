@@ -11,6 +11,8 @@ import com.neko.tv.core.player.PlayerErrorKind
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerSessionState
 import com.neko.tv.core.player.PlayerTrack
+import com.neko.tv.core.player.SkipNotice
+import com.neko.tv.core.player.SkipPrompt
 import com.neko.tv.core.player.SubtitleCue
 import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.subtitles.SubtitleSearchResult
@@ -151,10 +153,13 @@ data class PlayerUiState(
     val sourceAudioChannels: Int = 0,
     val sourceIsDolbyVision: Boolean = false,
     val sourceIsDolbyAtmos: Boolean = false,
+    // Online intro/credits skip prompt and one-shot feedback.
+    val skipPrompt: SkipPrompt? = null,
+    val skipNotice: SkipNotice? = null,
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
-        get() = openMenu != PlayerMenu.NONE || nextEpisodePrompt != null
+        get() = openMenu != PlayerMenu.NONE || nextEpisodePrompt != null || skipPrompt != null
 
     val isBusyReloading: Boolean
         get() = isPreparing || isReloadingStream || isTrackSwitching || isEpisodeSwitching ||
@@ -253,6 +258,8 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     sourceAudioChannels = plan?.audioChannels ?: 0,
     sourceIsDolbyVision = plan?.sourceIsDolbyVision ?: false,
     sourceIsDolbyAtmos = plan?.sourceIsDolbyAtmos ?: false,
+    skipPrompt = skipPrompt,
+    skipNotice = skipNotice,
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {

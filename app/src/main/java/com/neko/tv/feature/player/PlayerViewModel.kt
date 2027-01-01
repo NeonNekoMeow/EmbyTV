@@ -33,6 +33,8 @@ import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.KernelPreference
 import com.neko.tv.core.settings.SettingsStore
+import com.neko.tv.core.skip.NoOpSkipSegmentSource
+import com.neko.tv.core.skip.SkipSegmentSource
 import com.neko.tv.core.subtitles.NoOpSubtitleRepository
 import com.neko.tv.core.subtitles.SubtitleError
 import com.neko.tv.core.subtitles.SubtitleRepository
@@ -61,6 +63,7 @@ class PlayerViewModel @Inject constructor(
     private val playbackPreferenceStore: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
     private val danmakuRepository: DanmakuRepository = NoOpDanmakuRepositoryHolder.repository,
     private val danmakuConfigStore: DanmakuConfigStore = InMemoryDanmakuConfigStore(),
+    private val skipSegmentSource: SkipSegmentSource = NoOpSkipSegmentSource,
 ) : ViewModel() {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
@@ -75,6 +78,7 @@ class PlayerViewModel @Inject constructor(
         extrasSource = extrasSource,
         settingsSnapshot = { settingsStore.snapshot() },
         playbackPreferences = playbackPreferenceStore,
+        skipSegmentSource = skipSegmentSource,
     )
 
     private val danmakuController = DanmakuSessionController(
@@ -525,6 +529,13 @@ class PlayerViewModel @Inject constructor(
     fun confirmNextEpisode() = controller.confirmNextEpisode()
 
     fun cancelNextEpisodePrompt() = controller.cancelNextEpisodePrompt()
+
+    fun confirmSkipSegment() = controller.confirmSkipSegment()
+
+    fun dismissSkipPrompt() = controller.dismissSkipPromptByUser()
+
+    fun setSkipPrimaryActionFocused(focused: Boolean) =
+        controller.setSkipPrimaryActionFocused(focused)
 
     fun retry() {
         if (_uiState.value.isRetrying) return
