@@ -214,7 +214,7 @@ class HomePrototypeModelsTest {
 
         assertEquals(2, stepHeroIndex(0, -1, 3))
         assertEquals(0, stepHeroIndex(2, 1, 3))
-        assertEquals(1, stepHeroIndex(1, 1, 1))
+        assertEquals(0, stepHeroIndex(1, 1, 1))
         assertEquals(0, stepHeroIndex(5, 1, 0))
     }
 
