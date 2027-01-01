@@ -7,7 +7,7 @@
 - 目标：使用 Kotlin + Jetpack Compose for TV 构建名为 Neko 的 Emby Android TV 客户端。
 - **当前阶段（Stage 6：设置中心、播放体验增强与发布收尾）在 Stage 5 基础上完成收尾交付。**
   - 登录/会话、首页、详情、媒体库网格、搜索、双内核播放全屏与播放保护逻辑保持 Stage 5 行为；本阶段增量加入：播放控制菜单（音轨/字幕/倍速/画面比例/选集/章节/播放版本/画质与解码/实时本地调节/上一集下一集）、自动连播下一集提示、真实统计浮层、设置中心（**8 分区侧栏 + 双内核分支设置：播放/视频/音频/字幕/界面/网络/账户/关于**，DataStore 持久化码率/DirectPlay/自动连播/字幕偏好/内核/硬解/缓冲/分辨率/音轨/字幕样式/主题/语言/首页布局/搜索历史/关于/脱敏日志导出/清图片缓存/退出确认等）、首页顶部栏搜索/设置入口与上下焦点往返、全局焦点与负载审计、release 构建（R8 + 资源压缩 + 本地 debug 签名）。
-  - 播放器最终收敛规则：DirectPlay 失败不再自动回退服务端转码（保留 AUTO 内核 MEDIA3→MPV 单次本地兜底）；彻底移除 `MediaSegments`/Intro 请求与跳过片头（含 `skipIntroThresholdSeconds` 设置）；播放中字幕/音频/画面调节、播放版本切换、本地解码/画质控制全部本地生效，不额外请求 `PlaybackInfo`、不触发服务端转码。
+  - 播放器最终收敛规则：DirectPlay 失败不再自动回退服务端转码（保留 AUTO 内核 MEDIA3→MPV 单次本地兜底）；彻底移除 `MediaSegments`/Intro 请求与跳过片头（含 `skipIntroThresholdSeconds` 设置）；DirectPlay 播放中字幕/音频/画面调节、播放版本切换、本地解码/画质控制全部本地生效，不额外请求 `PlaybackInfo`、不触发服务端转码；转码会话切换音轨/外挂字幕按 §19b 协议最多重载一次 `PlaybackInfo`。
   - 播放类设置变更仅对下一次起播生效（起播时一次性读 `SettingsStore.snapshot()` 快照），不在设置页触发任何 PlaybackInfo 或重启当前播放；纯本地 UI 项（主题/语言/动态效果/标题显示/首页布局/隐藏已看）立即本地生效。默认内核唯一来源是 `SettingsStore.kernel`（`PlayerPreferences` 仅为旧代码兼容保留，`kernel=AUTO` 时回落 `PlayerPreferences.defaultEngine()`，默认 MEDIA3）。
   - 关键新增模块：`core/settings/`（SettingsModels/SettingsStore/SettingsRepository）、`feature/settings/`（SettingsViewModel/SettingsUiState/SettingsScreen）、`core/player/` 中 `PlayerExtrasSource`/`DefaultPlayerExtrasSource` 及增强后的 `PlaybackController`/`ProgressReporter`。
 - 应用显示名称为 **Neko**（`@string/app_name`）；单模块 `:app`，`namespace` / `applicationId` 为 `com.neko.tv`，源码根包 `com.neko.tv`，按功能/核心域分包隔离。内部类名（`EmbyTvApplication`、`EmbyTvTheme` 等）、Authorization `Client="EmbyTV"`、DataStore/日志文件名前缀与 `Download/EmbyTV/` 目录保持不变。
@@ -52,11 +52,11 @@
   - **禁止**在 TV 界面中使用手机端的 `androidx.compose.material3.Button`、`Card` 等 Material3 组件或主题。
   - 应用统一字体为 **HarmonyOS Sans SC**（Regular/Medium/Bold 三档内置 `res/font/harmonyos_sans_sc_*.ttf`，`core/designsystem/theme/Type.kt` 的 `HarmonyOsFontFamily` 注入 `EmbyTvTypography` 全部 15 个角色及 `Theme.kt` 的 `LocalTextStyle`）；任何显式构造 `TextStyle(...)` 覆盖文字样式的位置必须带 `fontFamily = HarmonyOsFontFamily`，不得回退系统默认字体。许可声明保存在 `app/src/main/assets/licenses/HARMONYOS_SANS_LICENSE.txt` 并在设置“开源许可”弹窗列明。
   - 图标规范：非原型界面图标（首页/详情/媒体库/搜索/会话恢复错误与重试等）统一使用本地 **Lucide 线性图标**（`core/designsystem/icon/LucideIcons.kt`，24 viewport、2dp stroke、round cap/join、`fill = null`，由 `Icon(tint)` 继承主题色）；播放器控制层与菜单统一使用本地 **Phosphor Bold**（`PhosphorBoldIcons.kt`，256 viewport、实心粗线路径），两者均不得写死蓝色或引入 `material-icons-extended`/运行时网络请求。设置页侧栏 8 个线性 SVG + `Chev`/`Check`、`LoginIcons.kt` 与登录页 HTML 原型手写图标、启动图标/banner 必须保持原样，禁止替换。图标来源与许可见 `docs/icon-sources.md`、`app/src/main/assets/licenses/LUCIDE_LICENSE.txt`、`PHOSPHOR_LICENSE.txt`。
-  - 主题为纯暗色（背景 `#0F1115`），无蓝色强调色/蓝色焦点。
+  - 默认主题为中性暗色（背景 `#0F1115`），无蓝色强调色/蓝色焦点；Stage 6 设置页三态主题允许中性浅色（见 §4.3）。
 - DI：Hilt（`@HiltAndroidApp`、`@AndroidEntryPoint`、`@HiltViewModel`、`@InstallIn`）。Compose 导航使用 Navigation Compose + `hilt-navigation-compose`。
 - 网络：Retrofit + OkHttp + kotlinx.serialization（`Json { ignoreUnknownKeys = true }`，当前还开启 `coerceInputValues = true`、`encodeDefaults = true`，确保 Emby DeviceProfile 的默认值也显式写入 JSON）。
 - 持久化：DataStore Preferences（会话元数据、稳定的随机设备 UUID 与播放器默认内核偏好；**永远不持久化密码**；`allowBackup=false`）。
-- 图片：Coil 3（`coil-compose`）+ `coil-network-okhttp`，复用 Hilt 单例 `OkHttpClient`，并配置有界内存缓存与磁盘缓存。
+- 图片：Coil 3（`coil-compose`）+ `coil-network-okhttp`，由 Hilt 单例 `OkHttpClient` 派生独立 `Dispatcher(maxRequests=4, maxRequestsPerHost=4)` 的图片客户端（复用连接池与拦截器，Emby 鉴权仅限当前服务器 origin，第三方图片主机不带 Emby 凭据），并配置有界内存缓存与磁盘缓存。
 - 播放器依赖：Media3 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-datasource-okhttp`、`media3-ui` 实际用于 `Media3PlayerEngine`；mpv 使用 Maven Central 坐标 `dev.jdtech.mpv:libmpv:1.0.0`（AAR SHA-256 `df146592480fc8418415a06b1f1a1d6318b0088e21f52254b0e9a82b61ca8fa2`，来自 `jarnedemeulemeester/libmpv-android` v1.0.0；`minCompileSdk=36`，与本项目 compileSdk 36 一致；1.1.0 要求 compileSdk 37 故不采用；AAR 含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 且 `PT_LOAD Align=0x4000` 支持 16KB 页对齐；项目通过 `ndk.abiFilters` 仅打包 `arm64-v8a` 与 `armeabi-v7a`（裁剪模拟器用 x86/x86_64 以减小 APK）；严禁运行时下载 so）。`MpvBridge` 隔离第三方绑定，JVM 单测不加载 native so。
   - 四个 Media3 1.8.0 依赖都必须保留 `exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")`：`media3-common:1.8.0` 传递引入过时的 `kotlin-bom:1.8.0` 平台约束，与 Kotlin 2.2.21 stdlib 组合会在 Gradle 8.14.9 触发 `Corrupt serialized resolution result`，导致 `processDebugResources`/`dependencies` 失败。Kotlin stdlib 由 Kotlin 插件统一提供，排除该 BOM 不影响 Media3 功能；移除该排除前必须重新验证构建。
 - 测试依赖：JUnit 4、`kotlinx-coroutines-test`、`com.squareup.okhttp3:mockwebserver`。
@@ -101,7 +101,7 @@
    - 退出登录：保留 Stage 2 规则（点击后立即加进行中锁，按钮显示“退出中…”且禁用，调用 `POST /Sessions/Logout`；即使请求失败也必须继续本地清理：清空 DataStore 会话、保留设备 UUID、`TtlCache.clear()` 全清，随后回到登录步骤 A）。
 6. 登录页（`feature/login`，Apple-TV 风格单页五步流）必须使用 `TvScreen` 安全区与 `#0F1115` 背景，并提供：
    - 五个步骤状态 `LoginStep`：`SERVER`（地址+端口）、`USERS`（公开用户选择）、`MANUAL`（手动输入账号）、`PASSWORD`（选中用户输密码）、`SUCCESS`（欢迎过渡页）。一次只显示一个步骤面板；品牌行（28dp Emby 菱形 logo + "Emby" 22sp）固定在顶部，页脚显示版本号。
-   - `SERVER` 步骤：地址输入框（`weight(1f)`）+ 独立端口输入框（固定 160dp、数字键盘、最多 5 位数字、标签"端口"）；带协议的整段地址粘贴时自动把尾部 `:port` 拆分到端口字段（`ServerAddressPortParser.splitPortFromPastedValue`），纯键盘输入的冒号在失焦时拆分；端口字段优先、为空时回退地址内嵌端口、再回退 8096；端口非法（非 1–65535 数字）只显示错误绝不发请求。"连接"进行中显示"连接中…"但**保持可聚焦**（busy 时 `onClick=null`，不得 `enabled=false` 抢焦点）。已保存服务器列表（`SavedServerStore`，最多 8 条、最近优先）每行 64dp 高、状态点（仅本次会话成功连接显示绿色 `#36C95A`，**不得批量探测已存服务器**）、名称+地址+相对时间；点击行回填两字段并直接走连接流程。只有探测成功才写入已保存列表。
+   - `SERVER` 步骤：地址输入框（`weight(1f)`）+ 独立端口输入框（固定 160dp、数字键盘、最多 5 位数字、标签"端口"）；带协议的整段地址粘贴时自动把尾部 `:port` 拆分到端口字段（`ServerAddressPortParser.splitPortFromPastedValue`），纯键盘输入的冒号在失焦时拆分；端口字段优先、为空时回退地址内嵌端口、再回退方案默认端口（http 或未填协议 8096 / https 443）；端口非法（非 1–65535 数字）只显示错误绝不发请求。"连接"进行中显示"连接中…"但**保持可聚焦**（busy 时 `onClick=null`，不得 `enabled=false` 抢焦点）。已保存服务器列表（`SavedServerStore`，最多 8 条、最近优先）每行 64dp 高、状态点（仅本次会话成功连接显示绿色 `#36C95A`，**不得批量探测已存服务器**）、名称+地址+相对时间；点击行回填两字段并直接走连接流程。只有探测成功才写入已保存列表。
    - `connect()` 是单一串行任务：探测 `/System/Info/Public` 成功后同一流内拉取 `/Users/Public` 并进入 `USERS`；用户列表失败**不阻塞**进入 `USERS`，显示错误行 + "重试" + "手动输入账号" + "返回"。连接成功 Toast"已连接：{serverName}"。
    - `USERS` 步骤：公开用户卡片（136dp 宽、96dp 圆形头像、姓名 18sp），头像 `PrimaryImageTag` 存在时用 `EmbyImageUrlBuilder.userAvatar(maxWidth=300)` + Coil，缺失时渐变底+首字占位；卡片是单一焦点目标（`RoundedCornerShape(20.dp)`）。下方"手动输入账号"/"返回"按钮行。初始焦点按纯函数 `loginInitialFocus(step, uiState)` 决定（错误→重试按钮、空列表→手动输入、有用户→首张卡片）。
    - `HasPassword=false` 的用户点击后**直接**以空密码登录（`allowEmptyPassword=true`）；失败则进入 `PASSWORD` 步骤并显示错误。
@@ -185,6 +185,7 @@ com.neko.tv
   即完整形式：`MediaBrowser Client="EmbyTV", Device="AndroidTV", DeviceId="<uuid>", Version="0.1.0", Token="<accessToken>"`。
 - 同时发送 `X-Emby-Token: <accessToken>`（仅在已登录且 token 非空时；登出后必须移除，不能残留旧头）；移除遗留的 `X-Emby-Authorization` 头。
 - `Authorizaton`/token 的生成集中在 `EmbyAuthorization`，请求头注入在 `EmbyAuthInterceptor`。
+- `EmbyAuthInterceptor` 在存在会话快照时必须校验请求 origin（scheme/host/port）与 `session.serverUrl` 完全一致才附加 `Authorization` 与 `X-Emby-Token`；任何第三方主机（例如 Coil 通过共享拦截器加载的 TMDB 图片）一律不携带 Emby 凭据与客户端身份。登录前（无 session）仅发送不含 Token 的基础 `Authorization` 头。
 - `DeviceId` 是由应用生成并持久化到 DataStore 的随机 UUID：
   - 生成一次后跨登录/登出保留（`clearSession` 清除 serverUrl/serverName/serverId/sessionId/userId/userName/accessToken，不清 `device_id`）。
   - 首次安装/首次请求时生成，不能使用 `ANDROID_ID` 或硬件标识。
@@ -202,6 +203,7 @@ com.neko.tv
   - `EmbyBaseUrlInterceptor` 只重写 host 为 `emby.invalid` 的请求：用快照中的 `serverUrl` 替换 scheme/host/port，并拼接服务器可能带有的 base path（如 `/emby`）；保留请求路径与查询参数。
   - 带绝对 `@Url` 的登录前公共接口请求不经过重写（原样发送）。
   - 快照没有有效 `serverUrl` 而请求命中占位 host 时抛 `IOException`。
+  - Coil 图片请求使用 `NetworkModule.buildImageHttpClient(okHttpClient)` 派生的独立 Dispatcher 客户端；不再安装阻塞式图片并发拦截器。
 - 超时：`NetworkTimeouts` 可配置；默认 **connect 10s、read 20s、write 20s**，在 `NetworkModule.provideOkHttpClient` 中应用到共享 `OkHttpClient`。后续设置页可替换 Hilt 提供的 `NetworkTimeouts`，无需改拦截器/客户端构造代码。
 
 ### 6.3 日志与敏感信息
@@ -212,8 +214,8 @@ com.neko.tv
   - `DiagnosticLog` 维护有界线程安全内存环形缓冲（默认 1200 条，单条最长 2000 字符，溢出丢弃最旧并记录 `droppedCount`）。所有构建都会写入缓冲以支持用户显式“导出日志”，但 logcat 输出仅 `BuildConfig.DEBUG` 生效（release 不写 logcat）。
   - 写入时先经 `LogRedactor.sanitizeText` 脱敏并折叠换行；Throwable 只保留类名，不保存 message/stacktrace（可能含 URL/凭据）。
   - `LogRedactor.sanitizeText` 在写入与导出时各执行一次（纵深防御）：脱敏 `Authorization`/`X-Emby-Token`/`X-Emby-Authorization`/`Proxy-Authorization` 头、Emby `Token="..."`、JSON `pw/password/token/access_token` 字段、`token=/pw=/api_key=/...` 键值参数（含带引号形式）与 URL user-info。
-  - 导出仅由用户在设置页显式触发：`DiagnosticLogFormatter` 生成带应用版本、Android 版本/API、设备型号、DeviceId、当前 serverUrl、条目数/丢弃数的 UTF-8 文本文件（`embytv-log-<时间戳>.txt`）。Android 10+ 通过 MediaStore 写入公共 `Download/EmbyTV/`（无需存储权限）；Android 8/9 写入应用专属外部 Downloads 目录。
-  - **崩溃自动保存日志**：`EmbyTvApplication.onCreate` 在 Hilt 注入完成后立即通过 `AndroidCrashLogging.install` 安装 `CrashUncaughtExceptionHandler`（`CrashLogSaver.install` 幂等，仅包装一次当前默认 handler，不替换 Android 原有崩溃流程，保存失败绝不影响原崩溃）。崩溃时同步写入用户可访问目录 `Download/EmbyTV/embytv-crash-<时间戳>.txt`（Android 10+ 经 MediaStore 写入公共 Downloads，`MediaStoreCrashLogStore`，无存储权限；Android 8/9 写入应用专属外部 Downloads 的 `crash_logs/` 目录；写入失败时回退应用私有 `files/crash_logs/`，`FallbackCrashLogSink`；最多保留最近 5 份，`FileOutputStream` + `fd.sync()`），内容包括应用版本、Android 版本/API、设备型号、DeviceId（仅用不阻塞的 `SessionSnapshotProvider.peekSnapshot()`，崩溃路径绝不等 DataStore）、当前 serverUrl、线程名、`throwable.stackTraceToString()` 的逐行脱敏栈（单行 ≤400 字符、最多 160 行）以及 `DiagnosticLog.snapshot()`；栈与日志再次经 `LogRedactor.sanitizeText` 脱敏，禁止出现 token/密码/Authorization。用户显式“导出日志”时 `AndroidLogExporter` 通过 `appendLatestCrashLog` 在导出文件末尾追加 `---- Last Crash (<文件名>) ----` 段（再次脱敏），无崩溃日志时输出保持不变。
+  - 导出仅由用户在设置页显式触发：`DiagnosticLogFormatter` 生成带应用版本、Android 版本/API、设备型号、脱敏 DeviceId（前 4 位…后 4 位，短值统一 `****`）、脱敏 serverUrl（仅保留 `scheme://<redacted-host>[:非默认端口]`）、条目数/丢弃数的 UTF-8 文本文件（`embytv-log-<时间戳>.txt`）。Android 10+ 通过 MediaStore 写入公共 `Download/EmbyTV/`（无需存储权限）；Android 8/9 写入应用专属外部 Downloads 目录。
+  - **崩溃自动保存日志**：`EmbyTvApplication.onCreate` 在 Hilt 注入完成后立即通过 `AndroidCrashLogging.install` 安装 `CrashUncaughtExceptionHandler`（`CrashLogSaver.install` 幂等，仅包装一次当前默认 handler，不替换 Android 原有崩溃流程，保存失败绝不影响原崩溃）。崩溃时同步写入用户可访问目录 `Download/EmbyTV/embytv-crash-<时间戳>.txt`（Android 10+ 经 MediaStore 写入公共 Downloads，`MediaStoreCrashLogStore`，无存储权限；Android 8/9 写入应用专属外部 Downloads 的 `crash_logs/` 目录；写入失败时回退应用私有 `files/crash_logs/`，`FallbackCrashLogSink`；最多保留最近 5 份，`FileOutputStream` + `fd.sync()`），内容包括应用版本、Android 版本/API、设备型号、脱敏 DeviceId（仅用不阻塞的 `SessionSnapshotProvider.peekSnapshot()`，崩溃路径绝不等 DataStore）、脱敏 serverUrl、线程名、`throwable.stackTraceToString()` 的逐行脱敏栈（单行 ≤400 字符、最多 160 行）以及 `DiagnosticLog.snapshot()`；栈与日志再次经 `LogRedactor.sanitizeText` 脱敏，禁止出现 token/密码/Authorization。用户显式“导出日志”时 `AndroidLogExporter` 通过 `appendLatestCrashLog` 在导出文件末尾追加 `---- Last Crash (<文件名>) ----` 段（再次脱敏），无崩溃日志时输出保持不变。
 - 网络日志拦截器 `EmbyNetworkLoggingInterceptor`：
   - 只记录：HTTP 方法、脱敏后的 URL（`LogRedactor.redactUrl`）、响应码/`IO_FAILURE`、异常类名、耗时（ms）；绝不记录请求/响应头或 body。记录进入 `DiagnosticLog` 缓冲（debug 同时镜像 logcat，release 不写 logcat）。
   - URL 脱敏由 `LogRedactor.redactUrl` 完成：对 `token`、`api_key`、`apikey`、`access_token`、`password`、`pw`、`X-Emby-Token` 等敏感查询参数值替换为 `REDACTED`，保留 `tag`、`maxWidth` 等无害参数。
@@ -254,7 +256,7 @@ com.neko.tv
   - `tag` 缺失、为 null 或空白时**省略整个 `tag` 参数**；有 tag 时查询参数顺序为 `tag` 在前、`maxWidth` 在后。
   - 正确保留 `serverUrl` 的 base path（如 `https://host/emby`）并做 URL 编码；非法 URL / 空 itemId（或空 userId）/ 非正宽度抛 `IllegalArgumentException`。
 - Coil `ImageLoader` 在 `NetworkModule.provideImageLoader` 中配置：
-  - `OkHttpNetworkFetcherFactory(callFactory = okHttpClient)` 复用同一个单例 `OkHttpClient`（共享连接池并自动带 Emby 认证头）。
+  - `OkHttpNetworkFetcherFactory(callFactory = buildImageHttpClient(okHttpClient))`：从单例 `OkHttpClient` 派生图片客户端，共享连接池与拦截器（Emby 图片主机仍自动带鉴权头，第三方图片主机不带凭据），并用独立 `Dispatcher(maxRequests=4, maxRequestsPerHost=4)` 限流，**禁止**在 OkHttp 拦截器内 `runBlocking` 等待协程信号量。`NetworkModule.MAX_CONCURRENT_IMAGE_REQUESTS = 4`。
   - 内存缓存 `MemoryCache.Builder().maxSizePercent(context, 0.15f)`（可用内存约 15%）。
   - 磁盘缓存 `DiskCache` 位于 `context.cacheDir/emby_image_cache`，`maxSizeBytes = 128 MiB`（满足 ≥100MB 要求，`NetworkModule.IMAGE_DISK_CACHE_BYTES`）。
   - `crossfade(true)`。
@@ -385,7 +387,7 @@ com.neko.tv
   - `splitPortFromAddress`：失焦/回填时把地址尾部 `:port` 拆到端口字段；IPv6 仅支持 `[::1]:8096` 括号形式，裸 `host:port` 不误拆 IPv6。
   - `splitPortFromPastedValue`：粘贴即时拆分，仅当输入带协议（`http(s)://`）且以数字端口结尾；逐字输入不拆，避免打断输入。
   - `sanitizePortInput`：端口字段只保留数字、最多 5 位。
-  - `compose(address, port)`：端口字段非空时优先，为空回退地址内嵌端口，再回退 `DEFAULT_PORT=8096`；保留地址中的 scheme（http/https）；端口非法/地址缺失返回错误，**绝不发起网络请求**。
+  - `compose(address, port)`：端口字段非空时优先，为空回退地址内嵌端口，再回退方案默认端口（`defaultPortFor`：https 443，其余 8096）；保留地址中的 scheme（http/https）；端口非法/地址缺失返回错误，**绝不发起网络请求**。已保存服务器回填时，无显式端口的规范化 URL 按 `savedServerDefaultPortFor` 还原 scheme 默认端口（http 80 / https 443），避免 https 反向代理被强制改成 8096。
 - 连接（`SERVER` 步骤点"连接"）：`compose` 校验通过 → `SessionManager.connectServer` 规范化地址 → 若与已记录/已保存服务器地址不同，先清除旧会话与 `TtlCache` 全清 → 调用 `GET {serverUrl}/System/Info/Public`。
   - 连接中按钮文案"连接中…"、busy 时 `onClick=null`（按钮仍可聚焦，不得 `enabled=false`），逻辑层同时有进行中原子锁，重复按 OK 不得发第二个探测请求。
   - 成功展示服务器名称与版本并进入 `USERS`；结果在 `TtlCache` 内存缓存 120 秒（key `server:public:{url}`）；缓存命中不再请求。切换服务器清空缓存。
@@ -441,9 +443,9 @@ com.neko.tv
   - `core/network/cache/TtlCacheTest.kt`：TTL、LRU 容量、精确单 key 与前缀失效、并发安全。
   - `core/network/EmbyImageUrlBuilderTest.kt`：主图 350 / 背景 1280 / 头像 300、省略 tag、自定义宽度、base path、非法参数。
   - `core/network/EmbyNetworkContractTest.kt`：Authorization 格式、URL 解析、日志脱敏、超时默认值、全局 TTL 常量。
-  - `core/network/EmbyNetworkStackTest.kt`：MockWebServer + 真实拦截器/Retrofit 栈验证未登录/已登录/登出/切换服务器与重新登录时无需重建客户端即可动态生效，以及缺失 DeviceId 仅生成一次。
+  - `core/network/EmbyNetworkStackTest.kt`：MockWebServer + 真实拦截器/Retrofit 栈验证未登录/已登录/登出/切换服务器与重新登录时无需重建客户端即可动态生效，缺失 DeviceId 仅生成一次；已登录第三方 origin 请求不携带 `Authorization`/`X-Emby-Token`；图片客户端由 `buildImageHttpClient` 派生并限制 ≤4 并发且 Emby 图片仍带鉴权头。
   - `core/auth/ServerUrlNormalizerTest.kt`：协议补全、尾部斜杠、IP:8096、https 域名、base path、快捷 `:8096` 与非法地址。
-  - `core/auth/ServerAddressPortParserTest.kt`：粘贴/失焦拆分 `host:port`、IPv6 括号、端口净化（5 位数字）、compose 端口优先级（端口字段 > 地址内嵌 > 8096）、https 保留、非法端口/缺地址不发请求。
+  - `core/auth/ServerAddressPortParserTest.kt`：粘贴/失焦拆分 `host:port`、IPv6 括号、端口净化（5 位数字）、compose 端口优先级（端口字段 > 地址内嵌 > 方案默认端口 http 8096 / https 443）、https 保留、已保存服务器默认端口还原、非法端口/缺地址不发请求。
   - `core/auth/SessionManagerTest.kt`：MockWebServer 上 3 次并发/连续登录仅 1 次 POST、公开信息 120s 缓存、冷启动 401 清理并关闭自动登录、断网错误页手动重试、登出失败也清会话与缓存（保留已保存服务器）、切换服务器清会话与缓存。
   - `core/auth/AuthRepositoryErrorMappingTest.kt`：用假 `EmbyApi` 覆盖探测/公开用户/登录/校验的超时、不可达、非 Emby、401、5xx、序列化与缺失字段错误分类，并确认失败不写缓存、登录请求字段精确。
   - `feature/login/LoginViewModelTest.kt`：连接进行中连点仅 1 次探测、非法端口/缺地址零请求、保存服务器点击拆分端口并连接、登录进行中连点仅 1 次 POST、`HasPassword=false` 直接空密码登录、PASSWORD 步骤 SUCCESS 过渡（密码先清空、Authenticated 后发布）、逐级返回与 `SERVER` 步骤 Toast、同一 loginEpoch 配置变化保留输入而 epoch 变化重置回 `SERVER`、`autoLogin=false` 仅内存会话不落盘、自动登录开关本地切换 + Toast、初始焦点纯函数 `loginInitialFocus` 稳定性。
@@ -531,7 +533,7 @@ com.neko.tv
 - **上一集/下一集**：`playPreviousEpisode()`/`playNextEpisode()` 从已缓存剧集列表解析相邻集并走既有切集流程（一次真实切集一次 `PlaybackInfo`/`Playing`/旧集 `Stopped` 仅一次）；播放器面板提供入口并响应 `KEYCODE_MEDIA_PREVIOUS/NEXT`。
 - **按剧集/影片记忆播放偏好**：`core/player/PlaybackPreferences.kt`（独立 DataStore `emby_playback_preferences`，按 `userId|serverUrl|series:{seriesId}` 或 `item:{itemId}` 存储）保存音轨 Emby 索引、字幕选择（含明确关闭）、倍速、画面比例/缩放/FIT-ZOOM、分辨率/硬解/缓冲/mpv tone mapping/缩放算法/声道/直通/夜间压缩；起播与同剧集切集时合并到当前会话 `settingsCache` 并在引擎创建前应用（音轨/字幕通过 pending 映射，0 新增 `PlaybackInfo`），用户在播放器修改时原子保存；退出/设置重置/登出不清除该文件。不含音量/延迟等临时调节，不写回全局 `SettingsStore`。
 - **长按快进/快退（播放器 HUD 进度条焦点）**：短按左右仍触发 ±`seekStepMs`（500ms 防抖，0 PlaybackInfo）；长按右键 350ms 后进入 2× 快进保持（保存当前倍速、仅临时设置 2.0×，松开恢复原速且不写入偏好）；长按左键每 180ms 通过本地 seek 预览累计回退，松开后由既有 debounce 提交单次本地 seek；长按期间不触发普通短按 seek，切换面板/错误/下一集/对话框/退出时取消并恢复速度。
-- **在线字幕搜索与下载（OpenSubtitles REST v1）**：`core/subtitles/`（`SubtitleConfig` 独立 DataStore `emby_subtitles_config` 存 `opensubtitles_api_key`，亦支持 BuildConfig `OPENSUBTITLES_API_KEY`；`OpenSubtitlesRepository` 使用独立 OkHttp 栈，无 Emby 拦截器/日志/URL Key，`Api-Key`/`User-Agent` 头；`/subtitles` 搜索并解析语言/格式/下载数/发行名，`/download` 取链接下载到 `cacheDir/subtitles`，限制 10MB 并清洗文件名）；设置页 `账户 → 元数据与评分` 新增 `sources/opensubtitles_key`（`ApiKeyKind.OPENSUBTITLES`，掩码编辑/清空/不回显 Key）。播放器字幕面板新增 `sub:online` 行打开 `PlayerSubtitleSearchDialog`（`TvTextField` 查询、语言筛选循环、搜索/结果列表/下载状态/错误本地化、D-pad 可聚焦）。下载成功后 `PlaybackController.addExternalSubtitle` 仅本地把 `file://` 外挂流加入当前 plan：mpv `sub-add <path>` + `track-list/count` 重读，Media3 重建本地 MediaItem（`DefaultDataSource` 支持 `file://`）并从当前位置恢复，Media3 拒绝 ASS/SSA（提示切 mpv）；0 新增 `PlaybackInfo`/`Playing`/`Stopped`；本地下载字幕不写入剧集/影片偏好索引。
+- **在线字幕搜索与下载（OpenSubtitles REST v1）**：`core/subtitles/`（`SubtitleConfig` 独立 DataStore `emby_subtitles_config` 存 `opensubtitles_api_key`，亦支持 BuildConfig `OPENSUBTITLES_API_KEY`；`OpenSubtitlesRepository` 使用独立 OkHttp 栈，无 Emby 拦截器/日志/URL Key，`Api-Key`/`User-Agent` 头；`/subtitles` 搜索并解析语言/格式/下载数/发行名，`/download` 取链接下载到 `cacheDir/subtitles`，限制 10MB 并清洗文件名；下载响应 `link` 必须与 `baseUrl` 同 scheme/端口且同域（`isAllowedDownloadUrl`/`isAllowedDownloadHost`，主域仅限同后缀子域，localhost/IP 仅限完全相等），不可信链接直接失败不发请求；下载客户端网络拦截器逐跳复检重定向目标，不可信目标剥离 `Api-Key`；`MpvPlayerEngine.addExternalSubtitle` 仅在文件已加载（`subtitleAddReady`）时返回成功，避免加载前误报 APPLIED）；设置页 `账户 → 元数据与评分` 新增 `sources/opensubtitles_key`（`ApiKeyKind.OPENSUBTITLES`，掩码编辑/清空/不回显 Key）。播放器字幕面板新增 `sub:online` 行打开 `PlayerSubtitleSearchDialog`（`TvTextField` 查询、语言筛选循环、搜索/结果列表/下载状态/错误本地化、D-pad 可聚焦）。下载成功后 `PlaybackController.addExternalSubtitle` 仅本地把 `file://` 外挂流加入当前 plan：mpv `sub-add <path>` + `track-list/count` 重读，Media3 重建本地 MediaItem（`DefaultDataSource` 支持 `file://`）并从当前位置恢复，Media3 拒绝 ASS/SSA（提示切 mpv）；0 新增 `PlaybackInfo`/`Playing`/`Stopped`；本地下载字幕不写入剧集/影片偏好索引。
 - **真实统计**：`PlayerEngineState` 追加真实 `videoWidth/videoHeight/videoCodec/audioCodec`（Media3 从 `videoFormat/audioFormat`，mpv 从 `width/height/video-codec/audio-codec`）；播放信息浮层只展示真实可获得字段，不伪造分辨率/HDR/码率。
 - **选集与自动连播**：
   - 剧集条目元数据（SeriesId/章节）播放时仅查一次并走 `DetailRepository` 60s TtlCache；跨季剧集列表 `GET Shows/{seriesId}/Episodes?userId={userId}&Fields=Overview,RunTimeTicks` 按 `seriesId` 60s 缓存，每个 series 每会话最多请求一次，菜单重复打开不发请求。

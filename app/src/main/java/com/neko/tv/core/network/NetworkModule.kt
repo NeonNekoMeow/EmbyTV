@@ -17,6 +17,7 @@ import dagger.hilt.components.SingletonComponent
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -26,8 +27,9 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 /**
  * Single Hilt module wiring OkHttp, Retrofit, EmbyApi and Coil.
  *
- * Coil's [ImageLoader] is built from the exact same singleton [OkHttpClient] used by the API,
- * so image requests automatically receive Emby auth headers and share the connection pool.
+ * Coil's [ImageLoader] derives its client from the singleton [OkHttpClient], so image requests
+ * share the connection pool and interceptors (Emby auth is host-scoped) while a dedicated
+ * Dispatcher caps image concurrency at [MAX_CONCURRENT_IMAGE_REQUESTS].
  * Caches are bounded: memory cache uses ~15% of available app memory, disk cache is 128 MiB.
  */
 @Module
@@ -38,6 +40,9 @@ object NetworkModule {
 
     /** 128 MiB, above the 100 MB minimum required for artwork. */
     internal const val IMAGE_DISK_CACHE_BYTES: Long = 128L * 1024L * 1024L
+
+    /** Maximum concurrent Coil image requests, enforced by the image client's Dispatcher. */
+    internal const val MAX_CONCURRENT_IMAGE_REQUESTS: Int = 4
 
     @Provides
     @Singleton
@@ -67,7 +72,6 @@ object NetworkModule {
         baseUrlInterceptor: EmbyBaseUrlInterceptor,
         authInterceptor: EmbyAuthInterceptor,
         loggingInterceptor: EmbyNetworkLoggingInterceptor,
-        limiter: NetworkRequestLimiter,
     ): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(timeouts.connectSeconds, TimeUnit.SECONDS)
         .readTimeout(timeouts.readSeconds, TimeUnit.SECONDS)
@@ -78,9 +82,22 @@ object NetworkModule {
         .addInterceptor(baseUrlInterceptor)
         .addInterceptor(authInterceptor)
         .addInterceptor(loggingInterceptor)
-        // Coil image calls reuse this client; gate /Images/ requests with the global Semaphore(4).
-        .addInterceptor(EmbyImageConcurrencyInterceptor(limiter))
         .build()
+
+    /**
+     * Coil image client: shares the singleton connection pool and interceptors (so Emby image
+     * hosts still get auth headers, scoped by [EmbyAuthInterceptor]) while a dedicated Dispatcher
+     * caps concurrent image requests without blocking OkHttp worker threads.
+     */
+    internal fun buildImageHttpClient(sharedClient: OkHttpClient): OkHttpClient =
+        sharedClient.newBuilder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = MAX_CONCURRENT_IMAGE_REQUESTS
+                    maxRequestsPerHost = MAX_CONCURRENT_IMAGE_REQUESTS
+                },
+            )
+            .build()
 
     @Provides
     @Singleton
@@ -154,7 +171,7 @@ object NetworkModule {
         okHttpClient: OkHttpClient,
     ): ImageLoader = ImageLoader.Builder(context)
         .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = okHttpClient))
+            add(OkHttpNetworkFetcherFactory(callFactory = buildImageHttpClient(okHttpClient)))
         }
         .memoryCache {
             MemoryCache.Builder()

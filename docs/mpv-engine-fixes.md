@@ -73,6 +73,7 @@
   - 选中轨完全由 mpv `aid`/`sid` 属性与映射匹配，无匹配或 `no` 时 `selectedAudioTrack/selectedSubtitleTrack = null`，不回落第一轨（关闭字幕 UI 不会勾选第一轨）。
   - 默认轨应用不再以 `audioTracks.isNotEmpty()` 为条件：无音轨文件仍应用默认字幕；`defaultTracksApplied` 在外挂字幕加入前不锁定，`track-list/count` 变化（sub-add 完成）后重新应用 pending 默认音轨/字幕；pending 目标尚未映射时保持不动，绝不强制 `sid=no`；显式 pending 为空（关闭字幕/无默认）才设 `sid=no`。
 - 外挂字幕 `sub-add <url> auto` 仍在 FILE_LOADED 后发出，命令失败仅记录 index+rc，不记录 URL；随后依赖 `track-list/count` 变化加入映射。
+- `addExternalSubtitle` 仅在 `subtitleAddReady == true`（FILE_LOADED 后置位，prepare/END_FILE/failLoad/shutdown/release 清零）时返回 `true`；加载前/结束后返回 `false`，避免上层把未执行的 `sub-add` 误判为 `APPLIED`。
 
 ## 8. 音频焦点与前后台
 
@@ -95,7 +96,7 @@
 新增/更新 JVM 单测（不加载 native，fake `MpvBridge` + direct Executor + manual Scheduler）：
 - `MpvEngineSupportTest`：header 格式化（逗号/反斜杠/特殊字符/无 token）、gpu-next init 选项与旧值迁移、hwdec/gpu-api/tone-mapping/scale fallback、缓冲策略、日志分类与脱敏。
 - `MpvTrackMapperTest`：查询串剥离与 percent 解码 basename、相似多轨匹配、外挂 srt/ass 区分、无默认时不回落第一轨。
-- `MpvPlayerEngineTest`：鉴权 pre-init/runtime 成功与失败、vo/init 失败、初始化 fallback、暂停态 prepare/play/pause、代次状态机（旧 END_FILE/PLAYBACK_RESTART 忽略、EOF/失败区分、suppress 移除）、加载超时与重试、vo mismatch/vo 超时、paused-for-cache/core-idle/ended 缓冲、SHUTDOWN、日志分类到原因、默认字幕无音轨/外挂延迟应用、关闭字幕 null、release 前后行为、bridge 创建 Error 转错误、串行执行器不阻塞调用线程。
+- `MpvPlayerEngineTest`：鉴权 pre-init/runtime 成功与失败、vo/init 失败、初始化 fallback、暂停态 prepare/play/pause、代次状态机（旧 END_FILE/PLAYBACK_RESTART 忽略、EOF/失败区分、suppress 移除）、加载超时与重试、vo mismatch/vo 超时、paused-for-cache/core-idle/ended 缓冲、SHUTDOWN、日志分类到原因、默认字幕无音轨/外挂延迟应用、关闭字幕 null、加载前 `addExternalSubtitle` 返回 false / FILE_LOADED 后成功、release 前后行为、bridge 创建 Error 转错误、串行执行器不阻塞调用线程。
 - 既有 `PlaybackProtectionTest`、`PlaybackEnhancementsTest`、`PlayerAutoHideTest`、`DeviceProfilesTest`、`EnginePlaybackConfigTest` 保持通过。
 
 **仍需真机/模拟器验证（本地未执行）**：

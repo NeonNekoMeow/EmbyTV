@@ -35,15 +35,15 @@ Neko 是一个面向 **Android TV / 电视盒子** 的 Emby 原生客户端，�
 - **双内核**：Media3（ExoPlayer）与 mpv（`vo=gpu-next` + libass）；`AUTO` 模式下 Media3 失败会在本地单次切换到 mpv。
 - 独立全屏 `PlayerActivity`，支持遥控器 D-pad / OK / BACK / `MEDIA_PLAY_PAUSE` / 上一集下一集媒体键。
 - **播放保护**：
-  - 每个播放会话只请求一次 `PlaybackInfo`；DirectPlay 失败不再自动请求服务端转码，直接进入错误态（可手动重试或切换内核）。
+  - DirectPlay 播放会话只请求一次 `PlaybackInfo`；DirectPlay 失败不再自动请求服务端转码，直接进入错误态（可手动重试或切换内核）。转码会话切换音轨/外挂字幕时按协议最多重载一次 `PlaybackInfo`。
   - 进度上报单一 10 秒串行循环，`Stopped` 每个会话仅发送一次；切后台暂停并上报一次进度。
   - 500ms seek 防抖，快速连按不产生额外 `PlaybackInfo`。
-- **本地实时调节（零新增网络请求）**：
+- **本地实时调节（DirectPlay 零新增网络请求）**：
   - 字幕延迟、字号、位置、样式，以及 mpv 的 ASS 样式覆盖。
   - 音量、静音、mpv 音频延迟。
   - 10 档倍速（0.25×–4.0×）、画面比例（自动 / 16:9 / 4:3 / 原始）、FIT/ZOOM 与缩放。
 - **本地播放版本切换**：仅在同一次 `PlaybackInfo` 返回的可直放版本间切换，不触发服务端转码，保留播放位置与轨道选择。
-- **在线字幕搜索与下载**：播放器字幕面板可搜索 OpenSubtitles 字幕并下载到本地，mpv 支持 ASS/SSA、Media3 支持 SRT/VTT；需在设置中配置 OpenSubtitles API Key。
+- **在线字幕搜索与下载**：播放器字幕面板可搜索 OpenSubtitles 字幕并下载到本地（下载链接仅允许与 API 同源/同域的 https 主机，重定向逐跳校验并收紧 `Api-Key` 转发），mpv 支持 ASS/SSA、Media3 支持 SRT/VTT；需在设置中配置 OpenSubtitles API Key。
 - **剧集/影片偏好记忆**：按剧集或影片记住音轨、字幕、倍速与画质/画面偏好，下次起播与同剧集切集自动恢复。
 - **长按快进/快退**：播放器进度条焦点下长按右键临时 2× 播放、松开恢复原速；长按左键连续回退预览，松开后单次本地 seek。
 - **本地画质与解码**：硬解/自动/软解、Media3 分辨率上限、缓冲策略、mpv tone mapping / 缩放算法、音频声道、音频直通、夜间压缩。
@@ -55,7 +55,7 @@ Neko 是一个面向 **Android TV / 电视盒子** 的 Emby 原生客户端，�
 - 8 个分区：播放、视频、音频、字幕、界面、网络、账户、关于。
 - 设置通过 DataStore 持久化；播放类设置默认在下次起播生效，播放器内实时调节仅作用于当前会话。
 - 三态主题（深色 / 跟随系统 / 浅色；中性色、无蓝色强调）、动态效果开关、首页布局与隐藏已看、标题显示、屏保（纯黑 + 时钟）。
-- 诊断日志导出（自动脱敏 token/密码/Authorization）、崩溃日志保存到 `Download/EmbyTV/`、图片缓存清理。
+- 诊断日志导出（自动脱敏 token/密码/Authorization，并掩码导出头中的 DeviceId 与服务器主机）、崩溃日志保存到 `Download/EmbyTV/`、图片缓存清理。
 - 网络测试（真实延迟）、清除观看历史、退出当前账号。
 - **TMDB / MDBList API Key 输入**（仅用于详情页元数据与评分）。
 
@@ -99,7 +99,7 @@ adb install -r app-release.apk
 
 - TMDB v3 Key 通过 `api_key` 查询参数传递；v4 JWT 仅通过 `Authorization: Bearer` 传递。
 - MDBList Key 仅通过官方 `apikey` 查询参数传递。
-- OpenSubtitles Key 仅通过 `Api-Key` 请求头发送给 OpenSubtitles REST API，不进入 URL 或日志。
+- OpenSubtitles Key 仅通过 `Api-Key` 请求头发送给 OpenSubtitles REST API，不进入 URL 或日志；下载响应链接只允许与 API 基地址同源（相同 scheme/端口与同域/子域），跨域重定向不会携带 `Api-Key`。
 - TMDB 与 MDBList 使用独立 OkHttp/Retrofit 客户端，不会携带 Emby 令牌，也不记录 Key 或完整 URL。
 - 保存新 Key 后会清理对应 `tmdb:` / `mdblist:` 缓存，不影响正在播放的会话。
 
@@ -114,7 +114,7 @@ adb install -r app-release.apk
 | 网络 | Retrofit + OkHttp + kotlinx.serialization，共享 `Semaphore(4)` 并发限制 |
 | 缓存 | 有界线程安全 `TtlCache`（首页/详情/季集/TMDB/MDBList 等） |
 | 持久化 | DataStore Preferences（会话、设置、搜索历史、已保存服务器、API Key） |
-| 图片 | Coil 3（复用 OkHttp 单例，内存/磁盘缓存，图片 URL 强制 `maxWidth`） |
+| 图片 | Coil 3（复用 OkHttp 连接池与拦截器，独立 Dispatcher 限流 4 并发，内存/磁盘缓存，图片 URL 强制 `maxWidth`；第三方图片主机不携带 Emby 凭据） |
 | 播放内核 | Media3 1.8.0（ExoPlayer）、libmpv `dev.jdtech.mpv:libmpv:1.0.0` |
 | 字体与图标 | HarmonyOS Sans SC；Lucide 线性图标 + Phosphor Bold 播放图标（本地路径，无运行时下载） |
 | 构建 | AGP 8.13.2、Gradle、JVM 17、`minSdk 26` / `compileSdk 36` / `targetSdk 36` |

@@ -11,6 +11,7 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -23,6 +24,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -111,6 +113,20 @@ class OpenSubtitlesRepository(
     private val maxSubtitleBytes: Long = DEFAULT_MAX_SUBTITLE_BYTES,
 ) : SubtitleRepository {
 
+    private val guardedDownloadClient: OkHttpClient by lazy {
+        downloadClient.newBuilder()
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                // Redirects are re-checked per hop: an untrusted target never receives the key.
+                if (isAllowedDownloadUrl(request.url, baseUrl)) {
+                    chain.proceed(request)
+                } else {
+                    chain.proceed(request.newBuilder().removeHeader(API_KEY_HEADER).build())
+                }
+            }
+            .build()
+    }
+
     override suspend fun isConfigured(): Boolean = keyProvider.apiKey().trim().isNotEmpty()
 
     override suspend fun search(
@@ -167,6 +183,10 @@ class OpenSubtitlesRepository(
         }.getOrElse { return SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE) }
         val link = parsed.link?.trim().orEmpty()
         if (link.isEmpty()) return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
+        val parsedLink = link.toHttpUrlOrNull()
+        if (parsedLink == null || !isAllowedDownloadUrl(parsedLink, baseUrl)) {
+            return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
+        }
 
         return withContext(Dispatchers.IO) {
             try {
@@ -196,12 +216,12 @@ class OpenSubtitlesRepository(
     ): SubtitleResult<DownloadedSubtitle> {
         val downloadRequest = Request.Builder()
             .url(link)
-            .header("Api-Key", key)
+            .header(API_KEY_HEADER, key)
             .header("User-Agent", userAgent)
             .header("Accept", "*/*")
             .get()
             .build()
-        downloadClient.newCall(downloadRequest).execute().use { response ->
+        guardedDownloadClient.newCall(downloadRequest).execute().use { response ->
             if (!response.isSuccessful) {
                 return SubtitleResult.Failure(
                     errorForCode(response.code, fallback = SubtitleError.DOWNLOAD_FAILED),
@@ -372,6 +392,7 @@ class OpenSubtitlesRepository(
     )
 
     companion object {
+        private const val API_KEY_HEADER = "Api-Key"
         val DEFAULT_BASE_URL: HttpUrl = "https://api.opensubtitles.com/api/v1/".toHttpUrl()
         const val DEFAULT_MAX_SUBTITLE_BYTES: Long = 10L * 1024L * 1024L
         val DEFAULT_JSON: Json = Json {
@@ -380,6 +401,31 @@ class OpenSubtitlesRepository(
             isLenient = true
         }
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * A download link is trusted only when it uses the same scheme/port/host family as the
+         * configured API base URL. OpenSubtitles returns links on sibling subdomains such as
+         * `dl.opensubtitles.com`; subdomain matching is limited to the base host's registrable
+         * suffix, while localhost/IP hosts require an exact match.
+         */
+        internal fun isAllowedDownloadUrl(url: HttpUrl, baseUrl: HttpUrl): Boolean {
+            if (url.scheme != baseUrl.scheme) return false
+            if (url.port != baseUrl.port) return false
+            return isAllowedDownloadHost(url.host, baseUrl.host)
+        }
+
+        internal fun isAllowedDownloadHost(host: String, baseHost: String): Boolean {
+            val candidate = host.lowercase(Locale.ROOT)
+            val base = baseHost.lowercase(Locale.ROOT)
+            if (candidate == base) return true
+            if (base == "localhost" || base.contains(':') || base.all { it.isDigit() || it == '.' }) {
+                return false
+            }
+            val labels = base.split('.').filter { it.isNotEmpty() }
+            if (labels.size < 2) return false
+            val suffix = labels.takeLast(2).joinToString(".")
+            return candidate == suffix || candidate.endsWith(".$suffix")
+        }
 
         internal fun extensionOrFallback(fileName: String, fallback: String): String {
             val ext = fileName.substringAfterLast('.', "").lowercase()

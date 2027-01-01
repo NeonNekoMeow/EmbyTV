@@ -30,7 +30,6 @@
 | 详情页 : 返回 | 纯文本 | Lucide `ArrowLeft`（`arrow-left`） |
 | 详情页 : 播放 / 继续播放 | 纯文本 | Lucide `Play`（`play`） |
 | 详情页 : 标为已看 / 标为未看 | 纯文本 | Lucide `CircleCheck`（`circle-check`） / `Circle`（`circle`） |
-| 详情页 : 收藏 / 取消收藏 | 纯文本 | Lucide `Heart`（`heart`） / `HeartOff`（`heart-off`） |
 | 详情页错误 : 重试 / 状态图标 | 纯文本 / 无 | Lucide `RotateCcw` / `errorIconFor(...)` |
 | 媒体库 : 返回 | 纯文本 | Lucide `ArrowLeft` |
 | 媒体库 : 搜索 | 纯文本 | Lucide `Search` |
@@ -42,7 +41,6 @@
 | 搜索页 : 空结果 / 输入提示 | 纯文本 | Lucide `SearchX`（`search-x`） / `Search` |
 | 搜索页错误 : 重试 / 状态图标 | 纯文本 / 无 | Lucide `RotateCcw` / `errorIconFor(...)` |
 | 会话恢复错误 : 状态图标 / 重试 | 无 / 纯文本 | Lucide `errorIconFor(...)` / `RotateCcw` |
-| 播放器 : 跳过片头 | 纯文本 | Phosphor Bold `SkipForward` |
 | 播放器 : 快退 15s / 快进 15s | 纯文本 | Phosphor Bold `Rewind` / `FastForward` |
 | 播放器 : 播放 / 暂停 | 纯文本 | Phosphor Bold `Play` / `Pause` |
 | 播放器 : 切换内核 | 纯文本 | Phosphor Bold `GearSix` |

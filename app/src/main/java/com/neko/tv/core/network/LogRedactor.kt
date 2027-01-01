@@ -2,6 +2,7 @@ package com.neko.tv.core.network
 
 import java.util.Locale
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Redaction helpers for logs. Passwords and tokens must never be logged verbatim.
@@ -36,6 +37,25 @@ internal object LogRedactor {
         secret.isNullOrEmpty() -> "<empty>"
         secret.length <= 8 -> "****"
         else -> "${secret.take(4)}****"
+    }
+
+    /** Masks a device id for public export files while retaining a short correlation prefix/suffix. */
+    fun maskDeviceId(deviceId: String): String {
+        val trimmed = deviceId.trim()
+        return when {
+            trimmed.isEmpty() -> ""
+            trimmed.length <= 8 -> "****"
+            else -> "${trimmed.take(4)}…${trimmed.takeLast(4)}"
+        }
+    }
+
+    /** Keeps only scheme and (non-default) port of a server URL; host/path stay private. */
+    fun maskServerUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val parsed = trimmed.toHttpUrlOrNull() ?: return "<redacted>"
+        val portSuffix = if (parsed.port != parsed.defaultPort()) ":${parsed.port}" else ""
+        return "${parsed.scheme}://<redacted-host>$portSuffix"
     }
 
     /** Redacts credential-like query parameters from a URL before logging it. */

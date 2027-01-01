@@ -170,12 +170,28 @@ class EmbyNetworkStackTest {
     }
 
     @Test
-    fun imageRequests_shareSemaphoreFour_andKeepEmbyAuthHeaders() {
+    fun loggedInRequests_toThirdPartyOrigin_neverCarryEmbyCredentials() = runBlocking {
+        login(prefix = "/emby", token = "token-secret")
+        val thirdParty = MockWebServer()
+        thirdParty.start()
+        try {
+            thirdParty.enqueue(jsonResponse("""{"Id":"srv-x","ServerName":"Other","Version":"4.8.0.0"}"""))
+            api.getPublicSystemInfo(thirdParty.url("/System/Info/Public").toString())
+            val recorded = thirdParty.takeRequest()
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("X-Emby-Token"))
+        } finally {
+            thirdParty.shutdown()
+        }
+    }
+
+    @Test
+    fun imageRequests_areLimitedToFour_andKeepEmbyAuthHeaders() {
         val client = OkHttpClient.Builder()
             .addInterceptor(EmbyBaseUrlInterceptor(sessionProvider))
             .addInterceptor(EmbyAuthInterceptor(sessionProvider))
-            .addInterceptor(EmbyImageConcurrencyInterceptor(NetworkRequestLimiter()))
             .build()
+        val imageClient = NetworkModule.buildImageHttpClient(client)
         val active = AtomicInteger(0)
         val maxActive = AtomicInteger(0)
         val release = CountDownLatch(1)
@@ -193,34 +209,50 @@ class EmbyNetworkStackTest {
         }
         login(prefix = "/emby", token = "token-image")
 
-        val executor = Executors.newFixedThreadPool(8)
+        val completed = AtomicInteger(0)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<String>()
         try {
-            val futures = (1..8).map { index ->
-                executor.submit {
-                    val url = EmbyImageUrlBuilder.primary(
-                        serverUrl = server.url("/emby").toString(),
-                        itemId = "item-$index",
-                        imageTag = "tag-$index",
-                    )
-                    client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                        assertEquals(200, response.code)
-                    }
-                }
+            repeat(8) { index ->
+                val url = EmbyImageUrlBuilder.primary(
+                    serverUrl = server.url("/emby").toString(),
+                    itemId = "item-$index",
+                    imageTag = "tag-$index",
+                )
+                imageClient.newCall(Request.Builder().url(url).build()).enqueue(
+                    object : okhttp3.Callback {
+                        override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                            errors += e.javaClass.simpleName
+                            completed.incrementAndGet()
+                        }
+
+                        override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                            response.use { if (it.code != 200) errors += "HTTP ${it.code}" }
+                            completed.incrementAndGet()
+                        }
+                    },
+                )
             }
             val deadline = System.currentTimeMillis() + 5_000L
-            while (active.get() < NetworkRequestLimiter.MAX_CONCURRENT_REQUESTS &&
+            while (active.get() < NetworkModule.MAX_CONCURRENT_IMAGE_REQUESTS &&
                 System.currentTimeMillis() < deadline
             ) {
                 Thread.sleep(10L)
             }
-            assertEquals(NetworkRequestLimiter.MAX_CONCURRENT_REQUESTS, active.get())
-            release.countDown()
-            futures.forEach { it.get(10, TimeUnit.SECONDS) }
-
-            assertTrue(
+            assertEquals(NetworkModule.MAX_CONCURRENT_IMAGE_REQUESTS, active.get())
+            Thread.sleep(150L)
+            assertEquals(
                 "max concurrent image requests was ${maxActive.get()}, expected <= 4",
-                maxActive.get() <= NetworkRequestLimiter.MAX_CONCURRENT_REQUESTS,
+                NetworkModule.MAX_CONCURRENT_IMAGE_REQUESTS,
+                maxActive.get(),
             )
+            release.countDown()
+            val finishDeadline = System.currentTimeMillis() + 10_000L
+            while (completed.get() < 8 && System.currentTimeMillis() < finishDeadline) {
+                Thread.sleep(10L)
+            }
+            assertEquals(8, completed.get())
+            assertTrue("image request failures: ${errors.joinToString()}", errors.isEmpty())
+
             val first = server.takeRequest()
             assertEquals(
                 "MediaBrowser Client=\"EmbyTV\", Device=\"AndroidTV\", DeviceId=\"device-uuid-1234\", Version=\"0.1.0\", Token=\"token-image\"",
@@ -229,7 +261,6 @@ class EmbyNetworkStackTest {
             assertEquals("token-image", first.getHeader("X-Emby-Token"))
         } finally {
             release.countDown()
-            executor.shutdownNow()
         }
     }
 

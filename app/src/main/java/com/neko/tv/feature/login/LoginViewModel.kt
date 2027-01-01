@@ -207,7 +207,7 @@ class LoginViewModel @Inject constructor(
         if (state.isConnecting) return
         val split = ServerAddressPortParser.splitPortFromAddress(serverUrl)
         val address = split.address
-        val port = split.port ?: "8096"
+        val port = split.port ?: ServerAddressPortParser.savedServerDefaultPortFor(address)
         _uiState.update {
             it.copy(
                 serverAddress = address,
@@ -470,15 +470,15 @@ class LoginViewModel @Inject constructor(
     fun cancelBusyWork() {
         val state = _uiState.value
         if (state.isConnecting) {
+            // Let the cancelled coroutine's finally block release connectInFlight; resetting it
+            // here would race with a new connect started before the old job finishes.
             connectJob?.cancel()
             connectJob = null
-            connectInFlight.set(false)
             _uiState.update { it.copy(isConnecting = false) }
         }
         if (state.isLoggingIn) {
             loginJob?.cancel()
             loginJob = null
-            loginInFlight.set(false)
             _uiState.update { it.copy(isLoggingIn = false) }
         }
     }

@@ -94,6 +94,10 @@ class MpvPlayerEngine(
     private var pausedForCache = false
     private var lastLogErrorHint: PlayerEngineErrorReason? = null
 
+    /** Mirrors "file loaded and able to accept sub-add" for callers off the executor thread. */
+    @Volatile
+    private var subtitleAddReady: Boolean = false
+
     private var defaultTracksApplied = false
     private var lastMappedExternalSubCount = -1
 
@@ -240,6 +244,9 @@ class MpvPlayerEngine(
 
     override fun addExternalSubtitle(stream: PlaybackStream): Boolean {
         if (released.get()) return false
+        // Never report success before the native file is loaded: the posted worker would
+        // otherwise silently drop the request while the UI already treats it as applied.
+        if (!subtitleAddReady) return false
         post {
             currentPlan = currentPlan?.let { active ->
                 if (active.subtitleStreams.any { it.embyIndex == stream.embyIndex }) {
@@ -336,6 +343,7 @@ class MpvPlayerEngine(
         cancelTimeouts()
         currentPlan = plan
         phase = LoadPhase.LOADING
+        subtitleAddReady = false
         hasError = false
         ended = false
         eofReached = false
@@ -568,6 +576,7 @@ class MpvPlayerEngine(
         val b = bridge ?: return
         fileLoadedGeneration = gen
         phase = LoadPhase.LOADED
+        subtitleAddReady = true
         cancelLoadTimeout()
         DiagnosticLog.i(TAG, "FileLoaded gen=$gen")
 
@@ -630,6 +639,7 @@ class MpvPlayerEngine(
         cancelTimeouts()
         if (eof) {
             phase = LoadPhase.ENDED
+            subtitleAddReady = false
             ended = true
             eofReached = true
             pausedForCache = false
@@ -1109,6 +1119,7 @@ class MpvPlayerEngine(
         if (released.get() || gen != loadGeneration) return
         if (phase == LoadPhase.FAILED && hasError) return
         phase = LoadPhase.FAILED
+        subtitleAddReady = false
         hasError = true
         ended = false
         fileStartedGeneration = 0
@@ -1139,6 +1150,7 @@ class MpvPlayerEngine(
         fileLoadedGeneration = 0
         voValidatedGeneration = 0
         phase = LoadPhase.IDLE
+        subtitleAddReady = false
         _state.update {
             it.copy(isPlaying = false, isReady = false, isBuffering = false, ended = false)
         }
@@ -1149,6 +1161,7 @@ class MpvPlayerEngine(
         cancelTimeouts()
         loadGeneration += 1
         phase = LoadPhase.IDLE
+        subtitleAddReady = false
         hasError = false
         val b = bridge
         if (b != null) {

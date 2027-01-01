@@ -17,6 +17,8 @@ package com.neko.tv.core.auth
 object ServerAddressPortParser {
 
     const val DEFAULT_PORT: String = "8096"
+    const val DEFAULT_HTTPS_PORT: String = "443"
+    const val SCHEME_DEFAULT_HTTP_PORT: String = "80"
     const val MIN_PORT: Int = 1
     const val MAX_PORT: Int = 65_535
     const val MAX_PORT_LENGTH: Int = 5
@@ -78,10 +80,31 @@ object ServerAddressPortParser {
         rawPort.filter(Char::isDigit).take(MAX_PORT_LENGTH)
 
     /**
+     * Default port used when neither the port field nor the address carries one: `https` URLs
+     * (commonly reverse proxies on 443) default to 443, everything else to the Emby HTTP port
+     * 8096.
+     */
+    fun defaultPortFor(address: String): String =
+        if (schemeOf(address) == "https") DEFAULT_HTTPS_PORT else DEFAULT_PORT
+
+    /**
+     * Port to prefill when reconnecting a saved normalized server URL that has no explicit port.
+     * `ServerUrlNormalizer` strips only scheme-default ports (http 80 / https 443), so the scheme
+     * standard is the exact reverse mapping and keeps saved servers on their original port.
+     */
+    fun savedServerDefaultPortFor(address: String): String =
+        if (schemeOf(address) == "https") DEFAULT_HTTPS_PORT else SCHEME_DEFAULT_HTTP_PORT
+
+    private fun schemeOf(address: String): String {
+        val schemeMatch = SCHEME_PREFIX.find(address.trim())
+        return schemeMatch?.value?.lowercase()?.removeSuffix("://") ?: "http"
+    }
+
+    /**
      * Composes the final URL from both fields and validates the port. Returns [ComposeResult].
      * The port typed in the port field wins over any port still present in the address; when the
-     * port field is empty the address-embedded port applies, otherwise the 8096 default.
-     * Base paths and IPv6 bracket hosts are preserved.
+     * port field is empty the address-embedded port applies, otherwise the scheme default
+     * (https 443 / others 8096). Base paths and IPv6 bracket hosts are preserved.
      */
     fun compose(address: String, port: String): ComposeResult {
         val trimmedAddress = address.trim()
@@ -109,7 +132,7 @@ object ServerAddressPortParser {
         val effectivePort = when {
             normalizedPortText.isNotEmpty() -> normalizedPortText.toInt()
             parsed.port != null -> parsed.port.toIntOrNull()
-            else -> DEFAULT_PORT.toIntOrNull()
+            else -> defaultPortFor(trimmedAddress).toIntOrNull()
         }
         if (effectivePort == null || effectivePort < MIN_PORT || effectivePort > MAX_PORT) {
             return ComposeResult.InvalidPort

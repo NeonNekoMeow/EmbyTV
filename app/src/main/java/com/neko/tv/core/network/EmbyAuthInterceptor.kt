@@ -4,6 +4,8 @@ import com.neko.tv.core.datastore.SessionSnapshotProvider
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -58,6 +60,16 @@ class EmbyAuthInterceptor @Inject constructor(
             "Emby device id is unavailable after initialization"
         }
         val accessToken = snapshot.accessToken
+        val session = snapshot.session
+        if (session != null) {
+            // Once a session exists, Emby credentials and client identity are only ever sent to
+            // the active Emby server origin. Shared OkHttp users such as Coil may request
+            // third-party artwork (for example TMDB images) that must never receive the token.
+            val serverUrl = session.serverUrl.trim().toHttpUrlOrNull()
+            if (serverUrl == null || !matchesServerOrigin(request.url, serverUrl)) {
+                return baseBuilder.proceed(request)
+            }
+        }
 
         val requestBuilder = request.newBuilder()
             .header(
@@ -75,6 +87,11 @@ class EmbyAuthInterceptor @Inject constructor(
 
         return baseBuilder.proceed(requestBuilder.build())
     }
+
+    private fun matchesServerOrigin(requestUrl: HttpUrl, serverUrl: HttpUrl): Boolean =
+        requestUrl.scheme == serverUrl.scheme &&
+            requestUrl.host.equals(serverUrl.host, ignoreCase = true) &&
+            requestUrl.port == serverUrl.port
 
     private companion object {
         const val PROGRESS_REPORT_TIMEOUT_MILLIS: Int = 8_000

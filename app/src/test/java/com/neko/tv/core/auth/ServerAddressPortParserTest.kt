@@ -82,15 +82,23 @@ class ServerAddressPortParserTest {
     }
 
     @Test
-    fun compose_httpsSchemePreserved() {
+    fun compose_httpsSchemeWithoutPort_defaultsTo443() {
         val result = ServerAddressPortParser.compose(
             address = "https://emby.example.com",
             port = "",
         )
         assertEquals(
-            "https://emby.example.com:8096",
+            "https://emby.example.com",
             (result as ServerAddressPortParser.ComposeResult.Valid).normalizedUrl,
         )
+    }
+
+    @Test
+    fun savedServerDefaultPort_followsSchemeDefaultForNormalizedUrls() {
+        assertEquals("443", ServerAddressPortParser.savedServerDefaultPortFor("https://emby.example.com/emby"))
+        assertEquals("80", ServerAddressPortParser.savedServerDefaultPortFor("http://emby.example.com/emby"))
+        assertEquals("443", ServerAddressPortParser.defaultPortFor("https://emby.example.com/emby"))
+        assertEquals("8096", ServerAddressPortParser.defaultPortFor("emby.example.com/emby"))
     }
 
     @Test

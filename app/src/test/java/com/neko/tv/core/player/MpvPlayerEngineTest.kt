@@ -773,6 +773,35 @@ class MpvPlayerEngineTest {
     }
 
     @Test
+    fun addExternalSubtitle_beforeFileLoaded_returnsFalse_andOnlySucceedsWhenLoaded() {
+        val bridge = FakeMpvBridge()
+        val engine = newEngine(bridge)
+        val stream = PlaybackStream(
+            embyIndex = 9,
+            type = "Subtitle",
+            codec = "srt",
+            displayTitle = "Online Sub",
+            isExternal = true,
+            deliveryUrl = "https://emby.example.com/subs/9.srt",
+            format = "srt",
+        )
+
+        // Before prepare and during the loading phase, the request must fail honestly.
+        assertFalse(engine.addExternalSubtitle(stream))
+        engine.prepare(plan(), 0L)
+        assertFalse(engine.addExternalSubtitle(stream))
+        assertFalse(bridge.commands.any { it.firstOrNull() == "sub-add" })
+
+        engine.play()
+        bridge.emitEvent(MPV_START_FILE)
+        bridge.emitEvent(MPV_FILE_LOADED)
+        assertTrue(engine.addExternalSubtitle(stream))
+        assertTrue(bridge.commands.any { it.firstOrNull() == "sub-add" })
+        engine.release()
+        assertFalse(engine.addExternalSubtitle(stream))
+    }
+
+    @Test
     fun release_destroysNativeHandleBeforeInit_andIgnoresCallbacksAfterRelease() {
         val bridge = FakeMpvBridge()
         val engine = newEngine(bridge)

@@ -3,6 +3,7 @@ package com.neko.tv.core.subtitles
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -155,6 +156,63 @@ class SubtitleRepositoryTest {
         assertEquals("GET", get.method)
         assertEquals("/files/download.srt", get.requestUrl!!.encodedPath)
         assertEquals("test-key", get.getHeader("Api-Key"))
+    }
+
+    @Test
+    fun download_untrustedLinkHost_isRejectedWithoutAnyRequest() = runBlocking {
+        val other = MockWebServer()
+        other.start()
+        try {
+            other.enqueue(MockResponse().setResponseCode(200).setBody("subtitle"))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json")
+                    .setBody("""{"link":"${other.url("/files/download.srt")}","file_name":"movie.srt"}"""),
+            )
+            val result = repository().download(
+                SubtitleSearchResult(42, "movie.srt", "en", "srt"),
+            )
+            assertEquals(SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED), result)
+            assertEquals(1, server.requestCount)
+            assertEquals(0, other.requestCount)
+            assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
+        } finally {
+            other.shutdown()
+        }
+    }
+
+    @Test
+    fun downloadAllowedUrlPolicy_requiresSameSchemePortAndHostFamily() {
+        val base = "https://api.opensubtitles.com/api/v1/".toHttpUrl()
+        assertTrue(
+            OpenSubtitlesRepository.isAllowedDownloadUrl(
+                "https://dl.opensubtitles.com/download/1".toHttpUrl(),
+                base,
+            ),
+        )
+        assertTrue(
+            OpenSubtitlesRepository.isAllowedDownloadUrl(
+                "https://api.opensubtitles.com/download/1".toHttpUrl(),
+                base,
+            ),
+        )
+        assertFalse(
+            OpenSubtitlesRepository.isAllowedDownloadUrl(
+                "http://dl.opensubtitles.com/download/1".toHttpUrl(),
+                base,
+            ),
+        )
+        assertFalse(
+            OpenSubtitlesRepository.isAllowedDownloadUrl(
+                "https://open.subtitles.com.evil.example/download/1".toHttpUrl(),
+                base,
+            ),
+        )
+        assertFalse(
+            OpenSubtitlesRepository.isAllowedDownloadUrl(
+                "https://dl.opensubtitles.com:8443/download/1".toHttpUrl(),
+                base,
+            ),
+        )
     }
 
     @Test
