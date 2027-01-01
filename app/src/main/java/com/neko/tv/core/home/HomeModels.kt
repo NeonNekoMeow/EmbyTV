@@ -32,6 +32,8 @@ data class HomeItem(
     val productionYear: Int? = null,
     val genres: List<String> = emptyList(),
     val originalTitle: String? = null,
+    /** Series id for Episode items (from Emby `SeriesId`), used for series detail navigation. */
+    val seriesId: String? = null,
 ) {
     val hasProgress: Boolean
         get() = playbackPositionTicks > 0L

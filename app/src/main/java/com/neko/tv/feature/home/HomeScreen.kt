@@ -386,7 +386,7 @@ fun HomeScreen(
             HomeHeroAction.PREV -> stepHero(-1)
             HomeHeroAction.NEXT -> stepHero(1)
             HomeHeroAction.PLAY -> onPlayItem(item.id)
-            HomeHeroAction.DETAIL -> onItemClick(item.id)
+            HomeHeroAction.DETAIL -> onItemClick(homeDetailTargetId(item))
             null -> Unit
         }
     }
@@ -466,7 +466,9 @@ fun HomeScreen(
                     if (row.isPlaceholder) {
                         row.libraryId?.let(onLatestLibraryVisible)
                     } else {
-                        row.items.getOrNull(activeFocus.position.index)?.let { onItemClick(it.id) }
+                        row.items.getOrNull(activeFocus.position.index)?.let {
+                            onItemClick(homeDetailTargetId(it))
+                        }
                     }
                 }
             }
@@ -531,7 +533,7 @@ fun HomeScreen(
                         deep = deepProgress,
                         motion = motion,
                         onPlay = { item -> onPlayItem(item.id) },
-                        onDetail = { item -> onItemClick(item.id) },
+                        onDetail = { item -> onItemClick(homeDetailTargetId(item)) },
                     )
 
                     HomeHeroArrow(
@@ -580,7 +582,7 @@ fun HomeScreen(
                                 showItemTitles = showItemTitles,
                                 motion = motion,
                                 unit = unit,
-                                onCardClick = { item -> onItemClick(item.id) },
+                                onCardClick = { item -> onItemClick(homeDetailTargetId(item)) },
                                 onPlaceholderClick = { libraryId ->
                                     libraryId?.let(onLatestLibraryVisible)
                                 },

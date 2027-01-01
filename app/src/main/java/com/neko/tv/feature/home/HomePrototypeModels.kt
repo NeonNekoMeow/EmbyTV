@@ -401,6 +401,17 @@ fun remainingMinutes(item: HomeItem): Int? {
     return minutes.coerceAtLeast(1)
 }
 
+/**
+ * Detail navigation target for a home card/hero. Episode items (Continue Watching / Next Up)
+ * open their parent series detail page; everything else opens its own detail page.
+ */
+fun homeDetailTargetId(item: HomeItem): String =
+    if (item.type.equals("Episode", ignoreCase = true)) {
+        item.seriesId?.takeIf { it.isNotBlank() } ?: item.id
+    } else {
+        item.id
+    }
+
 fun formatRating(rating: Double?): String? {
     if (rating == null || !rating.isFinite() || rating <= 0.0) return null
     return String.format(Locale.US, "%.1f", rating)

@@ -32,6 +32,17 @@ class HomePrototypeModelsTest {
     )
 
     @Test
+    fun detailTarget_episodeUsesParentSeries_otherUsesOwnId() {
+        val episode = item("ep-1", type = "Episode", season = 1, episode = 2)
+            .copy(seriesId = "series-1")
+        assertEquals("series-1", homeDetailTargetId(episode))
+        assertEquals("ep-2", homeDetailTargetId(episode.copy(id = "ep-2", seriesId = null)))
+        assertEquals("ep-3", homeDetailTargetId(episode.copy(id = "ep-3", seriesId = "  ")))
+        assertEquals("movie-1", homeDetailTargetId(item("movie-1")))
+        assertEquals("series-2", homeDetailTargetId(item("series-2", type = "Series")))
+    }
+
+    @Test
     fun initialFocus_isFirstCardOfFirstRow() {
         val state = initialHomeFocusState()
         assertEquals(HomeArea.ROWS, state.position.area)

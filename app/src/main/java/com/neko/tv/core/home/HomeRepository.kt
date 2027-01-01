@@ -178,6 +178,7 @@ class HomeRepository @Inject constructor(
             productionYear = productionYear,
             genres = genres,
             originalTitle = originalTitle?.takeIf { it.isNotBlank() },
+            seriesId = seriesId?.takeIf { it.isNotBlank() },
         )
     }
 }
