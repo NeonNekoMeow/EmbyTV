@@ -248,8 +248,12 @@ object DanmakuParser {
         val attributeText = attrs.getValue("text")?.let(::sanitizeText)
         val finalText = text.ifEmpty { attributeText.orEmpty() }
         if (finalText.isEmpty()) return null
-        val mode = parseModeValue(attrs.getValue("mode")?.toIntOrNull())
-            .let { if (attrs.getValue("mode") == null) parseModeString(attrs.getValue("type")) else it }
+        val rawMode = attrs.getValue("mode")
+        val mode = if (rawMode != null) {
+            rawMode.toIntOrNull()?.let(::parseModeValue) ?: parseModeString(rawMode)
+        } else {
+            parseModeString(attrs.getValue("type"))
+        }
         val color = parseColorValue(attrs.getValue("color")?.toLongOrNull()) ?: DEFAULT_COLOR
         val fontSize = attrs.getValue("size")?.toIntOrNull()?.coerceIn(12, 48) ?: DEFAULT_FONT_SIZE
         return DanmakuComment(
