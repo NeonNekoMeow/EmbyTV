@@ -679,8 +679,8 @@ class DetailPrototypeModelsTest {
         val areas = detailBelowRowAreas(isSeries = false, hasCast = false, hasInfo = true)
         val defaultRows = detailBelowRows(areas)
         val adaptiveRows = detailBelowRows(areas, infoCardHeightPx = shortHeight)
-        val defaultInfo = defaultRows.single()
-        val adaptiveInfo = adaptiveRows.single()
+        val defaultInfo = defaultRows.first { it.area == DetailFocusArea.INFO }
+        val adaptiveInfo = adaptiveRows.first { it.area == DetailFocusArea.INFO }
         assertEquals(DetailLayoutPx.INFO_CARD_HEIGHT - shortHeight, defaultInfo.heightPx - adaptiveInfo.heightPx, 0.01f)
         val defaultOffset = detailScrollOffsetPx(DetailFocusArea.INFO, defaultRows, detailBelowHeightPx(defaultRows))
         val adaptiveOffset = detailScrollOffsetPx(DetailFocusArea.INFO, adaptiveRows, detailBelowHeightPx(adaptiveRows))
