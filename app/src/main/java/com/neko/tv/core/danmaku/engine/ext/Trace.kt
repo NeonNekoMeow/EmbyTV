@@ -24,7 +24,7 @@
 package com.neko.tv.core.danmaku.engine.ext
 
 import android.os.Trace
-import com.neko.tv.core.danmaku.engine.BuildConfig
+import com.neko.tv.BuildConfig
 
 /**
  * Trace 相关封装
