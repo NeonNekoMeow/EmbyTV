@@ -124,7 +124,7 @@
 ## 代码审查 P1/P2 修复补充
 - 播放器：自动隐藏只在播放开始/唤醒时重启计时；进度条左右键只在 KeyDown 触发预览；mpv PLAYBACK_RESTART 事件号修正为 21，主动 loadfile replace 的 END_FILE 静默，FILE_LOADED 后挂载外挂字幕并读取 track-list，interpolation 选项生效；引擎错误在 reload/track switch 期间忽略；下一集倒计时暂停/后台冻结、恢复播放后续跑并在触发前校验前台与播放态；Surface 销毁记录播放态并在重新 attach 后恢复 play；起播 settings 快照只读一次并复用；pending 字幕未匹配时不强制 OFF；retry 清理 debouncer。
 - 字幕延迟：按 cue presentationTimeUs 与 subtitleCueDisplayDelayMs/subtitleCueClearDelayMs 调度，不再每次 cue 变化整体 sleep。
-- 设置页：方向键在 KeyDown 处理并消费 KeyUp；sidebarFocus 实际绑定选中侧栏项，请求失败回退首条可聚焦行；分区焦点隔离并清理失效 requester；参数胶囊资源化（简体中文一致）；离线/在线网络胶囊、导出日志 busy 文案、日志大小单位与头像 fallback 资源化；清观看历史增加 maxPages=20 页上限；三个弹窗显式请求 Close 初始焦点。
+- 设置页：方向键在 KeyDown 处理并消费 KeyUp；侧栏每个页签各自持有独立 `FocusRequester` 映射（`focusRequesters[selectedSection]`），页签获得焦点只驱动 `selectedSection`（不再递增 `focusReturnTick` 或反向请求焦点，修复两页签互抢焦点导致狂闪）；`focusReturnTick` 仅用于内容 LEFT 返回侧栏与 BACK 重置分区，程序化聚焦失败在后续帧重试 6 次；分区焦点隔离并清理失效 requester；参数胶囊资源化（简体中文一致）；离线/在线网络胶囊、导出日志 busy 文案、日志大小单位与头像 fallback 资源化；清观看历史增加 maxPages=20 页上限；三个弹窗显式请求 Close 初始焦点。
 - 登录/路由：无密码公开用户失败保留 selectedUser；loginEpoch 重置保留 savedServers；地址解析支持 host:port/path、IPv6 空端口回退与 base path；USERS 超过 5 个用户可滚动；Library 路由可选 libraryName 避免额外 Views GET。
 - 主题与搜索：基础组件与首页/详情/媒体库/搜索统一读取 LocalTvPalette，tvFocusable 默认边框随主题切换；SearchViewModel 同词 retry/历史点击强制重发；HomeDisplayPreferences.LIBRARY_FIRST 只移动非占位非空 LATEST 行。
 - Media3 夜间模式保持真实可用的 DynamicsProcessing MBC 并支持音频 sessionId 变化重绑，AGENTS/docs 同步更正；无音轨视频也应用初始字幕；PlayerActivity 任意键唤醒控制层且 busy 按钮保持可聚焦。

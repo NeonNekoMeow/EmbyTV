@@ -283,7 +283,6 @@ fun SettingsScreen(
     // Bumped when RIGHT arrives before the target row has composed; retried after composition.
     var contentFocusTick by remember { mutableStateOf(0) }
     var focusReturnTick by remember { mutableStateOf(0) }
-    val sidebarFocus = remember { FocusRequester() }
 
     val groups = rememberSettingsGroups(uiState, settings, selectedSection)
     val focusManager = LocalFocusManager.current
@@ -352,11 +351,11 @@ fun SettingsScreen(
             SettingsSidebar(
                 selectedSection = selectedSection,
                 networkOnline = networkOnline,
-                focusRequester = sidebarFocus,
                 focusReturnTick = focusReturnTick,
-                onSelect = { section ->
-                    selectedSection = section
-                    focusReturnTick++
+                onSectionFocused = { section ->
+                    // Focus drives selection only; never request focus back from here or the
+                    // two tabs would fight for focus and flicker every frame.
+                    if (section != selectedSection) selectedSection = section
                     if (section == SettingsSectionId.ACCOUNT) {
                         onRowAction("account/load_user")
                     }
@@ -383,18 +382,13 @@ fun SettingsScreen(
                 contentFocusTick = contentFocusTick,
                 lastRowKeyBySection = lastRowKeyBySection,
                 rowFocusRequesters = rowFocusRequesters,
-                focusReturnTick = focusReturnTick,
                 onToggleRow = onToggleRow,
                 onSelectRow = { row ->
                     sheet = SheetState(row.key, row.titleRes, row.options, row.selectedValue)
                 },
                 onSliderDelta = onSliderDelta,
                 onRowAction = onRowAction,
-                onLeftToSidebar = {
-                    if (!tryRequestFocus(sidebarFocus)) {
-                        contentFocusTick++
-                    }
-                },
+                onLeftToSidebar = { focusReturnTick++ },
             )
         }
 
@@ -513,12 +507,13 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
 private fun SettingsSidebar(
     selectedSection: SettingsSectionId,
     networkOnline: Boolean,
-    focusRequester: FocusRequester,
     focusReturnTick: Int,
-    onSelect: (SettingsSectionId) -> Unit,
+    onSectionFocused: (SettingsSectionId) -> Unit,
     onRight: () -> Unit,
 ) {
     val listState = rememberTvLazyListState()
+    // One stable requester per tab; selection changes never move a shared requester between rows.
+    val focusRequesters = remember { mutableMapOf<SettingsSectionId, FocusRequester>() }
     Column(modifier = Modifier.width(260.dp).padding(end = 12.dp).fillMaxHeight()) {
         Text(
             text = stringResource(R.string.settings_title),
@@ -538,6 +533,15 @@ private fun SettingsSidebar(
                 val selected = section.id == selectedSection
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
+                val requester = remember(section.id) { FocusRequester() }
+                DisposableEffect(section.id) {
+                    focusRequesters[section.id] = requester
+                    onDispose {
+                        if (focusRequesters[section.id] === requester) {
+                            focusRequesters.remove(section.id)
+                        }
+                    }
+                }
                 // Foreground and icon opacity animate on the exact same 200ms/SettingsHtmlEase
                 // timeline as the focus-card background so dark text never lands on a still-dark
                 // card (or white text on a white card) while focus moves.
@@ -559,7 +563,7 @@ private fun SettingsSidebar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(40.dp)
-                        .then(if (selected) Modifier.focusRequester(focusRequester) else Modifier)
+                        .focusRequester(requester)
                         .settingsHtmlFocusCard(
                             interactionSource = interaction,
                             focused = focused,
@@ -584,7 +588,7 @@ private fun SettingsSidebar(
                     }
                     if (focused) {
                         LaunchedEffect(focused, section.id) {
-                            if (focused) onSelect(section.id)
+                            if (focused) onSectionFocused(section.id)
                         }
                     }
                     Icon(
@@ -615,10 +619,11 @@ private fun SettingsSidebar(
         }
     }
     LaunchedEffect(focusReturnTick) {
-        var attempts = 0
-        while (!tryRequestFocus(focusRequester) && attempts < 6) {
+        var attempts = 6
+        while (attempts > 0) {
+            if (tryRequestFocus(focusRequesters[selectedSection])) return@LaunchedEffect
             androidx.compose.runtime.withFrameNanos { }
-            attempts++
+            attempts--
         }
     }
 }
@@ -652,7 +657,6 @@ private fun SettingsContent(
     contentFocusTick: Int,
     lastRowKeyBySection: MutableMap<SettingsSectionId, String>,
     rowFocusRequesters: MutableMap<String, FocusRequester>,
-    focusReturnTick: Int,
     onToggleRow: (String) -> Unit,
     onSelectRow: (SettingsRow.Select) -> Unit,
     onSliderDelta: (String, Int) -> Unit,
