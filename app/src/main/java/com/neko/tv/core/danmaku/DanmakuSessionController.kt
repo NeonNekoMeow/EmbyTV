@@ -248,7 +248,8 @@ class DanmakuSessionController(
         scope.launch {
             configStore.update { config ->
                 val values = OPACITY_STEPS
-                val next = values.firstOrNull { it > config.opacityPercent.coerceIn(values) } ?: values.first()
+                val current = config.opacityPercent.coerceIn(20, 100)
+                val next = values.firstOrNull { it < current } ?: values.first()
                 config.copy(opacityPercent = next)
             }
         }
@@ -258,8 +259,9 @@ class DanmakuSessionController(
         scope.launch {
             configStore.update { config ->
                 val values = FONT_SIZE_STEPS
-                val next = values.firstOrNull { it != config.fontSizePercent.coerceIn(values) }
-                    ?: values.first()
+                val current = config.fontSizePercent.coerceIn(50, 200)
+                val index = values.indexOf(current)
+                val next = if (index >= 0) values[(index + 1) % values.size] else values.first()
                 config.copy(fontSizePercent = next)
             }
         }
@@ -269,8 +271,9 @@ class DanmakuSessionController(
         scope.launch {
             configStore.update { config ->
                 val values = SPEED_STEPS
-                val next = values.firstOrNull { it != config.speedPercent.coerceIn(values) }
-                    ?: values.first()
+                val current = config.speedPercent.coerceIn(50, 200)
+                val index = values.indexOf(current)
+                val next = if (index >= 0) values[(index + 1) % values.size] else values.first()
                 config.copy(speedPercent = next)
             }
         }

@@ -69,7 +69,7 @@ class FileDanmakuCacheStore(
             }
         }
 
-    override suspend fun put(itemId: String, candidateId: String, comments: List<DanmakuComment>) =
+    override suspend fun put(itemId: String, candidateId: String, comments: List<DanmakuComment>) {
         withContext(Dispatchers.IO) {
             synchronized(lock) {
                 runCatching {
@@ -88,10 +88,13 @@ class FileDanmakuCacheStore(
                 }
             }
         }
+    }
 
-    override suspend fun clear() = withContext(Dispatchers.IO) {
-        synchronized(lock) {
-            directory.listFiles()?.forEach { it.delete() }
+    override suspend fun clear() {
+        withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                directory.listFiles()?.forEach { it.delete() }
+            }
         }
     }
 
