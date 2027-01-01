@@ -799,11 +799,19 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
     val tmdbKeyDisplay = if (uiState.tmdbKeyConfigured) keyConfiguredText else keyNotConfiguredText
     val mdblistKeyDisplay = if (uiState.mdblistKeyConfigured) keyConfiguredText else keyNotConfiguredText
     val subtitleKeyDisplay = if (uiState.subtitleKeyConfigured) keyConfiguredText else keyNotConfiguredText
+    val traktDisplay = stringResource(
+        when {
+            !uiState.traktConfigured -> R.string.settings_trakt_status_unconfigured
+            uiState.traktConnected -> R.string.settings_trakt_status_connected
+            else -> R.string.settings_trakt_status_disconnected
+        },
+    )
     return remember(uiState.userName, uiState.isAdmin, uiState.recentSearches,
         uiState.isLoadingUser, uiState.userLoadFailed,
         uiState.tmdbKeyConfigured, uiState.mdblistKeyConfigured, uiState.subtitleKeyConfigured,
+        uiState.traktConfigured, uiState.traktConnected, uiState.traktScrobbleEnabled,
         adminDisplay, searchCountDisplay, loadingText, retryText,
-        tmdbKeyDisplay, mdblistKeyDisplay, subtitleKeyDisplay,
+        tmdbKeyDisplay, mdblistKeyDisplay, subtitleKeyDisplay, traktDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -860,6 +868,22 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                         key = "sources/opensubtitles_key",
                         titleRes = R.string.settings_subtitles_key_title,
                         displayValue = subtitleKeyDisplay,
+                    ),
+                ),
+            ),
+            SettingsGroup(
+                titleRes = R.string.settings_group_account_trakt,
+                rows = listOf(
+                    SettingsRow.Action(
+                        key = "trakt/account",
+                        titleRes = R.string.settings_trakt_account_title,
+                        displayValue = traktDisplay,
+                    ),
+                    SettingsRow.Toggle(
+                        key = "trakt/scrobble_enabled",
+                        titleRes = R.string.settings_trakt_scrobble_title,
+                        checked = uiState.traktScrobbleEnabled,
+                        isEnabled = uiState.traktConnected,
                     ),
                 ),
             ),

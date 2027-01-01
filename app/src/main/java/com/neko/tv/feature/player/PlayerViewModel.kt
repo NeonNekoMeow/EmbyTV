@@ -41,6 +41,8 @@ import com.neko.tv.core.subtitles.SubtitleRepository
 import com.neko.tv.core.subtitles.SubtitleResult
 import com.neko.tv.core.subtitles.SubtitleSearchRequest
 import com.neko.tv.core.subtitles.SubtitleSearchResult
+import com.neko.tv.core.trakt.NoOpTraktScrobbleSink
+import com.neko.tv.core.trakt.TraktScrobbleSink
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -64,6 +66,7 @@ class PlayerViewModel @Inject constructor(
     private val danmakuRepository: DanmakuRepository = NoOpDanmakuRepositoryHolder.repository,
     private val danmakuConfigStore: DanmakuConfigStore = InMemoryDanmakuConfigStore(),
     private val skipSegmentSource: SkipSegmentSource = NoOpSkipSegmentSource,
+    private val traktScrobbleSink: TraktScrobbleSink = NoOpTraktScrobbleSink,
 ) : ViewModel() {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
@@ -79,6 +82,7 @@ class PlayerViewModel @Inject constructor(
         settingsSnapshot = { settingsStore.snapshot() },
         playbackPreferences = playbackPreferenceStore,
         skipSegmentSource = skipSegmentSource,
+        traktScrobbleSink = traktScrobbleSink,
     )
 
     private val danmakuController = DanmakuSessionController(

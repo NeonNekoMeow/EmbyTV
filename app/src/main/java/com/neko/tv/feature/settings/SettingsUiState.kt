@@ -54,6 +54,28 @@ sealed interface SettingsDialog {
     data object ResetSettingsConfirm : SettingsDialog
     data class ApiKeyEditor(val kind: ApiKeyKind) : SettingsDialog
     data object DanmakuEditor : SettingsDialog
+    data object TraktAuth : SettingsDialog
+}
+
+/** Localized device-code OAuth errors surfaced inside the Trakt account dialog. */
+enum class TraktAuthError {
+    NOT_CONFIGURED,
+    EXPIRED,
+    DENIED,
+    INVALID,
+    NETWORK,
+}
+
+/** Ephemeral UI state for the Trakt account dialog; never holds tokens. */
+data class TraktAuthUiState(
+    val loading: Boolean = false,
+    val userCode: String = "",
+    val verificationUrl: String = "",
+    val expiresAtEpochMs: Long = 0L,
+    val error: TraktAuthError? = null,
+    val disconnectInProgress: Boolean = false,
+) {
+    val hasPendingCode: Boolean get() = userCode.isNotBlank() && error == null
 }
 
 enum class DanmakuEditorError {
@@ -108,4 +130,9 @@ data class SettingsUiState(
     val danmakuConfig: com.neko.tv.core.danmaku.DanmakuConfig =
         com.neko.tv.core.danmaku.DanmakuConfig(),
     val danmakuEditor: DanmakuEditorState? = null,
+    // --- Trakt scrobbling account (device-code OAuth; tokens are never exposed in UI state) ---
+    val traktConfigured: Boolean = false,
+    val traktConnected: Boolean = false,
+    val traktScrobbleEnabled: Boolean = true,
+    val traktAuth: TraktAuthUiState? = null,
 )

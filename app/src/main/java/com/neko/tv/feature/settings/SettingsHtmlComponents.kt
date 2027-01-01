@@ -704,5 +704,7 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "sources/tmdb_key" -> R.string.settings_hint_tmdb_key
     "sources/mdblist_key" -> R.string.settings_hint_mdblist_key
     "sources/opensubtitles_key" -> R.string.settings_hint_opensubtitles_key
+    "trakt/account" -> R.string.settings_hint_trakt_account
+    "trakt/scrobble_enabled" -> R.string.settings_hint_trakt_scrobble
     else -> null
 }

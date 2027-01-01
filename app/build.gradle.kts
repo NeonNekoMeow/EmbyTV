@@ -62,6 +62,22 @@ android {
             .replace("\"", "\\\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$opensubtitlesApiKey\"")
 
+        // Trakt OAuth application credentials (client id/secret). Never hardcoded or committed;
+        // configure via Gradle property / environment variable (TRAKT_CLIENT_ID / TRAKT_CLIENT_SECRET).
+        // Blank means Trakt stays unconfigured and no Trakt request is ever made.
+        val traktClientId = ((project.findProperty("TRAKT_CLIENT_ID") as String?)
+            ?: System.getenv("TRAKT_CLIENT_ID")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
+        val traktClientSecret = ((project.findProperty("TRAKT_CLIENT_SECRET") as String?)
+            ?: System.getenv("TRAKT_CLIENT_SECRET")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"$traktClientSecret\"")
+
         ndk {
             // TV boxes and Android TV devices are ARM; keep both 64-bit and 32-bit ARM.
             // x86/x86_64 from the libmpv AAR are emulator-only and add ~55 MB to the APK.

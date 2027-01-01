@@ -28,6 +28,8 @@ interface SettingsTextProvider {
     fun apiKeyCleared(name: String): String
     fun danmakuSaved(): String
     fun aboutUpdateUnavailable(appVersion: String): String
+    fun traktConnected(): String
+    fun traktDisconnected(): String
 
     companion object {
         val DEFAULT: SettingsTextProvider = object : SettingsTextProvider {
@@ -47,6 +49,8 @@ interface SettingsTextProvider {
             override fun danmakuSaved() = "Saved"
             override fun aboutUpdateUnavailable(appVersion: String) =
                 "Current version $appVersion; no online update source configured"
+            override fun traktConnected() = "Trakt connected"
+            override fun traktDisconnected() = "Trakt disconnected"
         }
     }
 }
@@ -86,6 +90,10 @@ class AndroidSettingsTextProvider(
 
     override fun aboutUpdateUnavailable(appVersion: String): String =
         context.getString(R.string.about_update_unavailable, appVersion)
+
+    override fun traktConnected(): String = context.getString(R.string.settings_toast_trakt_connected)
+
+    override fun traktDisconnected(): String = context.getString(R.string.settings_toast_trakt_disconnected)
 }
 
 @Module

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.neko.tv.BuildConfig
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.library.SearchHistoryStore
 import com.neko.tv.core.logging.DiagnosticLog
@@ -29,6 +30,11 @@ import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
 import com.neko.tv.core.tmdb.TmdbDataSource
+import com.neko.tv.core.trakt.NoOpTraktDataSource
+import com.neko.tv.core.trakt.TraktDataSource
+import com.neko.tv.core.trakt.TraktDeviceCode
+import com.neko.tv.core.trakt.TraktDeviceCodeResult
+import com.neko.tv.core.trakt.TraktTokenPollResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.atomic.AtomicBoolean
@@ -36,7 +42,10 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,6 +93,8 @@ class SettingsViewModel @Inject constructor(
         com.neko.tv.core.danmaku.InMemoryDanmakuConfigStore(),
     private val danmakuRepository: com.neko.tv.core.danmaku.DanmakuRepository =
         com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder.repository,
+    private val traktDataSource: TraktDataSource = NoOpTraktDataSource,
+    private val wallClock: WallClock = WallClock { System.currentTimeMillis() },
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -102,6 +113,7 @@ class SettingsViewModel @Inject constructor(
     private val apiKeyOpenInFlight = AtomicBoolean(false)
     private var started = false
     private var currentUserLoadedFor: String? = null
+    private var traktAuthJob: Job? = null
 
     @Volatile
     private var lastClearCacheAcceptedAt: Long? = null
@@ -130,9 +142,256 @@ class SettingsViewModel @Inject constructor(
         refreshNetworkInfo()
         refreshAboutDeviceInfo()
         viewModelScope.launch { refreshApiKeyStatus() }
+        observeTraktState()
         viewModelScope.launch {
             danmakuConfigStore.config.collect { config ->
                 _uiState.update { it.copy(danmakuConfig = config) }
+            }
+        }
+    }
+
+    /** Pure local Trakt status read + toggle observation; zero Trakt HTTP until user connects. */
+    private fun observeTraktState() {
+        viewModelScope.launch {
+            val configured = try {
+                traktDataSource.credentials().isConfigured
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            val connected = try {
+                traktDataSource.isConnected()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            _uiState.update { it.copy(traktConfigured = configured, traktConnected = connected) }
+        }
+        viewModelScope.launch {
+            traktDataSource.scrobbleEnabled.collect { enabled ->
+                _uiState.update { it.copy(traktScrobbleEnabled = enabled) }
+            }
+        }
+    }
+
+    /** Opens the Trakt account dialog; starts device-code authorization when not connected. */
+    fun openTraktDialog() {
+        if (_uiState.value.dialog != null) return
+        val configured = try {
+            traktDataSource.credentials().isConfigured
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        _uiState.update {
+            it.copy(
+                traktConfigured = configured,
+                dialog = SettingsDialog.TraktAuth,
+                traktAuth = TraktAuthUiState(
+                    error = if (!configured) TraktAuthError.NOT_CONFIGURED else null,
+                ),
+            )
+        }
+        if (configured && !_uiState.value.traktConnected) startTraktDeviceAuth()
+    }
+
+    /** Cancel polling and close the Trakt dialog (BACK / outside tap / 取消). */
+    fun dismissTraktDialog() {
+        traktAuthJob?.cancel()
+        traktAuthJob = null
+        _uiState.update { state ->
+            if (state.dialog != SettingsDialog.TraktAuth && state.traktAuth == null) {
+                state
+            } else {
+                state.copy(dialog = null, traktAuth = null)
+            }
+        }
+    }
+
+    /** Requests a fresh device code (re)starting the interval-paced token poll. */
+    fun startTraktDeviceAuth() {
+        traktAuthJob?.cancel()
+        traktAuthJob = null
+        val configured = try {
+            traktDataSource.credentials().isConfigured
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        if (!configured) {
+            _uiState.update { state ->
+                if (state.dialog != SettingsDialog.TraktAuth) {
+                    state
+                } else {
+                    state.copy(
+                        traktConfigured = false,
+                        traktAuth = TraktAuthUiState(error = TraktAuthError.NOT_CONFIGURED),
+                    )
+                }
+            }
+            return
+        }
+        _uiState.update { state ->
+            if (state.dialog != SettingsDialog.TraktAuth) {
+                state
+            } else {
+                state.copy(traktAuth = TraktAuthUiState(loading = true))
+            }
+        }
+        traktAuthJob = viewModelScope.launch {
+            val result = try {
+                traktDataSource.requestDeviceCode()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                TraktDeviceCodeResult.NetworkError
+            }
+            if (_uiState.value.dialog != SettingsDialog.TraktAuth) return@launch
+            when (result) {
+                TraktDeviceCodeResult.NotConfigured ->
+                    updateTraktAuthError(TraktAuthError.NOT_CONFIGURED)
+                TraktDeviceCodeResult.NetworkError ->
+                    updateTraktAuthError(TraktAuthError.NETWORK)
+                is TraktDeviceCodeResult.Success -> {
+                    val code = result.code
+                    val expiresAt = wallClock.nowMillis() + code.expiresInSeconds * 1_000L
+                    _uiState.update { state ->
+                        if (state.dialog != SettingsDialog.TraktAuth) {
+                            state
+                        } else {
+                            state.copy(
+                                traktAuth = TraktAuthUiState(
+                                    loading = false,
+                                    userCode = code.userCode,
+                                    verificationUrl = code.verificationUrl,
+                                    expiresAtEpochMs = expiresAt,
+                                ),
+                            )
+                        }
+                    }
+                    pollTraktDeviceToken(code, expiresAt)
+                }
+            }
+        }
+    }
+
+    private suspend fun pollTraktDeviceToken(code: TraktDeviceCode, expiresAtEpochMs: Long) {
+        while (currentCoroutineContext().isActive) {
+            delay(code.intervalSeconds * 1_000L)
+            if (wallClock.nowMillis() >= expiresAtEpochMs) {
+                updateTraktAuthError(TraktAuthError.EXPIRED)
+                return
+            }
+            if (_uiState.value.dialog != SettingsDialog.TraktAuth) return
+            val result = try {
+                traktDataSource.pollDeviceToken(code.deviceCode)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                TraktTokenPollResult.NetworkError
+            }
+            when (result) {
+                is TraktTokenPollResult.Success -> {
+                    DiagnosticLog.i(TAG, "Trakt connected")
+                    _uiState.update { state ->
+                        state.copy(
+                            traktConnected = true,
+                            traktAuth = TraktAuthUiState(),
+                            toast = SettingsToast(
+                                incrementToastId(),
+                                textProvider.traktConnected(),
+                            ),
+                        )
+                    }
+                    return
+                }
+                TraktTokenPollResult.Pending -> Unit
+                TraktTokenPollResult.SlowDown -> delay(code.intervalSeconds * 1_000L)
+                TraktTokenPollResult.Expired -> {
+                    updateTraktAuthError(TraktAuthError.EXPIRED)
+                    return
+                }
+                TraktTokenPollResult.Denied -> {
+                    updateTraktAuthError(TraktAuthError.DENIED)
+                    return
+                }
+                TraktTokenPollResult.Invalid, TraktTokenPollResult.NotConfigured -> {
+                    updateTraktAuthError(TraktAuthError.INVALID)
+                    return
+                }
+                TraktTokenPollResult.NetworkError -> {
+                    updateTraktAuthError(TraktAuthError.NETWORK)
+                    return
+                }
+            }
+        }
+    }
+
+    private fun updateTraktAuthError(error: TraktAuthError) {
+        _uiState.update { state ->
+            if (state.dialog != SettingsDialog.TraktAuth) {
+                state
+            } else {
+                state.copy(
+                    traktAuth = (state.traktAuth ?: TraktAuthUiState()).copy(
+                        loading = false,
+                        error = error,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Best-effort token revoke, then local clear; the UI is never blocked on network. */
+    fun disconnectTrakt() {
+        if (_uiState.value.traktAuth?.disconnectInProgress == true) return
+        _uiState.update { state ->
+            state.copy(
+                traktAuth = (state.traktAuth ?: TraktAuthUiState()).copy(
+                    disconnectInProgress = true,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                traktDataSource.disconnect(revoke = true)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                DiagnosticLog.w(TAG, "Trakt disconnect failed: ${error.javaClass.simpleName}")
+            } finally {
+                traktAuthJob?.cancel()
+                traktAuthJob = null
+                _uiState.update { state ->
+                    state.copy(
+                        traktConnected = false,
+                        dialog = if (state.dialog == SettingsDialog.TraktAuth) null else state.dialog,
+                        traktAuth = null,
+                        toast = SettingsToast(
+                            incrementToastId(),
+                            textProvider.traktDisconnected(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Local-only toggle; persisted in the separate Trakt DataStore (zero network). */
+    fun setTraktScrobbleEnabled(enabled: Boolean) {
+        if (!_uiState.value.traktConnected) return
+        viewModelScope.launch {
+            try {
+                traktDataSource.setScrobbleEnabled(enabled)
+                _uiState.update { it.copy(traktScrobbleEnabled = enabled) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Keep the previous value when persistence fails.
             }
         }
     }

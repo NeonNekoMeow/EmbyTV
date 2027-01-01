@@ -3,6 +3,7 @@ package com.neko.tv.feature.settings
 import com.neko.tv.core.auth.AuthRepository
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.datastore.SessionPersistence
 import com.neko.tv.core.datastore.SessionSnapshot
@@ -22,6 +23,14 @@ import com.neko.tv.core.tmdb.TmdbApiKeyProvider
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbLookupRequest
 import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.trakt.FakeTraktDataSource
+import com.neko.tv.core.trakt.NoOpTraktDataSource
+import com.neko.tv.core.trakt.TraktClientCredentials
+import com.neko.tv.core.trakt.TraktDataSource
+import com.neko.tv.core.trakt.TraktDeviceCode
+import com.neko.tv.core.trakt.TraktDeviceCodeResult
+import com.neko.tv.core.trakt.TraktStoredSession
+import com.neko.tv.core.trakt.TraktTokenPollResult
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.EmbyAuthInterceptor
 import com.neko.tv.core.network.EmbyBaseUrlInterceptor
@@ -143,6 +152,8 @@ class SettingsTest {
         mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
         subtitleKeyProvider: SubtitleApiKeyProvider = EmptySubtitleApiKeyProvider,
         aboutDeviceInfoProvider: AboutDeviceInfoProvider = AboutDeviceInfoProvider.EMPTY,
+        traktDataSource: TraktDataSource = NoOpTraktDataSource,
+        wallClock: WallClock = WallClock { nowMs },
     ): SettingsViewModel = SettingsViewModel(
         settingsStore = settingsStore,
         settingsRepository = settingsRepository,
@@ -158,6 +169,8 @@ class SettingsTest {
         mdblistDataSource = mdblistDataSource,
         subtitleKeyProvider = subtitleKeyProvider,
         aboutDeviceInfoProvider = aboutDeviceInfoProvider,
+        traktDataSource = traktDataSource,
+        wallClock = wallClock,
     )
 
     private class FakeKeyProvider(
@@ -620,6 +633,117 @@ class SettingsTest {
         assertEquals(server.url("/").toString().trimEnd('/'), state.serverUrl)
         assertEquals("4.8.0.0", state.systemInfo?.version)
         assertEquals(1, dispatcher.count("/System/Info"))
+    }
+
+    @Test
+    fun traktDialog_showsDeviceCodeAndCancelsPollingOnDismiss() {
+        val trakt = FakeTraktDataSource(
+            connected = false,
+            deviceCodeResult = TraktDeviceCodeResult.Success(
+                TraktDeviceCode(
+                    deviceCode = "device-1",
+                    userCode = "UC-42",
+                    verificationUrl = "https://auth.trakt.tv/activate",
+                    expiresInSeconds = 600,
+                    intervalSeconds = 3_600,
+                ),
+            ),
+        )
+        val viewModel = newViewModel(traktDataSource = trakt)
+        viewModel.start()
+        assertTrue(viewModel.uiState.value.traktConfigured)
+        assertFalse(viewModel.uiState.value.traktConnected)
+
+        viewModel.openTraktDialog()
+        assertEquals(SettingsDialog.TraktAuth, viewModel.uiState.value.dialog)
+        val auth = viewModel.uiState.value.traktAuth!!
+        assertTrue(auth.hasPendingCode)
+        assertEquals("UC-42", auth.userCode)
+        assertEquals("https://auth.trakt.tv/activate", auth.verificationUrl)
+        assertEquals(1, trakt.deviceCodeRequests.size)
+        assertTrue(trakt.pollRequests.isEmpty())
+
+        viewModel.dismissTraktDialog()
+        assertNull(viewModel.uiState.value.dialog)
+        assertNull(viewModel.uiState.value.traktAuth)
+    }
+
+    @Test
+    fun traktConnectSuccess_toastsAndDisconnectClearsWithoutEmbyRequests() {
+        val trakt = FakeTraktDataSource(
+            connected = false,
+            deviceCodeResult = TraktDeviceCodeResult.Success(
+                TraktDeviceCode(
+                    deviceCode = "device-1",
+                    userCode = "UC-42",
+                    verificationUrl = "https://auth.trakt.tv/activate",
+                    expiresInSeconds = 600,
+                    intervalSeconds = 0,
+                ),
+            ),
+        )
+        trakt.pollResults.add(
+            TraktTokenPollResult.Success(
+                TraktStoredSession("access-1", "refresh-1", 1_000L, 2_000L),
+            ),
+        )
+        runBlocking { settingsRepository.getSystemInfo() }
+        val viewModel = newViewModel(traktDataSource = trakt)
+        viewModel.start()
+        val embyRequestsBefore = dispatcher.allRequests().size
+        viewModel.openTraktDialog()
+        assertEquals(listOf("device-1"), trakt.pollRequests)
+        assertTrue(viewModel.uiState.value.traktConnected)
+        assertEquals("Trakt connected", viewModel.uiState.value.toast?.text)
+        assertEquals(embyRequestsBefore, dispatcher.allRequests().size)
+
+        viewModel.setTraktScrobbleEnabled(false)
+        assertFalse(viewModel.uiState.value.traktScrobbleEnabled)
+        assertFalse(trakt.enabledState.value)
+        viewModel.setTraktScrobbleEnabled(true)
+        assertTrue(viewModel.uiState.value.traktScrobbleEnabled)
+
+        viewModel.disconnectTrakt()
+        assertFalse(viewModel.uiState.value.traktConnected)
+        assertNull(viewModel.uiState.value.dialog)
+        assertNull(viewModel.uiState.value.traktAuth)
+        assertEquals(1, trakt.disconnectCalls)
+        assertEquals(true, trakt.lastDisconnectRevoke)
+        assertEquals("Trakt disconnected", viewModel.uiState.value.toast?.text)
+        assertEquals(embyRequestsBefore, dispatcher.allRequests().size)
+    }
+
+    @Test
+    fun traktDialog_unconfiguredAndDeniedErrorsAreHonestWithoutDeviceRequests() {
+        val unconfigured = FakeTraktDataSource(credentials = TraktClientCredentials("", ""))
+        val unconfiguredVm = newViewModel(traktDataSource = unconfigured)
+        unconfiguredVm.start()
+        assertFalse(unconfiguredVm.uiState.value.traktConfigured)
+        unconfiguredVm.openTraktDialog()
+        assertEquals(SettingsDialog.TraktAuth, unconfiguredVm.uiState.value.dialog)
+        assertEquals(TraktAuthError.NOT_CONFIGURED, unconfiguredVm.uiState.value.traktAuth?.error)
+        assertTrue(unconfigured.deviceCodeRequests.isEmpty())
+        unconfiguredVm.dismissTraktDialog()
+
+        val denied = FakeTraktDataSource(
+            connected = false,
+            deviceCodeResult = TraktDeviceCodeResult.Success(
+                TraktDeviceCode(
+                    deviceCode = "device-1",
+                    userCode = "UC-42",
+                    verificationUrl = "https://auth.trakt.tv/activate",
+                    expiresInSeconds = 600,
+                    intervalSeconds = 0,
+                ),
+            ),
+        )
+        denied.pollResults.add(TraktTokenPollResult.Denied)
+        val deniedVm = newViewModel(traktDataSource = denied)
+        deniedVm.start()
+        deniedVm.openTraktDialog()
+        assertEquals(TraktAuthError.DENIED, deniedVm.uiState.value.traktAuth?.error)
+        assertFalse(deniedVm.uiState.value.traktConnected)
+        assertEquals(listOf("device-1"), denied.pollRequests)
     }
 
     private class FakeLogExporter : LogExporter {

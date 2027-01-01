@@ -72,6 +72,7 @@ class SettingsPureHelpersTest {
             "sources/opensubtitles_key",
             dialogReturnRowKey(SettingsDialog.ApiKeyEditor(ApiKeyKind.OPENSUBTITLES)),
         )
+        assertEquals("trakt/account", dialogReturnRowKey(SettingsDialog.TraktAuth))
     }
 
     @Test
@@ -82,6 +83,9 @@ class SettingsPureHelpersTest {
         assertNotNull(settingsRowHintRes("sources/tmdb_key", false))
         assertNotNull(settingsRowHintRes("sources/mdblist_key", true))
         assertNotNull(settingsRowHintRes("sources/opensubtitles_key", false))
+        assertNull(settingsRowParam("trakt/account", false))
+        assertNotNull(settingsRowHintRes("trakt/account", false))
+        assertNotNull(settingsRowHintRes("trakt/scrobble_enabled", true))
     }
 
     @Test

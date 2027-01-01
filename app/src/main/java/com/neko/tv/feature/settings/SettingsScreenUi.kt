@@ -164,6 +164,8 @@ fun SettingsRoute(
         onToggleRow = { rowKey ->
             if (rowKey == "danmaku/enabled") {
                 viewModel.setDanmakuEnabled(!uiState.danmakuConfig.enabled)
+            } else if (rowKey == "trakt/scrobble_enabled") {
+                viewModel.setTraktScrobbleEnabled(!uiState.traktScrobbleEnabled)
             } else {
                 viewModel.updateSettings { toggleRow(it, rowKey) }
             }
@@ -203,6 +205,9 @@ fun SettingsRoute(
         onDismissApiKeyEditor = viewModel::dismissApiKeyEditor,
         onSaveApiKey = viewModel::saveApiKeyEditor,
         onPostToast = viewModel::postToast,
+        onDismissTraktAuth = viewModel::dismissTraktDialog,
+        onRestartTraktAuth = viewModel::startTraktDeviceAuth,
+        onDisconnectTrakt = viewModel::disconnectTrakt,
         modifier = modifier,
     )
 }
@@ -220,6 +225,7 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "sources/tmdb_key" -> viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
         "sources/mdblist_key" -> viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
         "sources/opensubtitles_key" -> viewModel.openApiKeyEditor(ApiKeyKind.OPENSUBTITLES)
+        "trakt/account" -> viewModel.openTraktDialog()
         "about/check_update" -> viewModel.requestUpdateCheck()
         "about/licenses" -> viewModel.openLicenseDialog()
         "about/export_logs" -> viewModel.exportLogs()
@@ -266,6 +272,9 @@ fun SettingsScreen(
     onDismissApiKeyEditor: () -> Unit,
     onSaveApiKey: () -> Unit,
     onPostToast: (String) -> Unit,
+    onDismissTraktAuth: () -> Unit = {},
+    onRestartTraktAuth: () -> Unit = {},
+    onDisconnectTrakt: () -> Unit = {},
     onDismissDanmakuEditor: () -> Unit = {},
     onDanmakuUrlChange: (String) -> Unit = {},
     onDanmakuTokenChange: (String) -> Unit = {},
@@ -322,6 +331,7 @@ fun SettingsScreen(
             SettingsDialog.Licenses -> onDismissLicenses()
             is SettingsDialog.ApiKeyEditor -> onDismissApiKeyEditor()
             SettingsDialog.DanmakuEditor -> onDismissDanmakuEditor()
+            SettingsDialog.TraktAuth -> onDismissTraktAuth()
             null -> Unit
         }
     }
@@ -483,6 +493,12 @@ fun SettingsScreen(
             onDismiss = onDismissDanmakuEditor,
             onSave = onSaveDanmakuEditor,
         )
+        SettingsDialog.TraktAuth -> TraktAuthDialog(
+            uiState = uiState,
+            onDismiss = onDismissTraktAuth,
+            onRestart = onRestartTraktAuth,
+            onDisconnect = onDisconnectTrakt,
+        )
         null -> Unit
     }
 }
@@ -500,6 +516,7 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
         ApiKeyKind.OPENSUBTITLES -> "sources/opensubtitles_key"
     }
     SettingsDialog.DanmakuEditor -> "danmaku/server"
+    SettingsDialog.TraktAuth -> "trakt/account"
 }
 
 /** LEFT column: title + 8 section tabs, 260dp wide incl. 12dp end padding. */
@@ -1725,6 +1742,179 @@ private fun DanmakuEditorDialog(
         }
     }
     LaunchedEffect(Unit) { tryRequestFocusWhenAttached(urlFocus) }
+}
+
+private fun traktAuthErrorRes(error: TraktAuthError): Int = when (error) {
+    TraktAuthError.NOT_CONFIGURED -> R.string.settings_trakt_error_not_configured
+    TraktAuthError.EXPIRED -> R.string.settings_trakt_error_expired
+    TraktAuthError.DENIED -> R.string.settings_trakt_error_denied
+    TraktAuthError.INVALID -> R.string.settings_trakt_error_invalid
+    TraktAuthError.NETWORK -> R.string.settings_trakt_error_network
+}
+
+/** Device-code OAuth dialog: shows the code, waits for approval, or offers disconnect. */
+@Composable
+private fun TraktAuthDialog(
+    uiState: SettingsUiState,
+    onDismiss: () -> Unit,
+    onRestart: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val auth = uiState.traktAuth ?: TraktAuthUiState()
+    val primaryFocus = remember { FocusRequester() }
+    val error = auth.error
+    val branch = when {
+        uiState.traktConnected -> "connected"
+        error != null -> "error_${error.name}"
+        auth.loading -> "loading"
+        auth.hasPendingCode -> "pending"
+        else -> "empty"
+    }
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(500.dp)
+                    .settingsDialogShell(),
+            ) {
+                SettingsDialogTitle(
+                    text = stringResource(R.string.settings_trakt_dialog_title),
+                    isDanger = false,
+                )
+                Spacer(Modifier.height(8.dp))
+                when {
+                    uiState.traktConnected -> {
+                        Text(
+                            text = stringResource(R.string.settings_trakt_connected_body),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SettingsDialogButton(
+                                text = stringResource(
+                                    if (auth.disconnectInProgress) R.string.settings_trakt_disconnecting
+                                    else R.string.settings_trakt_disconnect,
+                                ),
+                                onClick = { if (!auth.disconnectInProgress) onDisconnect() },
+                                isDanger = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SettingsDialogButton(
+                                text = stringResource(R.string.action_close),
+                                onClick = onDismiss,
+                                isDanger = false,
+                                modifier = Modifier.weight(1f).focusRequester(primaryFocus),
+                            )
+                        }
+                    }
+                    error != null -> {
+                        Text(
+                            text = stringResource(traktAuthErrorRes(error)),
+                            color = if (error == TraktAuthError.NOT_CONFIGURED) {
+                                SettingsHtmlColors.TEXT_2
+                            } else {
+                                SettingsHtmlColors.RED
+                            },
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (error != TraktAuthError.NOT_CONFIGURED) {
+                                SettingsDialogButton(
+                                    text = stringResource(R.string.settings_trakt_retry),
+                                    onClick = onRestart,
+                                    isDanger = false,
+                                    modifier = Modifier.weight(1f).focusRequester(primaryFocus),
+                                )
+                                SettingsDialogButton(
+                                    text = stringResource(R.string.action_close),
+                                    onClick = onDismiss,
+                                    isDanger = false,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                SettingsDialogButton(
+                                    text = stringResource(R.string.action_close),
+                                    onClick = onDismiss,
+                                    isDanger = false,
+                                    modifier = Modifier.weight(1f).focusRequester(primaryFocus),
+                                )
+                            }
+                        }
+                    }
+                    auth.loading -> {
+                        Text(
+                            text = stringResource(R.string.settings_trakt_requesting_code),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        SettingsDialogButton(
+                            text = stringResource(R.string.action_cancel),
+                            onClick = onDismiss,
+                            isDanger = false,
+                            modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                        )
+                    }
+                    auth.hasPendingCode -> {
+                        Text(
+                            text = stringResource(R.string.settings_trakt_device_instructions),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = auth.userCode,
+                            color = Color.White,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.settings_trakt_verification_url,
+                                auth.verificationUrl,
+                            ),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_trakt_waiting),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SettingsDialogButton(
+                                text = stringResource(R.string.settings_trakt_regenerate),
+                                onClick = onRestart,
+                                isDanger = false,
+                                modifier = Modifier.weight(1f).focusRequester(primaryFocus),
+                            )
+                            SettingsDialogButton(
+                                text = stringResource(R.string.action_cancel),
+                                onClick = onDismiss,
+                                isDanger = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    else -> {
+                        SettingsDialogButton(
+                            text = stringResource(R.string.action_close),
+                            onClick = onDismiss,
+                            isDanger = false,
+                            modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(branch) { tryRequestFocusWhenAttached(primaryFocus) }
 }
 
 @Composable
