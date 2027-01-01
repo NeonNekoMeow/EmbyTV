@@ -106,7 +106,7 @@ class SplashViewModelTest {
         bootHoldMillis: Long = 0L,
         readyHoldMillis: Long = 0L,
         authHoldMillis: Long = 0L,
-        toastMillis: Long = 0L,
+        toastMillis: Long = 80L,
     ): SplashViewModel {
         store.session = session
         savedStore.servers.value = savedServers
@@ -236,9 +236,23 @@ class SplashViewModelTest {
     fun coldStart_failureDuringBoot_keepsErrorWhenFailIsShown() = startTest {
         // Verification fails while the boot hold is still running: the boot decision itself
         // reports FAIL and must carry the real error instead of an empty fail panel.
-        api.onUserInfo = { throw httpError(500) }
+        api.onUserInfo = {
+            verificationRequests.incrementAndGet()
+            throw httpError(500)
+        }
         val vm = launch(session = savedSession(), bootHoldMillis = 300L)
-        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while ((manager.restoreState.value !is com.neko.tv.core.auth.SessionRestoreState.Failed) &&
+            System.nanoTime() < deadline
+        ) {
+            runCurrent()
+            withContext(Dispatchers.Default) { delay(2L) }
+        }
+        runCurrent()
+        assertEquals(SplashMode.BOOT, vm.uiState.value.mode)
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(SplashMode.FAIL, vm.uiState.value.mode)
         assertEquals(AuthError.ServerError, vm.uiState.value.error)
         assertFalse(vm.uiState.value.launchFinished)
         assertEquals(1, verificationRequests.get())
@@ -246,7 +260,10 @@ class SplashViewModelTest {
 
     @Test
     fun coldStart_401_showsAuth_andAutoFinishesToLogin() = startTest {
-        api.onUserInfo = { throw httpError(401) }
+        api.onUserInfo = {
+            verificationRequests.incrementAndGet()
+            throw httpError(401)
+        }
         val vm = launch(session = savedSession())
         awaitState(vm, "auth finished") { it.launchFinished }
         assertEquals(SplashMode.AUTH, vm.uiState.value.mode)
@@ -332,7 +349,10 @@ class SplashViewModelTest {
 
     @Test
     fun failFocus_switchesWithDpad_andSwitchServerFinishesToLogin() = startTest {
-        api.onUserInfo = { throw httpError(500) }
+        api.onUserInfo = {
+            verificationRequests.incrementAndGet()
+            throw httpError(500)
+        }
         val vm = launch(session = savedSession())
         awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         assertEquals(0, vm.uiState.value.focusedIndex)
@@ -396,7 +416,10 @@ class SplashViewModelTest {
 
     @Test
     fun backOnFail_finishesToLogin() = startTest {
-        api.onUserInfo = { throw httpError(500) }
+        api.onUserInfo = {
+            verificationRequests.incrementAndGet()
+            throw httpError(500)
+        }
         val vm = launch(session = savedSession())
         awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         vm.onBack()

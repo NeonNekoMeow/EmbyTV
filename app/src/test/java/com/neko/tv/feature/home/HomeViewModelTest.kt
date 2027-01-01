@@ -186,6 +186,7 @@ class HomeViewModelTest {
             focusMemoryStore = FocusMemoryStore(),
             settingsStore = InMemorySettingsStore(),
         )
+        runCurrent()
         assertEquals(USER_ID, viewModel.uiState.value.userId)
         block()
     }
