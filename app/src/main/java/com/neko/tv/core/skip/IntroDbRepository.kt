@@ -19,6 +19,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
@@ -174,8 +175,8 @@ internal data class IntroDbMediaDto(
 
 @Serializable
 internal data class IntroDbSegmentDto(
-    val start_ms: Long? = null,
-    val end_ms: Long? = null,
+    @SerialName("start_ms") val startMs: Long? = null,
+    @SerialName("end_ms") val endMs: Long? = null,
 )
 
 @Module
