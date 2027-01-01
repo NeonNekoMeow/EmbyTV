@@ -233,11 +233,14 @@ class SearchPrototypeModelsTest {
         outcome = pressKbKey(KbSheet(KbPage.ABC, row = 3, col = KB_FUNCTION_CLEAR_KEY), "ab")
         assertEquals("", outcome.query)
 
-        // Page toggle keeps the clamped row/col.
-        outcome = pressKbKey(KbSheet(page = KbPage.ABC, row = 0, col = 9), "x")
+        // Page key in the function row toggles the layout and keeps the focus cell.
+        outcome = pressKbKey(
+            KbSheet(page = KbPage.ABC, row = 3, col = KB_FUNCTION_PAGE_KEY),
+            "x",
+        )
         assertEquals(KbPage.NUMBER, outcome.sheet?.page)
-        assertEquals(0, outcome.sheet?.row)
-        assertEquals(4, outcome.sheet?.col)
+        assertEquals(3, outcome.sheet?.row)
+        assertEquals(0, outcome.sheet?.col)
         assertEquals("x", outcome.query)
 
         // Done closes the keyboard without touching the query.
