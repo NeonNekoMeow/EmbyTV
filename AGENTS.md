@@ -22,7 +22,7 @@
 ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease testDebugUnitTest
 ```
 
-- 推送后通过 `GET https://tmdbneko.dpdns.org/gh/api.github.com/repos/NeonNekoMeow/EmbyTV/actions/runs?per_page=1` 核对最新一次运行：`head_sha` 必须等于当前提交、`status=completed`，且只有 `conclusion=success` 才算通过；失败时读取日志修复并重新推送，直到成功。
+- 推送后通过 `GET https://tmdbneko.dpdns.org/gh/api.github.com/repos/NeonNekoMeow/EmbyTV/actions/runs?per_page=1` 核对最新一次运行：`head_sha` 必须等于当前提交、`status=completed`，且只有 `conclusion=success` 才算通过；失败时读取日志修复并重新推送，直到成功。完整 Git/CI 操作、备用 `gh-proxy.com` 代理、日志/测试报告/APK 下载命令见 `docs/git-workflow.md`。
 - 若该代理接口返回 API `error`（例如白名单仅允许 NeonNekoMeow/Tapir），必须原样报告错误文本并暂停，不得回退本地 Gradle 或伪造结果。
 - 交付报告必须包含最新运行 `head_sha`、`conclusion`、`html_url`；本地静态检查只能描述为静态检查，不能写成“已验证通过”。
 

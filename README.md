@@ -167,6 +167,7 @@ app/src/main/java/com/neko/tv/
 ## 文档
 
 - [`AGENTS.md`](AGENTS.md)：项目总规范、播放保护/登录/缓存/焦点规则与验收清单
+- [`docs/git-workflow.md`](docs/git-workflow.md)：Git 提交、GitHub Actions 验收、日志/报告查询与 APK 下载流程
 - [`docs/player-prototype.md`](docs/player-prototype.md)：播放页原型还原与实时控制说明
 - [`docs/media-detail-tmdb.md`](docs/media-detail-tmdb.md)：媒体详情页、TMDB 与 MDBList 接入说明
 - [`docs/mpv-engine-fixes.md`](docs/mpv-engine-fixes.md)：mpv 内核初始化、鉴权、轨道与事件状态机
