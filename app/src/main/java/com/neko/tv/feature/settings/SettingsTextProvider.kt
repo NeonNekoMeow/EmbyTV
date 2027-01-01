@@ -26,6 +26,7 @@ interface SettingsTextProvider {
     fun imageCacheCleared(): String
     fun apiKeySaved(): String
     fun apiKeyCleared(name: String): String
+    fun danmakuSaved(): String
     fun aboutUpdateUnavailable(appVersion: String): String
 
     companion object {
@@ -43,6 +44,7 @@ interface SettingsTextProvider {
             override fun imageCacheCleared() = "Image cache cleared"
             override fun apiKeySaved() = "Saved"
             override fun apiKeyCleared(name: String) = "$name API key cleared"
+            override fun danmakuSaved() = "Saved"
             override fun aboutUpdateUnavailable(appVersion: String) =
                 "Current version $appVersion; no online update source configured"
         }
@@ -78,6 +80,9 @@ class AndroidSettingsTextProvider(
 
     override fun apiKeyCleared(name: String): String =
         context.getString(R.string.settings_toast_api_key_cleared, name)
+
+    override fun danmakuSaved(): String =
+        context.getString(R.string.settings_toast_danmaku_saved)
 
     override fun aboutUpdateUnavailable(appVersion: String): String =
         context.getString(R.string.about_update_unavailable, appVersion)

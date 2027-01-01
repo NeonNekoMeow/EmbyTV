@@ -115,6 +115,7 @@ fun PlayerScreen(
 ) {
     // Chrome state excludes 500ms position/duration updates; progress is collected by leaves.
     val uiState by viewModel.chromeUiState.collectAsStateWithLifecycle()
+    val danmakuState by viewModel.danmakuState.collectAsStateWithLifecycle()
     val progressFlow = viewModel.progressState
     val context = LocalContext.current
     val motion = LocalTvMotionEnabled.current
@@ -233,7 +234,7 @@ fun PlayerScreen(
     }
 
     val panelMenu = if (uiState.openMenu != PlayerMenu.NONE) uiState.openMenu else lastMenu
-    val panelKeys = playerPanelKeys(panelMenu, uiState)
+    val panelKeys = playerPanelKeys(panelMenu, uiState, danmakuState)
     LaunchedEffect(uiState.openMenu, panelKeys, uiState.episodes, uiState.chapters) {
         if (uiState.openMenu == PlayerMenu.NONE) {
             panelFocusKey = null
@@ -248,7 +249,7 @@ fun PlayerScreen(
                 if (selectOpenKey != validSelectKey) selectOpenKey = null
             }
             if (panelFocusKey == null || panelFocusKey !in panelKeys) {
-                panelFocusKey = initialPlayerPanelKey(uiState.openMenu, uiState) ?: panelKeys.firstOrNull()
+                panelFocusKey = initialPlayerPanelKey(uiState.openMenu, uiState, danmakuState) ?: panelKeys.firstOrNull()
             }
         }
     }
@@ -486,7 +487,7 @@ fun PlayerScreen(
                 }
             }
             PlayerMenu.MORE -> {
-                val choice = moreChoiceWithInfoState(buildMoreChoices(uiState), infoOpen)
+                val choice = moreChoiceWithInfoState(buildMoreChoices(uiState, danmakuState), infoOpen)
                     .firstOrNull { it.key == key } ?: return
                 when (choice.kind) {
                     PlayerMoreKind.INFO -> {
@@ -502,6 +503,7 @@ fun PlayerScreen(
                             context.getString(R.string.player_toast_switch_engine, label),
                         )
                     }
+                    PlayerMoreKind.DANMAKU -> viewModel.openMenu(PlayerMenu.DANMAKU)
                     PlayerMoreKind.VERSIONS -> viewModel.openMenu(PlayerMenu.VERSIONS)
                     PlayerMoreKind.QUALITY -> viewModel.openMenu(PlayerMenu.QUALITY)
                     PlayerMoreKind.EPISODES -> viewModel.openMenu(PlayerMenu.EPISODES)
@@ -518,6 +520,17 @@ fun PlayerScreen(
                     viewModel.selectMediaSource(version.mediaSourceId)
                     viewModel.closeMenu()
                     showToast(context.getString(R.string.player_toast_version, version.name))
+                }
+            }
+            PlayerMenu.DANMAKU -> {
+                when (key) {
+                    "danmaku:toggle" -> viewModel.toggleDanmaku()
+                    "danmaku:manual" -> viewModel.openDanmakuManualSearch()
+                    "danmaku:retry" -> viewModel.retryDanmaku()
+                    "danmaku:area" -> viewModel.cycleDanmakuDisplayArea()
+                    "danmaku:opacity" -> viewModel.cycleDanmakuOpacity()
+                    "danmaku:size" -> viewModel.cycleDanmakuFontSize()
+                    "danmaku:speed" -> viewModel.cycleDanmakuSpeed()
                 }
             }
             PlayerMenu.QUALITY -> {
@@ -853,9 +866,10 @@ fun PlayerScreen(
                 rightInset = if (panelOpen) metrics.d(800f) else 0.dp,
             )
         }
-        if (uiState.error == null) {
+        if (uiState.error == null && danmakuState.config.enabled) {
             PlayerDanmakuOverlay(
                 uiState = uiState,
+                danmakuState = danmakuState,
                 progressFlow = progressFlow,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -959,6 +973,7 @@ fun PlayerScreen(
                     if (panelOpen) activatePanelItem(uiState.openMenu, key)
                 },
                 selectState = selectUi,
+                danmakuState = danmakuState,
             )
 
             if (uiState.nextEpisodePrompt != null) {
@@ -988,6 +1003,18 @@ fun PlayerScreen(
                 }
             },
             onDismiss = viewModel::closeSubtitleSearch,
+        )
+        PlayerDanmakuSearchDialog(
+            state = danmakuState.manualSearch,
+            onQueryChange = viewModel::updateDanmakuManualQuery,
+            onSeasonChange = viewModel::updateDanmakuManualSeason,
+            onEpisodeChange = viewModel::updateDanmakuManualEpisode,
+            onSearch = viewModel::searchDanmakuManual,
+            onSelect = { candidate ->
+                viewModel.selectDanmakuManualCandidate(candidate)
+                if (uiState.openMenu != PlayerMenu.NONE) viewModel.closeMenu()
+            },
+            onDismiss = viewModel::closeDanmakuManualSearch,
         )
 
         if (!panelOpen) {

@@ -254,12 +254,17 @@ class PlayerPrototypeModelsTest {
             listOf(
                 PlayerMoreKind.INFO,
                 PlayerMoreKind.KERNEL,
+                PlayerMoreKind.DANMAKU,
                 PlayerMoreKind.QUALITY,
                 PlayerMoreKind.EXIT,
             ),
             baseChoices.map { it.kind },
         )
         assertEquals(PlayerMoreRight.Kernel(PlayerEngineType.MPV), baseChoices[1].right)
+        assertEquals(
+            PlayerMoreRight.Danmaku(enabled = false, count = 0),
+            baseChoices[2].right,
+        )
         assertTrue(baseChoices.last().danger)
 
         val versions = listOf(
@@ -286,6 +291,7 @@ class PlayerPrototypeModelsTest {
             listOf(
                 PlayerMoreKind.INFO,
                 PlayerMoreKind.KERNEL,
+                PlayerMoreKind.DANMAKU,
                 PlayerMoreKind.VERSIONS,
                 PlayerMoreKind.QUALITY,
                 PlayerMoreKind.EPISODES,
@@ -294,9 +300,9 @@ class PlayerPrototypeModelsTest {
             ),
             choices.map { it.kind },
         )
-        assertEquals(PlayerMoreRight.Version("1080p"), choices[2].right)
-        assertEquals(PlayerMoreRight.CurrentEpisode, choices[4].right)
-        assertEquals(PlayerMoreRight.ChapterCount(2), choices[5].right)
+        assertEquals(PlayerMoreRight.Version("1080p"), choices[3].right)
+        assertEquals(PlayerMoreRight.CurrentEpisode, choices[5].right)
+        assertEquals(PlayerMoreRight.ChapterCount(2), choices[6].right)
         assertTrue(choices.all { it.enabled })
         assertEquals(
             PlayerEpisode("e1", "One", seasonNumber = 1, episodeNumber = 1),

@@ -1,0 +1,471 @@
+package com.neko.tv.core.danmaku
+
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Search inputs derived from the current playback item (title + season/episode only). */
+data class DanmakuItemRequest(
+    val itemId: String,
+    val keyword: String,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+)
+
+/**
+ * Owns one playback item's danmaku flow: automatic title/season-episode search, single-result
+ * auto selection, multi-result manual selection, and always-available manual search.
+ * Network work runs in [scope]; cancelled jobs and generation guards prevent stale results.
+ */
+class DanmakuSessionController(
+    private val repository: DanmakuRepository,
+    private val configStore: DanmakuConfigStore,
+    private val scope: CoroutineScope,
+) {
+    private val _state = MutableStateFlow(DanmakuUiState(config = configStore.config.value))
+    val state: StateFlow<DanmakuUiState> = _state.asStateFlow()
+
+    private var currentRequest: DanmakuItemRequest? = null
+    private var searchJob: Job? = null
+    private var commentsJob: Job? = null
+    private var manualSearchJob: Job? = null
+    private var lastServerConfig: Pair<String, String>? = null
+    private val itemGeneration = AtomicLong(0L)
+    private val manualGeneration = AtomicLong(0L)
+
+    init {
+        lastServerConfig = configStore.config.value.let { it.serverUrl to it.apiToken }
+        scope.launch {
+            configStore.config.collect { config -> onConfigChanged(config) }
+        }
+    }
+
+    fun onPlaybackItem(request: DanmakuItemRequest?) {
+        if (request == null) {
+            cancelAllJobs()
+            currentRequest = null
+            itemGeneration.incrementAndGet()
+            manualGeneration.incrementAndGet()
+            _state.update {
+                it.copy(
+                    loadState = DanmakuLoadState.IDLE,
+                    comments = emptyList(),
+                    candidates = emptyList(),
+                    selectedCandidate = null,
+                    error = null,
+                    manualSearch = DanmakuManualSearchState(),
+                )
+            }
+            return
+        }
+        if (request.keyword.isBlank() || request.itemId.isBlank()) return
+        if (currentRequest == request) return
+        currentRequest = request
+        itemGeneration.incrementAndGet()
+        manualGeneration.incrementAndGet()
+        cancelAllJobs()
+        _state.update {
+            it.copy(
+                comments = emptyList(),
+                candidates = emptyList(),
+                selectedCandidate = null,
+                error = null,
+                loadState = DanmakuLoadState.IDLE,
+                manualSearch = DanmakuManualSearchState(),
+            )
+        }
+        val config = configStore.config.value
+        if (config.enabled && config.configured) startAutoSearch()
+    }
+
+    fun retry() {
+        val request = currentRequest ?: return
+        val config = configStore.config.value
+        if (!config.enabled || !config.configured) return
+        val selected = _state.value.selectedCandidate
+        if (selected != null && _state.value.comments.isEmpty() &&
+            (_state.value.loadState == DanmakuLoadState.ERROR || _state.value.loadState == DanmakuLoadState.EMPTY)
+        ) {
+            loadComments(request.itemId, selected)
+        } else {
+            startAutoSearch()
+        }
+    }
+
+    fun openManualSearch() {
+        val request = currentRequest ?: return
+        searchJob?.cancel()
+        searchJob = null
+        manualGeneration.incrementAndGet()
+        _state.update { current ->
+            current.copy(
+                loadState = if (current.loadState == DanmakuLoadState.SEARCHING) {
+                    DanmakuLoadState.NEEDS_SELECTION
+                } else {
+                    current.loadState
+                },
+                manualSearch = DanmakuManualSearchState(
+                    open = true,
+                    query = request.keyword,
+                    season = request.seasonNumber?.toString().orEmpty(),
+                    episode = request.episodeNumber?.toString().orEmpty(),
+                    results = if (current.loadState == DanmakuLoadState.NEEDS_SELECTION) {
+                        current.candidates
+                    } else {
+                        emptyList()
+                    },
+                ),
+            )
+        }
+    }
+
+    fun closeManualSearch() {
+        manualSearchJob?.cancel()
+        manualSearchJob = null
+        manualGeneration.incrementAndGet()
+        _state.update {
+            it.copy(
+                manualSearch = it.manualSearch.copy(
+                    open = false,
+                    isSearching = false,
+                    results = emptyList(),
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun updateManualQuery(value: String) = updateManualField { it.copy(query = value.take(MAX_QUERY_LENGTH), error = null) }
+
+    fun updateManualSeason(value: String) = updateManualField { it.copy(season = value.filter(Char::isDigit).take(3), error = null) }
+
+    fun updateManualEpisode(value: String) = updateManualField { it.copy(episode = value.filter(Char::isDigit).take(4), error = null) }
+
+    private inline fun updateManualField(transform: (DanmakuManualSearchState) -> DanmakuManualSearchState) {
+        _state.update { current ->
+            if (!current.manualSearch.open) current
+            else current.copy(manualSearch = transform(current.manualSearch))
+        }
+    }
+
+    fun searchManual() {
+        val manual = _state.value.manualSearch
+        if (!manual.open || manual.isSearching) return
+        val keyword = manual.query.trim()
+        if (keyword.isEmpty()) {
+            _state.update { it.copy(manualSearch = it.manualSearch.copy(error = DanmakuError.EMPTY, results = emptyList())) }
+            return
+        }
+        manualSearchJob?.cancel()
+        val gen = manualGeneration.incrementAndGet()
+        _state.update {
+            it.copy(
+                manualSearch = it.manualSearch.copy(
+                    isSearching = true,
+                    results = emptyList(),
+                    error = null,
+                ),
+            )
+        }
+        manualSearchJob = scope.launch {
+            val result = repository.search(
+                keyword = keyword,
+                seasonNumber = manual.season.toIntOrNull(),
+                episodeNumber = manual.episode.toIntOrNull(),
+            )
+            if (gen != manualGeneration.get()) return@launch
+            when (result) {
+                is DanmakuResult.Success -> _state.update { current ->
+                    if (!current.manualSearch.open) current
+                    else current.copy(
+                        manualSearch = current.manualSearch.copy(
+                            isSearching = false,
+                            results = result.value,
+                            error = if (result.value.isEmpty()) DanmakuError.EMPTY else null,
+                        ),
+                    )
+                }
+                is DanmakuResult.Failure -> _state.update { current ->
+                    if (!current.manualSearch.open) current
+                    else current.copy(
+                        manualSearch = current.manualSearch.copy(
+                            isSearching = false,
+                            results = emptyList(),
+                            error = result.error,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectManualCandidate(candidate: DanmakuMatchCandidate) {
+        val request = currentRequest ?: return
+        if (!_state.value.manualSearch.open) return
+        manualSearchJob?.cancel()
+        manualSearchJob = null
+        manualGeneration.incrementAndGet()
+        _state.update {
+            it.copy(
+                manualSearch = it.manualSearch.copy(
+                    open = false,
+                    isSearching = false,
+                    results = emptyList(),
+                    error = null,
+                ),
+            )
+        }
+        loadComments(request.itemId, candidate)
+    }
+
+    fun selectCandidate(candidate: DanmakuMatchCandidate) {
+        val request = currentRequest ?: return
+        loadComments(request.itemId, candidate)
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        scope.launch {
+            configStore.update { it.copy(enabled = enabled) }
+        }
+    }
+
+    fun cycleDisplayArea() {
+        scope.launch {
+            configStore.update { config ->
+                val entries = DanmakuDisplayArea.entries
+                val next = entries[(entries.indexOf(config.displayArea) + 1) % entries.size]
+                config.copy(displayArea = next)
+            }
+        }
+    }
+
+    fun cycleOpacity() {
+        scope.launch {
+            configStore.update { config ->
+                val values = OPACITY_STEPS
+                val next = values.firstOrNull { it > config.opacityPercent.coerceIn(values) } ?: values.first()
+                config.copy(opacityPercent = next)
+            }
+        }
+    }
+
+    fun cycleFontSize() {
+        scope.launch {
+            configStore.update { config ->
+                val values = FONT_SIZE_STEPS
+                val next = values.firstOrNull { it != config.fontSizePercent.coerceIn(values) }
+                    ?: values.first()
+                config.copy(fontSizePercent = next)
+            }
+        }
+    }
+
+    fun cycleSpeed() {
+        scope.launch {
+            configStore.update { config ->
+                val values = SPEED_STEPS
+                val next = values.firstOrNull { it != config.speedPercent.coerceIn(values) }
+                    ?: values.first()
+                config.copy(speedPercent = next)
+            }
+        }
+    }
+
+    fun setServerConfig(serverUrl: String, apiToken: String) {
+        val normalizedUrl = serverUrl.trim().trimEnd('/')
+        scope.launch {
+            configStore.update { it.copy(serverUrl = normalizedUrl, apiToken = apiToken.trim()) }
+        }
+    }
+
+    fun setDisplayPreferences(
+        opacityPercent: Int? = null,
+        fontSizePercent: Int? = null,
+        speedPercent: Int? = null,
+        displayArea: DanmakuDisplayArea? = null,
+        blockedKeywordsText: String? = null,
+    ) {
+        scope.launch {
+            configStore.update { config ->
+                config.copy(
+                    opacityPercent = opacityPercent?.coerceIn(20, 100) ?: config.opacityPercent,
+                    fontSizePercent = fontSizePercent?.coerceIn(50, 200) ?: config.fontSizePercent,
+                    speedPercent = speedPercent?.coerceIn(50, 200) ?: config.speedPercent,
+                    displayArea = displayArea ?: config.displayArea,
+                    blockedKeywords = blockedKeywordsText?.let { DanmakuPreferencesMapping.parseBlockedKeywords(it) }
+                        ?: config.blockedKeywords,
+                )
+            }
+        }
+    }
+
+    private fun onConfigChanged(config: DanmakuConfig) {
+        val previous = _state.value.config
+        val serverChanged = lastServerConfig?.let { it != (config.serverUrl to config.apiToken) } ?: false
+        lastServerConfig = config.serverUrl to config.apiToken
+        _state.update { it.copy(config = config) }
+        if (serverChanged) {
+            scope.launch { runCatching { repository.clearCache() } }
+        }
+        if (!config.enabled || !config.configured) {
+            cancelAllJobs()
+            _state.update {
+                it.copy(
+                    loadState = DanmakuLoadState.IDLE,
+                    comments = emptyList(),
+                    candidates = emptyList(),
+                    selectedCandidate = null,
+                    error = null,
+                    manualSearch = DanmakuManualSearchState(),
+                )
+            }
+            return
+        }
+        val wasActive = previous.enabled && previous.configured && !serverChanged
+        if (!wasActive && currentRequest != null) {
+            startAutoSearch()
+        } else if (serverChanged && currentRequest != null) {
+            startAutoSearch()
+        }
+    }
+
+    private fun startAutoSearch() {
+        val request = currentRequest ?: return
+        val config = configStore.config.value
+        if (!config.enabled || !config.configured) return
+        cancelAllJobs()
+        val gen = itemGeneration.incrementAndGet()
+        _state.update {
+            it.copy(
+                loadState = DanmakuLoadState.SEARCHING,
+                comments = emptyList(),
+                candidates = emptyList(),
+                selectedCandidate = null,
+                error = null,
+            )
+        }
+        searchJob = scope.launch {
+            val result = repository.search(
+                keyword = request.keyword,
+                seasonNumber = request.seasonNumber,
+                episodeNumber = request.episodeNumber,
+            )
+            if (gen != itemGeneration.get()) return@launch
+            when (result) {
+                is DanmakuResult.Success -> {
+                    val candidates = result.value
+                    when {
+                        candidates.isEmpty() -> _state.update {
+                            it.copy(loadState = DanmakuLoadState.EMPTY, error = null)
+                        }
+                        candidates.size == 1 -> {
+                            _state.update {
+                                it.copy(
+                                    loadState = DanmakuLoadState.LOADING_COMMENTS,
+                                    selectedCandidate = candidates.single(),
+                                    candidates = candidates,
+                                    error = null,
+                                )
+                            }
+                            loadCommentsInternal(request.itemId, candidates.single(), gen)
+                        }
+                        else -> _state.update {
+                            it.copy(
+                                loadState = DanmakuLoadState.NEEDS_SELECTION,
+                                candidates = candidates,
+                                selectedCandidate = null,
+                                error = null,
+                                manualSearch = DanmakuManualSearchState(
+                                    open = true,
+                                    query = request.keyword,
+                                    season = request.seasonNumber?.toString().orEmpty(),
+                                    episode = request.episodeNumber?.toString().orEmpty(),
+                                    results = candidates,
+                                ),
+                            )
+                        }
+                    }
+                }
+                is DanmakuResult.Failure -> _state.update {
+                    if (result.error == DanmakuError.EMPTY) {
+                        it.copy(loadState = DanmakuLoadState.EMPTY, error = null)
+                    } else {
+                        it.copy(loadState = DanmakuLoadState.ERROR, error = result.error)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadComments(itemId: String, candidate: DanmakuMatchCandidate) {
+        val gen = itemGeneration.incrementAndGet()
+        cancelSearchJobs()
+        _state.update {
+            it.copy(
+                loadState = DanmakuLoadState.LOADING_COMMENTS,
+                selectedCandidate = candidate,
+                error = null,
+            )
+        }
+        loadCommentsInternal(itemId, candidate, gen)
+    }
+
+    private fun loadCommentsInternal(itemId: String, candidate: DanmakuMatchCandidate, gen: Long) {
+        commentsJob?.cancel()
+        commentsJob = scope.launch {
+            val result = repository.fetchComments(itemId, candidate)
+            if (gen != itemGeneration.get()) return@launch
+            when (result) {
+                is DanmakuResult.Success -> _state.update {
+                    it.copy(
+                        loadState = DanmakuLoadState.READY,
+                        comments = result.value,
+                        selectedCandidate = candidate,
+                        candidates = emptyList(),
+                        error = null,
+                    )
+                }
+                is DanmakuResult.Failure -> _state.update {
+                    if (result.error == DanmakuError.EMPTY) {
+                        it.copy(
+                            loadState = DanmakuLoadState.EMPTY,
+                            comments = emptyList(),
+                            error = null,
+                        )
+                    } else {
+                        it.copy(
+                            loadState = DanmakuLoadState.ERROR,
+                            comments = emptyList(),
+                            error = result.error,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelSearchJobs() {
+        searchJob?.cancel()
+        searchJob = null
+        commentsJob?.cancel()
+        commentsJob = null
+    }
+
+    private fun cancelAllJobs() {
+        cancelSearchJobs()
+        manualSearchJob?.cancel()
+        manualSearchJob = null
+    }
+
+    companion object {
+        const val MAX_QUERY_LENGTH: Int = 120
+        private val OPACITY_STEPS = listOf(100, 80, 60, 40, 20)
+        private val FONT_SIZE_STEPS = listOf(100, 75, 125, 50, 150, 200)
+        private val SPEED_STEPS = listOf(100, 75, 125, 50, 150, 200)
+    }
+}

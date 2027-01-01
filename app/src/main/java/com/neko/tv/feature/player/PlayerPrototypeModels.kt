@@ -445,6 +445,7 @@ fun buildAvChoices(uiState: PlayerUiState): List<PlayerAvChoice> = buildList {
 enum class PlayerMoreKind {
     INFO,
     KERNEL,
+    DANMAKU,
     EPISODES,
     CHAPTERS,
     EXIT,
@@ -455,6 +456,7 @@ enum class PlayerMoreKind {
 sealed interface PlayerMoreRight {
     data class InfoVisible(val shown: Boolean) : PlayerMoreRight
     data class Kernel(val engine: PlayerEngineType) : PlayerMoreRight
+    data class Danmaku(val enabled: Boolean, val count: Int) : PlayerMoreRight
     data object CurrentEpisode : PlayerMoreRight
     data class ChapterCount(val count: Int) : PlayerMoreRight
     data class Version(val name: String) : PlayerMoreRight
@@ -469,7 +471,10 @@ data class PlayerMoreChoice(
     val enabled: Boolean = true,
 )
 
-fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList {
+fun buildMoreChoices(
+    uiState: PlayerUiState,
+    danmakuState: com.neko.tv.core.danmaku.DanmakuUiState = com.neko.tv.core.danmaku.DanmakuUiState(),
+): List<PlayerMoreChoice> = buildList {
     add(
         PlayerMoreChoice(
             key = "more:info",
@@ -482,6 +487,16 @@ fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList
             key = "more:kernel",
             kind = PlayerMoreKind.KERNEL,
             right = PlayerMoreRight.Kernel(uiState.engineType),
+        ),
+    )
+    add(
+        PlayerMoreChoice(
+            key = "more:danmaku",
+            kind = PlayerMoreKind.DANMAKU,
+            right = PlayerMoreRight.Danmaku(
+                enabled = danmakuState.config.enabled,
+                count = danmakuState.comments.size,
+            ),
         ),
     )
     if (uiState.availableVersions.size > 1) {
@@ -799,33 +814,53 @@ fun computeSeekDeltaSeconds(baseMs: Long, targetMs: Long): Int? {
     return if (seconds == 0) null else seconds
 }
 
+/** Ordered row keys for the danmaku panel. */
+fun playerDanmakuPanelKeys(): List<String> = listOf(
+    "danmaku:toggle",
+    "danmaku:manual",
+    "danmaku:retry",
+    "danmaku:area",
+    "danmaku:opacity",
+    "danmaku:size",
+    "danmaku:speed",
+)
+
 /** Ordered row keys of the currently open side panel (empty for NONE/unknown). */
-fun playerPanelKeys(menu: com.neko.tv.core.player.PlayerMenu, uiState: PlayerUiState): List<String> =
+fun playerPanelKeys(
+    menu: com.neko.tv.core.player.PlayerMenu,
+    uiState: PlayerUiState,
+    danmakuState: com.neko.tv.core.danmaku.DanmakuUiState = com.neko.tv.core.danmaku.DanmakuUiState(),
+): List<String> =
     when (menu) {
         com.neko.tv.core.player.PlayerMenu.SUBTITLES ->
             listOf(PLAYER_SUBTITLE_SELECT_KEY, "subtitle:off") + subtitleAdjustmentKeys(uiState)
         com.neko.tv.core.player.PlayerMenu.AUDIO ->
             listOf(PLAYER_AUDIO_SELECT_KEY) + audioAdjustmentKeys(uiState)
         com.neko.tv.core.player.PlayerMenu.AV -> buildAvChoices(uiState).map { it.key } + avAdjustmentKeys()
-        com.neko.tv.core.player.PlayerMenu.MORE -> buildMoreChoices(uiState).map { it.key }
+        com.neko.tv.core.player.PlayerMenu.MORE -> buildMoreChoices(uiState, danmakuState).map { it.key }
         com.neko.tv.core.player.PlayerMenu.EPISODES -> uiState.episodes.map { "episode:${it.id}" }
         com.neko.tv.core.player.PlayerMenu.CHAPTERS ->
             uiState.chapters.map { "chapter:${it.startPositionTicks}" }
         com.neko.tv.core.player.PlayerMenu.VERSIONS ->
             uiState.availableVersions.map { "version:${it.mediaSourceId}" }
         com.neko.tv.core.player.PlayerMenu.QUALITY -> qualityPanelKeys(uiState)
+        com.neko.tv.core.player.PlayerMenu.DANMAKU -> playerDanmakuPanelKeys()
         else -> emptyList()
     }
 
 /** Initial focused row key for a panel: current item, else first item. */
-fun initialPlayerPanelKey(menu: com.neko.tv.core.player.PlayerMenu, uiState: PlayerUiState): String? =
+fun initialPlayerPanelKey(
+    menu: com.neko.tv.core.player.PlayerMenu,
+    uiState: PlayerUiState,
+    danmakuState: com.neko.tv.core.danmaku.DanmakuUiState = com.neko.tv.core.danmaku.DanmakuUiState(),
+): String? =
     when (menu) {
         com.neko.tv.core.player.PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
         com.neko.tv.core.player.PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
         com.neko.tv.core.player.PlayerMenu.AV ->
             buildAvChoices(uiState).firstOrNull { it.selected }?.key
         com.neko.tv.core.player.PlayerMenu.MORE ->
-            buildMoreChoices(uiState).firstOrNull()?.key
+            buildMoreChoices(uiState, danmakuState).firstOrNull()?.key
         com.neko.tv.core.player.PlayerMenu.EPISODES ->
             (
                 uiState.episodes.firstOrNull { it.id == uiState.currentEpisodeId }
@@ -839,6 +874,7 @@ fun initialPlayerPanelKey(menu: com.neko.tv.core.player.PlayerMenu, uiState: Pla
                 ?.let { "version:${it.mediaSourceId}" }
         com.neko.tv.core.player.PlayerMenu.QUALITY ->
             qualityPanelKeys(uiState).firstOrNull()
+        com.neko.tv.core.player.PlayerMenu.DANMAKU -> "danmaku:toggle"
         else -> null
     }
 

@@ -62,6 +62,7 @@ enum class PlayerMenu {
     MORE,
     VERSIONS,
     QUALITY,
+    DANMAKU,
 }
 
 /** Immutable session state consumed by PlayerViewModel / PlayerScreen. */

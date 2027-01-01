@@ -30,7 +30,7 @@ internal fun rememberSettingsGroups(
     settings: AppSettings,
     section: SettingsSectionId,
 ): List<SettingsGroup> = when (section) {
-    SettingsSectionId.PLAYBACK -> rememberPlaybackGroups(settings)
+    SettingsSectionId.PLAYBACK -> rememberPlaybackGroups(settings, uiState.danmakuConfig)
     SettingsSectionId.VIDEO -> rememberVideoGroups(settings)
     SettingsSectionId.AUDIO -> rememberAudioGroups(settings)
     SettingsSectionId.SUBTITLE -> rememberSubtitleGroups(settings)
@@ -40,7 +40,10 @@ internal fun rememberSettingsGroups(
 }
 
 @Composable
-private fun rememberPlaybackGroups(settings: AppSettings): List<SettingsGroup> {
+private fun rememberPlaybackGroups(
+    settings: AppSettings,
+    danmaku: com.neko.tv.core.danmaku.DanmakuConfig,
+): List<SettingsGroup> {
     val kernelDisplay = when (settings.kernel) {
         KernelPreference.AUTO -> stringResource(R.string.settings_kernel_auto)
         KernelPreference.MEDIA3 -> stringResource(R.string.settings_kernel_media3_value)
@@ -50,8 +53,26 @@ private fun rememberPlaybackGroups(settings: AppSettings): List<SettingsGroup> {
         if (settings.autoPlayNext) R.string.settings_on else R.string.settings_off,
     )
     val seekStepDisplay = stringResource(R.string.settings_value_seconds_int, settings.seekStepSeconds)
+    val danmakuServerDisplay = stringResource(
+        if (danmaku.configured) R.string.settings_danmaku_server_configured
+        else R.string.settings_danmaku_server_not_configured,
+    )
+    val danmakuAreaDisplay = stringResource(
+        when (danmaku.displayArea) {
+            com.neko.tv.core.danmaku.DanmakuDisplayArea.QUARTER -> R.string.settings_danmaku_area_quarter
+            com.neko.tv.core.danmaku.DanmakuDisplayArea.HALF -> R.string.settings_danmaku_area_half
+            com.neko.tv.core.danmaku.DanmakuDisplayArea.FULL -> R.string.settings_danmaku_area_full
+        },
+    )
+    val danmakuOpacityDisplay = stringResource(R.string.settings_value_percent, danmaku.opacityPercent)
+    val danmakuFontDisplay = stringResource(R.string.settings_value_percent, danmaku.fontSizePercent)
+    val danmakuSpeedDisplay = stringResource(R.string.settings_value_percent, danmaku.speedPercent)
     return remember(settings.kernel, settings.autoPlayNext, settings.seekStepSeconds,
         kernelDisplay, autoNextDisplay, seekStepDisplay,
+        danmaku.enabled, danmaku.configured, danmaku.displayArea, danmaku.opacityPercent,
+        danmaku.fontSizePercent, danmaku.speedPercent,
+        danmakuServerDisplay, danmakuAreaDisplay, danmakuOpacityDisplay, danmakuFontDisplay,
+        danmakuSpeedDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -89,6 +110,73 @@ private fun rememberPlaybackGroups(settings: AppSettings): List<SettingsGroup> {
                         ),
                         selectedValue = settings.seekStepSeconds.toString(),
                         displayValue = seekStepDisplay,
+                    ),
+                ),
+            ),
+            SettingsGroup(
+                titleRes = R.string.settings_group_danmaku,
+                rows = listOf(
+                    SettingsRow.Toggle(
+                        key = "danmaku/enabled",
+                        titleRes = R.string.settings_danmaku_enabled_title,
+                        checked = danmaku.enabled,
+                    ),
+                    SettingsRow.Action(
+                        key = "danmaku/server",
+                        titleRes = R.string.settings_danmaku_server_title,
+                        displayValue = danmakuServerDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/area",
+                        titleRes = R.string.settings_danmaku_area_title,
+                        options = listOf(
+                            SettingsOption("quarter", R.string.settings_danmaku_area_quarter),
+                            SettingsOption("half", R.string.settings_danmaku_area_half),
+                            SettingsOption("full", R.string.settings_danmaku_area_full),
+                        ),
+                        selectedValue = danmaku.displayArea.preferenceValue,
+                        displayValue = danmakuAreaDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/opacity",
+                        titleRes = R.string.settings_danmaku_opacity_title,
+                        options = listOf(
+                            SettingsOption("100", R.string.settings_danmaku_percent_100),
+                            SettingsOption("80", R.string.settings_danmaku_percent_80),
+                            SettingsOption("60", R.string.settings_danmaku_percent_60),
+                            SettingsOption("40", R.string.settings_danmaku_percent_40),
+                            SettingsOption("20", R.string.settings_danmaku_percent_20),
+                        ),
+                        selectedValue = danmaku.opacityPercent.toString(),
+                        displayValue = danmakuOpacityDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/font_size",
+                        titleRes = R.string.settings_danmaku_font_size_title,
+                        options = listOf(
+                            SettingsOption("100", R.string.settings_danmaku_percent_100),
+                            SettingsOption("75", R.string.settings_danmaku_percent_75),
+                            SettingsOption("125", R.string.settings_danmaku_percent_125),
+                            SettingsOption("50", R.string.settings_danmaku_percent_50),
+                            SettingsOption("150", R.string.settings_danmaku_percent_150),
+                            SettingsOption("200", R.string.settings_danmaku_percent_200),
+                        ),
+                        selectedValue = danmaku.fontSizePercent.toString(),
+                        displayValue = danmakuFontDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/speed",
+                        titleRes = R.string.settings_danmaku_speed_title,
+                        options = listOf(
+                            SettingsOption("100", R.string.settings_danmaku_percent_100),
+                            SettingsOption("75", R.string.settings_danmaku_percent_75),
+                            SettingsOption("125", R.string.settings_danmaku_percent_125),
+                            SettingsOption("50", R.string.settings_danmaku_percent_50),
+                            SettingsOption("150", R.string.settings_danmaku_percent_150),
+                            SettingsOption("200", R.string.settings_danmaku_percent_200),
+                        ),
+                        selectedValue = danmaku.speedPercent.toString(),
+                        displayValue = danmakuSpeedDisplay,
                     ),
                 ),
             ),

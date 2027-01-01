@@ -7,6 +7,14 @@ import androidx.lifecycle.viewModelScope
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.danmaku.DanmakuConfigStore
+import com.neko.tv.core.danmaku.DanmakuItemRequest
+import com.neko.tv.core.danmaku.DanmakuMatchCandidate
+import com.neko.tv.core.danmaku.DanmakuRepository
+import com.neko.tv.core.danmaku.DanmakuSessionController
+import com.neko.tv.core.danmaku.DanmakuUiState
+import com.neko.tv.core.danmaku.InMemoryDanmakuConfigStore
+import com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder
 import com.neko.tv.core.detail.ChapterInfo
 import com.neko.tv.core.player.AddExternalSubtitleResult
 import com.neko.tv.core.player.InMemoryPlaybackPreferenceStore
@@ -51,6 +59,8 @@ class PlayerViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val subtitleRepository: SubtitleRepository = NoOpSubtitleRepository,
     private val playbackPreferenceStore: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
+    private val danmakuRepository: DanmakuRepository = NoOpDanmakuRepositoryHolder.repository,
+    private val danmakuConfigStore: DanmakuConfigStore = InMemoryDanmakuConfigStore(),
 ) : ViewModel() {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
@@ -66,6 +76,14 @@ class PlayerViewModel @Inject constructor(
         settingsSnapshot = { settingsStore.snapshot() },
         playbackPreferences = playbackPreferenceStore,
     )
+
+    private val danmakuController = DanmakuSessionController(
+        repository = danmakuRepository,
+        configStore = danmakuConfigStore,
+        scope = viewModelScope,
+    )
+    val danmakuState: StateFlow<DanmakuUiState> = danmakuController.state
+    private var lastDanmakuRequest: DanmakuItemRequest? = null
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -93,6 +111,7 @@ class PlayerViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             controller.state.collect { session ->
+                syncDanmakuItem(session)
                 val previous = _uiState.value
                 val next = session.toUiState(previous)
                 _uiState.value = next
@@ -392,6 +411,58 @@ class PlayerViewModel @Inject constructor(
         controller.switchEngine()
     }
 
+    private fun syncDanmakuItem(session: com.neko.tv.core.player.PlayerSessionState) {
+        val itemKey = session.currentEpisodeId.ifBlank { session.itemId }
+        val keyword = if (session.isEpisode) {
+            session.seriesName?.takeIf { it.isNotBlank() } ?: session.title
+        } else {
+            session.title
+        }
+        if (itemKey.isBlank() || keyword.isBlank()) return
+        val request = DanmakuItemRequest(
+            itemId = itemKey,
+            keyword = keyword,
+            seasonNumber = if (session.isEpisode) session.seasonNumber else null,
+            episodeNumber = if (session.isEpisode) session.episodeNumber else null,
+        )
+        if (request != lastDanmakuRequest) {
+            lastDanmakuRequest = request
+            danmakuController.onPlaybackItem(request)
+        }
+    }
+
+    fun toggleDanmaku() {
+        danmakuController.setEnabled(!danmakuState.value.config.enabled)
+    }
+
+    fun cycleDanmakuDisplayArea() = danmakuController.cycleDisplayArea()
+
+    fun cycleDanmakuOpacity() = danmakuController.cycleOpacity()
+
+    fun cycleDanmakuFontSize() = danmakuController.cycleFontSize()
+
+    fun cycleDanmakuSpeed() = danmakuController.cycleSpeed()
+
+    fun retryDanmaku() = danmakuController.retry()
+
+    fun selectDanmakuCandidate(candidate: DanmakuMatchCandidate) =
+        danmakuController.selectCandidate(candidate)
+
+    fun openDanmakuManualSearch() = danmakuController.openManualSearch()
+
+    fun closeDanmakuManualSearch() = danmakuController.closeManualSearch()
+
+    fun updateDanmakuManualQuery(value: String) = danmakuController.updateManualQuery(value)
+
+    fun updateDanmakuManualSeason(value: String) = danmakuController.updateManualSeason(value)
+
+    fun updateDanmakuManualEpisode(value: String) = danmakuController.updateManualEpisode(value)
+
+    fun searchDanmakuManual() = danmakuController.searchManual()
+
+    fun selectDanmakuManualCandidate(candidate: DanmakuMatchCandidate) =
+        danmakuController.selectManualCandidate(candidate)
+
     fun openMenu(menu: PlayerMenu) {
         wakeControls()
         autoHideJob?.cancel()
@@ -476,7 +547,11 @@ class PlayerViewModel @Inject constructor(
         controller.onStart()
         if (_uiState.value.isPlaying && _uiState.value.controlsVisible) scheduleAutoHide()
     }
-    fun stopAndRelease() = controller.stopAndRelease()
+    fun stopAndRelease() {
+        lastDanmakuRequest = null
+        danmakuController.onPlaybackItem(null)
+        controller.stopAndRelease()
+    }
 
     override fun onCleared() {
         autoHideJob?.cancel()

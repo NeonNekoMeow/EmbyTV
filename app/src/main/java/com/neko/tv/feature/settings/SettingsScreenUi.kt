@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.neko.tv.core.designsystem.component.TvTextField
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -160,12 +161,28 @@ fun SettingsRoute(
         uiState = uiState,
         settings = settings,
         onBack = onBack,
-        onToggleRow = { rowKey -> viewModel.updateSettings { toggleRow(it, rowKey) } },
+        onToggleRow = { rowKey ->
+            if (rowKey == "danmaku/enabled") {
+                viewModel.setDanmakuEnabled(!uiState.danmakuConfig.enabled)
+            } else {
+                viewModel.updateSettings { toggleRow(it, rowKey) }
+            }
+        },
         onSelectOption = { rowKey, optionValue ->
-            viewModel.updateSettings { applyOption(it, rowKey, optionValue) }
+            if (rowKey.startsWith("danmaku/")) {
+                viewModel.applyDanmakuOption(rowKey, optionValue)
+            } else {
+                viewModel.updateSettings { applyOption(it, rowKey, optionValue) }
+            }
         },
         onSliderDelta = { rowKey, delta -> viewModel.updateSettings { applySliderDelta(it, rowKey, delta) } },
         onRowAction = { rowKey -> handleRowAction(viewModel, rowKey) },
+        onDismissDanmakuEditor = viewModel::dismissDanmakuEditor,
+        onDanmakuUrlChange = viewModel::updateDanmakuEditorUrl,
+        onDanmakuTokenChange = viewModel::updateDanmakuEditorToken,
+        onDanmakuTokenVisibility = viewModel::toggleDanmakuTokenVisibility,
+        onDanmakuBlockedChange = viewModel::updateDanmakuEditorBlockedKeywords,
+        onSaveDanmakuEditor = viewModel::saveDanmakuEditor,
         onClearImageCache = viewModel::clearImageCache,
         onExportLogs = viewModel::exportLogs,
         onDismissLogExport = viewModel::dismissLogExportDialog,
@@ -208,6 +225,7 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "about/export_logs" -> viewModel.exportLogs()
         "about/clear_image_cache" -> viewModel.clearImageCache()
         "about/logout" -> viewModel.requestLogout()
+        "danmaku/server" -> viewModel.openDanmakuEditor()
     }
 }
 
@@ -248,6 +266,12 @@ fun SettingsScreen(
     onDismissApiKeyEditor: () -> Unit,
     onSaveApiKey: () -> Unit,
     onPostToast: (String) -> Unit,
+    onDismissDanmakuEditor: () -> Unit = {},
+    onDanmakuUrlChange: (String) -> Unit = {},
+    onDanmakuTokenChange: (String) -> Unit = {},
+    onDanmakuTokenVisibility: () -> Unit = {},
+    onDanmakuBlockedChange: (String) -> Unit = {},
+    onSaveDanmakuEditor: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedSection by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
@@ -298,6 +322,7 @@ fun SettingsScreen(
             SettingsDialog.UpdateCheck -> onDismissUpdateCheck()
             SettingsDialog.Licenses -> onDismissLicenses()
             is SettingsDialog.ApiKeyEditor -> onDismissApiKeyEditor()
+            SettingsDialog.DanmakuEditor -> onDismissDanmakuEditor()
             null -> Unit
         }
     }
@@ -455,6 +480,15 @@ fun SettingsScreen(
             onSave = onSaveApiKey,
             onClear = onClearApiKey,
         )
+        SettingsDialog.DanmakuEditor -> DanmakuEditorDialog(
+            state = uiState.danmakuEditor ?: DanmakuEditorState(),
+            onUrlChange = onDanmakuUrlChange,
+            onTokenChange = onDanmakuTokenChange,
+            onToggleTokenVisibility = onDanmakuTokenVisibility,
+            onBlockedChange = onDanmakuBlockedChange,
+            onDismiss = onDismissDanmakuEditor,
+            onSave = onSaveDanmakuEditor,
+        )
         null -> Unit
     }
 }
@@ -471,6 +505,7 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
         ApiKeyKind.MDBLIST -> "sources/mdblist_key"
         ApiKeyKind.OPENSUBTITLES -> "sources/opensubtitles_key"
     }
+    SettingsDialog.DanmakuEditor -> "danmaku/server"
 }
 
 /** LEFT column: title + 8 section tabs, 260dp wide incl. 12dp end padding. */
@@ -1577,6 +1612,115 @@ private fun UpdateCheckDialog(
         }
     }
     LaunchedEffect(Unit) { tryRequestFocusWhenAttached(closeFocus) }
+}
+
+@Composable
+private fun DanmakuEditorDialog(
+    state: DanmakuEditorState,
+    onUrlChange: (String) -> Unit,
+    onTokenChange: (String) -> Unit,
+    onToggleTokenVisibility: () -> Unit,
+    onBlockedChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+) {
+    val urlFocus = remember { FocusRequester() }
+    Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(560.dp)
+                    .settingsDialogShell(),
+            ) {
+                SettingsDialogTitle(
+                    text = stringResource(R.string.settings_danmaku_editor_title),
+                    isDanger = false,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_body),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_url_label),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                TvTextField(
+                    value = state.serverUrl,
+                    onValueChange = onUrlChange,
+                    modifier = Modifier.fillMaxWidth().focusRequester(urlFocus),
+                    placeholder = stringResource(R.string.settings_danmaku_editor_url_placeholder),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_token_label),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                TvTextField(
+                    value = state.apiToken,
+                    onValueChange = onTokenChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = stringResource(R.string.settings_danmaku_editor_token_placeholder),
+                    isPassword = true,
+                    passwordVisible = state.tokenVisible,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.height(6.dp))
+                SettingsDialogButton(
+                    text = stringResource(
+                        if (state.tokenVisible) R.string.settings_danmaku_editor_hide_token
+                        else R.string.settings_danmaku_editor_show_token,
+                    ),
+                    onClick = onToggleTokenVisibility,
+                    isDanger = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_blocked_label),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                TvTextField(
+                    value = state.blockedKeywords,
+                    onValueChange = onBlockedChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = stringResource(R.string.settings_danmaku_editor_blocked_placeholder),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                )
+                if (state.error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_danmaku_editor_invalid_url),
+                        color = SettingsHtmlColors.RED,
+                        fontSize = 13.sp,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsDialogButton(
+                        text = stringResource(R.string.settings_api_key_save),
+                        onClick = onSave,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SettingsDialogButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = onDismiss,
+                        isDanger = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { tryRequestFocusWhenAttached(urlFocus) }
 }
 
 @Composable

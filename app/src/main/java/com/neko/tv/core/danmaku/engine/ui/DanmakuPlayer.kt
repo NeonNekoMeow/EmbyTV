@@ -90,6 +90,7 @@ class DanmakuPlayer(
   private var currentDisplayerWidth = 0
   private var currentDisplayerHeight = 0
   private var currentDisplayerSizeFactor = 1f
+  private var currentPlaybackSpeed = 1f
   private var config: DanmakuConfig? = null
 
   private val drawSemaphore = Semaphore(0)
@@ -307,7 +308,17 @@ class DanmakuPlayer(
 
   fun updateConfig(danmakuConfig: DanmakuConfig?) {
     config = danmakuConfig
-    engine.updateConfig(danmakuConfig ?: return)
+    val incoming = danmakuConfig ?: return
+    val speed = incoming.playbackSpeed.takeIf { it.isFinite() && it > 0f }
+      ?.coerceIn(0.5f, 2f) ?: 1f
+    incoming.playbackSpeed = speed
+    incoming.durationMs = (DanmakuConfig.DEFAULT_DURATION / speed).toLong().coerceAtLeast(1_000L)
+    engine.updateConfig(incoming)
+    updateViewportState(
+      currentDisplayerWidth,
+      currentDisplayerHeight,
+      currentDisplayerSizeFactor,
+    )
   }
 
   fun getConfig(): DanmakuConfig? = engine.getConfig()
@@ -345,11 +356,13 @@ class DanmakuPlayer(
 
   private fun updateViewportState(width: Int, height: Int, viewportSizeFactor: Float) {
     val config = this.config ?: return
+    val speed = config.playbackSpeed.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.5f, 2f) ?: 1f
     if (currentDisplayerWidth != width ||
       currentDisplayerHeight != height ||
-      currentDisplayerSizeFactor != viewportSizeFactor) {
+      currentDisplayerSizeFactor != viewportSizeFactor ||
+      currentPlaybackSpeed != speed) {
       val duration = clamp(
-        (DanmakuConfig.DEFAULT_DURATION * (viewportSizeFactor * width / PLAYER_WIDTH)).toLong(),
+        (DanmakuConfig.DEFAULT_DURATION * (viewportSizeFactor * width / PLAYER_WIDTH) / speed).toLong(),
         MIN_DANMAKU_DURATION,
         MAX_DANMAKU_DURATION_HIGH_DENSITY
       )
@@ -363,6 +376,7 @@ class DanmakuPlayer(
       currentDisplayerWidth = width
       currentDisplayerHeight = height
       currentDisplayerSizeFactor = viewportSizeFactor
+      currentPlaybackSpeed = speed
     }
   }
 

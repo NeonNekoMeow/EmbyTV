@@ -12,9 +12,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.danmaku.DanmakuComment
+import com.neko.tv.core.danmaku.DanmakuCommentMode
+import com.neko.tv.core.danmaku.DanmakuUiState
 import com.neko.tv.core.danmaku.DebugDanmakuSample
 import com.neko.tv.core.danmaku.PlaybackDanmakuClock
 import com.neko.tv.core.danmaku.engine.DanmakuConfig
+import com.neko.tv.core.danmaku.engine.data.DanmakuItemData
 import com.neko.tv.core.danmaku.engine.render.SimpleRenderer
 import com.neko.tv.core.danmaku.engine.ui.DanmakuPlayer
 import com.neko.tv.core.danmaku.engine.ui.DanmakuView
@@ -24,14 +28,15 @@ import kotlin.math.abs
 private const val DANMAKU_SEEK_JUMP_THRESHOLD_MS = 1_500L
 
 /**
- * Engine-independent danmaku overlay for the player. The forked AkDanmaku renderer is driven by
- * [PlaybackDanmakuClock], which follows the current engine's reported position and freezes while
- * the player is paused, buffering, preparing, reloading or switching. The overlay is not
- * focusable and never intercepts D-pad input.
+ * Engine-independent danmaku overlay for the player. Real comments come from
+ * [DanmakuUiState] (or the debug-only sample when no server is configured); the forked
+ * AkDanmaku renderer is driven by [PlaybackDanmakuClock], which follows the current engine's
+ * reported position and freezes while the player is paused/buffering/preparing/switching.
  */
 @Composable
 fun PlayerDanmakuOverlay(
     uiState: PlayerUiState,
+    danmakuState: DanmakuUiState,
     progressFlow: StateFlow<PlayerProgressState>,
     modifier: Modifier = Modifier,
 ) {
@@ -71,22 +76,60 @@ fun PlayerDanmakuOverlay(
         )
     }
 
-    key(timelineKey) {
-        val items = remember { DebugDanmakuSample.items() }
-        val config = remember(context) {
-            DanmakuConfig(density = context.resources.displayMetrics.densityDpi)
+    val config = danmakuState.config
+    val blocked = remember(config.blockedKeywords) {
+        config.blockedKeywords.map { it.lowercase() }.filter { it.isNotEmpty() }
+    }
+    val items = remember(danmakuState.comments, blocked, config.configured) {
+        val real = danmakuState.comments.asSequence()
+            .filter { comment ->
+                blocked.isEmpty() || blocked.none { keyword ->
+                    comment.text.lowercase().contains(keyword)
+                }
+            }
+            .map { it.toItemData() }
+            .toList()
+        when {
+            real.isNotEmpty() -> real
+            !config.configured -> DebugDanmakuSample.items()
+            else -> emptyList()
         }
+    }
+    if (items.isEmpty()) return
+
+    val densityDpi = context.resources.displayMetrics.densityDpi
+    val engineConfig = remember(config, densityDpi) {
+        DanmakuConfig(
+            density = densityDpi,
+            textSizeScale = config.fontSizePercent / 100f,
+            alpha = config.opacityPercent / 100f,
+            screenPart = config.displayArea.screenPart,
+            playbackSpeed = config.speedPercent / 100f,
+        )
+    }
+    val dataKey = listOf(
+        timelineKey,
+        danmakuState.selectedCandidate?.id.orEmpty(),
+        items.size.toString(),
+        blocked.joinToString("|"),
+        config.configured.toString(),
+    ).joinToString("#")
+
+    key(dataKey) {
         val danmakuPlayer = remember(clock) {
             DanmakuPlayer(SimpleRenderer(), clock = clock)
         }
         DisposableEffect(danmakuPlayer) {
-            danmakuPlayer.updateConfig(config)
-            if (items.isNotEmpty()) danmakuPlayer.updateData(items)
+            danmakuPlayer.updateConfig(engineConfig)
+            danmakuPlayer.updateData(items)
             onDispose { danmakuPlayer.release() }
+        }
+        LaunchedEffect(danmakuPlayer, engineConfig) {
+            danmakuPlayer.updateConfig(engineConfig)
         }
         LaunchedEffect(danmakuPlayer, shouldRun) {
             if (shouldRun) {
-                danmakuPlayer.start(config)
+                danmakuPlayer.start(engineConfig)
             } else {
                 danmakuPlayer.pause()
             }
@@ -130,3 +173,19 @@ fun PlayerDanmakuOverlay(
         )
     }
 }
+
+private fun DanmakuComment.toItemData(): DanmakuItemData = DanmakuItemData(
+    danmakuId = id,
+    position = timeMs,
+    content = text,
+    mode = when (mode) {
+        DanmakuCommentMode.ROLLING -> DanmakuItemData.DANMAKU_MODE_ROLLING
+        DanmakuCommentMode.TOP -> DanmakuItemData.DANMAKU_MODE_CENTER_TOP
+        DanmakuCommentMode.BOTTOM -> DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM
+    },
+    textSize = fontSize.coerceIn(12, 48),
+    textColor = color,
+    score = 0,
+    danmakuStyle = DanmakuItemData.DANMAKU_STYLE_NONE,
+    userId = userId,
+)

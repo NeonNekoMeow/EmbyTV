@@ -53,7 +53,20 @@ sealed interface SettingsDialog {
     data object SwitchUserConfirm : SettingsDialog
     data object ResetSettingsConfirm : SettingsDialog
     data class ApiKeyEditor(val kind: ApiKeyKind) : SettingsDialog
+    data object DanmakuEditor : SettingsDialog
 }
+
+enum class DanmakuEditorError {
+    INVALID_URL,
+}
+
+data class DanmakuEditorState(
+    val serverUrl: String = "",
+    val apiToken: String = "",
+    val blockedKeywords: String = "",
+    val tokenVisible: Boolean = false,
+    val error: DanmakuEditorError? = null,
+)
 
 data class SettingsUiState(
     val appVersion: String = "",
@@ -91,4 +104,8 @@ data class SettingsUiState(
     // --- About page (local device facts + honest update-check busy state) ---
     val aboutDeviceInfo: AboutDeviceInfo = AboutDeviceInfo(),
     val aboutUpdateChecking: Boolean = false,
+    // --- Danmaku configuration ---
+    val danmakuConfig: com.neko.tv.core.danmaku.DanmakuConfig =
+        com.neko.tv.core.danmaku.DanmakuConfig(),
+    val danmakuEditor: DanmakuEditorState? = null,
 )

@@ -1,0 +1,152 @@
+package com.neko.tv.core.danmaku
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+interface DanmakuConfigStore {
+    val config: StateFlow<DanmakuConfig>
+
+    suspend fun snapshot(): DanmakuConfig = config.value
+
+    suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig)
+}
+
+class InMemoryDanmakuConfigStore(
+    initial: DanmakuConfig = DanmakuConfig(),
+) : DanmakuConfigStore {
+    private val _config = MutableStateFlow(initial)
+    override val config: StateFlow<DanmakuConfig> = _config.asStateFlow()
+
+    override suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig) {
+        _config.value = transform(_config.value)
+    }
+}
+
+private val Context.danmakuConfigDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "emby_danmaku_config",
+)
+
+object DanmakuPreferencesMapping {
+    fun toConfig(prefs: Preferences): DanmakuConfig = DanmakuConfig(
+        enabled = prefs[Keys.ENABLED] ?: false,
+        serverUrl = prefs[Keys.SERVER_URL].orEmpty().trim(),
+        apiToken = prefs[Keys.API_TOKEN].orEmpty(),
+        opacityPercent = (prefs[Keys.OPACITY_PERCENT] ?: 100).coerceIn(20, 100),
+        fontSizePercent = (prefs[Keys.FONT_SIZE_PERCENT] ?: 100).coerceIn(50, 200),
+        speedPercent = (prefs[Keys.SPEED_PERCENT] ?: 100).coerceIn(50, 200),
+        displayArea = DanmakuDisplayArea.fromPreference(prefs[Keys.DISPLAY_AREA]),
+        blockedKeywords = parseBlockedKeywords(prefs[Keys.BLOCKED_KEYWORDS]),
+    )
+
+    fun write(config: DanmakuConfig, prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        prefs[Keys.ENABLED] = config.enabled
+        prefs[Keys.SERVER_URL] = config.serverUrl.trim()
+        prefs[Keys.API_TOKEN] = config.apiToken
+        prefs[Keys.OPACITY_PERCENT] = config.opacityPercent.coerceIn(20, 100)
+        prefs[Keys.FONT_SIZE_PERCENT] = config.fontSizePercent.coerceIn(50, 200)
+        prefs[Keys.SPEED_PERCENT] = config.speedPercent.coerceIn(50, 200)
+        prefs[Keys.DISPLAY_AREA] = config.displayArea.preferenceValue
+        prefs[Keys.BLOCKED_KEYWORDS] = config.blockedKeywords.joinToString("\n")
+    }
+
+    fun parseBlockedKeywords(raw: String?): List<String> = raw.orEmpty()
+        .lineSequence()
+        .flatMap { it.split(',', '，') }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(MAX_BLOCKED_KEYWORDS)
+        .toList()
+
+    private object Keys {
+        val ENABLED = booleanPreferencesKey("danmaku_enabled")
+        val SERVER_URL = stringPreferencesKey("danmaku_server_url")
+        val API_TOKEN = stringPreferencesKey("danmaku_api_token")
+        val OPACITY_PERCENT = intPreferencesKey("danmaku_opacity_percent")
+        val FONT_SIZE_PERCENT = intPreferencesKey("danmaku_font_size_percent")
+        val SPEED_PERCENT = intPreferencesKey("danmaku_speed_percent")
+        val DISPLAY_AREA = stringPreferencesKey("danmaku_display_area")
+        val BLOCKED_KEYWORDS = stringPreferencesKey("danmaku_blocked_keywords")
+    }
+
+    const val MAX_BLOCKED_KEYWORDS: Int = 100
+}
+
+@Singleton
+class PreferencesDanmakuConfigStore @Inject constructor(
+    @ApplicationContext context: Context,
+) : DanmakuConfigStore {
+    private val dataStore = context.danmakuConfigDataStore
+    private val _config = MutableStateFlow(DanmakuConfig())
+    override val config: StateFlow<DanmakuConfig> = _config.asStateFlow()
+    private val collectScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        collectScope.launch {
+            dataStore.data
+                .catch { exception ->
+                    if (exception is IOException) emit(emptyPreferences()) else throw exception
+                }
+                .collect { prefs -> _config.value = DanmakuPreferencesMapping.toConfig(prefs) }
+        }
+    }
+
+    override suspend fun snapshot(): DanmakuConfig {
+        val prefs = runCatching {
+            dataStore.data
+                .catch { exception ->
+                    if (exception is IOException) emit(emptyPreferences()) else throw exception
+                }
+                .first()
+        }.getOrDefault(emptyPreferences())
+        return DanmakuPreferencesMapping.toConfig(prefs)
+    }
+
+    override suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig) {
+        dataStore.edit { prefs ->
+            val next = transform(DanmakuPreferencesMapping.toConfig(prefs))
+            DanmakuPreferencesMapping.write(next, prefs)
+        }
+        _config.value = DanmakuPreferencesMapping.toConfig(
+            dataStore.data
+                .catch { exception ->
+                    if (exception is IOException) emit(emptyPreferences()) else throw exception
+                }
+                .first(),
+        )
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class DanmakuConfigModule {
+    @Binds
+    @Singleton
+    abstract fun bindDanmakuConfigStore(
+        impl: PreferencesDanmakuConfigStore,
+    ): DanmakuConfigStore
+}

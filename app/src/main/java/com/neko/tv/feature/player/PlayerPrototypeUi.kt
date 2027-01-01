@@ -1031,6 +1031,7 @@ internal fun PlayerSidePanelOverlay(
     onActivate: (String) -> Unit,
     modifier: Modifier = Modifier,
     selectState: PlayerSelectUiState? = null,
+    danmakuState: com.neko.tv.core.danmaku.DanmakuUiState = com.neko.tv.core.danmaku.DanmakuUiState(),
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val canvasWidth = maxWidth.value / metrics.scale
@@ -1070,6 +1071,7 @@ internal fun PlayerSidePanelOverlay(
                 focusRequesters = focusRequesters,
                 onActivate = onActivate,
                 selectState = selectState,
+                danmakuState = danmakuState,
                 onTriggerAnchor = { triggerAnchor = it },
             )
         }
@@ -1104,6 +1106,7 @@ private fun PlayerSidePanelContent(
     focusRequesters: MutableMap<String, FocusRequester>,
     onActivate: (String) -> Unit,
     selectState: PlayerSelectUiState?,
+    danmakuState: com.neko.tv.core.danmaku.DanmakuUiState,
     onTriggerAnchor: (SelectAnchor) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -1359,11 +1362,12 @@ private fun PlayerSidePanelContent(
                     }
                 }
                 PlayerMenu.MORE -> {
-                    val choices = moreChoiceWithInfoState(buildMoreChoices(uiState), infoOpen)
+                    val choices = moreChoiceWithInfoState(buildMoreChoices(uiState, danmakuState), infoOpen)
                     choices.forEach { choice ->
                         val labelRes = when (choice.kind) {
                             PlayerMoreKind.INFO -> R.string.player_hud_info
                             PlayerMoreKind.KERNEL -> R.string.player_more_kernel
+                            PlayerMoreKind.DANMAKU -> R.string.player_more_danmaku
                             PlayerMoreKind.EPISODES -> R.string.player_panel_episodes_title
                             PlayerMoreKind.CHAPTERS -> R.string.player_panel_chapters_title
                             PlayerMoreKind.EXIT -> R.string.player_more_exit
@@ -1375,6 +1379,11 @@ private fun PlayerSidePanelContent(
                                 if (right.shown) R.string.player_info_shown else R.string.player_info_hidden,
                             )
                             is PlayerMoreRight.Kernel -> context.getString(playerKernelLabelRes(right.engine))
+                            is PlayerMoreRight.Danmaku -> when {
+                                !right.enabled -> context.getString(R.string.settings_off)
+                                right.count > 0 -> context.getString(R.string.player_danmaku_count, right.count)
+                                else -> context.getString(R.string.settings_on)
+                            }
                             PlayerMoreRight.CurrentEpisode -> currentEpisodeRightLabel(uiState)
                             is PlayerMoreRight.ChapterCount ->
                                 context.getString(R.string.player_panel_chapter_count, right.count)
@@ -1472,6 +1481,42 @@ private fun PlayerSidePanelContent(
                         )
                     }
                 }
+                PlayerMenu.DANMAKU -> {
+                    val config = danmakuState.config
+                    playerDanmakuPanelKeys().forEach { key ->
+                        val (labelRes, rightValue) = when (key) {
+                            "danmaku:toggle" -> R.string.player_danmaku_toggle to context.getString(
+                                if (config.enabled) R.string.settings_on else R.string.settings_off,
+                            )
+                            "danmaku:manual" -> R.string.player_danmaku_manual_search to
+                                danmakuStatusText(context, danmakuState)
+                            "danmaku:retry" -> R.string.player_danmaku_retry to null
+                            "danmaku:area" -> R.string.player_danmaku_area to context.getString(
+                                playerDanmakuAreaLabelRes(config.displayArea),
+                            )
+                            "danmaku:opacity" -> R.string.player_danmaku_opacity to
+                                context.getString(R.string.player_value_percent, config.opacityPercent)
+                            "danmaku:size" -> R.string.player_danmaku_size to
+                                context.getString(R.string.player_value_percent, config.fontSizePercent)
+                            else -> R.string.player_danmaku_speed to
+                                context.getString(R.string.player_value_percent, config.speedPercent)
+                        }
+                        PanelOptionRow(
+                            metrics = metrics,
+                            key = key,
+                            title = context.getString(labelRes),
+                            tags = emptyList(),
+                            desc = null,
+                            rightValue = rightValue,
+                            selected = false,
+                            danger = false,
+                            enabled = panelOpen,
+                            focusKey = focusKey,
+                            focusRequesters = focusRequesters,
+                            onClick = { onActivate(key) },
+                        )
+                    }
+                }
                 PlayerMenu.QUALITY -> {
                     qualityPanelKeys(uiState).forEach { key ->
                         val labelRes = when (key) {
@@ -1547,8 +1592,41 @@ private fun panelHeader(context: Context, menu: PlayerMenu, uiState: PlayerUiSta
             context.getString(R.string.player_panel_version_count, uiState.availableVersions.size)
         PlayerMenu.QUALITY -> R.string.player_panel_quality_title to
             context.getString(R.string.player_panel_quality_subtitle)
+        PlayerMenu.DANMAKU -> R.string.player_panel_danmaku_title to
+            context.getString(R.string.player_panel_danmaku_subtitle)
         else -> R.string.player_panel_more_title to ""
     }
+
+private fun danmakuStatusText(
+    context: Context,
+    state: com.neko.tv.core.danmaku.DanmakuUiState,
+): String? {
+    if (!state.config.configured) return context.getString(R.string.player_danmaku_not_configured)
+    if (!state.config.enabled) return context.getString(R.string.settings_off)
+    return when (state.loadState) {
+        com.neko.tv.core.danmaku.DanmakuLoadState.IDLE -> null
+        com.neko.tv.core.danmaku.DanmakuLoadState.SEARCHING ->
+            context.getString(R.string.player_danmaku_searching)
+        com.neko.tv.core.danmaku.DanmakuLoadState.LOADING_COMMENTS ->
+            context.getString(R.string.player_danmaku_loading)
+        com.neko.tv.core.danmaku.DanmakuLoadState.READY ->
+            context.getString(R.string.player_danmaku_count, state.comments.size)
+        com.neko.tv.core.danmaku.DanmakuLoadState.NEEDS_SELECTION ->
+            context.getString(R.string.player_danmaku_needs_selection)
+        com.neko.tv.core.danmaku.DanmakuLoadState.EMPTY ->
+            context.getString(R.string.player_danmaku_search_empty)
+        com.neko.tv.core.danmaku.DanmakuLoadState.ERROR ->
+            context.getString(R.string.player_danmaku_failed)
+    }
+}
+
+private fun playerDanmakuAreaLabelRes(
+    area: com.neko.tv.core.danmaku.DanmakuDisplayArea,
+): Int = when (area) {
+    com.neko.tv.core.danmaku.DanmakuDisplayArea.QUARTER -> R.string.player_danmaku_area_quarter
+    com.neko.tv.core.danmaku.DanmakuDisplayArea.HALF -> R.string.player_danmaku_area_half
+    com.neko.tv.core.danmaku.DanmakuDisplayArea.FULL -> R.string.player_danmaku_area_full
+}
 
 private fun episodeLabel(context: Context, episode: com.neko.tv.core.player.PlayerEpisode, ordinal: Int): String {
     val badge = buildString {

@@ -30,6 +30,7 @@ import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
 import com.neko.tv.core.tmdb.TmdbDataSource
 import dagger.hilt.android.lifecycle.HiltViewModel
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -79,6 +80,10 @@ class SettingsViewModel @Inject constructor(
     private val mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
     private val subtitleKeyProvider: SubtitleApiKeyProvider = EmptySubtitleApiKeyProvider,
     private val aboutDeviceInfoProvider: AboutDeviceInfoProvider = AboutDeviceInfoProvider.EMPTY,
+    private val danmakuConfigStore: com.neko.tv.core.danmaku.DanmakuConfigStore =
+        com.neko.tv.core.danmaku.InMemoryDanmakuConfigStore(),
+    private val danmakuRepository: com.neko.tv.core.danmaku.DanmakuRepository =
+        com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder.repository,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -125,6 +130,104 @@ class SettingsViewModel @Inject constructor(
         refreshNetworkInfo()
         refreshAboutDeviceInfo()
         viewModelScope.launch { refreshApiKeyStatus() }
+        viewModelScope.launch {
+            danmakuConfigStore.config.collect { config ->
+                _uiState.update { it.copy(danmakuConfig = config) }
+            }
+        }
+    }
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        viewModelScope.launch { danmakuConfigStore.update { it.copy(enabled = enabled) } }
+    }
+
+    fun applyDanmakuOption(key: String, value: String) {
+        viewModelScope.launch {
+            danmakuConfigStore.update { config ->
+                when (key) {
+                    "danmaku/area" -> config.copy(
+                        displayArea = com.neko.tv.core.danmaku.DanmakuDisplayArea.fromPreference(value),
+                    )
+                    "danmaku/opacity" -> config.copy(opacityPercent = value.toIntOrNull()?.coerceIn(20, 100) ?: config.opacityPercent)
+                    "danmaku/font_size" -> config.copy(fontSizePercent = value.toIntOrNull()?.coerceIn(50, 200) ?: config.fontSizePercent)
+                    "danmaku/speed" -> config.copy(speedPercent = value.toIntOrNull()?.coerceIn(50, 200) ?: config.speedPercent)
+                    else -> config
+                }
+            }
+        }
+    }
+
+    fun openDanmakuEditor() {
+        val config = _uiState.value.danmakuConfig
+        _uiState.update {
+            it.copy(
+                dialog = SettingsDialog.DanmakuEditor,
+                danmakuEditor = DanmakuEditorState(
+                    serverUrl = config.serverUrl,
+                    apiToken = config.apiToken,
+                    blockedKeywords = config.blockedKeywords.joinToString(", "),
+                ),
+            )
+        }
+    }
+
+    fun dismissDanmakuEditor() {
+        if (_uiState.value.dialog != SettingsDialog.DanmakuEditor) return
+        _uiState.update { it.copy(dialog = null, danmakuEditor = null) }
+    }
+
+    private inline fun updateDanmakuEditor(transform: (DanmakuEditorState) -> DanmakuEditorState) {
+        _uiState.update { state ->
+            val editor = state.danmakuEditor ?: return@update state
+            state.copy(danmakuEditor = transform(editor))
+        }
+    }
+
+    fun updateDanmakuEditorUrl(value: String) = updateDanmakuEditor {
+        it.copy(serverUrl = value.take(300), error = null)
+    }
+
+    fun updateDanmakuEditorToken(value: String) = updateDanmakuEditor {
+        it.copy(apiToken = value.take(300), error = null)
+    }
+
+    fun updateDanmakuEditorBlockedKeywords(value: String) = updateDanmakuEditor {
+        it.copy(blockedKeywords = value.take(1200), error = null)
+    }
+
+    fun toggleDanmakuTokenVisibility() = updateDanmakuEditor {
+        it.copy(tokenVisible = !it.tokenVisible)
+    }
+
+    fun saveDanmakuEditor() {
+        val editor = _uiState.value.danmakuEditor ?: return
+        val url = editor.serverUrl.trim().trimEnd('/')
+        val valid = url.isEmpty() || runCatching {
+            val parsed = url.toHttpUrlOrNull()
+            parsed != null && (parsed.scheme == "http" || parsed.scheme == "https")
+        }.getOrDefault(false)
+        if (!valid) {
+            updateDanmakuEditor { it.copy(error = DanmakuEditorError.INVALID_URL) }
+            return
+        }
+        val blocked = com.neko.tv.core.danmaku.DanmakuPreferencesMapping.parseBlockedKeywords(editor.blockedKeywords)
+        val previousUrl = _uiState.value.danmakuConfig.serverUrl
+        val previousToken = _uiState.value.danmakuConfig.apiToken
+        viewModelScope.launch {
+            danmakuConfigStore.update {
+                it.copy(serverUrl = url, apiToken = editor.apiToken.trim(), blockedKeywords = blocked)
+            }
+            if (previousUrl != url || previousToken != editor.apiToken.trim()) {
+                runCatching { danmakuRepository.clearCache() }
+            }
+            _uiState.update {
+                it.copy(
+                    dialog = null,
+                    danmakuEditor = null,
+                    toast = SettingsToast(incrementToastId(), textProvider.danmakuSaved()),
+                )
+            }
+        }
     }
 
     /** Local-only device facts for the About page; never issues HTTP. */

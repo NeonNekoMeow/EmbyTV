@@ -72,6 +72,11 @@ data class DanmakuConfig(
   var rollingDurationMs: Long = durationMs,
 
   /**
+   * 弹幕自身播放速度（0.5x..2.0x），只缩放弹幕持续时间，不影响外部视频时钟。
+   */
+  var playbackSpeed: Float = 1f,
+
+  /**
    * 文本缩放倍数
    */
   var textSizeScale: Float = 1f,
