@@ -63,6 +63,9 @@ fun EmbyTvNavHost(
                 onItemClick = { itemId ->
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
                 },
+                onPlayItem = { itemId ->
+                    context.startActivity(PlayerActivity.newIntent(context, itemId))
+                },
             )
         }
         composable(

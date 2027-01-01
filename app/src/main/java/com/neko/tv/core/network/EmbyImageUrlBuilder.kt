@@ -75,6 +75,26 @@ object EmbyImageUrlBuilder {
         maxWidth = maxWidth,
     )
 
+    const val DEFAULT_LOGO_MAX_WIDTH: Int = 800
+
+    /**
+     * Transparent title-logo URL: `/Items/{id}/Images/Logo?tag={tag}&maxWidth={maxWidth}`.
+     *
+     * [imageTag] comes from `imageTags.Logo`; when absent only `maxWidth` is sent.
+     */
+    fun logo(
+        serverUrl: String,
+        itemId: String,
+        imageTag: String? = null,
+        maxWidth: Int = DEFAULT_LOGO_MAX_WIDTH,
+    ): String = build(
+        serverUrl = serverUrl,
+        itemId = itemId,
+        imagePath = listOf("Logo"),
+        imageTag = imageTag,
+        maxWidth = maxWidth,
+    )
+
     const val DEFAULT_AVATAR_MAX_WIDTH: Int = 300
 
     /**

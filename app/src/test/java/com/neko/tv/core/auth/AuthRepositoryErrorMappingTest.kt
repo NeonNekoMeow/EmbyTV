@@ -246,6 +246,8 @@ class AuthRepositoryErrorMappingTest {
             userId: String,
             limit: Int,
             fields: String,
+            imageTypeLimit: Int,
+            enableImageTypes: String,
         ): ItemsResultDto = error("getNextUp not configured")
 
         override suspend fun getLatestItems(
@@ -257,6 +259,8 @@ class AuthRepositoryErrorMappingTest {
             includeItemTypes: String,
             limit: Int,
             fields: String,
+            imageTypeLimit: Int,
+            enableImageTypes: String,
         ): ItemsResultDto = error("getLatestItems not configured")
 
         override suspend fun getItemDetail(userId: String, itemId: String, fields: String): MediaItemDto =

@@ -418,6 +418,7 @@ class HomeViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
+                        libraries = libraries,
                         rows = rows,
                         error = firstFailure(fetch) ?: HomeLoadError.Unknown,
                         notice = null,
@@ -430,6 +431,7 @@ class HomeViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isLoading = false,
+                    libraries = libraries,
                     rows = rows,
                     latestLoadingIds = latestLoadingIds.toSet(),
                     error = null,
@@ -441,6 +443,7 @@ class HomeViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isLoading = false,
+                    libraries = libraries,
                     rows = rows,
                     latestLoadingIds = latestLoadingIds.toSet(),
                     error = null,
@@ -476,6 +479,7 @@ class HomeViewModel @Inject constructor(
             it.copy(
                 isRefreshing = false,
                 isLoading = false,
+                libraries = libraries,
                 rows = rows,
                 latestLoadingIds = emptySet(),
                 error = null,

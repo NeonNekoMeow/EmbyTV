@@ -1,0 +1,466 @@
+package com.neko.tv.feature.home
+
+import com.neko.tv.core.home.HomeItem
+import java.util.Locale
+import kotlin.math.max
+
+/**
+ * Pure math for the home prototype (`emby-home.html`, 1920x1080 canvas): layout constants,
+ * focus navigation across top bar / hero / rows, hero selection, row horizontal scroll and
+ * item metadata formatting. Kept free of Compose so JVM tests can cover it.
+ */
+
+const val HOME_CANVAS_WIDTH = 1920f
+const val HOME_CANVAS_HEIGHT = 1080f
+const val HOME_SAFE_X = 96f
+const val HOME_TOP_INSET = 56f
+const val HOME_TOP_BAR_HEIGHT = 72f
+
+const val HOME_HERO_LEFT = 96f
+const val HOME_HERO_TOP = 196f
+const val HOME_HERO_WIDTH = 860f
+const val HOME_HERO_DESC_MAX_WIDTH = 780f
+const val HOME_HERO_ARROW_TOP = 414f
+const val HOME_HERO_ARROW_SIZE = 60f
+const val HOME_HERO_ARROW_MARGIN = 14f
+const val HOME_HERO_LOGO_BASE_SIZE = 132f
+const val HOME_HERO_LOGO_LETTER_SPACING_EM = 0.3f
+
+const val HOME_ROWS_TOP = 772f
+const val HOME_ROW_HEAD_HEIGHT = 52f
+const val HOME_ROW_HEAD_GAP = 14f
+const val HOME_ROW_GAP = 40f
+const val HOME_ROW_PITCH = HOME_ROW_HEAD_HEIGHT + HOME_ROW_HEAD_GAP + 196f + HOME_ROW_GAP
+const val HOME_CARD_WIDTH = 348f
+const val HOME_CARD_HEIGHT = 196f
+const val HOME_CARD_GAP = 24f
+const val HOME_CARD_RADIUS = 18f
+const val HOME_FOCUS_PAD = 36f
+
+/** Visible width used for the focus scroll rule (1920 - safe-x). */
+const val HOME_ROW_VIEW_WIDTH = HOME_CANVAS_WIDTH - HOME_SAFE_X
+/** Content width leaving the same safe margin on both sides (1920 - safe-x * 2). */
+const val HOME_ROW_CONTENT_WIDTH = HOME_CANVAS_WIDTH - HOME_SAFE_X * 2
+
+const val HOME_TOAST_TOP = 158f
+const val HOME_TOAST_MILLIS = 1600L
+
+/** Top bar focusable order: server pill, 4 tabs, refresh, settings. */
+const val HOME_TOP_COUNT = 7
+const val HOME_TOP_SERVER = 0
+const val HOME_TOP_TAB_HOME = 1
+const val HOME_TOP_TAB_LIBRARY = 2
+const val HOME_TOP_TAB_SEARCH = 3
+const val HOME_TOP_TAB_RECENT = 4
+const val HOME_TOP_REFRESH = 5
+const val HOME_TOP_SETTINGS = 6
+
+/** Hero focusable order: previous arrow, play, detail, next arrow. */
+const val HOME_HERO_COUNT = 4
+const val HOME_HERO_ARROW_LEFT = 0
+const val HOME_HERO_PLAY = 1
+const val HOME_HERO_DETAIL = 2
+const val HOME_HERO_ARROW_RIGHT = 3
+
+const val HOME_DEFAULT_TOP_INDEX = HOME_TOP_TAB_HOME
+const val HOME_DEFAULT_HERO_INDEX = HOME_HERO_PLAY
+const val HOME_STATUS_DEFAULT_TOP_INDEX = HOME_TOP_REFRESH
+
+enum class HomeArea {
+    TOP,
+    HERO,
+    ROWS,
+}
+
+enum class HomeDirection {
+    UP,
+    DOWN,
+    LEFT,
+    RIGHT,
+}
+
+data class HomeFocusPosition(
+    val area: HomeArea = HomeArea.ROWS,
+    /** Index inside the current area: top element, hero element or focused card in the row. */
+    val index: Int = 0,
+    /** Remembered row index; persists across areas so rows keep their vertical offset. */
+    val row: Int = 0,
+)
+
+data class HomeFocusState(
+    val position: HomeFocusPosition = HomeFocusPosition(),
+    val lastTopIndex: Int = HOME_DEFAULT_TOP_INDEX,
+    /** Last focused card index per row memory (restored when re-entering rows from above). */
+    val rememberedCardIndex: Int = 0,
+)
+
+fun initialHomeFocusState(): HomeFocusState = HomeFocusState()
+
+/** A row is focusable as long as it renders at least one card (placeholders count as one). */
+fun rowItemCounts(rows: List<HomeRow>): List<Int> = rows.map { row ->
+    if (row.isPlaceholder) 1 else row.items.size.coerceAtLeast(1)
+}
+
+enum class HomeTopAction {
+    SERVER,
+    TAB_HOME,
+    TAB_LIBRARY,
+    TAB_SEARCH,
+    TAB_RECENT,
+    REFRESH,
+    SETTINGS,
+}
+
+fun homeTopAction(index: Int): HomeTopAction? = when (index) {
+    HOME_TOP_SERVER -> HomeTopAction.SERVER
+    HOME_TOP_TAB_HOME -> HomeTopAction.TAB_HOME
+    HOME_TOP_TAB_LIBRARY -> HomeTopAction.TAB_LIBRARY
+    HOME_TOP_TAB_SEARCH -> HomeTopAction.TAB_SEARCH
+    HOME_TOP_TAB_RECENT -> HomeTopAction.TAB_RECENT
+    HOME_TOP_REFRESH -> HomeTopAction.REFRESH
+    HOME_TOP_SETTINGS -> HomeTopAction.SETTINGS
+    else -> null
+}
+
+enum class HomeHeroAction {
+    PREV,
+    PLAY,
+    DETAIL,
+    NEXT,
+}
+
+fun homeHeroAction(index: Int): HomeHeroAction? = when (index) {
+    HOME_HERO_ARROW_LEFT -> HomeHeroAction.PREV
+    HOME_HERO_PLAY -> HomeHeroAction.PLAY
+    HOME_HERO_DETAIL -> HomeHeroAction.DETAIL
+    HOME_HERO_ARROW_RIGHT -> HomeHeroAction.NEXT
+    else -> null
+}
+
+fun normalizeHomeFocus(
+    state: HomeFocusState,
+    rowCounts: List<Int>,
+    topCount: Int = HOME_TOP_COUNT,
+    heroCount: Int = HOME_HERO_COUNT,
+): HomeFocusState {
+    val counts = rowCounts.map { it.coerceAtLeast(1) }
+    val topSafe = topCount.coerceAtLeast(1)
+    val heroSafe = heroCount.coerceAtLeast(1)
+    val rowsAvailable = counts.isNotEmpty()
+
+    val raw = state.position
+    var area = raw.area
+    if (area == HomeArea.ROWS && !rowsAvailable) area = HomeArea.HERO
+    val row = if (rowsAvailable) raw.row.coerceIn(0, counts.lastIndex) else 0
+    val rememberedCard = state.rememberedCardIndex.coerceAtLeast(0)
+    val index = when (area) {
+        HomeArea.TOP -> raw.index.coerceIn(0, topSafe - 1)
+        HomeArea.HERO -> raw.index.coerceIn(0, heroSafe - 1)
+        HomeArea.ROWS -> raw.index.coerceIn(0, counts[row] - 1)
+    }
+    return state.copy(
+        position = HomeFocusPosition(area = area, index = index, row = row),
+        lastTopIndex = state.lastTopIndex.coerceIn(0, topSafe - 1),
+        rememberedCardIndex = if (area == HomeArea.ROWS) index else rememberedCard,
+    )
+}
+
+/**
+ * D-pad transition for the home page:
+ * - UP: rows (row > 0) move up one row keeping the column clamped; rows row 0 -> hero play;
+ *   hero -> top bar at the remembered top index; top stays.
+ * - DOWN: top -> hero play; hero -> rows restoring the remembered row/card; rows move down one
+ *   row keeping the column clamped, stopping at the last row.
+ * - LEFT/RIGHT move inside the current area and clamp (never wrap).
+ */
+fun moveHomeFocus(
+    state: HomeFocusState,
+    direction: HomeDirection,
+    rowCounts: List<Int>,
+    topCount: Int = HOME_TOP_COUNT,
+    heroCount: Int = HOME_HERO_COUNT,
+): HomeFocusState {
+    val counts = rowCounts.map { it.coerceAtLeast(1) }
+    val rowsAvailable = counts.isNotEmpty()
+    val topSafe = topCount.coerceAtLeast(1)
+    val heroSafe = heroCount.coerceAtLeast(1)
+    val active = normalizeHomeFocus(state, counts, topSafe, heroSafe)
+    val area = active.position.area
+    val index = active.position.index
+    val row = active.position.row
+    val playIndex = HOME_DEFAULT_HERO_INDEX.coerceIn(0, heroSafe - 1)
+
+    fun focusTop(target: Int): HomeFocusState {
+        val safe = target.coerceIn(0, topSafe - 1)
+        return active.copy(
+            position = HomeFocusPosition(HomeArea.TOP, safe, row),
+            lastTopIndex = safe,
+        )
+    }
+
+    fun focusHero(target: Int): HomeFocusState {
+        val safe = target.coerceIn(0, heroSafe - 1)
+        return active.copy(position = HomeFocusPosition(HomeArea.HERO, safe, row))
+    }
+
+    fun focusRows(targetRow: Int, targetIndex: Int): HomeFocusState {
+        val safeRow = targetRow.coerceIn(0, counts.lastIndex)
+        val safeIndex = targetIndex.coerceIn(0, counts[safeRow] - 1)
+        return active.copy(
+            position = HomeFocusPosition(HomeArea.ROWS, safeIndex, safeRow),
+            rememberedCardIndex = safeIndex,
+        )
+    }
+
+    return when (direction) {
+        HomeDirection.UP -> when (area) {
+            HomeArea.TOP -> active
+            HomeArea.HERO -> focusTop(active.lastTopIndex)
+            HomeArea.ROWS -> if (row > 0) {
+                focusRows(row - 1, minOf(index, counts[row - 1] - 1))
+            } else {
+                focusHero(playIndex)
+            }
+        }
+        HomeDirection.DOWN -> when (area) {
+            HomeArea.TOP -> focusHero(playIndex)
+            HomeArea.HERO -> if (rowsAvailable) {
+                val targetRow = active.position.row.coerceIn(0, counts.lastIndex)
+                val remembered = active.rememberedCardIndex.coerceIn(0, counts[targetRow] - 1)
+                focusRows(targetRow, remembered)
+            } else {
+                active
+            }
+            HomeArea.ROWS -> if (row < counts.lastIndex) {
+                focusRows(row + 1, minOf(index, counts[row + 1] - 1))
+            } else {
+                active
+            }
+        }
+        HomeDirection.LEFT -> when (area) {
+            HomeArea.TOP -> focusTop(index - 1)
+            HomeArea.HERO -> focusHero(index - 1)
+            HomeArea.ROWS -> focusRows(row, index - 1)
+        }
+        HomeDirection.RIGHT -> when (area) {
+            HomeArea.TOP -> focusTop(index + 1)
+            HomeArea.HERO -> focusHero(index + 1)
+            HomeArea.ROWS -> focusRows(row, index + 1)
+        }
+    }
+}
+
+/** Back behavior: rows -> hero play; hero -> top (remembered); top stays (caller shows toast). */
+fun homeBackFocus(
+    state: HomeFocusState,
+    rowCounts: List<Int>,
+    topCount: Int = HOME_TOP_COUNT,
+    heroCount: Int = HOME_HERO_COUNT,
+): HomeFocusState {
+    val active = normalizeHomeFocus(state, rowCounts, topCount, heroCount)
+    val playIndex = HOME_DEFAULT_HERO_INDEX.coerceIn(0, heroCount.coerceAtLeast(1) - 1)
+    return when (active.position.area) {
+        HomeArea.ROWS -> active.copy(
+            position = active.position.copy(area = HomeArea.HERO, index = playIndex),
+        )
+        HomeArea.HERO -> active.copy(
+            position = active.position.copy(
+                area = HomeArea.TOP,
+                index = active.lastTopIndex.coerceIn(0, topCount.coerceAtLeast(1) - 1),
+            ),
+        )
+        HomeArea.TOP -> active
+    }
+}
+
+/** Content-less status pages (loading / error / empty): only top bar and the message button. */
+enum class HomeStatusArea {
+    TOP,
+    MESSAGE,
+}
+
+data class HomeStatusFocus(
+    val area: HomeStatusArea = HomeStatusArea.MESSAGE,
+    val topIndex: Int = HOME_STATUS_DEFAULT_TOP_INDEX,
+    val lastTopIndex: Int = HOME_STATUS_DEFAULT_TOP_INDEX,
+)
+
+fun initialHomeStatusFocus(): HomeStatusFocus = HomeStatusFocus()
+
+fun moveHomeStatusFocus(
+    state: HomeStatusFocus,
+    direction: HomeDirection,
+    topCount: Int = HOME_TOP_COUNT,
+): HomeStatusFocus {
+    val topSafe = topCount.coerceAtLeast(1)
+    val top = state.topIndex.coerceIn(0, topSafe - 1)
+    val lastTop = state.lastTopIndex.coerceIn(0, topSafe - 1)
+    return when (direction) {
+        HomeDirection.UP -> when (state.area) {
+            HomeStatusArea.MESSAGE -> state.copy(area = HomeStatusArea.TOP, topIndex = lastTop)
+            HomeStatusArea.TOP -> state.copy(topIndex = top, lastTopIndex = lastTop)
+        }
+        HomeDirection.DOWN -> when (state.area) {
+            HomeStatusArea.TOP -> state.copy(
+                area = HomeStatusArea.MESSAGE,
+                topIndex = top,
+                lastTopIndex = top,
+            )
+            HomeStatusArea.MESSAGE -> state
+        }
+        HomeDirection.LEFT -> if (state.area == HomeStatusArea.TOP) {
+            val next = (top - 1).coerceAtLeast(0)
+            state.copy(topIndex = next, lastTopIndex = next)
+        } else {
+            state
+        }
+        HomeDirection.RIGHT -> if (state.area == HomeStatusArea.TOP) {
+            val next = (top + 1).coerceAtMost(topSafe - 1)
+            state.copy(topIndex = next, lastTopIndex = next)
+        } else {
+            state
+        }
+    }
+}
+
+/** Hero candidates: all real items across rows, de-duplicated by id in row order. */
+fun heroCandidates(rows: List<HomeRow>): List<HomeItem> = rows.asSequence()
+    .filter { !it.isPlaceholder }
+    .flatMap { it.items.asSequence() }
+    .distinctBy { it.id }
+    .toList()
+
+fun heroItemAt(candidates: List<HomeItem>, index: Int): HomeItem? {
+    if (candidates.isEmpty()) return null
+    val size = candidates.size
+    return candidates[((index % size) + size) % size]
+}
+
+fun stepHeroIndex(current: Int, delta: Int, size: Int): Int {
+    if (size <= 0) return 0
+    return (((current + delta) % size) + size) % size
+}
+
+fun rowsTranslateY(focus: HomeFocusState): Float = -max(0, focus.position.row) * HOME_ROW_PITCH
+
+fun isRowsDeep(focus: HomeFocusState): Boolean =
+    focus.position.area == HomeArea.ROWS && focus.position.row > 0
+
+fun rowTotalWidth(itemCount: Int): Float = if (itemCount <= 0) {
+    0f
+} else {
+    itemCount * HOME_CARD_WIDTH + (itemCount - 1) * HOME_CARD_GAP
+}
+
+fun rowMaxShift(itemCount: Int): Float = max(0f, rowTotalWidth(itemCount) - HOME_ROW_CONTENT_WIDTH)
+
+/**
+ * Horizontal scroll rule from the prototype: keep [HOME_FOCUS_PAD] on both sides of the focused
+ * card, never scroll before the first card, and leave the right safe margin after the last card.
+ */
+fun rowShiftForFocus(
+    currentShift: Float,
+    focusedIndex: Int?,
+    itemCount: Int,
+): Float {
+    if (itemCount <= 0) return 0f
+    var shift = currentShift
+    if (focusedIndex != null) {
+        val index = focusedIndex.coerceIn(0, itemCount - 1)
+        val cardLeft = index * (HOME_CARD_WIDTH + HOME_CARD_GAP)
+        if (cardLeft - HOME_FOCUS_PAD < shift) {
+            shift = cardLeft - HOME_FOCUS_PAD
+        } else if (cardLeft + HOME_CARD_WIDTH + HOME_FOCUS_PAD > shift + HOME_ROW_VIEW_WIDTH) {
+            shift = cardLeft + HOME_CARD_WIDTH + HOME_FOCUS_PAD - HOME_ROW_VIEW_WIDTH
+        }
+    }
+    return shift.coerceIn(0f, rowMaxShift(itemCount))
+}
+
+private const val TICKS_PER_MINUTE = 600_000_000L
+
+data class HomeRuntime(
+    val hours: Int,
+    val minutes: Int,
+)
+
+/** Runtime rounded to the nearest minute; null for missing/tiny values. */
+fun runtimeParts(runTimeTicks: Long): HomeRuntime? {
+    if (runTimeTicks <= 0L) return null
+    val totalMinutes = ((runTimeTicks + TICKS_PER_MINUTE / 2) / TICKS_PER_MINUTE).toInt()
+    if (totalMinutes <= 0) return null
+    return HomeRuntime(hours = totalMinutes / 60, minutes = totalMinutes % 60)
+}
+
+/** Remaining minutes for a partially watched item (ceil so 30s left still shows 1 minute). */
+fun remainingMinutes(item: HomeItem): Int? {
+    if (!item.hasProgress) return null
+    val remaining = item.runTimeTicks - item.playbackPositionTicks
+    if (remaining <= 0L) return null
+    val minutes = ((remaining + TICKS_PER_MINUTE - 1) / TICKS_PER_MINUTE).toInt()
+    return minutes.coerceAtLeast(1)
+}
+
+fun formatRating(rating: Double?): String? {
+    if (rating == null || !rating.isFinite() || rating <= 0.0) return null
+    return String.format(Locale.US, "%.1f", rating)
+}
+
+fun heroGenresText(item: HomeItem): String? = item.genres
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .take(2)
+    .joinToString(" / ")
+    .takeIf { it.isNotEmpty() }
+
+data class HomeCardSubtitle(
+    val episode: Boolean = false,
+    val season: Int? = null,
+    val episodeNumber: Int? = null,
+    val genre: String? = null,
+    val year: Int? = null,
+) {
+    val isEmpty: Boolean
+        get() = !episode && genre == null && year == null
+}
+
+fun cardSubtitle(item: HomeItem): HomeCardSubtitle {
+    if (item.type.equals("Episode", ignoreCase = true) &&
+        item.seasonNumber != null &&
+        item.episodeNumber != null
+    ) {
+        return HomeCardSubtitle(
+            episode = true,
+            season = item.seasonNumber,
+            episodeNumber = item.episodeNumber,
+        )
+    }
+    return HomeCardSubtitle(
+        genre = item.genres.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+        year = item.productionYear?.takeIf { it > 0 },
+    )
+}
+
+/** Per-character width estimate (in em) used to fit the hero text logo into 860px. */
+fun logoGlyphWidthEm(ch: Char): Float = when {
+    ch == ' ' -> 0.34f
+    ch.code >= 0x2E80 -> 1.0f
+    ch in 'A'..'Z' -> 0.68f
+    ch in '0'..'9' -> 0.58f
+    ch in 'a'..'z' -> 0.54f
+    ch in ",.;:'!|" -> 0.3f
+    else -> 0.6f
+}
+
+fun fittedLogoFontSize(
+    text: String,
+    baseSize: Float = HOME_HERO_LOGO_BASE_SIZE,
+    maxWidth: Float = HOME_HERO_WIDTH,
+    letterSpacingEm: Float = HOME_HERO_LOGO_LETTER_SPACING_EM,
+): Float {
+    if (text.isEmpty()) return baseSize
+    val em = text.fold(0f) { acc, ch -> acc + logoGlyphWidthEm(ch) + letterSpacingEm }
+    val width = em * baseSize
+    if (width <= maxWidth) return baseSize
+    return (baseSize * maxWidth / width).coerceAtLeast(24f)
+}

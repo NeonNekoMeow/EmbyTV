@@ -1,0 +1,376 @@
+package com.neko.tv.feature.home
+
+import com.neko.tv.core.home.HomeItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HomePrototypeModelsTest {
+
+    private fun item(
+        id: String,
+        name: String = "Title $id",
+        type: String = "Movie",
+        season: Int? = null,
+        episode: Int? = null,
+        runtime: Long = 0L,
+        position: Long = 0L,
+        genres: List<String> = emptyList(),
+        year: Int? = null,
+    ) = HomeItem(
+        id = id,
+        name = name,
+        type = type,
+        seasonNumber = season,
+        episodeNumber = episode,
+        runTimeTicks = runtime,
+        playbackPositionTicks = position,
+        genres = genres,
+        productionYear = year,
+    )
+
+    @Test
+    fun initialFocus_isFirstCardOfFirstRow() {
+        val state = initialHomeFocusState()
+        assertEquals(HomeArea.ROWS, state.position.area)
+        assertEquals(0, state.position.index)
+        assertEquals(0, state.position.row)
+        assertEquals(HOME_DEFAULT_TOP_INDEX, state.lastTopIndex)
+    }
+
+    @Test
+    fun verticalNavigation_movesBetweenTopHeroAndRows() {
+        val counts = listOf(5, 4, 3)
+        var state = initialHomeFocusState()
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(HomeArea.ROWS, state.position.area)
+        assertEquals(1, state.position.row)
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(2, state.position.row)
+
+        // Last row does not move down further.
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(2, state.position.row)
+
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(1, state.position.row)
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(0, state.position.row)
+
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(HomeArea.HERO, state.position.area)
+        assertEquals(HOME_DEFAULT_HERO_INDEX, state.position.index)
+
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(HomeArea.TOP, state.position.area)
+        assertEquals(HOME_DEFAULT_TOP_INDEX, state.position.index)
+
+        // Top bar UP stays put (no wrap to rows).
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(HomeArea.TOP, state.position.area)
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(HomeArea.HERO, state.position.area)
+        assertEquals(HOME_DEFAULT_HERO_INDEX, state.position.index)
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(HomeArea.ROWS, state.position.area)
+        assertEquals(0, state.position.row)
+        assertEquals(0, state.position.index)
+    }
+
+    @Test
+    fun horizontalNavigation_clampsInsideEachArea() {
+        val counts = listOf(3)
+        var state = initialHomeFocusState()
+
+        state = moveHomeFocus(state, HomeDirection.LEFT, counts)
+        assertEquals(0, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(1, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(2, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(2, state.position.index)
+
+        state = state.copy(position = state.position.copy(area = HomeArea.HERO, index = 0))
+        state = moveHomeFocus(state, HomeDirection.LEFT, counts)
+        assertEquals(0, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(1, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(2, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(3, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.RIGHT, counts)
+        assertEquals(3, state.position.index)
+        state = moveHomeFocus(state, HomeDirection.LEFT, counts)
+        assertEquals(2, state.position.index)
+
+        state = state.copy(position = state.position.copy(area = HomeArea.TOP, index = 0))
+        state = moveHomeFocus(state, HomeDirection.LEFT, counts)
+        assertEquals(0, state.position.index)
+        repeat(10) { state = moveHomeFocus(state, HomeDirection.RIGHT, counts) }
+        assertEquals(HOME_TOP_COUNT - 1, state.position.index)
+    }
+
+    @Test
+    fun topBar_remembersLastIndexWhenReturningFromHero() {
+        val counts = listOf(3)
+        var state = initialHomeFocusState()
+        // Move to settings (index 6).
+        state = state.copy(position = state.position.copy(area = HomeArea.TOP, index = HOME_DEFAULT_TOP_INDEX))
+        repeat(5) { state = moveHomeFocus(state, HomeDirection.RIGHT, counts) }
+        assertEquals(HOME_TOP_SETTINGS, state.position.index)
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(HomeArea.HERO, state.position.area)
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(HomeArea.TOP, state.position.area)
+        assertEquals(HOME_TOP_SETTINGS, state.position.index)
+    }
+
+    @Test
+    fun rows_moveVerticallyKeepingColumn_andClampWhenTargetRowIsShorter() {
+        val counts = listOf(6, 2, 5)
+        var state = initialHomeFocusState()
+        repeat(4) { state = moveHomeFocus(state, HomeDirection.RIGHT, counts) }
+        assertEquals(4, state.position.index)
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(1, state.position.row)
+        assertEquals(1, state.position.index)
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(2, state.position.row)
+        assertEquals(1, state.position.index)
+
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        state = moveHomeFocus(state, HomeDirection.UP, counts)
+        assertEquals(0, state.position.row)
+        assertEquals(1, state.position.index)
+    }
+
+    @Test
+    fun backKey_rowsToHeroThenTop_thenStaysOnTop() {
+        val counts = listOf(4, 4)
+        var state = initialHomeFocusState().let {
+            moveHomeFocus(it, HomeDirection.DOWN, counts)
+        }.let {
+            moveHomeFocus(it, HomeDirection.RIGHT, counts)
+        }
+        assertEquals(1, state.position.row)
+        assertEquals(1, state.position.index)
+
+        state = homeBackFocus(state, counts)
+        assertEquals(HomeArea.HERO, state.position.area)
+        assertEquals(HOME_DEFAULT_HERO_INDEX, state.position.index)
+        assertEquals(1, state.position.row)
+
+        // Returning to rows restores the remembered card and row.
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(HomeArea.ROWS, state.position.area)
+        assertEquals(1, state.position.row)
+        assertEquals(1, state.position.index)
+
+        state = state.copy(position = state.position.copy(area = HomeArea.HERO, index = HOME_HERO_PLAY))
+        state = homeBackFocus(state, counts)
+        assertEquals(HomeArea.TOP, state.position.area)
+        assertEquals(HOME_DEFAULT_TOP_INDEX, state.position.index)
+
+        val onTop = homeBackFocus(state, counts)
+        assertEquals(HomeArea.TOP, onTop.position.area)
+        assertEquals(HOME_DEFAULT_TOP_INDEX, onTop.position.index)
+    }
+
+    @Test
+    fun heroCandidates_distinctInOrder_andWrap() {
+        val rows = listOf(
+            HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(item("a"), item("b"))),
+            HomeRow(
+                key = "latest:lib-6",
+                type = HomeRowType.LATEST,
+                libraryId = "lib-6",
+                isPlaceholder = true,
+            ),
+            HomeRow(
+                key = "latest:lib-1",
+                type = HomeRowType.LATEST,
+                libraryId = "lib-1",
+                items = listOf(item("b"), item("c")),
+            ),
+        )
+        val candidates = heroCandidates(rows)
+        assertEquals(listOf("a", "b", "c"), candidates.map { it.id })
+
+        assertEquals("a", heroItemAt(candidates, 0)?.id)
+        assertEquals("a", heroItemAt(candidates, 3)?.id)
+        assertEquals("c", heroItemAt(candidates, 2)?.id)
+        assertNull(heroItemAt(emptyList(), 0))
+
+        assertEquals(2, stepHeroIndex(0, -1, 3))
+        assertEquals(0, stepHeroIndex(2, 1, 3))
+        assertEquals(1, stepHeroIndex(1, 1, 1))
+        assertEquals(0, stepHeroIndex(5, 1, 0))
+    }
+
+    @Test
+    fun rowsTranslate_andDeepFlag() {
+        val counts = listOf(3, 3, 3)
+        var state = initialHomeFocusState()
+        assertEquals(0f, rowsTranslateY(state), 0.0001f)
+        assertFalse(isRowsDeep(state))
+
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        state = moveHomeFocus(state, HomeDirection.DOWN, counts)
+        assertEquals(2, state.position.row)
+        assertEquals(-2f * HOME_ROW_PITCH, rowsTranslateY(state), 0.0001f)
+        assertTrue(isRowsDeep(state))
+
+        // Focus in hero keeps the remembered row offset but is not "deep".
+        state = state.copy(position = state.position.copy(area = HomeArea.HERO, index = HOME_HERO_PLAY))
+        assertEquals(-2f * HOME_ROW_PITCH, rowsTranslateY(state), 0.0001f)
+        assertFalse(isRowsDeep(state))
+    }
+
+    @Test
+    fun rowShift_keepsFocusPadding_andRightSafeMargin() {
+        // 3 cards: 3*348 + 2*24 = 1092 < 1728 -> never scrolls.
+        assertEquals(0f, rowShiftForFocus(0f, 2, 3), 0.0001f)
+
+        // 12 cards: total 4440, maxShift 4440 - 1728 = 2712.
+        assertEquals(2712f, rowMaxShift(12), 0.0001f)
+        assertEquals(0f, rowShiftForFocus(0f, 0, 12), 0.0001f)
+
+        // Card 6: left=2232, right edge with pad=2616 > 0+1824 -> shift 792.
+        val shift6 = rowShiftForFocus(0f, 6, 12)
+        assertEquals(792f, shift6, 0.0001f)
+        assertEquals(shift6, rowShiftForFocus(shift6, 5, 12), 0.0001f)
+
+        // Back to card 0: left-pad = -36 < 792 -> clamped to 0.
+        assertEquals(0f, rowShiftForFocus(792f, 0, 12), 0.0001f)
+
+        // Last card: never exceeds maxShift; focus padding keeps it visible on screen.
+        val shiftLast = rowShiftForFocus(0f, 11, 12)
+        assertEquals(2652f, shiftLast, 0.0001f)
+        assertTrue(shiftLast <= rowMaxShift(12))
+        assertEquals(
+            HOME_ROW_VIEW_WIDTH,
+            11 * (HOME_CARD_WIDTH + HOME_CARD_GAP) + HOME_CARD_WIDTH + HOME_FOCUS_PAD - shiftLast,
+            0.0001f,
+        )
+        assertEquals(0f, rowShiftForFocus(100f, null, 0), 0.0001f)
+        assertEquals(0f, rowMaxShift(0), 0.0001f)
+    }
+
+    @Test
+    fun runtimeParts_roundsToNearestMinute() {
+        assertNull(runtimeParts(0L))
+        assertNull(runtimeParts(10_000_000L * 20L))
+        assertEquals(HomeRuntime(0, 45), runtimeParts(45L * 600_000_000L))
+        assertEquals(HomeRuntime(2, 46), runtimeParts(166L * 600_000_000L))
+        assertEquals(HomeRuntime(3, 0), runtimeParts(180L * 600_000_000L))
+    }
+
+    @Test
+    fun remainingMinutes_handlesProgressAndEdgeCases() {
+        val twoHours = 120L * 600_000_000L
+        assertEquals(
+            60,
+            remainingMinutes(item("x", runtime = twoHours, position = twoHours / 2)),
+        )
+        assertNull(remainingMinutes(item("x", runtime = twoHours, position = 0L)))
+        assertNull(remainingMinutes(item("x", runtime = twoHours, position = twoHours)))
+        assertNull(remainingMinutes(item("x", runtime = twoHours, position = twoHours + 1L)))
+        // 30 seconds remaining still shows 1 minute.
+        assertEquals(
+            1,
+            remainingMinutes(item("x", runtime = twoHours, position = twoHours - 30L * 10_000_000L)),
+        )
+    }
+
+    @Test
+    fun formatRating_usesOneDecimalAndHidesMissing() {
+        assertEquals("8.7", formatRating(8.7))
+        assertEquals("8.0", formatRating(8.0))
+        assertNull(formatRating(null))
+        assertNull(formatRating(0.0))
+        assertNull(formatRating(-1.0))
+        assertNull(formatRating(Double.NaN))
+    }
+
+    @Test
+    fun heroGenres_and_cardSubtitle() {
+        assertEquals("悬疑 / 犯罪", heroGenresText(item("a", genres = listOf("悬疑", "犯罪", "动作"))))
+        assertEquals("科幻", heroGenresText(item("a", genres = listOf(" 科幻 ", ""))))
+        assertNull(heroGenresText(item("a")))
+
+        val episode = cardSubtitle(
+            item("e", type = "Episode", season = 2, episode = 7, genres = listOf("剧情"), year = 2024),
+        )
+        assertTrue(episode.episode)
+        assertEquals(2, episode.season)
+        assertEquals(7, episode.episodeNumber)
+        assertFalse(episode.isEmpty)
+
+        val movie = cardSubtitle(item("m", genres = listOf("科幻"), year = 2024))
+        assertFalse(movie.episode)
+        assertEquals("科幻", movie.genre)
+        assertEquals(2024, movie.year)
+        assertFalse(movie.isEmpty)
+
+        val bare = cardSubtitle(item("b"))
+        assertTrue(bare.isEmpty)
+    }
+
+    @Test
+    fun fittedLogoFontSize_keepsShortTextAndShrinksLongText() {
+        assertEquals(132f, fittedLogoFontSize("DUNE"), 0.0001f)
+        assertEquals(132f, fittedLogoFontSize(""), 0.0001f)
+
+        val longLatin = "THE EXTRAORDINARILY LONG MOVIE TITLE"
+        val longSize = fittedLogoFontSize(longLatin)
+        assertTrue(longSize < 132f)
+        val width = longLatin.fold(0f) { acc, ch -> acc + logoGlyphWidthEm(ch) + 0.3f } * longSize
+        assertTrue(width <= HOME_HERO_WIDTH + 0.01f)
+
+        val cjk = "这是一个特别特别特别特别特别长的中文电影标题"
+        val cjkSize = fittedLogoFontSize(cjk)
+        assertTrue(cjkSize < 132f)
+        assertTrue(cjkSize >= 24f)
+    }
+
+    @Test
+    fun statusFocus_togglesBetweenTopBarAndMessage() {
+        var state = initialHomeStatusFocus()
+        assertEquals(HomeStatusArea.MESSAGE, state.area)
+        assertEquals(HOME_STATUS_DEFAULT_TOP_INDEX, state.topIndex)
+
+        state = moveHomeStatusFocus(state, HomeDirection.DOWN)
+        assertEquals(HomeStatusArea.MESSAGE, state.area)
+        state = moveHomeStatusFocus(state, HomeDirection.LEFT)
+        assertEquals(HomeStatusArea.MESSAGE, state.area)
+
+        state = moveHomeStatusFocus(state, HomeDirection.UP)
+        assertEquals(HomeStatusArea.TOP, state.area)
+        assertEquals(HOME_STATUS_DEFAULT_TOP_INDEX, state.topIndex)
+
+        state = moveHomeStatusFocus(state, HomeDirection.LEFT)
+        assertEquals(HOME_TOP_TAB_RECENT, state.topIndex)
+        state = moveHomeStatusFocus(state, HomeDirection.UP)
+        assertEquals(HomeStatusArea.TOP, state.area)
+
+        state = moveHomeStatusFocus(state, HomeDirection.DOWN)
+        assertEquals(HomeStatusArea.MESSAGE, state.area)
+        state = moveHomeStatusFocus(state, HomeDirection.UP)
+        assertEquals(HomeStatusArea.TOP, state.area)
+        assertEquals(HOME_TOP_TAB_RECENT, state.topIndex)
+
+        repeat(10) { state = moveHomeStatusFocus(state, HomeDirection.RIGHT) }
+        assertEquals(HOME_TOP_SETTINGS, state.topIndex)
+    }
+}

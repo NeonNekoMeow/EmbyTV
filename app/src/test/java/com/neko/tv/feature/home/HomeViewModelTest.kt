@@ -460,6 +460,52 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun loadHome_exposesLibraries_andHeroMetadataFields() {
+        val dispatcher = HomeDispatcher(
+            libraries = listOf("lib-1" to "电影", "lib-2" to "剧集"),
+            resumeItems = listOf(
+                TestItem(
+                    id = "resume-1",
+                    name = "试播集",
+                    type = "Episode",
+                    seriesName = "示例剧",
+                    season = 1,
+                    episode = 3,
+                    runtime = 27_000_000_000L,
+                    position = 13_500_000_000L,
+                    overview = "一段简介",
+                    communityRating = 8.6,
+                    productionYear = 2024,
+                    genres = listOf("剧情", "科幻"),
+                    originalTitle = "Pilot",
+                    thumbTag = "thumb-1",
+                    logoTag = "logo-1",
+                ),
+            ),
+            latestByLibrary = mapOf(
+                "lib-1" to listOf(TestItem(id = "movie-1", name = "最新电影", type = "Movie")),
+            ),
+        )
+        server.dispatcher = dispatcher
+        startViewModel()
+
+        viewModel.loadHome()
+        awaitState { it.dataVersionForFocus == 1 && !it.isLoading }
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf("lib-1", "lib-2"), state.libraries.map { it.id })
+        assertEquals("电影", state.libraries.first().name)
+        val item = state.rows.first { it.key == "resume" }.items.single()
+        assertEquals("thumb-1", item.thumbTag)
+        assertEquals("logo-1", item.logoTag)
+        assertEquals("一段简介", item.overview)
+        assertEquals(8.6, item.communityRating ?: 0.0, 0.0001)
+        assertEquals(2024, item.productionYear)
+        assertEquals(listOf("剧情", "科幻"), item.genres)
+        assertEquals("Pilot", item.originalTitle)
+    }
+
+    @Test
     fun loadHome_viewsFailure_showsError_andOnlyManualRetryRefetches() {
         val dispatcher = HomeDispatcher(
             libraries = listOf("lib-1" to "电影"),
@@ -739,6 +785,13 @@ class HomeViewModelTest {
         val episode: Int? = null,
         val runtime: Long? = null,
         val position: Long? = null,
+        val overview: String? = null,
+        val communityRating: Double? = null,
+        val productionYear: Int? = null,
+        val genres: List<String> = emptyList(),
+        val originalTitle: String? = null,
+        val thumbTag: String? = null,
+        val logoTag: String? = null,
     )
 
     private class FakeSessionPersistence(
@@ -781,12 +834,12 @@ class HomeViewModelTest {
         // Retrofit/OkHttp percent-encodes commas inside @Query values as %2C; servers decode them
         // back to the exact Emby comma-separated lists.
         const val RESUME_PATH =
-            "/Users/user-1/Items/Resume?Recursive=true&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks&ImageTypeLimit=1&EnableImageTypes=Primary%2CBackdrop&MediaTypes=Video&Limit=20"
+            "/Users/user-1/Items/Resume?Recursive=true&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks%2CGenres%2CProductionYear%2CCommunityRating%2COriginalTitle&ImageTypeLimit=1&EnableImageTypes=Primary%2CThumb%2CBackdrop%2CLogo&MediaTypes=Video&Limit=20"
         const val NEXT_UP_PATH =
-            "/Shows/NextUp?userId=user-1&Limit=20&Fields=Overview%2CRunTimeTicks"
+            "/Shows/NextUp?userId=user-1&Limit=20&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks%2CGenres%2CProductionYear%2CCommunityRating%2COriginalTitle&ImageTypeLimit=1&EnableImageTypes=Primary%2CThumb%2CBackdrop%2CLogo"
 
         fun latestPath(libraryId: String): String =
-            "/Users/user-1/Items?ParentId=$libraryId&SortBy=DateCreated&SortOrder=Descending&Recursive=true&IncludeItemTypes=Movie%2CSeries&Limit=16&Fields=PrimaryImageAspectRatio"
+            "/Users/user-1/Items?ParentId=$libraryId&SortBy=DateCreated&SortOrder=Descending&Recursive=true&IncludeItemTypes=Movie%2CSeries&Limit=16&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks%2CGenres%2CProductionYear%2CCommunityRating%2COriginalTitle&ImageTypeLimit=1&EnableImageTypes=Primary%2CThumb%2CBackdrop%2CLogo"
 
         fun jsonResponse(body: String): MockResponse = MockResponse()
             .setResponseCode(200)
@@ -810,7 +863,21 @@ class HomeViewModelTest {
                 item.season?.let { fields += """"ParentIndexNumber":$it""" }
                 item.episode?.let { fields += """"IndexNumber":$it""" }
                 item.runtime?.let { fields += """"RunTimeTicks":$it""" }
-                fields += """"ImageTags":{"Primary":"tag-${item.id}"}"""
+                item.overview?.let { fields += """"Overview":"$it"""" }
+                item.communityRating?.let { fields += """"CommunityRating":$it""" }
+                item.productionYear?.let { fields += """"ProductionYear":$it""" }
+                item.originalTitle?.let { fields += """"OriginalTitle":"$it"""" }
+                if (item.genres.isNotEmpty()) {
+                    fields += """"Genres":[${item.genres.joinToString(",") { "\"$it\"" }}]"""
+                }
+                val images = ArrayList<String>()
+                images += """"Primary":"tag-${item.id}""""
+                item.thumbTag?.let { images += """"Thumb":"$it"""" }
+                item.logoTag?.let { images += """"Logo":"$it"""" }
+                fields += """"ImageTags":{${images.joinToString(",")}}"""
+                if (item.thumbTag != null || item.logoTag != null) {
+                    fields += """"BackdropImageTags":["backdrop-${item.id}"]"""
+                }
                 val position = item.position ?: 0L
                 fields += """"UserData":{"PlaybackPositionTicks":$position}"""
                 fields += """"UnknownExtraField":"ignored""""

@@ -906,4 +906,23 @@
     <string name="about_copied">已复制：%1$s</string>
     <string name="about_copy_failed">复制失败</string>
     <string name="about_footer">© 2026 %1$s</string>
+
+    <!-- 首页（emby-home.html 原型） -->
+    <string name="home_tab_library">媒体库</string>
+    <string name="home_tab_search">搜索</string>
+    <string name="home_tab_recent">最近播放</string>
+    <string name="home_toast_already_home">已在首页</string>
+    <string name="home_toast_refresh">刷新首页内容</string>
+    <string name="home_toast_recent">最近播放</string>
+    <string name="home_toast_no_library">暂无媒体库</string>
+    <string name="home_hero_play">播放</string>
+    <string name="home_hero_resume">继续播放</string>
+    <string name="home_hero_detail">详情</string>
+    <string name="home_runtime_hours_minutes">%1$d小时%2$d分钟</string>
+    <string name="home_runtime_hours">%1$d小时</string>
+    <string name="home_runtime_minutes">%1$d分钟</string>
+    <string name="home_card_remaining">剩 %1$d 分钟</string>
+    <string name="home_card_episode">第 %1$d 季 · 第 %2$d 集</string>
+    <string name="home_card_genre_year">%1$s · %2$d</string>
+    <string name="home_row_count">%1$d 项</string>
 </resources>

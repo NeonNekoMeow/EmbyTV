@@ -517,13 +517,13 @@ com.neko.tv
 
 ## 17. Stage 3 首页规则（强制）
 
-- 行数据来源与顺序：继续观看（`Users/{userId}/Items/Resume`，非空才显示）→ 接下来看（`Shows/NextUp`，非空才显示）→ 最新添加 - {库名}（`Users/{userId}/Items` 按库，非空才显示）。
-- 首屏只加载前 5 个顶层媒体库的 Latest；第 6 个及以后仅当对应占位行进入可视区域时由 `onLatestLibraryVisible(libraryId)` 触发，in-flight 去重，结果写入同一 60s TTL 缓存；失败隐藏该行/小提示，不阻塞其他行。
+- 行数据来源与顺序：继续观看（`Users/{userId}/Items/Resume`，非空才显示）→ 接下来看（`Shows/NextUp`，非空才显示）→ 最新添加 - {库名}（`Users/{userId}/Items` 按库，非空才显示）。首页 UI 已按 `emby-home.html` 原型重写（见 §24），下列数据/加载/焦点记忆契约保持不变。
+- 首屏只加载前 5 个顶层媒体库的 Latest；第 6 个及以后仅当对应占位行进入可视区域（当前行或下一行）时由 `onLatestLibraryVisible(libraryId)` 触发，in-flight 去重，结果写入同一 60s TTL 缓存；失败隐藏该行/小提示，不阻塞其他行。
 - 所有请求经 `NetworkRequestLimiter`（`Semaphore(4)`）与 `TtlCache`；`loadHome()` 加载中或 TTL 内重复调用不重发；`refresh()` 3 秒冷却 + in-flight 忽略，只清该用户 `home:` 缓存。
-- UI 只能用 `androidx.tv.foundation.lazy` 的 `TvLazyColumn` / `TvLazyRow`（依赖 `androidx.tv:tv-foundation:1.0.0-alpha11`）+ `androidx.tv.material3`；`PosterCard` 2:3 海报用 `EmbyImageUrlBuilder.primary(maxWidth=350)` + Coil `AsyncImage`，失败/加载中显示深灰占位 + 标题首字，标题/副标题/进度条/剧集副标题按 §4.5。
-- 焦点：记录 `focusedRowKey`、每行 `focusedItemId`/索引；`HomeScreen` 用 `FocusRequester` + `LaunchedEffect(loadedDataStableFlag)` 仅恢复一次并标记已恢复；后续懒加载/局部刷新不得抢焦点；错误状态初始焦点在“重试”，空内容在“刷新”。
-- 返回键：首页不注册拦截，按 BACK 正常退出 Activity。
-- 卡片点击：`HomeRoute(onItemClick: (String) -> Unit, ...)`；导航层跳转 `detail/{itemId}`。保持“设置”可进入占位设置页。
+- 首页卡片与 Hero 图片统一使用 `EmbyImageUrlBuilder` 的带 `maxWidth` URL（卡片 Thumb/Backdrop 720、背景 Backdrop 1920、Logo 800）；卡片 16:9、点击进入详情，Hero 播放按钮直接拉起播放器。
+- 焦点：记录 `focusedRowKey`、每行 `focusedItemId`/索引（`onItemFocused`）与顶栏状态（`onTopBarFocused`）；`HomeScreen` 单一根焦点手动管理（`HomePrototypeModels.kt`），`dataVersionForFocus` 变化时仅在快照可用时恢复记忆位置并夹紧；懒加载/刷新不得抢焦点；错误状态默认焦点在“重试”，空内容在“刷新”。
+- 返回键：内容态按原型逐级返回（行 → Hero → 顶栏 → Toast「已在首页」不退出）；加载/错误/空态不拦截，按 BACK 退出 Activity。
+- 卡片点击：`HomeRoute(onItemClick: (String) -> Unit, ...)`；导航层跳转 `detail/{itemId}`。保持“设置”可进入设置页、“关于”可由首页服务器胶囊进入，退出登录在设置页提供。
 
 ## 18. Stage 4 详情 / 媒体库网格 / 搜索规则（强制）
 
@@ -679,3 +679,11 @@ com.neko.tv
 - 数据与超时：`SessionManager.launchSession: StateFlow<LaunchSessionState>`（`Loading/None/Saved(session)`，校验前发布，401 清会话后仍保留启动来源）与 `launchExpired: StateFlow<Boolean>`（401 标记，避免把校验成功但 auth 尚未发布的瞬态误报为登录过期）；`SessionManager` 构造追加默认参数 `LaunchTimeouts(connectMillis=8_000, overallMillis=12_000)`，冷启动校验用外层 `withTimeoutOrNull(overall)` + 内层 `withTimeoutOrNull(connect)`，超时取消请求并落 `Failed(AuthError.Timeout)`；`retrySessionVerification()` 仍只在 `Failed` 时工作并受同样超时约束。`SplashViewModel` 仅注入 `SessionManager`/`SavedServerStore`（0 网络直连），Activity 级 `hiltViewModel` 配置变化不重播、进程重建重走启动流程；`MainActivity` 在 `launchFinished=false` 时只渲染 `SplashScreen`，完成后按 `authState` 进 `EmbyTvNavHost` 或 `LoginRoute(loginEpoch)`（不再被 `restoreState` 阻塞）。
 - 文案/图标/测试：所有新文案进 `values/strings.xml`（`splash_*`）；`SplashIcons` 本地手写原型 Emby 双菱形/警示/对勾并登记 `docs/icon-sources.md`；`SplashPrototypeModelsTest`、`SplashViewModelTest`（有效会话 connect/跳过 connect→ready、失败不自动重试+重试恢复、401→auth、first/直接登录、超时 fail+重试、焦点/返回/Toast）与 `SessionManagerTest`（connect/overall 超时 Failed(Timeout)、无迟到覆盖、重试、launchSession/launchExpired）覆盖。
 
+
+## 24. 首页 Apple TV 风格原型还原（emby-home.html，强制）
+
+- 依据 `emby-home.html`（1920×1080 画布）原生重写 `feature/home/HomeScreen.kt`；纯逻辑在 `HomePrototypeModels.kt`（`HomePrototypeModelsTest`），详细说明与差异见 `docs/home-prototype.md`。视觉例外仅作用于首页（不改全局 `TvFocusable/TvScreen/主题`）；`HomeRow`/`HomeRowType`/`HomeDisplayPreferences`/`HomeViewModel` 数据、缓存、懒加载、刷新冷却与焦点记忆契约保留，§17 中 `TvLazyColumn/TvLazyRow` 与 2:3 海报的要求由本节替代。
+- 画布与视觉：`BoxWithConstraints` 按 `min(w/1920,h/1080)` 建 `HomeMetrics`，安全边距 `max(48dp,96px*scale)`；顶栏 top 56 高 72（服务器胶囊 / 首页·媒体库·搜索·最近播放页签 / 刷新·设置圆钮）；Hero left 96 top 196 宽 860（Backdrop `Crossfade` 0.6s + 三层暗角、Logo 图 `logo(maxWidth=800)` 或 132px Thin 0.3em 自适文本、62/700 片名、评分/年份/类型/时长 28 元信息、最多 3 行简介、播放/详情 CTA 高 76、左右 60 圆形箭头 top 414）；内容行 top 772、行距 302（行头 52 标题 36/700 + 项数 24/500 仅焦点行显示、卡片 348×196 圆角 18 间距 24、文字 28/700 + 22/500、进度条 6px `#36C95A`、剩余时间徽标 19/700）；焦点白卡 `#F5F5F7`/`#101014`、顶栏 1.08 + 4px 白 42% 外环、CTA 1.06、卡片 1.08 + 4px 白描边 + 深投影 + zIndex；缓动 `cubic-bezier(.22,.9,.26,1)`，`LocalTvMotionEnabled=false` 全部 0ms；显式 TextStyle 带 `HarmonyOsFontFamily`；无蓝色/无水波纹；**不显示 4K 等分辨率徽标**（首页接口无 MediaSources，不伪造）。
+- 焦点与按键：`HomeArea.TOP/HERO/ROWS` 单一根 `focusable+onPreviewKeyEvent`（纯函数 `moveHomeFocus`/`homeBackFocus`/`moveHomeStatusFocus`）：UP 顶栏不动、Hero→顶栏上次索引、行首行→Hero 播放、行内逐行上移；DOWN 顶栏→Hero 播放、Hero→恢复记住的行/卡片、行内逐行下移末行不动；LEFT/RIGHT 夹紧不循环；OK 执行全部动作（服务器胶囊打开 `onOpenAbout`；媒体库打开第一个库或 Toast「暂无媒体库」；搜索进搜索页；最近播放 Toast；刷新 Toast + `onRefreshClick`；设置进设置页；Hero 左/右切换精选并发 Toast 片名；播放调 `onPlayItem` 拉起播放器；详情/卡片调 `onItemClick`；占位卡触发懒加载）；BACK 内容态逐级回退（行→Hero→顶栏→Toast「已在首页」不退出，`BackHandler` 消费），加载/错误/空态不拦截；无内容态焦点在消息按钮（错误=重试/空=刷新），UP 进顶栏、DOWN 回按钮；聚焦真实卡片上报 `onItemFocused`、聚焦顶栏上报 `onTopBarFocused`。焦点进入第 2 行及以后：Hero 淡出上移 30、箭头隐藏、背景压暗 50%，行容器按 `row×302` 上移；横向滚动 `rowShiftForFocus` 焦点卡片两侧留 36、最大位移=行总宽−1728；Toast 右上（right 96/top 158）26/600 1.6s。
+- 数据：`HomeItem` 追加 `thumbTag/logoTag/communityRating/productionYear/genres/originalTitle`（`ImageTags.Logo`、`HomeRepository.toHomeItem`）；`EmbyApi` 三个首页接口统一 `Fields=PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,OriginalTitle` 与 `EnableImageTypes=Primary,Thumb,Backdrop,Logo`；`EmbyImageUrlBuilder.logo(maxWidth=800)`；`HomeUiState.libraries`（ViewModel 成功/刷新写入 `LibraryView` 列表）。卡片图优先 Thumb→Backdrop→无 tag Thumb（maxWidth 720），背景用 Backdrop 1920；剩余时间/时长/评分/副标题由纯函数派生，缺项诚实隐藏。
+- 文案/图标/测试：新文案入 `values/strings.xml`（`home_tab_*`/`home_toast_*`/`home_hero_*`/`home_runtime_*`/`home_card_*`/`home_row_count`）；`HomePrototypeIcons` 按原型内联 SVG 本地手写（Emby/Play/Info/Star/Refresh/Gear/ChevronLeft/Right/Down），登记 `docs/icon-sources.md`；`HomeRoute` 追加 `onPlayItem`（NavHost 传 `PlayerActivity.newIntent`）；`HomeScreen` 重写为 1920×1080 舞台；加载/错误/空态视觉沿用原型舞台风格，旧 `home_top_bar_focus_hint`/`home_overscan_hint` 等文案不再渲染。

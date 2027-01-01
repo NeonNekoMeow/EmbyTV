@@ -2,6 +2,7 @@ package com.neko.tv.feature.home
 
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
+import com.neko.tv.core.home.LibraryView
 
 /** Kind of home row; controls the localized row title rendered by the UI. */
 enum class HomeRowType {
@@ -37,6 +38,8 @@ data class HomeUiState(
     val isLoggingOut: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
+    /** Top-level libraries resolved for this user (used by the 媒体库 top-bar tab). */
+    val libraries: List<LibraryView> = emptyList(),
     val rows: List<HomeRow> = emptyList(),
     val latestLoadingIds: Set<String> = emptySet(),
     val error: HomeLoadError? = null,

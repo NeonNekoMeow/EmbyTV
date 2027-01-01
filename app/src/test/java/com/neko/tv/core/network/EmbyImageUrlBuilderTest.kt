@@ -229,4 +229,48 @@ class EmbyImageUrlBuilderTest {
             )
         }
     }
+
+    @Test
+    fun logo_usesDefaultWidth800_andLogoPath() {
+        val url = EmbyImageUrlBuilder.logo(
+            serverUrl = "https://emby.example.com/emby",
+            itemId = "777",
+            imageTag = "logo-tag",
+        )
+
+        assertEquals(
+            "https://emby.example.com/emby/Items/777/Images/Logo?tag=logo-tag&maxWidth=800",
+            url,
+        )
+        assertEquals(800, EmbyImageUrlBuilder.DEFAULT_LOGO_MAX_WIDTH)
+    }
+
+    @Test
+    fun logo_omitsTagParameter_whenTagIsMissingOrBlank_andRejectsInvalidInputs() {
+        val withoutTag = EmbyImageUrlBuilder.logo(
+            serverUrl = "https://emby.example.com",
+            itemId = "777",
+        )
+        val blankTag = EmbyImageUrlBuilder.logo(
+            serverUrl = "https://emby.example.com",
+            itemId = "777",
+            imageTag = "  ",
+        )
+
+        assertEquals(
+            "https://emby.example.com/Items/777/Images/Logo?maxWidth=800",
+            withoutTag,
+        )
+        assertEquals(withoutTag, blankTag)
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.logo(
+                serverUrl = "https://emby.example.com",
+                itemId = "777",
+                maxWidth = 0,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.logo(serverUrl = "https://emby.example.com", itemId = " ")
+        }
+    }
 }

@@ -586,7 +586,7 @@ class DetailViewModelTest {
         const val DEVICE_ID = "device-uuid-1234"
 
         const val HOME_RESUME_PATH =
-            "/Users/user-1/Items/Resume?Recursive=true&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks&ImageTypeLimit=1&EnableImageTypes=Primary%2CBackdrop&MediaTypes=Video&Limit=20"
+            "/Users/user-1/Items/Resume?Recursive=true&Fields=PrimaryImageAspectRatio%2COverview%2CRunTimeTicks%2CGenres%2CProductionYear%2CCommunityRating%2COriginalTitle&ImageTypeLimit=1&EnableImageTypes=Primary%2CThumb%2CBackdrop%2CLogo&MediaTypes=Video&Limit=20"
 
         fun detailPath(itemId: String): String =
             "/Users/$USER_ID/Items/$itemId?Fields=Overview%2CGenres%2CPeople%2CCommunityRating%2COfficialRating%2CRunTimeTicks%2CMediaSources%2CChildCount%2CSeriesName%2CSeasonName%2CProductionYear%2CStudios"

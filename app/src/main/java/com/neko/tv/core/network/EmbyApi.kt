@@ -56,17 +56,17 @@ interface EmbyApi {
     suspend fun getLibraryViews(@Path("userId") userId: String): ItemsResultDto
 
     /**
-     * Continue-watching row. Exact query parameters are part of the Stage 3 contract:
-     * `Recursive=true&Fields=PrimaryImageAspectRatio,Overview,RunTimeTicks&ImageTypeLimit=1&
-     * EnableImageTypes=Primary,Backdrop&MediaTypes=Video&Limit=20`.
+     * Continue-watching row. Query parameters are part of the home contract (cached per TTL):
+     * `Recursive=true&Fields=<HOME_ITEM_FIELDS>&ImageTypeLimit=1&EnableImageTypes=<HOME_IMAGE_TYPES>&
+     * MediaTypes=Video&Limit=20`.
      */
     @GET("Users/{userId}/Items/Resume")
     suspend fun getResumeItems(
         @Path("userId") userId: String,
         @Query("Recursive") recursive: Boolean = true,
-        @Query("Fields") fields: String = "PrimaryImageAspectRatio,Overview,RunTimeTicks",
+        @Query("Fields") fields: String = HOME_ITEM_FIELDS,
         @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
-        @Query("EnableImageTypes") enableImageTypes: String = "Primary,Backdrop",
+        @Query("EnableImageTypes") enableImageTypes: String = HOME_IMAGE_TYPES,
         @Query("MediaTypes") mediaTypes: String = "Video",
         @Query("Limit") limit: Int = 20,
     ): ItemsResultDto
@@ -76,7 +76,9 @@ interface EmbyApi {
     suspend fun getNextUp(
         @Query("userId") userId: String,
         @Query("Limit") limit: Int = 20,
-        @Query("Fields") fields: String = "Overview,RunTimeTicks",
+        @Query("Fields") fields: String = HOME_ITEM_FIELDS,
+        @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
+        @Query("EnableImageTypes") enableImageTypes: String = HOME_IMAGE_TYPES,
     ): ItemsResultDto
 
     /** Latest additions for one library; [parentId] is the library's `Id`. */
@@ -89,7 +91,9 @@ interface EmbyApi {
         @Query("Recursive") recursive: Boolean = true,
         @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
         @Query("Limit") limit: Int = 16,
-        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+        @Query("Fields") fields: String = HOME_ITEM_FIELDS,
+        @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
+        @Query("EnableImageTypes") enableImageTypes: String = HOME_IMAGE_TYPES,
     ): ItemsResultDto
 
     // Stage 4: detail, seasons/episodes, paged library grid, search and user-data writes.
@@ -215,5 +219,10 @@ interface EmbyApi {
 
         /** Search rows need 16:9 art fallback ratios plus the result subtitle fields. */
         const val SEARCH_FIELDS: String = "PrimaryImageAspectRatio,Genres,ProductionYear"
+
+        /** Home rows: hero metadata (rating/year/genres/runtime/original title) + 16:9 art. */
+        const val HOME_ITEM_FIELDS: String =
+            "PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,OriginalTitle"
+        const val HOME_IMAGE_TYPES: String = "Primary,Thumb,Backdrop,Logo"
     }
 }

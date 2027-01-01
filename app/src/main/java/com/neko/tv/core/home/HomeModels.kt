@@ -21,11 +21,17 @@ data class HomeItem(
     val runTimeTicks: Long = 0L,
     val playbackPositionTicks: Long = 0L,
     val imageTag: String? = null,
+    val thumbTag: String? = null,
+    val logoTag: String? = null,
     val backdropTag: String? = null,
     val overview: String? = null,
     val primaryImageAspectRatio: Double? = null,
     /** `UserData.Played`; drives the local `hideWatched` home filter (0 network). */
     val isPlayed: Boolean = false,
+    val communityRating: Double? = null,
+    val productionYear: Int? = null,
+    val genres: List<String> = emptyList(),
+    val originalTitle: String? = null,
 ) {
     val hasProgress: Boolean
         get() = playbackPositionTicks > 0L

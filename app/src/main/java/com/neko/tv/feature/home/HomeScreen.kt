@@ -2,75 +2,156 @@
 
 package com.neko.tv.feature.home
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.TvLazyListState
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.items
-import androidx.tv.foundation.lazy.list.itemsIndexed
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
-import com.neko.tv.core.designsystem.component.TvButton
-import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.icon.errorIconFor
-import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.LocalTvPalette
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
+import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
-import com.neko.tv.core.settings.HomeLayoutMode
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import kotlinx.coroutines.delay
+
+private val HomeEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+
+private object HomeColors {
+    val FOCUS_BG = Color(0xFFF5F5F7)
+    val FOCUS_TEXT = Color(0xFF101014)
+    val TEXT_2 = Color(0xC7FFFFFF)
+    val TEXT_3 = Color(0x61FFFFFF)
+    val GLASS = Color(0x61000000)
+    val GLASS_LINE = Color(0x1AFFFFFF)
+    val CTA_GLASS = Color(0x29FFFFFF)
+    val CTA_LINE = Color(0x24FFFFFF)
+    val FOCUS_RING = Color(0x6BFFFFFF)
+    val PRIMARY_RING = Color(0x66FFFFFF)
+    val GREEN = Color(0xFF36C95A)
+    val SERVER_DOT = Color(0xFF52B54B)
+    val STAR = Color(0xFFFFB020)
+    val TOAST_BG = Color(0xF0F0F0F5)
+    val TOAST_TEXT = Color(0xFF101014)
+    val SEPARATOR = Color(0x66FFFFFF)
+    val PLACEHOLDER = Color(0xFF15151B)
+    val SKELETON = Color(0xFF1D1D24)
+}
+
+private data class HomeMetrics(val scale: Float) {
+    fun d(px: Float): Dp = (px * scale).dp
+    fun s(px: Float): TextUnit = (px * scale).sp
+    val safeX: Dp get() = maxOf(48.dp, d(HOME_SAFE_X))
+    val topInset: Dp get() = maxOf(32.dp, d(HOME_TOP_INSET))
+    val contentWidthPx: Float get() = HOME_CANVAS_WIDTH - HOME_SAFE_X * 2
+}
+
+private val HomeFocusStateSaver = listSaver<HomeFocusState, Int>(
+    save = { state ->
+        listOf(
+            state.position.area.ordinal,
+            state.position.index,
+            state.position.row,
+            state.lastTopIndex,
+            state.rememberedCardIndex,
+        )
+    },
+    restore = { values ->
+        val area = HomeArea.values().getOrElse(values.getOrElse(0) { HomeArea.ROWS.ordinal }) {
+            HomeArea.ROWS
+        }
+        HomeFocusState(
+            position = HomeFocusPosition(
+                area = area,
+                index = values.getOrElse(1) { 0 },
+                row = values.getOrElse(2) { 0 },
+            ),
+            lastTopIndex = values.getOrElse(3) { HOME_DEFAULT_TOP_INDEX },
+            rememberedCardIndex = values.getOrElse(4) { 0 },
+        )
+    },
+)
 
 /**
  * Stateful home entry point. Collects only [HomeViewModel.uiState]; all network, cache and
@@ -84,6 +165,7 @@ fun HomeRoute(
     onOpenLibrary: (String, String?) -> Unit,
     onItemClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onPlayItem: (String) -> Unit = onItemClick,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,7 +183,6 @@ fun HomeRoute(
     val screenState = remember(uiState, displayRows) { uiState.copy(rows = displayRows) }
     HomeScreen(
         uiState = screenState,
-        homeLayout = settings.homeLayout,
         showItemTitles = settings.showItemTitles,
         onRefreshClick = viewModel::refresh,
         onRetryClick = viewModel::retry,
@@ -109,8 +190,8 @@ fun HomeRoute(
         onOpenLibrary = onOpenLibrary,
         onSettingsClick = onOpenSettings,
         onAboutClick = onOpenAbout,
-        onLogoutClick = viewModel::logout,
         onItemClick = onItemClick,
+        onPlayItem = onPlayItem,
         onItemFocused = viewModel::onItemFocused,
         onTopBarFocused = viewModel::onTopBarFocused,
         onLatestLibraryVisible = viewModel::onLatestLibraryVisible,
@@ -119,13 +200,15 @@ fun HomeRoute(
 }
 
 /**
- * Authenticated Stage 3 home page: top bar + Continue Watching / Next Up / Latest Added rows.
- * Only D-pad focusable elements built on [tvFocusable] are used; no phone Material3 components.
+ * Authenticated home restored from `emby-home.html` (1920x1080 Apple TV style canvas): top bar
+ * with server pill / tabs / refresh / settings, hero area with backdrop crossfade, logo/title,
+ * metadata, overview and play/detail CTAs, hero arrows, and horizontally scrolling 16:9 card
+ * rows with white focus ring + scale + deep shadow. Single manual focus owner (root
+ * `onPreviewKeyEvent`) with top bar / hero / rows regions and remembered positions.
  */
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
-    homeLayout: HomeLayoutMode = HomeLayoutMode.STANDARD,
     showItemTitles: Boolean = true,
     onRefreshClick: () -> Unit,
     onRetryClick: () -> Unit,
@@ -133,219 +216,423 @@ fun HomeScreen(
     onOpenLibrary: (String, String?) -> Unit,
     onSettingsClick: () -> Unit,
     onAboutClick: () -> Unit,
-    onLogoutClick: () -> Unit,
     onItemClick: (String) -> Unit,
+    onPlayItem: (String) -> Unit = onItemClick,
     onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
     onTopBarFocused: () -> Unit,
     onLatestLibraryVisible: (libraryId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    val refreshFocus = remember { FocusRequester() }
-    val retryFocus = remember { FocusRequester() }
-    val columnState = rememberTvLazyListState()
-    val rowStates = remember { mutableMapOf<String, TvLazyListState>() }
-    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    var lastRestoredToken by remember { mutableStateOf(-1) }
-    // Row whose focusable loading placeholder currently holds D-pad focus; once that row's
-    // content arrives, focus is handed off to its first poster card.
-    var pendingFocusRowKey by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val motion = LocalTvMotionEnabled.current
+    val density = LocalDensity.current
+    val rootFocus = remember { FocusRequester() }
+
+    val rows = uiState.rows
+    val counts = remember(rows) { rowItemCounts(rows) }
+    val candidates = remember(rows) { heroCandidates(rows) }
 
     val showError = uiState.error != null
-    val showRefreshLoading = ((uiState.isLoading || uiState.isRefreshing) && uiState.rows.isEmpty()) ||
-        // Before the first loadHome() effect runs the snapshot is still the initial empty state;
-        // show loading instead of flashing the empty page for one frame.
-        (uiState.dataVersionForFocus == 0 && !showError && uiState.rows.isEmpty())
-    val isEmpty = !showRefreshLoading && !showError && uiState.rows.isEmpty()
+    val showLoading = ((uiState.isLoading || uiState.isRefreshing) && rows.isEmpty()) ||
+        // Before the first loadHome() effect runs, the state is still empty; show the loading
+        // skeleton instead of flashing the empty page for one frame.
+        (uiState.dataVersionForFocus == 0 && !showError && rows.isEmpty())
+    val isEmpty = !showLoading && !showError && rows.isEmpty()
+    val hasContent = !showLoading && !showError && !isEmpty
 
-    // One-shot focus restore keyed by a token that only changes when a fresh snapshot arrives.
-    // Lazy row loads and refreshes over existing content never change the token or steal focus.
-    LaunchedEffect(uiState.dataVersionForFocus) {
-        val token = uiState.dataVersionForFocus
-        if (token <= 0 || token == lastRestoredToken) return@LaunchedEffect
-        if (uiState.error != null) return@LaunchedEffect
+    var focus by rememberSaveable(stateSaver = HomeFocusStateSaver) {
+        mutableStateOf(initialHomeFocusState())
+    }
+    val activeFocus = remember(focus, counts) { normalizeHomeFocus(focus, counts) }
+    var statusFocus by remember { mutableStateOf(initialHomeStatusFocus()) }
+    var heroIndex by rememberSaveable { mutableIntStateOf(0) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var lastToastText by remember { mutableStateOf("") }
 
-        val focusableRows = uiState.rows.filter { it.items.isNotEmpty() }
-        if (focusableRows.isEmpty()) {
-            lastRestoredToken = token
-            if (uiState.rows.isEmpty()) {
-                try {
-                    refreshFocus.requestFocus()
-                } catch (_: IllegalStateException) {
-                    // Top bar not attached yet; the empty-state effect will retry.
-                }
-            }
-            return@LaunchedEffect
-        }
+    fun postToast(message: String) {
+        toast = message
+    }
 
-        val rememberedRow = uiState.focusedRowKey?.let { key ->
-            focusableRows.firstOrNull { it.key == key }
-        }
-        val targetRow = rememberedRow ?: focusableRows.first()
-        val savedIndex = if (targetRow.key == uiState.focusedRowKey) {
-            uiState.focusedItemIndex
-        } else {
-            -1
-        }
-        val savedItemId = if (targetRow.key == uiState.focusedRowKey) {
-            uiState.focusedItemId
-        } else {
-            null
-        }
-        val byId = savedItemId?.let { id -> targetRow.items.indexOfFirst { it.id == id } } ?: -1
-        val targetIndex = if (byId >= 0) byId else savedIndex.coerceIn(0, targetRow.items.lastIndex)
-        val targetRowIndex = uiState.rows.indexOfFirst { it.key == targetRow.key }
-        val targetItemId = targetRow.items[targetIndex].id
-        val targetCardKey = cardFocusKey(targetRow.key, targetItemId)
+    // Keep the stored focus valid when rows shrink (hide watched / refresh).
+    LaunchedEffect(counts) {
+        val normalized = normalizeHomeFocus(focus, counts)
+        if (normalized != focus) focus = normalized
+    }
 
-        if (targetRowIndex > 0) {
-            columnState.scrollToItem(targetRowIndex)
-        }
-        if (targetIndex > 0) {
-            rowStates.getOrPut(targetRow.key) { TvLazyListState() }.scrollToItem(targetIndex)
-        }
+    // Hero selection stays in range when the candidate list changes.
+    LaunchedEffect(candidates.size, uiState.dataVersionForFocus) {
+        heroIndex = if (candidates.isEmpty()) 0 else stepHeroIndex(heroIndex, 0, candidates.size)
+    }
 
-        var focused = false
-        for (attempt in 0 until 6) {
+    LaunchedEffect(
+        focus.position.area,
+        focus.position.index,
+        focus.position.row,
+        hasContent,
+        statusFocus.area,
+        statusFocus.topIndex,
+    ) {
+        var attempts = 0
+        while (!tryRequestHomeFocus(rootFocus) && attempts < 10) {
             withFrameNanos { }
-            val requester = cardFocusRequesters[targetCardKey]
-            if (requester != null) {
-                try {
-                    requester.requestFocus()
-                    focused = true
-                    break
-                } catch (_: IllegalStateException) {
-                    // Lazy item is not attached yet; wait for the next frame.
+            attempts++
+        }
+    }
+
+    LaunchedEffect(toast) {
+        val pending = toast ?: return@LaunchedEffect
+        delay(HOME_TOAST_MILLIS)
+        if (toast == pending) toast = null
+    }
+
+    LaunchedEffect(uiState.notice) {
+        val notice = uiState.notice ?: return@LaunchedEffect
+        postToast(context.getString(noticeTextRes(notice)))
+    }
+
+    // Report focus changes upstream (focus memory + top-bar state); duplicates are ignored there.
+    LaunchedEffect(
+        hasContent,
+        activeFocus.position.area,
+        activeFocus.position.row,
+        activeFocus.position.index,
+        rows,
+    ) {
+        if (!hasContent) return@LaunchedEffect
+        when (activeFocus.position.area) {
+            HomeArea.TOP -> onTopBarFocused()
+            HomeArea.HERO -> Unit
+            HomeArea.ROWS -> {
+                val row = rows.getOrNull(activeFocus.position.row) ?: return@LaunchedEffect
+                if (row.isPlaceholder) return@LaunchedEffect
+                val item = row.items.getOrNull(activeFocus.position.index) ?: return@LaunchedEffect
+                onItemFocused(row.key, item.id, activeFocus.position.index)
+            }
+        }
+    }
+
+    // Lazy libraries beyond the first five load when their placeholder row approaches visibility.
+    LaunchedEffect(hasContent, activeFocus.position.row, rows) {
+        if (!hasContent) return@LaunchedEffect
+        val limit = activeFocus.position.row + 1
+        rows.forEachIndexed { index, row ->
+            if (index <= limit && row.isPlaceholder && !row.isFailed) {
+                row.libraryId?.let(onLatestLibraryVisible)
+            }
+        }
+    }
+
+    BackHandler(enabled = hasContent) {
+        if (activeFocus.position.area == HomeArea.TOP) {
+            postToast(context.getString(R.string.home_toast_already_home))
+        } else {
+            focus = homeBackFocus(activeFocus, counts)
+        }
+    }
+
+    val displayHeroIndex = stepHeroIndex(heroIndex, 0, candidates.size)
+    val heroItem = heroItemAt(candidates, displayHeroIndex)
+
+    val isDeep = hasContent && isRowsDeep(activeFocus)
+    val deepProgress by animateFloatAsState(
+        targetValue = if (isDeep) 1f else 0f,
+        animationSpec = tween(if (motion) 450 else 0, easing = HomeEase),
+        label = "homeDeep",
+    )
+    val backdropDim by animateFloatAsState(
+        targetValue = if (isDeep) 1f else 0f,
+        animationSpec = tween(if (motion) 500 else 0, easing = HomeEase),
+        label = "homeDim",
+    )
+    val rowsShiftState = animateFloatAsState(
+        targetValue = if (hasContent) rowsTranslateY(activeFocus) else 0f,
+        animationSpec = tween(if (motion) 500 else 0, easing = HomeEase),
+        label = "homeRowsShift",
+    )
+
+    fun activateTop(index: Int) {
+        when (homeTopAction(index)) {
+            HomeTopAction.SERVER -> onAboutClick()
+            HomeTopAction.TAB_HOME -> postToast(context.getString(R.string.home_title))
+            HomeTopAction.TAB_LIBRARY -> {
+                val first = uiState.libraries.firstOrNull()
+                if (first != null) {
+                    onOpenLibrary(first.id, first.name)
+                } else {
+                    postToast(context.getString(R.string.home_toast_no_library))
+                }
+            }
+            HomeTopAction.TAB_SEARCH -> onOpenSearch()
+            HomeTopAction.TAB_RECENT -> postToast(context.getString(R.string.home_toast_recent))
+            HomeTopAction.REFRESH -> {
+                postToast(context.getString(R.string.home_toast_refresh))
+                onRefreshClick()
+            }
+            HomeTopAction.SETTINGS -> onSettingsClick()
+            null -> Unit
+        }
+    }
+
+    fun stepHero(delta: Int) {
+        if (candidates.isEmpty()) return
+        val next = stepHeroIndex(displayHeroIndex, delta, candidates.size)
+        heroIndex = next
+        candidates.getOrNull(next)?.let { postToast(it.name) }
+    }
+
+    fun activateHero(index: Int) {
+        val item = heroItem ?: return
+        when (homeHeroAction(index)) {
+            HomeHeroAction.PREV -> stepHero(-1)
+            HomeHeroAction.NEXT -> stepHero(1)
+            HomeHeroAction.PLAY -> onPlayItem(item.id)
+            HomeHeroAction.DETAIL -> onItemClick(item.id)
+            null -> Unit
+        }
+    }
+
+    fun activateStatus() {
+        when {
+            showError -> onRetryClick()
+            isEmpty -> {
+                postToast(context.getString(R.string.home_toast_refresh))
+                onRefreshClick()
+            }
+        }
+    }
+
+    fun handleBackKey() {
+        if (!hasContent) {
+            if (statusFocus.area == HomeStatusArea.TOP) {
+                statusFocus = statusFocus.copy(area = HomeStatusArea.MESSAGE)
+            }
+            return
+        }
+        if (activeFocus.position.area == HomeArea.TOP) {
+            postToast(context.getString(R.string.home_toast_already_home))
+        } else {
+            focus = homeBackFocus(activeFocus, counts)
+        }
+    }
+
+    fun handleKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        val down = event.type == KeyEventType.KeyDown
+        val key = event.key
+        if (key == Key.Escape) {
+            if (down) handleBackKey()
+            return true
+        }
+        val direction = when (key) {
+            Key.DirectionUp -> HomeDirection.UP
+            Key.DirectionDown -> HomeDirection.DOWN
+            Key.DirectionLeft -> HomeDirection.LEFT
+            Key.DirectionRight -> HomeDirection.RIGHT
+            else -> null
+        }
+        val isCenter = key == Key.DirectionCenter ||
+            key == Key.Enter ||
+            key == Key.NumPadEnter ||
+            key == Key.Spacebar
+        if (direction == null && !isCenter) return false
+
+        if (!hasContent) {
+            if (direction != null) {
+                if (down) statusFocus = moveHomeStatusFocus(statusFocus, direction)
+                return true
+            }
+            if (down) {
+                if (statusFocus.area == HomeStatusArea.TOP) {
+                    activateTop(statusFocus.topIndex)
+                } else {
+                    activateStatus()
+                }
+            }
+            return true
+        }
+
+        if (direction != null) {
+            if (down) {
+                val next = moveHomeFocus(activeFocus, direction, counts)
+                if (next != focus) focus = next
+            }
+            return true
+        }
+        if (down) {
+            when (activeFocus.position.area) {
+                HomeArea.TOP -> activateTop(activeFocus.position.index)
+                HomeArea.HERO -> activateHero(activeFocus.position.index)
+                HomeArea.ROWS -> {
+                    val row = rows.getOrNull(activeFocus.position.row) ?: return true
+                    if (row.isPlaceholder) {
+                        row.libraryId?.let(onLatestLibraryVisible)
+                    } else {
+                        row.items.getOrNull(activeFocus.position.index)?.let { onItemClick(it.id) }
+                    }
                 }
             }
         }
-        if (!focused) {
-            try {
-                refreshFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                // No focus target available; D-pad navigation will pick the first item.
-            }
-        }
-        lastRestoredToken = token
+        return true
     }
 
-    LaunchedEffect(showError) {
-        if (showError) {
-            try {
-                retryFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                // Retry button is attached in the same composition; harmless fallback.
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val scale = minOf(
+                maxWidth.value / HOME_CANVAS_WIDTH,
+                maxHeight.value / HOME_CANVAS_HEIGHT,
+            ).coerceAtLeast(0.1f)
+            val metrics = remember(scale) { HomeMetrics(scale) }
+            val unit = density.density * scale
+
+            val focusedTopIndex = when {
+                hasContent && activeFocus.position.area == HomeArea.TOP -> activeFocus.position.index
+                !hasContent && statusFocus.area == HomeStatusArea.TOP -> statusFocus.topIndex
+                else -> -1
             }
-        }
-    }
 
-    LaunchedEffect(isEmpty) {
-        if (isEmpty) {
-            try {
-                refreshFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                // Refresh button not attached yet; harmless fallback.
-            }
-        }
-    }
-
-    // DOWN from the top bar returns to the remembered poster row/item instead of the first item.
-    fun focusRememberedContent() {
-        val rows = uiState.rows.filter { it.items.isNotEmpty() }
-        val rememberedRow = uiState.focusedRowKey?.let { key ->
-            rows.firstOrNull { it.key == key }
-        }
-        val targetRow = rememberedRow ?: rows.firstOrNull()
-        if (targetRow == null) return
-        val savedId = uiState.focusedItemId?.takeIf { targetRow.key == uiState.focusedRowKey }
-        val byId = savedId?.let { id -> targetRow.items.indexOfFirst { it.id == id } } ?: -1
-        val index = if (byId >= 0) {
-            byId
-        } else {
-            uiState.focusedItemIndex.coerceIn(0, targetRow.items.lastIndex)
-        }
-        val requester = cardFocusRequesters[
-            cardFocusKey(targetRow.key, targetRow.items[index].id),
-        ]
-        if (requester != null) {
-            try {
-                requester.requestFocus()
-                return
-            } catch (_: IllegalStateException) {
-                // Lazy row item not attached yet; fall through to default focus search.
-            }
-        }
-        focusManager.moveFocus(FocusDirection.Down)
-    }
-
-    TvScreen(modifier = modifier) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            HomeTopBar(
-                uiState = uiState,
-                refreshFocus = refreshFocus,
-                onRefreshClick = {
-                    pendingFocusRowKey = null
-                    onRefreshClick()
-                },
-                onOpenSearch = onOpenSearch,
-                onSettingsClick = onSettingsClick,
-                onAboutClick = onAboutClick,
-                onLogoutClick = onLogoutClick,
-                onTopBarFocused = onTopBarFocused,
-                onNavigateDown = ::focusRememberedContent,
-            )
-
-            uiState.notice?.let { notice ->
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(noticeTextRes(notice)),
-                    color = LocalTvPalette.current.onSurfaceMuted,
-                    fontSize = 15.sp,
+            Box(
+                modifier = Modifier
+                    .size(metrics.d(HOME_CANVAS_WIDTH), metrics.d(HOME_CANVAS_HEIGHT))
+                    .clipToBounds()
+                    .focusRequester(rootFocus)
+                    .onPreviewKeyEvent { event -> handleKeyEvent(event) }
+                    .focusable(),
+            ) {
+                HomeBackdropLayer(
+                    item = heroItem,
+                    serverUrl = uiState.serverUrl,
+                    dim = backdropDim,
+                    motion = motion,
                 )
-            }
 
-            Spacer(Modifier.height(14.dp))
+                HomeTopBar(
+                    metrics = metrics,
+                    serverName = uiState.serverName.ifBlank { uiState.serverUrl },
+                    focusedIndex = focusedTopIndex,
+                    navFocus = focusedTopIndex >= 0,
+                    motion = motion,
+                    onAction = { index -> activateTop(index) },
+                )
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                when {
-                    showRefreshLoading -> HomeLoadingBody()
-                    showError -> HomeErrorBody(
-                        error = uiState.error ?: HomeLoadError.Unknown,
-                        retryFocus = retryFocus,
-                        onRetryClick = onRetryClick,
+                if (hasContent) {
+                    HomeHeroLayer(
+                        metrics = metrics,
+                        serverUrl = uiState.serverUrl,
+                        item = heroItem,
+                        focusArea = activeFocus.position.area,
+                        focusIndex = activeFocus.position.index,
+                        deep = deepProgress,
+                        motion = motion,
+                        onPlay = { item -> onPlayItem(item.id) },
+                        onDetail = { item -> onItemClick(item.id) },
                     )
-                    isEmpty -> HomeEmptyBody()
-                    else -> TvLazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        state = columnState,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+
+                    HomeHeroArrow(
+                        metrics = metrics,
+                        left = true,
+                        focused = activeFocus.position.area == HomeArea.HERO &&
+                            activeFocus.position.index == HOME_HERO_ARROW_LEFT,
+                        deep = deepProgress,
+                        motion = motion,
+                        onClick = { stepHero(-1) },
+                    )
+                    HomeHeroArrow(
+                        metrics = metrics,
+                        left = false,
+                        focused = activeFocus.position.area == HomeArea.HERO &&
+                            activeFocus.position.index == HOME_HERO_ARROW_RIGHT,
+                        deep = deepProgress,
+                        motion = motion,
+                        onClick = { stepHero(1) },
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .offset(y = metrics.d(HOME_ROWS_TOP))
+                            .fillMaxSize()
+                            .graphicsLayer { translationY = rowsShiftState.value * unit },
                     ) {
-                        items(
-                            items = uiState.rows,
-                            key = { row -> row.key },
-                            contentType = { row -> row.type },
-                        ) { row ->
-                            // Modifier on the row's container is applied inside HomeRowSection.
-                            HomeRowSection(
+                        val focusedRow = if (activeFocus.position.area == HomeArea.ROWS) {
+                            activeFocus.position.row
+                        } else {
+                            null
+                        }
+                        rows.forEachIndexed { rowIndex, row ->
+                            val focusedCard = if (focusedRow == rowIndex) {
+                                activeFocus.position.index
+                            } else {
+                                null
+                            }
+                            HomeRowBlock(
+                                metrics = metrics,
                                 row = row,
+                                rowIndex = rowIndex,
                                 serverUrl = uiState.serverUrl,
-                                rowState = rowStates.getOrPut(row.key) { TvLazyListState() },
-                                cardFocusRequesters = cardFocusRequesters,
-                                pendingFocusRowKey = pendingFocusRowKey,
-                                compact = homeLayout == HomeLayoutMode.COMPACT,
-                                showTitleText = showItemTitles,
-                                onPlaceholderFocused = { rowKey -> pendingFocusRowKey = rowKey },
-                                onFocusHandoffDone = {
-                                    if (pendingFocusRowKey != null) pendingFocusRowKey = null
+                                focusedCardIndex = focusedCard,
+                                rowActive = focusedRow == rowIndex,
+                                showItemTitles = showItemTitles,
+                                motion = motion,
+                                unit = unit,
+                                onCardClick = { item -> onItemClick(item.id) },
+                                onPlaceholderClick = { libraryId ->
+                                    libraryId?.let(onLatestLibraryVisible)
                                 },
-                                onItemClick = onItemClick,
-                                onOpenLibrary = onOpenLibrary,
-                                onItemFocused = { rowKey, itemId, index ->
-                                    if (pendingFocusRowKey != null) pendingFocusRowKey = null
-                                    onItemFocused(rowKey, itemId, index)
-                                },
-                                onLatestLibraryVisible = onLatestLibraryVisible,
+                            )
+                        }
+                    }
+                } else {
+                    HomeStatusLayer(
+                        metrics = metrics,
+                        loading = showLoading,
+                        error = uiState.error,
+                        primaryFocused = statusFocus.area == HomeStatusArea.MESSAGE,
+                        motion = motion,
+                        onPrimaryClick = { activateStatus() },
+                    )
+                }
+
+                // Toast (top-right pill, 1.6s). Keep the last text so the exit fade never flashes
+                // an empty pill.
+                val liveToast = toast
+                if (!liveToast.isNullOrBlank()) lastToastText = liveToast
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = metrics.d(HOME_TOAST_TOP), end = metrics.safeX),
+                ) {
+                    AnimatedVisibility(
+                        visible = liveToast != null,
+                        enter = fadeIn(tween(if (motion) 250 else 0, easing = HomeEase)) +
+                            slideInVertically(
+                                tween(if (motion) 300 else 0, easing = HomeEase),
+                            ) { -it / 3 },
+                        exit = fadeOut(tween(if (motion) 200 else 0, easing = HomeEase)) +
+                            slideOutVertically(
+                                tween(if (motion) 200 else 0, easing = HomeEase),
+                            ) { -it / 3 },
+                    ) {
+                        val shape = RoundedCornerShape(999.dp)
+                        Box(
+                            modifier = Modifier
+                                .shadow(metrics.d(24f), shape, clip = false)
+                                .clip(shape)
+                                .background(HomeColors.TOAST_BG)
+                                .padding(horizontal = metrics.d(34f), vertical = metrics.d(18f)),
+                        ) {
+                            Text(
+                                text = lastToastText,
+                                color = HomeColors.TOAST_TEXT,
+                                fontSize = metrics.s(26f),
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = HarmonyOsFontFamily,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -355,396 +642,859 @@ fun HomeScreen(
     }
 }
 
+private fun tryRequestHomeFocus(requester: FocusRequester): Boolean =
+    runCatching { requester.requestFocus() }.isSuccess
+
+@Composable
+private fun Modifier.homeClickable(onClick: () -> Unit): Modifier {
+    val current by rememberUpdatedState(onClick)
+    return pointerInput(Unit) { detectTapGestures(onTap = { current() }) }
+}
+
+private fun Modifier.homeRing(
+    visible: Boolean,
+    cornerRadius: Dp,
+    ringWidth: Dp,
+    color: Color = HomeColors.FOCUS_RING,
+): Modifier = if (!visible) {
+    this
+} else {
+    drawBehind {
+        val width = ringWidth.toPx()
+        val radius = cornerRadius.toPx() + width / 2f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(-width / 2f, -width / 2f),
+            size = Size(size.width + width, size.height + width),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = width),
+        )
+    }
+}
+
+@Composable
+private fun HomeBackdropLayer(
+    item: HomeItem?,
+    serverUrl: String,
+    dim: Float,
+    motion: Boolean,
+) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (item != null) {
+            Crossfade(
+                targetState = item,
+                animationSpec = tween(if (motion) 600 else 0, easing = HomeEase),
+                label = "homeBackdrop",
+            ) { target ->
+                val url = remember(serverUrl, target.id, target.backdropTag) {
+                    if (serverUrl.isBlank()) {
+                        null
+                    } else {
+                        EmbyImageUrlBuilder.backdrop(
+                            serverUrl = serverUrl,
+                            itemId = target.id,
+                            imageTag = target.backdropTag,
+                            maxWidth = 1920,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF1B1C24), Color(0xFF07070A)),
+                            ),
+                        ),
+                ) {
+                    if (url != null) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+        // Unified vignette from the prototype (keeps hero/row text readable).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0xDB000000),
+                            0.34f to Color(0x9E000000),
+                            0.66f to Color(0x00000000),
+                        ),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0x73000000),
+                            0.3f to Color(0x00000000),
+                            0.7f to Color(0x59000000),
+                            1f to Color(0xEB000000),
+                        ),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0x99000000),
+                            0.24f to Color(0x00000000),
+                            0.52f to Color(0x00000000),
+                            1f to Color(0xE6000000),
+                        ),
+                    ),
+                ),
+        )
+        if (dim > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.5f * dim)),
+            )
+        }
+    }
+}
+
 @Composable
 private fun HomeTopBar(
-    uiState: HomeUiState,
-    refreshFocus: FocusRequester,
-    onRefreshClick: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onSettingsClick: () -> Unit,
-    onAboutClick: () -> Unit,
-    onLogoutClick: () -> Unit,
-    onTopBarFocused: () -> Unit,
-    onNavigateDown: () -> Unit,
+    metrics: HomeMetrics,
+    serverName: String,
+    focusedIndex: Int,
+    navFocus: Boolean,
+    motion: Boolean,
+    onAction: (Int) -> Unit,
 ) {
     Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    event.key == Key.DirectionDown
-                ) {
-                    onNavigateDown()
-                    true
-                } else {
-                    false
-                }
-            },
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .offset(x = metrics.safeX, y = metrics.topInset)
+            .width(metrics.d(metrics.contentWidthPx))
+            .height(metrics.d(HOME_TOP_BAR_HEIGHT)),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.home_title),
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 30.sp,
-                lineHeight = 36.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(
-                    R.string.home_connected_status,
-                    uiState.serverName,
-                    uiState.userName,
-                ),
-                color = LocalTvPalette.current.onSurfaceMuted,
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Spacer(Modifier.width(16.dp))
+        HomeServerPill(
+            metrics = metrics,
+            serverName = serverName,
+            focused = focusedIndex == HOME_TOP_SERVER,
+            motion = motion,
+            onClick = { onAction(HOME_TOP_SERVER) },
+        )
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
         ) {
-            TopBarButton(
-                text = stringResource(
-                    if (uiState.isRefreshing) {
-                        R.string.home_action_refreshing
-                    } else {
-                        R.string.home_action_refresh
-                    },
-                ),
-                icon = LucideIcons.RefreshCw,
-                onClick = onRefreshClick,
-                enabled = !uiState.isRefreshing && !uiState.isLoading,
-                onFocused = onTopBarFocused,
-                modifier = Modifier
-                    .focusRequester(refreshFocus)
-                    .focusProperties { down = FocusRequester.Cancel },
+            val tabs = listOf(
+                Triple(HOME_TOP_TAB_HOME, R.string.home_title, 0),
+                Triple(HOME_TOP_TAB_LIBRARY, R.string.home_tab_library, 1),
+                Triple(HOME_TOP_TAB_SEARCH, R.string.home_tab_search, 2),
+                Triple(HOME_TOP_TAB_RECENT, R.string.home_tab_recent, 3),
             )
-            TopBarButton(
-                text = stringResource(R.string.home_action_search),
-                icon = LucideIcons.Search,
-                onClick = onOpenSearch,
-                enabled = true,
-                onFocused = onTopBarFocused,
-                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
-            )
-            TopBarButton(
-                text = stringResource(R.string.home_action_settings),
-                icon = LucideIcons.Settings,
-                onClick = onSettingsClick,
-                enabled = true,
-                onFocused = onTopBarFocused,
-                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
-            )
-            TopBarButton(
-                text = stringResource(R.string.home_action_about),
-                icon = LucideIcons.Info,
-                onClick = onAboutClick,
-                enabled = true,
-                onFocused = onTopBarFocused,
-                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
-            )
-            TopBarButton(
-                text = stringResource(
-                    if (uiState.isLoggingOut) {
-                        R.string.home_action_logging_out
-                    } else {
-                        R.string.home_action_logout
-                    },
-                ),
-                icon = LucideIcons.LogOut,
-                onClick = onLogoutClick,
-                enabled = !uiState.isLoggingOut,
-                onFocused = onTopBarFocused,
-                modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
-            )
-        }
-    }
-}
-
-@Composable
-private fun TopBarButton(
-    text: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onFocused: () -> Unit = {},
-) {
-    Box(
-        modifier = modifier
-            .onFocusChanged { state -> if (state.isFocused) onFocused() }
-            .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
-            // Disabled/busy buttons stay a D-pad focus target (onClick=null) so pressing
-            // Refresh/Logout never drops focus while the request is in flight.
-            .tvFocusable(
-                shape = RoundedCornerShape(12.dp),
-                onClick = if (enabled) onClick else null,
-                enabled = true,
-                containerColor = LocalTvPalette.current.buttonContainer,
-                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
-                onClickLabel = text,
-            )
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        val contentColor = if (enabled) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = text,
-                color = contentColor,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeLoadingBody() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                repeat(4) { SkeletonPoster() }
-            }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                text = stringResource(R.string.home_loading),
-                color = LocalTvPalette.current.onSurfaceMuted,
-                fontSize = 20.sp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeErrorBody(
-    error: HomeLoadError,
-    retryFocus: FocusRequester,
-    onRetryClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.Start,
-    ) {
-        Icon(
-            imageVector = errorIconFor(error.name),
-            contentDescription = null,
-            tint = LocalTvPalette.current.onSurfaceMuted,
-            modifier = Modifier.size(44.dp),
-        )
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = stringResource(R.string.home_error_title),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 34.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = stringResource(homeErrorTextRes(error)),
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 20.sp,
-        )
-        Spacer(Modifier.height(24.dp))
-        TvButton(
-            text = stringResource(R.string.home_retry),
-            icon = LucideIcons.RotateCcw,
-            onClick = onRetryClick,
-            modifier = Modifier
-                .width(220.dp)
-                .focusRequester(retryFocus),
-        )
-    }
-}
-
-@Composable
-private fun HomeEmptyBody() {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.Start,
-    ) {
-        Icon(
-            imageVector = LucideIcons.Film,
-            contentDescription = null,
-            tint = LocalTvPalette.current.onSurfaceMuted,
-            modifier = Modifier.size(44.dp),
-        )
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = stringResource(R.string.home_empty_title),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 34.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = stringResource(R.string.home_empty_hint),
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 20.sp,
-        )
-    }
-}
-
-@Composable
-private fun HomeRowSection(
-    row: HomeRow,
-    serverUrl: String,
-    rowState: TvLazyListState,
-    cardFocusRequesters: MutableMap<String, FocusRequester>,
-    pendingFocusRowKey: String?,
-    compact: Boolean,
-    showTitleText: Boolean,
-    onPlaceholderFocused: (rowKey: String) -> Unit,
-    onFocusHandoffDone: () -> Unit,
-    onItemClick: (String) -> Unit,
-    onOpenLibrary: (String, String?) -> Unit,
-    onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
-    onLatestLibraryVisible: (libraryId: String) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = rowTitle(row),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        Spacer(Modifier.height(2.dp))
-
-        when {
-            row.isFailed -> {
-                if (pendingFocusRowKey == row.key) {
-                    LaunchedEffect(row.key) {
-                        withFrameNanos { }
-                        onFocusHandoffDone()
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.home_row_library_failed),
-                    color = LocalTvPalette.current.onSurfaceMuted,
-                    fontSize = 16.sp,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            tabs.forEach { (elementIndex, labelRes, tabIndex) ->
+                HomeTabChip(
+                    metrics = metrics,
+                    label = stringResource(labelRes),
+                    focused = focusedIndex == elementIndex,
+                    current = tabIndex == 0,
+                    navFocus = navFocus,
+                    motion = motion,
+                    onClick = { onAction(elementIndex) },
                 )
             }
-            row.items.isNotEmpty() -> {
-                if (pendingFocusRowKey == row.key) {
-                    val firstItemId = row.items.first().id
-                    val firstCardKey = cardFocusKey(row.key, firstItemId)
-                    LaunchedEffect(row.key, firstItemId) {
-                        for (attempt in 0 until 5) {
-                            withFrameNanos { }
-                            val requester = cardFocusRequesters[firstCardKey]
-                            if (requester != null) {
-                                try {
-                                    requester.requestFocus()
-                                    break
-                                } catch (_: IllegalStateException) {
-                                    // First poster not attached yet; wait for the next frame.
-                                }
-                            }
-                        }
-                        onFocusHandoffDone()
-                    }
-                }
-                TvLazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    state = rowState,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    itemsIndexed(
-                        items = row.items,
-                        key = { _, item -> item.id },
-                    ) { index, item ->
-                        PosterCard(
-                            item = item,
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+        ) {
+            HomeRoundButton(
+                metrics = metrics,
+                icon = HomePrototypeIcons.Refresh,
+                contentDescription = stringResource(R.string.home_action_refresh),
+                focused = focusedIndex == HOME_TOP_REFRESH,
+                motion = motion,
+                onClick = { onAction(HOME_TOP_REFRESH) },
+            )
+            HomeRoundButton(
+                metrics = metrics,
+                icon = HomePrototypeIcons.Gear,
+                contentDescription = stringResource(R.string.home_action_settings),
+                focused = focusedIndex == HOME_TOP_SETTINGS,
+                motion = motion,
+                onClick = { onAction(HOME_TOP_SETTINGS) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeServerPill(
+    metrics: HomeMetrics,
+    serverName: String,
+    focused: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (focused) HomeColors.FOCUS_BG else HomeColors.GLASS,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "serverPillBg",
+    )
+    val content by animateColorAsState(
+        targetValue = if (focused) HomeColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "serverPillContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "serverPillScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "serverPillShadow",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .height(metrics.d(64f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .homeRing(focused, metrics.d(32f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(metrics.d(1f), HomeColors.GLASS_LINE, shape)
+            .homeClickable(onClick)
+            .padding(start = metrics.d(14f), end = metrics.d(22f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(metrics.d(40f))
+                .clip(CircleShape)
+                .background(HomeColors.SERVER_DOT),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = HomePrototypeIcons.Emby,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(metrics.d(22f)),
+            )
+        }
+        Text(
+            text = serverName,
+            color = content,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = metrics.d(360f)),
+        )
+        Icon(
+            imageVector = HomePrototypeIcons.ChevronDown,
+            contentDescription = null,
+            tint = if (focused) Color(0x99101014) else Color(0x9EFFFFFF),
+            modifier = Modifier.size(metrics.d(20f)),
+        )
+    }
+}
+
+@Composable
+private fun HomeTabChip(
+    metrics: HomeMetrics,
+    label: String,
+    focused: Boolean,
+    current: Boolean,
+    navFocus: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val bgTarget = when {
+        focused -> HomeColors.FOCUS_BG
+        current && !navFocus -> HomeColors.FOCUS_BG
+        current && navFocus -> Color(0x29FFFFFF)
+        else -> Color.Transparent
+    }
+    val fgTarget = when {
+        focused -> HomeColors.FOCUS_TEXT
+        current && !navFocus -> HomeColors.FOCUS_TEXT
+        current && navFocus -> Color.White
+        else -> HomeColors.TEXT_2
+    }
+    val bg by animateColorAsState(
+        targetValue = bgTarget,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "tabBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = fgTarget,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "tabFg",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "tabScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "tabShadow",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .height(metrics.d(64f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .homeRing(focused, metrics.d(32f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .homeClickable(onClick)
+            .padding(horizontal = metrics.d(30f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = metrics.s(28f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun HomeRoundButton(
+    metrics: HomeMetrics,
+    icon: ImageVector,
+    contentDescription: String,
+    focused: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (focused) HomeColors.FOCUS_BG else HomeColors.GLASS,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "roundBg",
+    )
+    val content by animateColorAsState(
+        targetValue = if (focused) HomeColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "roundContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "roundScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "roundShadow",
+    )
+    Box(
+        modifier = Modifier
+            .size(metrics.d(64f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .homeRing(focused, metrics.d(32f), metrics.d(4f))
+            .shadow(shadow, CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(bg)
+            .border(metrics.d(1f), HomeColors.GLASS_LINE, CircleShape)
+            .homeClickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = content,
+            modifier = Modifier.size(metrics.d(30f)),
+        )
+    }
+}
+
+@Composable
+private fun runtimeLabel(runtime: HomeRuntime?): String? {
+    runtime ?: return null
+    return when {
+        runtime.hours > 0 && runtime.minutes > 0 -> stringResource(
+            R.string.home_runtime_hours_minutes,
+            runtime.hours,
+            runtime.minutes,
+        )
+        runtime.hours > 0 -> stringResource(R.string.home_runtime_hours, runtime.hours)
+        else -> stringResource(R.string.home_runtime_minutes, runtime.minutes)
+    }
+}
+
+@Composable
+private fun HomeHeroLayer(
+    metrics: HomeMetrics,
+    serverUrl: String,
+    item: HomeItem?,
+    focusArea: HomeArea,
+    focusIndex: Int,
+    deep: Float,
+    motion: Boolean,
+    onPlay: (HomeItem) -> Unit,
+    onDetail: (HomeItem) -> Unit,
+) {
+    if (item == null) return
+    val hasLogoImage = !item.logoTag.isNullOrBlank()
+    val original = item.originalTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val distinctOriginal = original?.takeIf { !it.equals(item.name, ignoreCase = true) }
+    val bigText = (distinctOriginal ?: item.name).uppercase()
+    val showBigText = !hasLogoImage
+    val showTitle = hasLogoImage || distinctOriginal != null
+    val logoFontSize = remember(bigText) { fittedLogoFontSize(bigText) }
+
+    val rating = formatRating(item.communityRating)
+    val year = item.productionYear?.takeIf { it > 0 }
+    val genres = heroGenresText(item)
+    val runtime = runtimeLabel(runtimeParts(item.runTimeTicks))
+    val hasMeta = rating != null || year != null || genres != null || runtime != null
+
+    Box(
+        modifier = Modifier
+            .offset(x = metrics.safeX, y = metrics.d(HOME_HERO_TOP))
+            .width(metrics.d(HOME_HERO_WIDTH))
+            .graphicsLayer {
+                alpha = 1f - deep
+                translationY = -30f * deep
+            },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (hasLogoImage) {
+                val logoUrl = remember(serverUrl, item.id, item.logoTag) {
+                    if (serverUrl.isBlank()) {
+                        null
+                    } else {
+                        EmbyImageUrlBuilder.logo(
                             serverUrl = serverUrl,
-                            focusRequester = cardFocusRequesters.getOrPut(
-                                cardFocusKey(row.key, item.id),
-                            ) { FocusRequester() },
-                            compact = compact,
-                            showTitleText = showTitleText,
-                            onClick = { onItemClick(item.id) },
-                            onFocused = { onItemFocused(row.key, item.id, index) },
+                            itemId = item.id,
+                            imageTag = item.logoTag,
+                            maxWidth = 800,
                         )
                     }
-                    row.libraryId?.let { libraryId ->
-                        item(key = "more:${row.key}") {
-                            Box(
-                                modifier = Modifier
-                                    .width(164.dp)
-                                    .height(240.dp)
-                                    .tvFocusable(
-                                        shape = RoundedCornerShape(10.dp),
-                                        onClick = { onOpenLibrary(libraryId, row.libraryName) },
-                                        containerColor = LocalTvPalette.current.surfaceElevated,
-                                        focusedContainerColor = LocalTvPalette.current.surface,
-                                        onClickLabel = stringResource(R.string.home_library_open),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.home_library_open),
-                                    color = LocalTvPalette.current.onSurfaceMuted,
-                                    fontSize = 16.sp,
-                                )
-                            }
+                }
+                if (logoUrl != null) {
+                    AsyncImage(
+                        model = logoUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .width(metrics.d(HOME_HERO_WIDTH))
+                            .height(metrics.d(150f)),
+                    )
+                }
+            } else if (showBigText) {
+                Text(
+                    text = bigText,
+                    color = Color(0xF5FFFFFF),
+                    fontSize = metrics.s(logoFontSize),
+                    fontWeight = FontWeight.ExtraLight,
+                    letterSpacing = metrics.s(logoFontSize * HOME_HERO_LOGO_LETTER_SPACING_EM),
+                    lineHeight = metrics.s(logoFontSize * 1.05f),
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 1,
+                )
+            }
+
+            if (showTitle) {
+                Text(
+                    text = item.name,
+                    color = Color.White,
+                    fontSize = metrics.s(62f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(62f * 0.02f),
+                    lineHeight = metrics.s(74f),
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = metrics.d(24f)),
+                )
+            }
+
+            if (hasMeta) {
+                Row(
+                    modifier = Modifier.padding(top = metrics.d(20f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+                ) {
+                    var before = false
+                    if (rating != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.d(8f)),
+                        ) {
+                            Text(
+                                text = rating,
+                                color = Color.White,
+                                fontSize = metrics.s(28f),
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = HarmonyOsFontFamily,
+                                maxLines = 1,
+                            )
+                            Icon(
+                                imageVector = HomePrototypeIcons.Star,
+                                contentDescription = null,
+                                tint = HomeColors.STAR,
+                                modifier = Modifier.size(metrics.d(26f)),
+                            )
                         }
+                        before = true
+                    }
+                    if (year != null) {
+                        if (before) HeroMetaSeparator(metrics)
+                        Text(
+                            text = year.toString(),
+                            color = HomeColors.TEXT_2,
+                            fontSize = metrics.s(28f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            maxLines = 1,
+                        )
+                        before = true
+                    }
+                    if (genres != null) {
+                        if (before) HeroMetaSeparator(metrics)
+                        Text(
+                            text = genres,
+                            color = HomeColors.TEXT_2,
+                            fontSize = metrics.s(28f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        before = true
+                    }
+                    if (runtime != null) {
+                        if (before) HeroMetaSeparator(metrics)
+                        Text(
+                            text = runtime,
+                            color = HomeColors.TEXT_2,
+                            fontSize = metrics.s(28f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
-            else -> {
-                val libraryId = row.libraryId
-                if (libraryId != null) {
-                    // Composed only when this placeholder row scrolls into (or near) the viewport.
-                    LaunchedEffect(libraryId) {
-                        onLatestLibraryVisible(libraryId)
-                    }
-                }
-                Row(
+
+            val overview = item.overview?.trim().orEmpty()
+            if (overview.isNotEmpty()) {
+                Text(
+                    text = overview,
+                    color = HomeColors.TEXT_2,
+                    fontSize = metrics.s(28f),
+                    lineHeight = metrics.s(42f),
+                    fontWeight = FontWeight.Normal,
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(top = metrics.d(22f))
+                        .widthIn(max = metrics.d(HOME_HERO_DESC_MAX_WIDTH)),
+                )
+            }
+
+            Row(
+                modifier = Modifier.padding(top = metrics.d(36f)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(22f)),
+            ) {
+                val playFocused = focusArea == HomeArea.HERO && focusIndex == HOME_HERO_PLAY
+                HomeHeroCta(
+                    metrics = metrics,
+                    label = stringResource(
+                        if (item.hasProgress) R.string.home_hero_resume else R.string.home_hero_play,
+                    ),
+                    icon = HomePrototypeIcons.Play,
+                    primary = true,
+                    focused = playFocused,
+                    motion = motion,
+                    onClick = { onPlay(item) },
+                )
+                val detailFocused = focusArea == HomeArea.HERO && focusIndex == HOME_HERO_DETAIL
+                HomeHeroCta(
+                    metrics = metrics,
+                    label = stringResource(R.string.home_hero_detail),
+                    icon = HomePrototypeIcons.Info,
+                    primary = false,
+                    focused = detailFocused,
+                    motion = motion,
+                    onClick = { onDetail(item) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroMetaSeparator(metrics: HomeMetrics) {
+    Box(
+        modifier = Modifier
+            .size(metrics.d(5f))
+            .clip(CircleShape)
+            .background(HomeColors.SEPARATOR),
+    )
+}
+
+@Composable
+private fun HomeHeroCta(
+    metrics: HomeMetrics,
+    label: String,
+    icon: ImageVector,
+    primary: Boolean,
+    focused: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = when {
+            primary -> HomeColors.FOCUS_BG
+            focused -> HomeColors.FOCUS_BG
+            else -> HomeColors.CTA_GLASS
+        },
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "ctaBg",
+    )
+    val content by animateColorAsState(
+        targetValue = if (primary || focused) HomeColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "ctaContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "ctaScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(24f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "ctaShadow",
+    )
+    val shape = RoundedCornerShape(metrics.d(18f))
+    Row(
+        modifier = Modifier
+            .height(metrics.d(76f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .homeRing(focused && primary, metrics.d(18f), metrics.d(4f), HomeColors.PRIMARY_RING)
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(metrics.d(1f), if (primary) Color.Transparent else HomeColors.CTA_LINE, shape)
+            .homeClickable(onClick)
+            .padding(horizontal = metrics.d(40f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(metrics.d(30f)),
+        )
+        Text(
+            text = label,
+            color = content,
+            fontSize = metrics.s(30f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun HomeHeroArrow(
+    metrics: HomeMetrics,
+    left: Boolean,
+    focused: Boolean,
+    deep: Float,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (focused) HomeColors.FOCUS_BG else Color(0x47000000),
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "arrowBg",
+    )
+    val content by animateColorAsState(
+        targetValue = if (focused) HomeColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        label = "arrowContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.1f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "arrowScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        label = "arrowShadow",
+    )
+    val x = if (left) {
+        metrics.d(HOME_HERO_ARROW_MARGIN)
+    } else {
+        metrics.d(HOME_CANVAS_WIDTH - HOME_HERO_ARROW_MARGIN - HOME_HERO_ARROW_SIZE)
+    }
+    Box(
+        modifier = Modifier
+            .offset(x = x, y = metrics.d(HOME_HERO_ARROW_TOP))
+            .size(metrics.d(HOME_HERO_ARROW_SIZE))
+            .graphicsLayer {
+                val visibility = (1f - deep).coerceIn(0f, 1f)
+                alpha = (if (focused) 1f else 0.62f) * visibility
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(shadow, CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(bg)
+            .border(metrics.d(1f), HomeColors.GLASS_LINE, CircleShape)
+            .homeClickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (left) {
+                HomePrototypeIcons.ChevronLeft
+            } else {
+                HomePrototypeIcons.ChevronRight
+            },
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(metrics.d(30f)),
+        )
+    }
+}
+
+@Composable
+private fun HomeRowBlock(
+    metrics: HomeMetrics,
+    row: HomeRow,
+    rowIndex: Int,
+    serverUrl: String,
+    focusedCardIndex: Int?,
+    rowActive: Boolean,
+    showItemTitles: Boolean,
+    motion: Boolean,
+    unit: Float,
+    onCardClick: (HomeItem) -> Unit,
+    onPlaceholderClick: (String?) -> Unit,
+) {
+    val itemCount = if (row.isPlaceholder) 1 else row.items.size.coerceAtLeast(1)
+    var shift by remember(row.key) { mutableFloatStateOf(0f) }
+    LaunchedEffect(focusedCardIndex, itemCount, row.key) {
+        shift = rowShiftForFocus(shift, focusedCardIndex, itemCount)
+    }
+    val animatedShift = animateFloatAsState(
+        targetValue = shift,
+        animationSpec = tween(if (motion) 450 else 0, easing = HomeEase),
+        label = "rowShift-${row.key}",
+    )
+    val countAlpha by animateFloatAsState(
+        targetValue = if (rowActive) 1f else 0f,
+        animationSpec = tween(if (motion) 250 else 0, easing = HomeEase),
+        label = "rowCount",
+    )
+    val countText = if (row.isPlaceholder) "" else stringResource(R.string.home_row_count, row.items.size)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(metrics.d(HOME_ROW_HEAD_HEIGHT + HOME_ROW_HEAD_GAP + HOME_CARD_HEIGHT))
+            .offset(y = metrics.d(rowIndex * HOME_ROW_PITCH)),
+    ) {
+        Row(
+            modifier = Modifier
+                .offset(x = metrics.safeX)
+                .height(metrics.d(HOME_ROW_HEAD_HEIGHT)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(18f)),
+        ) {
+            Text(
+                text = rowTitle(row),
+                color = Color.White,
+                fontSize = metrics.s(36f),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = metrics.s(36f * 0.01f),
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
+            )
+            if (countText.isNotEmpty()) {
+                Text(
+                    text = countText,
+                    color = HomeColors.TEXT_3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 1,
+                    modifier = Modifier.alpha(countAlpha),
+                )
+            }
+        }
+
+        val cardTop = metrics.d(HOME_ROW_HEAD_HEIGHT + HOME_ROW_HEAD_GAP)
+        if (row.isPlaceholder) {
+            val focused = focusedCardIndex == 0
+            Box(
+                modifier = Modifier
+                    .offset(x = metrics.safeX, y = cardTop)
+                    .zIndex(if (focused) 3f else 0f),
+            ) {
+                HomePlaceholderCard(
+                    metrics = metrics,
+                    row = row,
+                    focused = focused,
+                    motion = motion,
+                    onClick = { onPlaceholderClick(row.libraryId) },
+                )
+            }
+        } else {
+            row.items.forEachIndexed { index, item ->
+                val focused = focusedCardIndex == index
+                val cardLeft = HOME_SAFE_X + index * (HOME_CARD_WIDTH + HOME_CARD_GAP)
+                Box(
+                    modifier = Modifier
+                        .offset(x = metrics.d(cardLeft), y = cardTop)
+                        .graphicsLayer { translationX = -animatedShift.value * unit }
+                        .zIndex(if (focused) 3f else 0f),
                 ) {
-                    // A focusable loading card lets D-pad navigation stop on this placeholder
-                    // row, scroll it into view and trigger its lazy load; without it focus search
-                    // would compose every remaining placeholder while looking for a target.
-                    PlaceholderLoadingCard(
-                        modifier = Modifier.onFocusChanged { state ->
-                            if (state.isFocused) onPlaceholderFocused(row.key)
-                        },
+                    HomeCard(
+                        metrics = metrics,
+                        item = item,
+                        serverUrl = serverUrl,
+                        showItemTitles = showItemTitles,
+                        focused = focused,
+                        motion = motion,
+                        onClick = { onCardClick(item) },
                     )
-                    repeat(2) { SkeletonPoster() }
                 }
             }
         }
@@ -755,162 +1505,408 @@ private fun HomeRowSection(
 private fun rowTitle(row: HomeRow): String = when (row.type) {
     HomeRowType.RESUME -> stringResource(R.string.home_row_resume)
     HomeRowType.NEXT_UP -> stringResource(R.string.home_row_nextup)
-    HomeRowType.LATEST -> stringResource(R.string.home_row_latest, row.libraryName.orEmpty())
+    HomeRowType.LATEST -> stringResource(
+        R.string.home_row_latest,
+        row.libraryName.orEmpty(),
+    )
+}
+
+private val CardPlaceholderPalette: List<Pair<Color, Color>> = listOf(
+    Color(0xFFC8642A) to Color(0xFF2A1208),
+    Color(0xFF1F3F8A) to Color(0xFF070A12),
+    Color(0xFF3A475C) to Color(0xFF10141C),
+    Color(0xFFB6301A) to Color(0xFF220B06),
+    Color(0xFF2E4E52) to Color(0xFF0A1214),
+    Color(0xFF7A5A36) to Color(0xFF1C140C),
+    Color(0xFF4A3A66) to Color(0xFF120D1A),
+)
+
+private fun cardPlaceholderColors(id: String): Pair<Color, Color> {
+    val index = (id.hashCode() and 0x7fffffff) % CardPlaceholderPalette.size
+    return CardPlaceholderPalette[index]
 }
 
 @Composable
-private fun PosterCard(
+private fun HomeCard(
+    metrics: HomeMetrics,
     item: HomeItem,
     serverUrl: String,
-    focusRequester: FocusRequester,
-    compact: Boolean,
-    showTitleText: Boolean,
+    showItemTitles: Boolean,
+    focused: Boolean,
+    motion: Boolean,
     onClick: () -> Unit,
-    onFocused: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        modifier = Modifier
-            .width(if (compact) 148.dp else 176.dp)
-            .focusRequester(focusRequester)
-            .onFocusChanged { state ->
-                if (state.isFocused) onFocused()
-            }
-            .tvFocusable(
-                shape = shape,
-                onClick = onClick,
-                containerColor = Color.Transparent,
-                focusedContainerColor = LocalTvPalette.current.surface,
-                onClickLabel = item.name,
-            )
-            .padding(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(LocalTvPalette.current.surfaceElevated),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = item.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                color = LocalTvPalette.current.onSurfaceMuted,
-                fontSize = 44.sp,
-                fontWeight = FontWeight.Bold,
-            )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        label = "cardScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        label = "cardShadow",
+    )
+    val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
+    val palette = remember(item.id) { cardPlaceholderColors(item.id) }
 
-            val posterUrl = remember(serverUrl, item.id, item.imageTag) {
-                runCatching {
-                    EmbyImageUrlBuilder.primary(
-                        serverUrl = serverUrl,
-                        itemId = item.id,
-                        imageTag = item.imageTag,
-                        maxWidth = EmbyImageUrlBuilder.DEFAULT_PRIMARY_MAX_WIDTH,
-                    )
-                }.getOrNull()
-            }
-            if (posterUrl != null) {
-                AsyncImage(
-                    model = posterUrl,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
+    val imageUrl = remember(serverUrl, item.id, item.thumbTag, item.backdropTag) {
+        if (serverUrl.isBlank()) {
+            null
+        } else {
+            when {
+                !item.thumbTag.isNullOrBlank() -> EmbyImageUrlBuilder.thumb(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.thumbTag,
+                    maxWidth = 720,
+                )
+                !item.backdropTag.isNullOrBlank() -> EmbyImageUrlBuilder.backdrop(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.backdropTag,
+                    maxWidth = 720,
+                )
+                else -> EmbyImageUrlBuilder.thumb(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = null,
+                    maxWidth = 720,
                 )
             }
+        }
+    }
 
-            if (item.hasProgress) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(LocalTvPalette.current.outline),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(item.progressFraction)
-                            .fillMaxHeight()
-                            .background(LocalTvPalette.current.onSurface),
+    val badgeText = remainingMinutes(item)?.let {
+        stringResource(R.string.home_card_remaining, it)
+    }
+
+    val sub = remember(item) { cardSubtitle(item) }
+    val subtitle = when {
+        sub.episode && sub.season != null && sub.episodeNumber != null ->
+            stringResource(R.string.home_card_episode, sub.season ?: 0, sub.episodeNumber ?: 0)
+        sub.genre != null && sub.year != null ->
+            stringResource(R.string.home_card_genre_year, sub.genre, sub.year)
+        sub.genre != null -> sub.genre
+        sub.year != null -> sub.year.toString()
+        else -> null
+    }
+
+    Box(
+        modifier = Modifier
+            .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(palette.first, palette.second)))
+            .homeClickable(onClick),
+    ) {
+        if (imageUrl != null) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // Bottom scrim behind the card title/subtitle.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0x00000000),
+                            0.4f to Color(0x00000000),
+                            1f to Color(0xB8000000),
+                        ),
+                    ),
+                ),
+        )
+        if (badgeText != null) {
+            val badgeShape = RoundedCornerShape(metrics.d(7f))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = metrics.d(14f), end = metrics.d(14f))
+                    .clip(badgeShape)
+                    .background(Color(0x80000000))
+                    .padding(horizontal = metrics.d(10f), vertical = metrics.d(3f)),
+            ) {
+                Text(
+                    text = badgeText,
+                    color = Color(0xE6FFFFFF),
+                    fontSize = metrics.s(19f),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = metrics.s(19f * 0.04f),
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (showItemTitles) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(
+                        start = metrics.d(22f),
+                        end = metrics.d(22f),
+                        bottom = metrics.d(if (item.hasProgress) 24f else 18f),
+                    ),
+            ) {
+                Text(
+                    text = item.name,
+                    color = Color.White,
+                    fontSize = metrics.s(28f),
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = metrics.s(35f),
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        color = Color(0xB8FFFFFF),
+                        fontSize = metrics.s(22f),
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = HarmonyOsFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = metrics.d(4f)),
                     )
                 }
             }
         }
-
-        if (showTitleText) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = item.name,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = posterSubtitle(item),
-                color = LocalTvPalette.current.onSurfaceMuted,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (item.hasProgress) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(metrics.d(6f))
+                    .background(Color(0x42FFFFFF)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(item.progressFraction.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .background(HomeColors.GREEN),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun posterSubtitle(item: HomeItem): String {
-    val isEpisode = item.type.equals("Episode", ignoreCase = true)
-    val season = item.seasonNumber
-    val episode = item.episodeNumber
-    return when {
-        isEpisode && season != null && episode != null -> stringResource(
-            R.string.home_episode_subtitle,
-            season,
-            episode,
-            episode,
-        )
-        isEpisode -> item.seriesName.orEmpty()
-        item.type.equals("Movie", ignoreCase = true) -> stringResource(R.string.home_type_movie)
-        item.type.equals("Series", ignoreCase = true) -> stringResource(R.string.home_type_series)
-        else -> item.seriesName.orEmpty()
-    }
-}
-
-@Composable
-private fun PlaceholderLoadingCard(modifier: Modifier = Modifier) {
+private fun HomePlaceholderCard(
+    metrics: HomeMetrics,
+    row: HomeRow,
+    focused: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        label = "placeholderScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        label = "placeholderShadow",
+    )
+    val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
     Box(
-        modifier = modifier
-            .width(164.dp)
-            .aspectRatio(2f / 3f)
-            .tvFocusable(
-                shape = RoundedCornerShape(10.dp),
-                onClick = null,
-                containerColor = LocalTvPalette.current.surfaceElevated,
-                focusedContainerColor = LocalTvPalette.current.surface,
-            ),
+        modifier = Modifier
+            .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(HomeColors.PLACEHOLDER)
+            .homeClickable(onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = stringResource(R.string.home_row_loading_placeholder),
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 15.sp,
+            text = stringResource(
+                if (row.isFailed) {
+                    R.string.home_row_library_failed
+                } else {
+                    R.string.home_row_loading_placeholder
+                },
+            ),
+            color = Color(0x80FFFFFF),
+            fontSize = metrics.s(22f),
+            fontWeight = FontWeight.Medium,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = metrics.d(24f)),
         )
     }
 }
 
 @Composable
-private fun SkeletonPoster() {
-    Box(
+private fun HomeStatusLayer(
+    metrics: HomeMetrics,
+    loading: Boolean,
+    error: HomeLoadError?,
+    primaryFocused: Boolean,
+    motion: Boolean,
+    onPrimaryClick: () -> Unit,
+) {
+    if (loading) {
+        HomeLoadingSkeleton(metrics = metrics)
+        return
+    }
+
+    val isEmpty = error == null
+    val icon: ImageVector = if (isEmpty) {
+        LucideIcons.Film
+    } else {
+        errorIconFor((error ?: HomeLoadError.Unknown).name)
+    }
+    val title = stringResource(if (isEmpty) R.string.home_empty_title else R.string.home_error_title)
+    val message = if (isEmpty) {
+        stringResource(R.string.home_empty_hint)
+    } else {
+        stringResource(homeErrorTextRes(error ?: HomeLoadError.Unknown))
+    }
+    val actionLabel = stringResource(if (isEmpty) R.string.home_action_refresh else R.string.home_retry)
+    val actionIcon = if (isEmpty) HomePrototypeIcons.Refresh else LucideIcons.RotateCcw
+
+    Column(
         modifier = Modifier
-            .width(164.dp)
-            .aspectRatio(2f / 3f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(LocalTvPalette.current.surfaceElevated),
-    )
+            .offset(x = metrics.safeX, y = metrics.d(280f))
+            .width(metrics.d(1000f)),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color(0x9EFFFFFF),
+            modifier = Modifier.size(metrics.d(64f)),
+        )
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = metrics.s(48f),
+            fontWeight = FontWeight.Bold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+            modifier = Modifier.padding(top = metrics.d(24f)),
+        )
+        Text(
+            text = message,
+            color = HomeColors.TEXT_2,
+            fontSize = metrics.s(26f),
+            lineHeight = metrics.s(38f),
+            fontWeight = FontWeight.Medium,
+            fontFamily = HarmonyOsFontFamily,
+            modifier = Modifier.padding(top = metrics.d(14f)),
+        )
+        Spacer(Modifier.height(metrics.d(36f)))
+        HomeHeroCta(
+            metrics = metrics,
+            label = actionLabel,
+            icon = actionIcon,
+            primary = true,
+            focused = primaryFocused,
+            motion = motion,
+            onClick = onPrimaryClick,
+        )
+    }
 }
 
-private fun cardFocusKey(rowKey: String, itemId: String): String = "$rowKey|$itemId"
+@Composable
+private fun HomeLoadingSkeleton(metrics: HomeMetrics) {
+    Column(
+        modifier = Modifier
+            .offset(x = metrics.safeX, y = metrics.d(HOME_HERO_TOP))
+            .width(metrics.d(HOME_HERO_WIDTH)),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(metrics.d(520f))
+                .height(metrics.d(110f))
+                .clip(RoundedCornerShape(metrics.d(18f)))
+                .background(HomeColors.SKELETON),
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = metrics.d(24f))
+                .width(metrics.d(420f))
+                .height(metrics.d(52f))
+                .clip(RoundedCornerShape(metrics.d(14f)))
+                .background(HomeColors.SKELETON),
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = metrics.d(24f))
+                .width(metrics.d(360f))
+                .height(metrics.d(28f))
+                .clip(RoundedCornerShape(metrics.d(10f)))
+                .background(HomeColors.PLACEHOLDER),
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = metrics.d(28f))
+                .width(metrics.d(740f))
+                .height(metrics.d(26f))
+                .clip(RoundedCornerShape(metrics.d(10f)))
+                .background(HomeColors.PLACEHOLDER),
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = metrics.d(14f))
+                .width(metrics.d(620f))
+                .height(metrics.d(26f))
+                .clip(RoundedCornerShape(metrics.d(10f)))
+                .background(HomeColors.PLACEHOLDER),
+        )
+        Text(
+            text = stringResource(R.string.home_loading),
+            color = HomeColors.TEXT_3,
+            fontSize = metrics.s(24f),
+            fontWeight = FontWeight.Medium,
+            fontFamily = HarmonyOsFontFamily,
+            modifier = Modifier.padding(top = metrics.d(32f)),
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .offset(y = metrics.d(HOME_ROWS_TOP))
+            .fillMaxWidth()
+            .height(metrics.d(HOME_ROW_HEAD_HEIGHT + HOME_ROW_HEAD_GAP + HOME_CARD_HEIGHT)),
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = metrics.safeX)
+                .width(metrics.d(220f))
+                .height(metrics.d(36f))
+                .clip(RoundedCornerShape(metrics.d(12f)))
+                .background(HomeColors.SKELETON),
+        )
+        Box(
+            modifier = Modifier
+                .offset(y = metrics.d(HOME_ROW_HEAD_HEIGHT + HOME_ROW_HEAD_GAP))
+                .fillMaxSize(),
+        ) {
+            repeat(5) { index ->
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = metrics.safeX + metrics.d(index * (HOME_CARD_WIDTH + HOME_CARD_GAP)),
+                        )
+                        .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
+                        .clip(RoundedCornerShape(metrics.d(HOME_CARD_RADIUS)))
+                        .background(HomeColors.PLACEHOLDER),
+                )
+            }
+        }
+    }
+}
 
 private fun homeErrorTextRes(error: HomeLoadError): Int = when (error) {
     HomeLoadError.Timeout -> R.string.home_error_timeout

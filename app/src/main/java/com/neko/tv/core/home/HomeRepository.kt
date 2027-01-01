@@ -168,10 +168,16 @@ class HomeRepository @Inject constructor(
             runTimeTicks = runTimeTicks?.coerceAtLeast(0L) ?: 0L,
             playbackPositionTicks = userData?.playbackPositionTicks?.coerceAtLeast(0L) ?: 0L,
             imageTag = imageTags?.primary?.takeIf { it.isNotBlank() },
+            thumbTag = imageTags?.thumb?.takeIf { it.isNotBlank() },
+            logoTag = imageTags?.logo?.takeIf { it.isNotBlank() },
             backdropTag = backdropImageTags.firstOrNull { it.isNotBlank() },
             overview = overview,
             primaryImageAspectRatio = primaryImageAspectRatio,
             isPlayed = userData?.played ?: false,
+            communityRating = communityRating,
+            productionYear = productionYear,
+            genres = genres,
+            originalTitle = originalTitle?.takeIf { it.isNotBlank() },
         )
     }
 }
