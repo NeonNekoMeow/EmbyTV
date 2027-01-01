@@ -22,6 +22,9 @@ data class SearchUiState(
     val recentSearches: List<String> = emptyList(),
     /** Top-level libraries used by the top-bar 媒体库 tab (mirrors Recent/Home). */
     val libraries: List<LibraryView> = emptyList(),
+    /** TMDB CDN base URL and resolved artwork for visible cards (empty when TMDB is off/failing). */
+    val tmdbArtworkBaseUrl: String? = null,
+    val tmdbImages: Map<String, com.neko.tv.core.tmdb.TmdbImagePaths> = emptyMap(),
 ) {
     /** True while the server reports more matches than currently loaded. */
     val hasMore: Boolean

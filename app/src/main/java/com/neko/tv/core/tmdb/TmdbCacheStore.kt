@@ -59,6 +59,13 @@ class TmdbCacheStore internal constructor(
         putValue(key, TmdbCachedValue.Metadata(metadata))
     }
 
+    suspend fun getImagePaths(key: String): TmdbImagePaths? =
+        (getValue(key) as? TmdbCachedValue.ImagePaths)?.paths
+
+    suspend fun putImagePaths(key: String, paths: TmdbImagePaths) {
+        putValue(key, TmdbCachedValue.ImagePaths(paths))
+    }
+
     suspend fun getSeason(key: String): Map<Int, TmdbEpisode>? =
         (getValue(key) as? TmdbCachedValue.Season)?.episodes
 
@@ -163,6 +170,7 @@ class TmdbCacheStore internal constructor(
         data class Metadata(val metadata: TmdbMetadata) : TmdbCachedValue
         data class Season(val episodes: Map<Int, TmdbEpisode>) : TmdbCachedValue
         data class SearchId(val id: Int) : TmdbCachedValue
+        data class ImagePaths(val paths: TmdbImagePaths) : TmdbCachedValue
     }
 
     private data class StoredTmdb(
@@ -195,6 +203,13 @@ class TmdbCacheStore internal constructor(
                 expiresAtEpochMs = expiresAtEpochMs,
                 searchTmdbId = value.id,
             )
+            is TmdbCachedValue.ImagePaths -> TmdbCacheEntry(
+                key = key,
+                storedAtEpochMs = storedAtEpochMs,
+                expiresAtEpochMs = expiresAtEpochMs,
+                imagePosterPath = value.paths.posterPath,
+                imageBackdropPath = value.paths.backdropPath,
+            )
         }
     }
 
@@ -205,6 +220,9 @@ class TmdbCacheStore internal constructor(
             season.episodes.associate { it.episodeNumber to it.toDomain() },
         )
         searchTmdbId != null -> searchTmdbId.takeIf { it > 0 }?.let { TmdbCachedValue.SearchId(it) }
+        imagePosterPath != null || imageBackdropPath != null -> TmdbCachedValue.ImagePaths(
+            TmdbImagePaths(posterPath = imagePosterPath, backdropPath = imageBackdropPath),
+        )
         else -> null
     }
 
@@ -231,6 +249,8 @@ internal data class TmdbCacheEntry(
     val metadata: TmdbMetadataSnapshot? = null,
     val season: TmdbSeasonSnapshot? = null,
     val searchTmdbId: Int? = null,
+    val imagePosterPath: String? = null,
+    val imageBackdropPath: String? = null,
 )
 
 @Serializable

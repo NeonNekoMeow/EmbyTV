@@ -41,10 +41,24 @@ class HomeViewModel @Inject constructor(
     private val clock: MonotonicClock,
     private val focusMemoryStore: FocusMemoryStore,
     private val settingsStore: com.neko.tv.core.settings.SettingsStore,
+    private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val artworkLoader by lazy {
+        com.neko.tv.core.tmdb.TmdbArtworkLoader(tmdb, viewModelScope) { artwork ->
+            _uiState.update {
+                it.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
+            }
+        }
+    }
+
+    /** Called by a visible home card; resolves TMDB artwork once, fallback stays Emby. */
+    fun onCardVisible(mediaType: String, tmdbId: Int) {
+        artworkLoader.request(mediaType, tmdbId)
+    }
 
     private val logoutInFlight = AtomicBoolean(false)
     private val requestInFlight = AtomicBoolean(false)

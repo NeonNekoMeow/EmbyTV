@@ -95,6 +95,9 @@ import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.tmdb.TmdbImagePaths
+import com.neko.tv.core.tmdb.tmdbArtworkKey
+import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import kotlinx.coroutines.delay
 
 private val HomeEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
@@ -198,6 +201,7 @@ fun HomeRoute(
         onItemFocused = viewModel::onItemFocused,
         onTopBarFocused = viewModel::onTopBarFocused,
         onLatestLibraryVisible = viewModel::onLatestLibraryVisible,
+        onCardVisible = viewModel::onCardVisible,
         modifier = modifier,
     )
 }
@@ -225,6 +229,7 @@ fun HomeScreen(
     onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
     onTopBarFocused: () -> Unit,
     onLatestLibraryVisible: (libraryId: String) -> Unit,
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -516,6 +521,9 @@ fun HomeScreen(
                 HomeBackdropLayer(
                     item = heroItem,
                     serverUrl = uiState.serverUrl,
+                    tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                    tmdbImages = uiState.tmdbImages,
+                    onCardVisible = onCardVisible,
                     dim = backdropDim,
                     motion = motion,
                 )
@@ -574,6 +582,9 @@ fun HomeScreen(
                         } else {
                             null
                         }
+                        // Only the anchored row and the one below it can be on screen after the
+                        // row container shifts; other rows never request TMDB artwork.
+                        val artworkAnchorRow = focusedRow ?: 0
                         rows.forEachIndexed { rowIndex, row ->
                             val focusedCard = if (focusedRow == rowIndex) {
                                 activeFocus.position.index
@@ -587,9 +598,13 @@ fun HomeScreen(
                                 serverUrl = uiState.serverUrl,
                                 focusedCardIndex = focusedCard,
                                 rowActive = focusedRow == rowIndex,
+                                artworkVisible = rowIndex in artworkAnchorRow..(artworkAnchorRow + 1),
+                                tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                tmdbImages = uiState.tmdbImages,
                                 showItemTitles = showItemTitles,
                                 motion = motion,
                                 unit = unit,
+                                onCardVisible = onCardVisible,
                                 onCardClick = { item -> onItemClick(homeDetailTargetId(item)) },
                                 onPlaceholderClick = { libraryId ->
                                     libraryId?.let(onLatestLibraryVisible)
@@ -686,9 +701,25 @@ private fun Modifier.homeRing(
 private fun HomeBackdropLayer(
     item: HomeItem?,
     serverUrl: String,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     dim: Float,
     motion: Boolean,
 ) {
+    val heroTmdbKey = remember(item?.tmdbMediaType, item?.tmdbId) {
+        val mediaType = item?.tmdbMediaType
+        val tmdbId = item?.tmdbId
+        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+        else tmdbArtworkKey(mediaType, tmdbId)
+    }
+    LaunchedEffect(heroTmdbKey) {
+        val mediaType = item?.tmdbMediaType
+        val tmdbId = item?.tmdbId
+        if (heroTmdbKey != null && mediaType != null && tmdbId != null) {
+            onCardVisible(mediaType, tmdbId)
+        }
+    }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (item != null) {
             Crossfade(
@@ -696,7 +727,18 @@ private fun HomeBackdropLayer(
                 animationSpec = tween(if (motion) 600 else 0, easing = HomeEase),
                 label = "homeBackdrop",
             ) { target ->
-                val url = remember(serverUrl, target.id, target.backdropTag) {
+                val targetTmdbKey = remember(target.tmdbMediaType, target.tmdbId) {
+                    val mediaType = target.tmdbMediaType
+                    val tmdbId = target.tmdbId
+                    if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+                    else tmdbArtworkKey(mediaType, tmdbId)
+                }
+                val targetTmdbPaths = targetTmdbKey?.let { tmdbImages[it] }
+                val tmdbBackdropUrl = remember(tmdbArtworkBaseUrl, targetTmdbPaths) {
+                    tmdbArtworkUrl(tmdbArtworkBaseUrl, "w1280", targetTmdbPaths?.backdropPath)
+                        ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", targetTmdbPaths?.posterPath)
+                }
+                val embyBackdropUrl = remember(serverUrl, target.id, target.backdropTag) {
                     if (serverUrl.isBlank()) {
                         null
                     } else {
@@ -707,6 +749,12 @@ private fun HomeBackdropLayer(
                             maxWidth = 1920,
                         )
                     }
+                }
+                var failedUrls by remember(target.id, tmdbBackdropUrl, embyBackdropUrl) {
+                    mutableStateOf(emptySet<String>())
+                }
+                val url = listOfNotNull(tmdbBackdropUrl, embyBackdropUrl).firstOrNull { candidate ->
+                    candidate !in failedUrls && !EmbyImageFailureCache.isFailed(candidate)
                 }
                 Box(
                     modifier = Modifier
@@ -722,6 +770,10 @@ private fun HomeBackdropLayer(
                             model = url,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
+                            onError = {
+                                EmbyImageFailureCache.markFailed(url)
+                                failedUrls = failedUrls + url
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1412,9 +1464,13 @@ private fun HomeRowBlock(
     serverUrl: String,
     focusedCardIndex: Int?,
     rowActive: Boolean,
+    artworkVisible: Boolean = true,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
     showItemTitles: Boolean,
     motion: Boolean,
     unit: Float,
+    onCardVisible: (String, Int) -> Unit = { _, _ -> },
     onCardClick: (HomeItem) -> Unit,
     onPlaceholderClick: (String?) -> Unit,
 ) {
@@ -1500,9 +1556,13 @@ private fun HomeRowBlock(
                         metrics = metrics,
                         item = item,
                         serverUrl = serverUrl,
+                        artworkVisible = artworkVisible,
+                        tmdbArtworkBaseUrl = tmdbArtworkBaseUrl,
+                        tmdbImages = tmdbImages,
                         showItemTitles = showItemTitles,
                         focused = focused,
                         motion = motion,
+                        onCardVisible = onCardVisible,
                         onClick = { onCardClick(item) },
                     )
                 }
@@ -1541,11 +1601,26 @@ private fun HomeCard(
     metrics: HomeMetrics,
     item: HomeItem,
     serverUrl: String,
+    artworkVisible: Boolean = true,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
     showItemTitles: Boolean,
     focused: Boolean,
     motion: Boolean,
+    onCardVisible: (String, Int) -> Unit = { _, _ -> },
     onClick: () -> Unit,
 ) {
+    val tmdbKey = remember(item.tmdbMediaType, item.tmdbId) {
+        val mediaType = item.tmdbMediaType
+        val tmdbId = item.tmdbId
+        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+        else tmdbArtworkKey(mediaType, tmdbId)
+    }
+    LaunchedEffect(artworkVisible, tmdbKey) {
+        if (artworkVisible && tmdbKey != null && item.tmdbMediaType != null && item.tmdbId != null) {
+            onCardVisible(item.tmdbMediaType, item.tmdbId)
+        }
+    }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
         animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
@@ -1559,8 +1634,16 @@ private fun HomeCard(
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
     val palette = remember(item.id) { cardPlaceholderColors(item.id) }
 
-    val imageCandidates = remember(serverUrl, item.id, item.imageTag, item.thumbTag, item.backdropTag) {
-        homeCardImageCandidates(serverUrl = serverUrl, item = item, maxWidth = 720)
+    val tmdbPaths = tmdbKey?.let { tmdbImages[it] }
+    val tmdbImageUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
+        tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
+            ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.posterPath)
+    }
+    val imageCandidates = remember(serverUrl, item.id, item.imageTag, item.thumbTag, item.backdropTag, tmdbImageUrl) {
+        buildList {
+            if (tmdbImageUrl != null) add(tmdbImageUrl)
+            addAll(homeCardImageCandidates(serverUrl = serverUrl, item = item, maxWidth = 720))
+        }
     }
     var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
     val imageUrl = imageCandidates.firstOrNull { candidate ->

@@ -103,6 +103,7 @@ import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.MediaSourceInfo
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbMetadata
@@ -1100,13 +1101,20 @@ private fun DetailBackdrop(
             }
         }.getOrNull()
     }
-    val model: Any? = tmdbBackdrop ?: embyBackdrop
+    var failedBackdrops by remember(tmdbBackdrop, embyBackdrop) { mutableStateOf(emptySet<String>()) }
+    val model: String? = listOfNotNull(tmdbBackdrop, embyBackdrop).firstOrNull { candidate ->
+        candidate !in failedBackdrops && !EmbyImageFailureCache.isFailed(candidate)
+    }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (model != null) {
             AsyncImage(
                 model = model,
                 contentDescription = item.name,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                onError = {
+                    EmbyImageFailureCache.markFailed(model)
+                    failedBackdrops = failedBackdrops + model
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -2231,7 +2239,10 @@ private fun DetailEpisodeCard(
             }
         }.getOrNull()
     }
-    val imageModel: Any? = tmdbStillUrl ?: embyStillUrl
+    var failedStills by remember(tmdbStillUrl, embyStillUrl) { mutableStateOf(emptySet<String>()) }
+    val imageModel: String? = listOfNotNull(tmdbStillUrl, embyStillUrl).firstOrNull { candidate ->
+        candidate !in failedStills && !EmbyImageFailureCache.isFailed(candidate)
+    }
     Column(
         modifier = Modifier
             .width(metrics.d(DetailLayoutPx.EPISODE_CARD_WIDTH))
@@ -2256,6 +2267,10 @@ private fun DetailEpisodeCard(
             if (imageModel != null) {
                 AsyncImage(
                     model = imageModel,
+                    onError = {
+                        EmbyImageFailureCache.markFailed(imageModel)
+                        failedStills = failedStills + imageModel
+                    },
                     contentDescription = episode.title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -2384,8 +2399,12 @@ private fun DetailRecommendationCard(
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
     val metaColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
     val descColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
-    val imageUrl = remember(imageBase, recommendation.backdropPath, recommendation.posterPath) {
+    val rawImageUrl = remember(imageBase, recommendation.backdropPath, recommendation.posterPath) {
         tmdbImageUrl(imageBase, "w500", recommendation.backdropPath ?: recommendation.posterPath)
+    }
+    var recommendationImageFailed by remember(rawImageUrl) { mutableStateOf(false) }
+    val imageUrl = rawImageUrl?.takeIf {
+        !recommendationImageFailed && !EmbyImageFailureCache.isFailed(it)
     }
     val typeLabel = context.getString(
         if (recommendation.mediaType.equals("tv", ignoreCase = true)) {
@@ -2423,6 +2442,12 @@ private fun DetailRecommendationCard(
                     model = imageUrl,
                     contentDescription = recommendation.title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    onError = {
+                        if (rawImageUrl != null) {
+                            EmbyImageFailureCache.markFailed(rawImageUrl)
+                            recommendationImageFailed = true
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -2679,7 +2704,10 @@ private fun DetailCastCard(
             }
         }.getOrNull()
     }
-    val imageModel: Any? = tmdbAvatarUrl ?: embyAvatarUrl
+    var failedAvatars by remember(tmdbAvatarUrl, embyAvatarUrl) { mutableStateOf(emptySet<String>()) }
+    val imageModel: String? = listOfNotNull(tmdbAvatarUrl, embyAvatarUrl).firstOrNull { candidate ->
+        candidate !in failedAvatars && !EmbyImageFailureCache.isFailed(candidate)
+    }
     Column(
         modifier = Modifier
             .width(metrics.d(DetailLayoutPx.CAST_CARD_WIDTH))
@@ -2704,6 +2732,10 @@ private fun DetailCastCard(
             if (imageModel != null) {
                 AsyncImage(
                     model = imageModel,
+                    onError = {
+                        EmbyImageFailureCache.markFailed(imageModel)
+                        failedAvatars = failedAvatars + imageModel
+                    },
                     contentDescription = member.name,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

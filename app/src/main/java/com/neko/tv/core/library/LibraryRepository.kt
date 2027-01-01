@@ -246,6 +246,8 @@ class LibraryRepository @Inject constructor(
             communityRating = communityRating?.takeIf { it > 0.0 },
             is4k = badges.is4k,
             isHdr = badges.isHdr,
+            tmdbId = com.neko.tv.core.tmdb.tmdbArtworkTarget(type, providerIds)?.second,
+            tmdbMediaType = com.neko.tv.core.tmdb.tmdbArtworkTarget(type, providerIds)?.first,
         )
     }
 

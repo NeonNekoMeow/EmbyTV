@@ -94,7 +94,11 @@ import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.LibraryKind
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.LibrarySort
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.tmdb.TmdbImagePaths
+import com.neko.tv.core.tmdb.tmdbArtworkKey
+import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import kotlinx.coroutines.delay
 
 internal val LibraryEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
@@ -205,6 +209,7 @@ fun LibraryRoute(
         onLoadMore = viewModel::loadMore,
         onRetry = viewModel::retry,
         onItemFocused = viewModel::onItemFocused,
+        onCardVisible = viewModel::onCardVisible,
         modifier = modifier,
     )
 }
@@ -233,6 +238,7 @@ fun LibraryScreen(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onItemFocused: (String) -> Unit,
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -666,6 +672,7 @@ fun LibraryScreen(
                         onChipClick = { index -> activateChip(index) },
                         onToolClick = { index -> activateTool(index) },
                         onItemClick = { item -> onOpenItem(item.id) },
+                        onCardVisible = onCardVisible,
                     )
                 } else {
                     LibraryStatusLayer(
@@ -1122,6 +1129,7 @@ private fun LibraryContent(
     onChipClick: (Int) -> Unit,
     onToolClick: (Int) -> Unit,
     onItemClick: (GridItem) -> Unit,
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
 ) {
     val chipsNavFocus = focus.area == LibraryArea.CHIPS
     val toolsNavFocus = focus.area == LibraryArea.TOOLS
@@ -1253,6 +1261,9 @@ private fun LibraryContent(
                         item = item,
                         focused = focused,
                         motion = motion,
+                        tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                        tmdbImages = uiState.tmdbImages,
+                        onCardVisible = onCardVisible,
                         onClick = { onItemClick(item) },
                         modifier = Modifier.offset(y = metrics.d(row * pitch)),
                     )
@@ -1263,6 +1274,9 @@ private fun LibraryContent(
                         item = item,
                         focused = focused,
                         motion = motion,
+                        tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                        tmdbImages = uiState.tmdbImages,
+                        onCardVisible = onCardVisible,
                         onClick = { onItemClick(item) },
                         modifier = Modifier.offset(
                             x = metrics.d(col * (LIBRARY_CARD_WIDTH + LIBRARY_CARD_GAP)),
@@ -1487,9 +1501,23 @@ internal fun LibraryPosterCard(
     item: GridItem,
     focused: Boolean,
     motion: Boolean,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tmdbKey = remember(item.tmdbMediaType, item.tmdbId) {
+        val mediaType = item.tmdbMediaType
+        val tmdbId = item.tmdbId
+        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+        else tmdbArtworkKey(mediaType, tmdbId)
+    }
+    LaunchedEffect(tmdbKey) {
+        if (tmdbKey != null && item.tmdbMediaType != null && item.tmdbId != null) {
+            onCardVisible(item.tmdbMediaType, item.tmdbId)
+        }
+    }
     val context = LocalContext.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
@@ -1511,7 +1539,12 @@ internal fun LibraryPosterCard(
     val subtitle = librarySubtitle(item, listView = false) { minutes ->
         context.getString(R.string.library_minutes, minutes)
     }
-    val url = remember(serverUrl, item.id, item.imageTag) {
+    val tmdbPaths = tmdbKey?.let { tmdbImages[it] }
+    val tmdbUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
+        tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.posterPath)
+            ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
+    }
+    val embyUrl = remember(serverUrl, item.id, item.imageTag) {
         if (serverUrl.isBlank()) {
             null
         } else {
@@ -1524,6 +1557,10 @@ internal fun LibraryPosterCard(
                 )
             }.getOrNull()
         }
+    }
+    var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+    val url = listOfNotNull(tmdbUrl, embyUrl).firstOrNull { candidate ->
+        candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
     }
     Box(
         modifier = modifier
@@ -1543,6 +1580,10 @@ internal fun LibraryPosterCard(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 colorFilter = if (item.played) LibraryPlayedFilter else null,
+                onError = {
+                    EmbyImageFailureCache.markFailed(url)
+                    failedImageUrls = failedImageUrls + url
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1644,9 +1685,23 @@ private fun LibraryListRow(
     item: GridItem,
     focused: Boolean,
     motion: Boolean,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tmdbKey = remember(item.tmdbMediaType, item.tmdbId) {
+        val mediaType = item.tmdbMediaType
+        val tmdbId = item.tmdbId
+        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+        else tmdbArtworkKey(mediaType, tmdbId)
+    }
+    LaunchedEffect(tmdbKey) {
+        if (tmdbKey != null && item.tmdbMediaType != null && item.tmdbId != null) {
+            onCardVisible(item.tmdbMediaType, item.tmdbId)
+        }
+    }
     val context = LocalContext.current
     val bg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_BG else LibraryColors.ROW_BG,
@@ -1678,7 +1733,12 @@ private fun LibraryListRow(
     val subtitle = librarySubtitle(item, listView = true) { minutes ->
         context.getString(R.string.library_minutes, minutes)
     }
-    val thumbUrl = remember(serverUrl, item.id, item.thumbTag, item.imageTag) {
+    val tmdbPaths = tmdbKey?.let { tmdbImages[it] }
+    val tmdbUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
+        tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
+            ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.posterPath)
+    }
+    val embyThumbUrl = remember(serverUrl, item.id, item.thumbTag, item.imageTag) {
         if (serverUrl.isBlank()) {
             null
         } else {
@@ -1700,6 +1760,10 @@ private fun LibraryListRow(
                 }
             }.getOrNull()
         }
+    }
+    var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+    val thumbUrl = listOfNotNull(tmdbUrl, embyThumbUrl).firstOrNull { candidate ->
+        candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
     }
     Row(
         modifier = modifier
@@ -1728,6 +1792,10 @@ private fun LibraryListRow(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     colorFilter = if (item.played) LibraryPlayedFilter else null,
+                    onError = {
+                        EmbyImageFailureCache.markFailed(thumbUrl)
+                        failedImageUrls = failedImageUrls + thumbUrl
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             }

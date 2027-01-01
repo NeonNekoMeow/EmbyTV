@@ -3,6 +3,7 @@ package com.neko.tv.feature.home
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.home.LibraryView
+import com.neko.tv.core.tmdb.TmdbImagePaths
 
 /** Kind of home row; controls the localized row title rendered by the UI. */
 enum class HomeRowType {
@@ -55,4 +56,7 @@ data class HomeUiState(
      * content must not change it so the UI does not steal focus.
      */
     val dataVersionForFocus: Int = 0,
+    /** TMDB CDN base URL and resolved artwork for visible cards (empty when TMDB is off/failing). */
+    val tmdbArtworkBaseUrl: String? = null,
+    val tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
 )

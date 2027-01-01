@@ -86,6 +86,9 @@ data class GridItem(
     val communityRating: Double? = null,
     val is4k: Boolean = false,
     val isHdr: Boolean = false,
+    /** TMDB artwork target for movies/series (ProviderIds.Tmdb); null falls back to Emby. */
+    val tmdbId: Int? = null,
+    val tmdbMediaType: String? = null,
 ) {
     val hasProgress: Boolean get() = playbackPositionTicks > 0L
 

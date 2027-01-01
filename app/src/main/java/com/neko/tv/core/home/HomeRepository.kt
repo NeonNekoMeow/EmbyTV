@@ -182,6 +182,8 @@ class HomeRepository @Inject constructor(
             seriesPrimaryImageTag = seriesPrimaryImageTag?.takeIf { it.isNotBlank() },
             seriesBackdropImageTag = parentBackdropImageTags.firstOrNull { it.isNotBlank() },
             seriesLogoImageTag = parentLogoImageTag?.takeIf { it.isNotBlank() },
+            tmdbId = com.neko.tv.core.tmdb.tmdbArtworkTarget(type, providerIds)?.second,
+            tmdbMediaType = com.neko.tv.core.tmdb.tmdbArtworkTarget(type, providerIds)?.first,
         )
     }
 }

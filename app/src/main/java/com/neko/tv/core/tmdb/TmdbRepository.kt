@@ -5,9 +5,11 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Path
@@ -102,6 +104,10 @@ class TmdbRepository @Inject constructor(
     private val cache: TmdbCacheStore,
 ) : TmdbDataSource {
 
+    private val imagePathsMemory = ConcurrentHashMap<String, TmdbImagePaths>()
+    private val imagePathsMissing = ConcurrentHashMap.newKeySet<String>()
+    private val imagePathsInFlight = ConcurrentHashMap<String, CompletableDeferred<TmdbImagePaths?>>()
+
     override suspend fun isConfigured(): Boolean = tmdbAuthFor(keyProvider.apiKey()) != null
 
     override suspend fun imageBaseUrl(): String? {
@@ -153,6 +159,94 @@ class TmdbRepository @Inject constructor(
         }
     }
 
+    /**
+     * Lightweight artwork lookup for TMDB-first card/hero images. Hits the persistent image-path
+     * cache or any cached full metadata first; otherwise makes one minimal details request
+     * (no credits/ratings). Concurrent callers for the same title share one in-flight request and
+     * failures / empty artwork are negatively cached in memory only. Failures return null so the
+     * caller falls back to Emby artwork.
+     */
+    override suspend fun lookupImagePaths(mediaType: String, tmdbId: Int): TmdbImagePaths? {
+        if (tmdbId <= 0) return null
+        val auth = tmdbAuthFor(keyProvider.apiKey()) ?: return null
+        val normalizedType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val key = imagePathsKey(normalizedType, tmdbId)
+        imagePathsMemory[key]?.let { return it }
+        if (key in imagePathsMissing) return null
+        imagePathsInFlight[key]?.let { return it.await() }
+
+        val deferred = CompletableDeferred<TmdbImagePaths?>()
+        val existing = imagePathsInFlight.putIfAbsent(key, deferred)
+        if (existing != null) return existing.await()
+        try {
+            val cached = cache.getImagePaths(key)
+            if (cached != null) {
+                rememberImagePaths(key, cached)
+                deferred.complete(cached)
+                return cached
+            }
+            cache.getMetadata(detailKey(normalizedType, tmdbId))?.let { metadata ->
+                val fromMetadata = TmdbImagePaths(
+                    posterPath = metadata.posterPath,
+                    backdropPath = metadata.backdropPath,
+                )
+                if (fromMetadata.hasAny) {
+                    cache.putImagePaths(key, fromMetadata)
+                    rememberImagePaths(key, fromMetadata)
+                    deferred.complete(fromMetadata)
+                    return fromMetadata
+                }
+            }
+            val dto = limiter.withPermit {
+                if (normalizedType == "tv") {
+                    api.getTvDetails(
+                        id = tmdbId,
+                        apiKey = auth.apiKeyQuery,
+                        authorization = auth.authorizationHeader,
+                        appendToResponse = "",
+                    )
+                } else {
+                    api.getMovieDetails(
+                        id = tmdbId,
+                        apiKey = auth.apiKeyQuery,
+                        authorization = auth.authorizationHeader,
+                        appendToResponse = "",
+                    )
+                }
+            }
+            val paths = TmdbImagePaths(
+                posterPath = dto.posterPath?.takeIf { it.isNotBlank() },
+                backdropPath = dto.backdropPath?.takeIf { it.isNotBlank() },
+            )
+            if (paths.hasAny) {
+                cache.putImagePaths(key, paths)
+                rememberImagePaths(key, paths)
+                deferred.complete(paths)
+                paths
+            } else {
+                imagePathsMissing.add(key)
+                deferred.complete(null)
+                null
+            }
+        } catch (cancellation: CancellationException) {
+            deferred.complete(null)
+            throw cancellation
+        } catch (_: Throwable) {
+            deferred.complete(null)
+            null
+        } finally {
+            imagePathsInFlight.remove(key, deferred)
+        }
+    }
+
+    private fun rememberImagePaths(key: String, paths: TmdbImagePaths) {
+        if (imagePathsMemory.size > IMAGE_PATHS_MEMORY_LIMIT) {
+            imagePathsMemory.clear()
+            imagePathsMissing.clear()
+        }
+        imagePathsMemory[key] = paths
+    }
+
     /** One `/similar` fallback request when appended recommendations are empty; failures stay hidden. */
     private suspend fun fetchSimilarRecommendations(
         auth: TmdbAuth,
@@ -201,6 +295,8 @@ class TmdbRepository @Inject constructor(
     }
 
     override suspend fun invalidateCache() {
+        imagePathsMemory.clear()
+        imagePathsMissing.clear()
         cache.clear()
     }
 
@@ -247,7 +343,11 @@ class TmdbRepository @Inject constructor(
         const val CONFIG_TTL_MILLIS = TmdbCacheStore.TTL_MILLIS
         const val DETAIL_TTL_MILLIS = TmdbCacheStore.TTL_MILLIS
 
+        const val IMAGE_PATHS_MEMORY_LIMIT = 512
+
         fun detailKey(mediaType: String, tmdbId: Int): String = "tmdb:detail:$mediaType:$tmdbId"
+
+        fun imagePathsKey(mediaType: String, tmdbId: Int): String = "tmdb:images:$mediaType:$tmdbId"
 
         fun seasonKey(tmdbId: Int, seasonNumber: Int): String = "tmdb:season:$tmdbId:$seasonNumber"
 

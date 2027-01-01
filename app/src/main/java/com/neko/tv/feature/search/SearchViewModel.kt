@@ -47,7 +47,21 @@ class SearchViewModel @Inject constructor(
     private val homeRepository: HomeRepository,
     private val searchHistoryStore: com.neko.tv.core.library.SearchHistoryStore =
         com.neko.tv.core.library.InMemorySearchHistoryStore(),
+    private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
 ) : ViewModel() {
+
+    private val artworkLoader by lazy {
+        com.neko.tv.core.tmdb.TmdbArtworkLoader(tmdb, viewModelScope) { artwork ->
+            _uiState.update {
+                it.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
+            }
+        }
+    }
+
+    /** Called by a visible search result card; resolves TMDB artwork once, fallback stays Emby. */
+    fun onCardVisible(mediaType: String, tmdbId: Int) {
+        artworkLoader.request(mediaType, tmdbId)
+    }
 
     private val queryInput = MutableStateFlow("")
     private val filterInput = MutableStateFlow(SearchFilter.ALL)

@@ -114,7 +114,11 @@ import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.SearchFilter
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.tmdb.TmdbImagePaths
+import com.neko.tv.core.tmdb.tmdbArtworkKey
+import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import kotlinx.coroutines.delay
 
 private val SearchEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
@@ -237,6 +241,7 @@ fun SearchRoute(
         onClearHistory = { onCleared -> viewModel.clearHistory(onCleared) },
         onLoadMore = viewModel::loadMore,
         onRetry = viewModel::retry,
+        onCardVisible = viewModel::onCardVisible,
         modifier = modifier,
     )
 }
@@ -264,6 +269,7 @@ fun SearchScreen(
     onClearHistory: (onCleared: (Int) -> Unit) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -734,6 +740,9 @@ fun SearchScreen(
                                     metrics = metrics,
                                     item = best,
                                     serverUrl = uiState.serverUrl,
+                                    tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                    tmdbImages = uiState.tmdbImages,
+                                    onCardVisible = onCardVisible,
                                     cardWidthPx = 560f,
                                     thumbHeightPx = 315f,
                                     radiusPx = 20f,
@@ -774,6 +783,9 @@ fun SearchScreen(
                                         metrics = metrics,
                                         item = item,
                                         serverUrl = uiState.serverUrl,
+                                        tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                        tmdbImages = uiState.tmdbImages,
+                                        onCardVisible = onCardVisible,
                                         cardWidthPx = 380f,
                                         thumbHeightPx = 214f,
                                         radiusPx = 16f,
@@ -816,6 +828,9 @@ fun SearchScreen(
                                         metrics = metrics,
                                         item = item,
                                         serverUrl = uiState.serverUrl,
+                                        tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                        tmdbImages = uiState.tmdbImages,
+                                        onCardVisible = onCardVisible,
                                         cardWidthPx = 380f,
                                         thumbHeightPx = 214f,
                                         radiusPx = 16f,
@@ -1849,8 +1864,22 @@ private fun SearchResultCard(
     subtitlePx: Float,
     focused: Boolean,
     motion: Boolean,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    val tmdbKey = remember(item.tmdbMediaType, item.tmdbId) {
+        val mediaType = item.tmdbMediaType
+        val tmdbId = item.tmdbId
+        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+        else tmdbArtworkKey(mediaType, tmdbId)
+    }
+    LaunchedEffect(tmdbKey) {
+        if (tmdbKey != null && item.tmdbMediaType != null && item.tmdbId != null) {
+            onCardVisible(item.tmdbMediaType, item.tmdbId)
+        }
+    }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
         animationSpec = tween(if (motion) 260 else 0, easing = SearchEase),
@@ -1892,10 +1921,15 @@ private fun SearchResultCard(
                 .background(placeholder)
                 .border(metrics.d(1f), Color(0x14FFFFFF), shape),
         ) {
-            val imageUrl = remember(serverUrl, item.id, item.thumbTag, item.imageTag) {
+            val tmdbPaths = tmdbKey?.let { tmdbImages[it] }
+            val tmdbUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
+                tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
+                    ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.posterPath)
+            }
+            val embyImageUrl = remember(serverUrl, item.id, item.thumbTag, item.imageTag) {
                 runCatching {
                     val thumbTag = item.thumbTag
-                    if (thumbTag != null) {
+                    if (!thumbTag.isNullOrBlank()) {
                         EmbyImageUrlBuilder.thumb(serverUrl, item.id, thumbTag, maxWidth = 640)
                     } else {
                         item.imageTag?.let {
@@ -1904,11 +1938,19 @@ private fun SearchResultCard(
                     }
                 }.getOrNull()
             }
+            var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+            val imageUrl = listOfNotNull(tmdbUrl, embyImageUrl).firstOrNull { candidate ->
+                candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
+            }
             if (imageUrl != null) {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = null,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    onError = {
+                        EmbyImageFailureCache.markFailed(imageUrl)
+                        failedImageUrls = failedImageUrls + imageUrl
+                    },
                     modifier = Modifier.matchParentSize(),
                 )
             }

@@ -43,6 +43,58 @@ data class TmdbMetadata(
     val recommendations: List<TmdbRecommendation> = emptyList(),
 )
 
+/** Lightweight TMDB artwork paths used for TMDB-first card/hero images (24h cached). */
+data class TmdbImagePaths(
+    val posterPath: String? = null,
+    val backdropPath: String? = null,
+) {
+    val hasAny: Boolean get() = !posterPath.isNullOrBlank() || !backdropPath.isNullOrBlank()
+}
+
+/** Builds a TMDB image URL from the configured base URL; null when any input is missing. */
+fun tmdbArtworkUrl(baseUrl: String?, size: String, path: String?): String? {
+    val base = baseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val cleanPath = path?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (!cleanPath.startsWith("/")) return null
+    val normalizedBase = if (base.endsWith("/")) base else "$base/"
+    return "$normalizedBase$size$cleanPath"
+}
+
+/** Case-insensitive Emby `ProviderIds` TMDB id extraction. */
+fun tmdbIdFromProviderIds(providerIds: Map<String, String>): Int? {
+    if (providerIds.isEmpty()) return null
+    val raw = providerIds.entries
+        .firstOrNull { (key, _) ->
+            key.equals("Tmdb", ignoreCase = true) || key.equals("TheMovieDb", ignoreCase = true)
+        }
+        ?.value
+        ?.trim()
+        .orEmpty()
+    return raw.toIntOrNull()?.takeIf { it > 0 }
+}
+
+/** Card artwork target (mediaType, tmdbId) for movies/series only; episodes keep Emby artwork. */
+fun tmdbArtworkTarget(itemType: String, providerIds: Map<String, String>): Pair<String, Int>? {
+    val normalized = itemType.trim().lowercase()
+    val mediaType = when (normalized) {
+        "movie" -> "movie"
+        "series" -> "tv"
+        else -> return null
+    }
+    val id = tmdbIdFromProviderIds(providerIds) ?: return null
+    return mediaType to id
+}
+
+/** TMDB media type for an Emby item type; episodes resolve against their parent series (tv). */
+fun tmdbMediaTypeForItem(itemType: String, hasSeriesId: Boolean = false): String {
+    val normalized = itemType.trim().lowercase()
+    return if (normalized == "series" || normalized == "season" || normalized == "episode" || hasSeriesId) {
+        "tv"
+    } else {
+        "movie"
+    }
+}
+
 /** One TMDB recommendation shown on the detail page (all display fields nullable/missing-safe). */
 data class TmdbRecommendation(
     val tmdbId: Int,
@@ -97,6 +149,8 @@ interface TmdbDataSource {
     suspend fun imageBaseUrl(): String? = null
 
     suspend fun lookupMetadata(request: TmdbLookupRequest): TmdbMetadata? = null
+
+    suspend fun lookupImagePaths(mediaType: String, tmdbId: Int): TmdbImagePaths? = null
 
     suspend fun getSeasonEpisodes(tmdbId: Int, seasonNumber: Int): Map<Int, TmdbEpisode> = emptyMap()
 

@@ -29,6 +29,9 @@ data class LibraryUiState(
     val genres: List<String> = emptyList(),
     /** Bumped on every filter/sort switch so the stage can reset grid focus to the first card. */
     val queryVersion: Int = 0,
+    /** TMDB CDN base URL and resolved artwork for visible cards (empty when TMDB is off/failing). */
+    val tmdbArtworkBaseUrl: String? = null,
+    val tmdbImages: Map<String, com.neko.tv.core.tmdb.TmdbImagePaths> = emptyMap(),
 ) {
     /** Active server-side query; every dimension is part of the page cache scope. */
     val query: LibraryQuery

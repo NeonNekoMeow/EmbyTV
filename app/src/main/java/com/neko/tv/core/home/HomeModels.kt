@@ -38,6 +38,9 @@ data class HomeItem(
     val seriesPrimaryImageTag: String? = null,
     val seriesBackdropImageTag: String? = null,
     val seriesLogoImageTag: String? = null,
+    /** TMDB artwork target for movies/series (ProviderIds.Tmdb); null falls back to Emby. */
+    val tmdbId: Int? = null,
+    val tmdbMediaType: String? = null,
 ) {
     val hasProgress: Boolean
         get() = playbackPositionTicks > 0L

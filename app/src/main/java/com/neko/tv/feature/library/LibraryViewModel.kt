@@ -45,7 +45,21 @@ class LibraryViewModel @Inject constructor(
     private val homeRepository: HomeRepository,
     private val focusMemoryStore: FocusMemoryStore,
     private val clock: MonotonicClock,
+    private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
 ) : ViewModel() {
+
+    private val artworkLoader by lazy {
+        com.neko.tv.core.tmdb.TmdbArtworkLoader(tmdb, viewModelScope) { artwork ->
+            _uiState.update {
+                it.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
+            }
+        }
+    }
+
+    /** Called by a visible library card; resolves TMDB artwork once, fallback stays Emby. */
+    fun onCardVisible(mediaType: String, tmdbId: Int) {
+        artworkLoader.request(mediaType, tmdbId)
+    }
 
     private val libraryId: String = savedStateHandle[ARG_LIBRARY_ID] ?: ""
     private val initialLibraryName: String? =
