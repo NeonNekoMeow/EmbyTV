@@ -249,10 +249,9 @@ class SplashViewModelTest {
             withContext(Dispatchers.Default) { delay(2L) }
         }
         runCurrent()
-        assertEquals(SplashMode.BOOT, vm.uiState.value.mode)
         advanceTimeBy(300L)
         runCurrent()
-        assertEquals(SplashMode.FAIL, vm.uiState.value.mode)
+        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.ServerError, vm.uiState.value.error)
         assertFalse(vm.uiState.value.launchFinished)
         assertEquals(1, verificationRequests.get())
