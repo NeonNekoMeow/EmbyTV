@@ -67,7 +67,7 @@
 
 以下图标与 HTML 原型 1:1 对应，**未做任何替换**：
 
-- 设置页侧栏线性 SVG（关于已移到首页，侧栏用 7 项；`About` 图标保留）：`SettingsHtmlIcons.Playback / Video / Audio / Subtitles / Ui / Network / Account / About`，以及选区箭头 `Chev`、对勾 `Check`（`feature/settings/SettingsHtmlComponents.kt`）。
+- 设置页侧栏线性 SVG（关于已移到首页，侧栏用 7 项；`About` 图标保留）：`SettingsHtmlIcons.Playback / Video / Audio / Subtitles / Ui / Network / Account / About`，以及选区箭头 `Chev`、对勾 `Check`、API Key 弹窗的 `Eye` / `EyeOff` / `Warn`（均按 `emby-input-dialog.html` 的 24 viewport 内联 SVG 路径本地手写，`feature/settings/SettingsHtmlComponents.kt`）。
 - 登录页 `LoginIcons.kt`：`EmbyLogo`、`Server`、`User`、`Lock`、`Check`、`Warning`，以及登录页 HTML 原型中的全部手写图标/品牌渐变头像。
 - 设置页 HTML 原型专用的本地 `ImageVector` 与头像品牌渐变。
 - 启动图标 `ic_launcher_foreground.xml` 与 TV banner `tv_banner.png`。

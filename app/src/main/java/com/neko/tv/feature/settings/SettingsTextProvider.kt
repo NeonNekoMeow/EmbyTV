@@ -24,7 +24,7 @@ interface SettingsTextProvider {
     fun clearHistoryAllFailed(): String
     fun resetSettings(): String
     fun imageCacheCleared(): String
-    fun apiKeySaved(name: String): String
+    fun apiKeySaved(): String
     fun apiKeyCleared(name: String): String
     fun aboutUpdateUnavailable(appVersion: String): String
 
@@ -41,8 +41,7 @@ interface SettingsTextProvider {
             override fun clearHistoryAllFailed() = "Clear failed; nothing was deleted"
             override fun resetSettings() = "Settings restored to defaults"
             override fun imageCacheCleared() = "Image cache cleared"
-            override fun apiKeySaved(name: String) =
-                "$name API key saved (stored on this device only; used for detail metadata and ratings)"
+            override fun apiKeySaved() = "Saved"
             override fun apiKeyCleared(name: String) = "$name API key cleared"
             override fun aboutUpdateUnavailable(appVersion: String) =
                 "Current version $appVersion; no online update source configured"
@@ -74,8 +73,8 @@ class AndroidSettingsTextProvider(
     override fun imageCacheCleared(): String =
         context.getString(R.string.settings_clear_image_cache_cleared)
 
-    override fun apiKeySaved(name: String): String =
-        context.getString(R.string.settings_toast_api_key_saved, name)
+    override fun apiKeySaved(): String =
+        context.getString(R.string.settings_toast_api_key_saved)
 
     override fun apiKeyCleared(name: String): String =
         context.getString(R.string.settings_toast_api_key_cleared, name)

@@ -1,0 +1,195 @@
+package com.neko.tv.feature.settings
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ApiKeyDialogModelsTest {
+
+    @Test
+    fun expectedLengthsAndInputLimits_matchPrototype() {
+        assertEquals(32, expectedApiKeyLength(ApiKeyKind.TMDB))
+        assertEquals(32, expectedApiKeyLength(ApiKeyKind.MDBLIST))
+        assertEquals(16, expectedApiKeyLength(ApiKeyKind.OPENSUBTITLES))
+        assertEquals(40, apiKeyInputLimit(ApiKeyKind.TMDB))
+        assertEquals(40, apiKeyInputLimit(ApiKeyKind.MDBLIST))
+        assertEquals(24, apiKeyInputLimit(ApiKeyKind.OPENSUBTITLES))
+    }
+
+    @Test
+    fun countAndOver_useTrimmedLength() {
+        val tmdb = "a".repeat(32)
+        assertEquals(0, apiKeyDraftCount("   "))
+        assertEquals(32, apiKeyDraftCount("  $tmdb  "))
+        assertFalse(isApiKeyCountOver(ApiKeyKind.TMDB, "  $tmdb  "))
+        assertTrue(isApiKeyCountOver(ApiKeyKind.TMDB, tmdb + "a"))
+        assertTrue(isApiKeyCountOver(ApiKeyKind.OPENSUBTITLES, "a".repeat(17)))
+        assertFalse(isApiKeyCountOver(ApiKeyKind.OPENSUBTITLES, "a".repeat(16)))
+    }
+
+    @Test
+    fun validation_reportsEmptyThenInvalidCharactersThenLength() {
+        val tmdb = "a".repeat(32)
+        assertEquals(ApiKeyValidationError.EMPTY, validateApiKeyDraft(ApiKeyKind.TMDB, ""))
+        assertEquals(ApiKeyValidationError.EMPTY, validateApiKeyDraft(ApiKeyKind.TMDB, "   "))
+        // Invalid characters are checked before length (prototype order).
+        assertEquals(ApiKeyValidationError.INVALID_CHARS, validateApiKeyDraft(ApiKeyKind.TMDB, "xyz"))
+        assertEquals(ApiKeyValidationError.INVALID_CHARS, validateApiKeyDraft(ApiKeyKind.TMDB, "abcd efgh"))
+        assertEquals(ApiKeyValidationError.INVALID_CHARS, validateApiKeyDraft(ApiKeyKind.TMDB, "中文abcd"))
+        assertEquals(ApiKeyValidationError.INVALID_CHARS, validateApiKeyDraft(ApiKeyKind.TMDB, tmdb + "g"))
+        assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.TMDB, "a".repeat(12)))
+        assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.TMDB, "a".repeat(33)))
+        assertNull(validateApiKeyDraft(ApiKeyKind.TMDB, tmdb))
+        // Surrounding whitespace is trimmed, uppercase hex is accepted, case is preserved.
+        assertNull(validateApiKeyDraft(ApiKeyKind.TMDB, "  $tmdb  "))
+        val upper = "A1B2C3D4E5F60718293A4B5C6D7E8F90"
+        assertEquals(32, upper.length)
+        assertNull(validateApiKeyDraft(ApiKeyKind.MDBLIST, upper))
+        val subtitles = "0123456789abcdef"
+        assertNull(validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, subtitles))
+        assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, tmdb))
+        assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.MDBLIST, subtitles))
+    }
+
+    @Test
+    fun dialogActions_appendClearOnlyWhenAKeyIsStored() {
+        assertEquals(
+            listOf(ApiKeyAction.CANCEL, ApiKeyAction.SAVE),
+            apiKeyDialogActions(hasStoredKey = false),
+        )
+        assertEquals(
+            listOf(ApiKeyAction.CANCEL, ApiKeyAction.SAVE, ApiKeyAction.CLEAR),
+            apiKeyDialogActions(hasStoredKey = true),
+        )
+        assertEquals(ApiKeyAction.SAVE, apiKeyActionAt(hasStoredKey = false, col = 1))
+        assertEquals(ApiKeyAction.CLEAR, apiKeyActionAt(hasStoredKey = true, col = 2))
+        assertNull(apiKeyActionAt(hasStoredKey = false, col = 2))
+        assertNull(apiKeyActionAt(hasStoredKey = true, col = 3))
+    }
+
+    @Test
+    fun fieldHorizontalAction_movesToEyeOnlyAtTrailingEdge() {
+        // Non-empty text, cursor at start: LEFT stays, RIGHT moves cursor.
+        assertEquals(
+            ApiKeyFieldHorizontal.STAY,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.LEFT, 0, 0, textLength = 12),
+        )
+        assertEquals(
+            ApiKeyFieldHorizontal.CURSOR,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.RIGHT, 0, 0, textLength = 12),
+        )
+        // Cursor in the middle / end: cursor movement, RIGHT at end moves to eye.
+        assertEquals(
+            ApiKeyFieldHorizontal.CURSOR,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.LEFT, 6, 6, textLength = 12),
+        )
+        assertEquals(
+            ApiKeyFieldHorizontal.CURSOR,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.RIGHT, 6, 6, textLength = 12),
+        )
+        assertEquals(
+            ApiKeyFieldHorizontal.MOVE_TO_EYE,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.RIGHT, 12, 12, textLength = 12),
+        )
+        // Empty text: RIGHT moves to the eye, LEFT stays in the field.
+        assertEquals(
+            ApiKeyFieldHorizontal.STAY,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.LEFT, 0, 0, textLength = 0),
+        )
+        assertEquals(
+            ApiKeyFieldHorizontal.MOVE_TO_EYE,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.RIGHT, 0, 0, textLength = 0),
+        )
+        // A non-collapsed selection always stays inside the text field.
+        assertEquals(
+            ApiKeyFieldHorizontal.CURSOR,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.LEFT, 2, 8, textLength = 12),
+        )
+        assertEquals(
+            ApiKeyFieldHorizontal.CURSOR,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.RIGHT, 2, 12, textLength = 12),
+        )
+        // UP/DOWN are not field-horizontal moves.
+        assertEquals(
+            ApiKeyFieldHorizontal.CURSOR,
+            apiKeyFieldHorizontalAction(ApiKeyFocusDirection.UP, 0, 0, textLength = 12),
+        )
+    }
+
+    @Test
+    fun focusMovement_followsPrototypeGridRules() {
+        // Row 0: input <-> eye; eye right never wraps.
+        assertEquals(
+            ApiKeyDialogFocus.EYE,
+            moveApiKeyDialogFocus(
+                ApiKeyDialogFocus.FIELD,
+                ApiKeyFocusDirection.RIGHT,
+                hasStoredKey = false,
+                fieldHorizontalAction = ApiKeyFieldHorizontal.MOVE_TO_EYE,
+            ),
+        )
+        assertEquals(
+            ApiKeyDialogFocus.FIELD,
+            moveApiKeyDialogFocus(
+                ApiKeyDialogFocus.FIELD,
+                ApiKeyFocusDirection.RIGHT,
+                hasStoredKey = false,
+                fieldHorizontalAction = ApiKeyFieldHorizontal.CURSOR,
+            ),
+        )
+        assertEquals(
+            ApiKeyDialogFocus.FIELD,
+            moveApiKeyDialogFocus(ApiKeyDialogFocus.EYE, ApiKeyFocusDirection.LEFT, hasStoredKey = false),
+        )
+        assertEquals(
+            ApiKeyDialogFocus.EYE,
+            moveApiKeyDialogFocus(ApiKeyDialogFocus.EYE, ApiKeyFocusDirection.RIGHT, hasStoredKey = false),
+        )
+        // UP/DOWN keep the column when the target row has it.
+        assertEquals(
+            ApiKeyDialogFocus(1, 0),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus.FIELD, ApiKeyFocusDirection.DOWN, hasStoredKey = false),
+        )
+        assertEquals(
+            ApiKeyDialogFocus(1, 1),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus.EYE, ApiKeyFocusDirection.DOWN, hasStoredKey = false),
+        )
+        assertEquals(
+            ApiKeyDialogFocus(1, 1),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus.EYE, ApiKeyFocusDirection.DOWN, hasStoredKey = true),
+        )
+        assertEquals(
+            ApiKeyDialogFocus.FIELD,
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 0), ApiKeyFocusDirection.UP, hasStoredKey = true),
+        )
+        assertEquals(
+            ApiKeyDialogFocus.EYE,
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 2), ApiKeyFocusDirection.UP, hasStoredKey = true),
+        )
+        // Button row clamps left/right without wrapping; CLEAR exists only when stored.
+        assertEquals(
+            ApiKeyDialogFocus(1, 1),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 1), ApiKeyFocusDirection.RIGHT, hasStoredKey = false),
+        )
+        assertEquals(
+            ApiKeyDialogFocus(1, 2),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 1), ApiKeyFocusDirection.RIGHT, hasStoredKey = true),
+        )
+        assertEquals(
+            ApiKeyDialogFocus(1, 2),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 2), ApiKeyFocusDirection.RIGHT, hasStoredKey = true),
+        )
+        assertEquals(
+            ApiKeyDialogFocus(1, 0),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 0), ApiKeyFocusDirection.LEFT, hasStoredKey = true),
+        )
+        // Clamps invalid coordinates instead of crashing.
+        assertEquals(
+            ApiKeyDialogFocus(1, 2),
+            moveApiKeyDialogFocus(ApiKeyDialogFocus(1, 9), ApiKeyFocusDirection.DOWN, hasStoredKey = false)
+                .let { moveApiKeyDialogFocus(it, ApiKeyFocusDirection.RIGHT, hasStoredKey = true) },
+        )
+    }
+}

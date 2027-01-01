@@ -14,6 +14,8 @@ import com.neko.tv.core.mdblist.MdblistApiKeyProvider
 import com.neko.tv.core.mdblist.MdblistDataSource
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.mdblist.NoOpMdblistDataSource
+import com.neko.tv.core.subtitles.EmptySubtitleApiKeyProvider
+import com.neko.tv.core.subtitles.SubtitleApiKeyProvider
 import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
@@ -60,6 +62,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -138,6 +141,7 @@ class SettingsTest {
         mdblistKeyProvider: MdblistApiKeyProvider = EmptyMdblistApiKeyProvider,
         tmdbDataSource: TmdbDataSource = NoOpTmdbDataSource,
         mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
+        subtitleKeyProvider: SubtitleApiKeyProvider = EmptySubtitleApiKeyProvider,
         aboutDeviceInfoProvider: AboutDeviceInfoProvider = AboutDeviceInfoProvider.EMPTY,
     ): SettingsViewModel = SettingsViewModel(
         settingsStore = settingsStore,
@@ -152,12 +156,13 @@ class SettingsTest {
         mdblistKeyProvider = mdblistKeyProvider,
         tmdbDataSource = tmdbDataSource,
         mdblistDataSource = mdblistDataSource,
+        subtitleKeyProvider = subtitleKeyProvider,
         aboutDeviceInfoProvider = aboutDeviceInfoProvider,
     )
 
     private class FakeKeyProvider(
         var stored: String = "",
-    ) : TmdbApiKeyProvider, MdblistApiKeyProvider {
+    ) : TmdbApiKeyProvider, MdblistApiKeyProvider, SubtitleApiKeyProvider {
         override suspend fun apiKey(): String = stored
         override suspend fun setApiKey(value: String) {
             stored = value
@@ -197,15 +202,26 @@ class SettingsTest {
     }
 
     @Test
-    fun apiKeyEditor_savesTrimmedKeys_persistsSeparately_clearsAndNeverEchoesInToast() = runBlocking {
+    fun apiKeyEditor_strictValidation_savesTrimmedKeys_clearsViaAction_andNeverEchoesInToast() = runBlocking {
+        val validTmdb = "0123456789abcdef0123456789abcdef"
+        val validMdblist = "fedcba9876543210fedcba9876543210"
+        val validSubtitles = "0123456789abcdef"
         val tmdbKeys = FakeKeyProvider("")
-        val mdblistKeys = FakeKeyProvider("old-mdblist-key")
+        val mdblistKeys = FakeKeyProvider(validMdblist)
+        val subtitleKeys = FakeKeyProvider("")
         val tmdbSource = FakeTmdbSource()
         val mdblistSource = FakeMdblistSource()
-        val viewModel = newViewModel(tmdbKeys, mdblistKeys, tmdbSource, mdblistSource)
+        val viewModel = newViewModel(
+            tmdbKeys,
+            mdblistKeys,
+            tmdbSource,
+            mdblistSource,
+            subtitleKeyProvider = subtitleKeys,
+        )
         viewModel.start()
         assertFalse(viewModel.uiState.value.tmdbKeyConfigured)
         assertTrue(viewModel.uiState.value.mdblistKeyConfigured)
+        assertFalse(viewModel.uiState.value.subtitleKeyConfigured)
         assertEquals(0, tmdbSource.lookups + mdblistSource.lookups)
 
         viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
@@ -213,47 +229,91 @@ class SettingsTest {
         val opened = viewModel.uiState.value.apiKeyEditor!!
         assertEquals("", opened.value)
         assertFalse(opened.visible)
-        viewModel.updateApiKeyDraft("  tmdb-key-123  ")
+        assertFalse(opened.hasStoredKey)
+        assertNull(opened.error)
+        assertEquals(
+            listOf(ApiKeyAction.CANCEL, ApiKeyAction.SAVE),
+            apiKeyDialogActions(opened.hasStoredKey),
+        )
+
+        // Empty / invalid characters / wrong length are rejected in that order and keep the dialog open.
+        viewModel.saveApiKeyEditor()
+        assertEquals(ApiKeyValidationError.EMPTY, viewModel.uiState.value.apiKeyEditor!!.error)
+        assertTrue(tmdbKeys.stored.isEmpty())
+        assertNotNull(viewModel.uiState.value.dialog)
+
+        // Typing clears the old error, updates the counter basis and caps at expected + 8 slots.
+        viewModel.updateApiKeyDraft("x".repeat(50))
+        val typed = viewModel.uiState.value.apiKeyEditor!!
+        assertEquals(40, typed.value.length)
+        assertNull(typed.error)
+        assertTrue(isApiKeyCountOver(ApiKeyKind.TMDB, typed.value))
+        viewModel.saveApiKeyEditor()
+        assertEquals(ApiKeyValidationError.INVALID_CHARS, viewModel.uiState.value.apiKeyEditor!!.error)
+
+        viewModel.updateApiKeyDraft("a".repeat(12))
+        assertNull(viewModel.uiState.value.apiKeyEditor!!.error)
+        viewModel.saveApiKeyEditor()
+        assertEquals(ApiKeyValidationError.LENGTH, viewModel.uiState.value.apiKeyEditor!!.error)
+        assertTrue(tmdbKeys.stored.isEmpty())
+
+        // Valid draft: trimmed, stored, cache invalidated, dialog closes with a generic saved toast.
+        viewModel.updateApiKeyDraft("  $validTmdb  ")
         viewModel.toggleApiKeyVisibility()
         assertTrue(viewModel.uiState.value.apiKeyEditor!!.visible)
         viewModel.saveApiKeyEditor()
-        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        assertEquals(validTmdb, tmdbKeys.stored)
         assertEquals(1, tmdbSource.invalidations)
         assertNull(viewModel.uiState.value.dialog)
         assertNull(viewModel.uiState.value.apiKeyEditor)
         assertTrue(viewModel.uiState.value.tmdbKeyConfigured)
         val savedToast = viewModel.uiState.value.toast!!.text
-        assertTrue(savedToast.contains("TMDB"))
-        assertFalse(savedToast.contains("tmdb-key-123"))
+        assertEquals("Saved", savedToast)
+        assertFalse(savedToast.contains(validTmdb))
 
-        // MDBList editor opens with the stored key masked by default.
+        // Opening a configured key prefills masked text and exposes the clear action.
         viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
         val mdblistEditor = viewModel.uiState.value.apiKeyEditor!!
-        assertEquals("old-mdblist-key", mdblistEditor.value)
+        assertEquals(validMdblist, mdblistEditor.value)
         assertFalse(mdblistEditor.visible)
-        // Clear draft + save clears the key; TMDB key remains untouched.
-        viewModel.clearApiKeyDraft()
-        assertEquals("", viewModel.uiState.value.apiKeyEditor!!.value)
-        viewModel.saveApiKeyEditor()
+        assertTrue(mdblistEditor.hasStoredKey)
+        assertEquals(
+            listOf(ApiKeyAction.CANCEL, ApiKeyAction.SAVE, ApiKeyAction.CLEAR),
+            apiKeyDialogActions(mdblistEditor.hasStoredKey),
+        )
+        viewModel.clearStoredApiKeyEditor()
         assertEquals("", mdblistKeys.stored)
-        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        assertEquals(validTmdb, tmdbKeys.stored)
         assertEquals(1, tmdbSource.invalidations)
         assertEquals(1, mdblistSource.invalidations)
+        assertNull(viewModel.uiState.value.dialog)
+        assertNull(viewModel.uiState.value.apiKeyEditor)
         assertTrue(viewModel.uiState.value.tmdbKeyConfigured)
         assertFalse(viewModel.uiState.value.mdblistKeyConfigured)
         assertTrue(viewModel.uiState.value.toast!!.text.contains("MDBList"))
+
+        // OpenSubtitles uses the 16-hex rule; both 32-hex and 16-hex drafts validate per kind.
+        viewModel.openApiKeyEditor(ApiKeyKind.OPENSUBTITLES)
+        viewModel.updateApiKeyDraft(validTmdb)
+        viewModel.saveApiKeyEditor()
+        assertEquals(ApiKeyValidationError.LENGTH, viewModel.uiState.value.apiKeyEditor!!.error)
+        viewModel.updateApiKeyDraft(validSubtitles)
+        viewModel.saveApiKeyEditor()
+        assertEquals(validSubtitles, subtitleKeys.stored)
+        assertTrue(viewModel.uiState.value.subtitleKeyConfigured)
+        assertNull(viewModel.uiState.value.dialog)
 
         // Cancel/Back dismisses without changing the stored key.
         viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
         viewModel.updateApiKeyDraft("draft-not-saved")
         viewModel.dismissApiKeyEditor()
         assertNull(viewModel.uiState.value.dialog)
-        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        assertEquals(validTmdb, tmdbKeys.stored)
 
         // Settings reset never clears API keys.
         viewModel.resetSettingsRequested()
         viewModel.confirmResetSettings()
-        assertEquals("tmdb-key-123", tmdbKeys.stored)
+        assertEquals(validTmdb, tmdbKeys.stored)
         // Key editing never triggers any TMDB/MDBList/other probe request.
         assertTrue(dispatcher.allRequests().none { it.contains("tmdb", true) || it.contains("mdblist", true) })
         assertEquals(0, tmdbSource.lookups + mdblistSource.lookups)

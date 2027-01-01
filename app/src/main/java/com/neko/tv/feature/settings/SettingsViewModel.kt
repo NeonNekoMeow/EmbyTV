@@ -162,28 +162,22 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    private suspend fun isKeyConfigured(read: suspend () -> String): Boolean = try {
+        read().trim().isNotEmpty()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Throwable) {
+        false
+    }
+
+    private suspend fun readApiKeyConfiguredFlags(): Triple<Boolean, Boolean, Boolean> = Triple(
+        isKeyConfigured { tmdbKeyProvider.apiKey() },
+        isKeyConfigured { mdblistKeyProvider.apiKey() },
+        isKeyConfigured { subtitleKeyProvider.apiKey() },
+    )
+
     private suspend fun refreshApiKeyStatus() {
-        val tmdbConfigured = try {
-            tmdbKeyProvider.apiKey().trim().isNotEmpty()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            false
-        }
-        val mdblistConfigured = try {
-            mdblistKeyProvider.apiKey().trim().isNotEmpty()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            false
-        }
-        val subtitleConfigured = try {
-            subtitleKeyProvider.apiKey().trim().isNotEmpty()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            false
-        }
+        val (tmdbConfigured, mdblistConfigured, subtitleConfigured) = readApiKeyConfiguredFlags()
         _uiState.update {
             it.copy(
                 tmdbKeyConfigured = tmdbConfigured,
@@ -207,7 +201,12 @@ class SettingsViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         dialog = SettingsDialog.ApiKeyEditor(kind),
-                        apiKeyEditor = ApiKeyEditorState(kind = kind, value = value, visible = false),
+                        apiKeyEditor = ApiKeyEditorState(
+                            kind = kind,
+                            value = value,
+                            visible = false,
+                            hasStoredKey = value.trim().isNotEmpty(),
+                        ),
                     )
                 }
             } finally {
@@ -219,7 +218,12 @@ class SettingsViewModel @Inject constructor(
     fun updateApiKeyDraft(value: String) {
         _uiState.update { state ->
             val editor = state.apiKeyEditor ?: return@update state
-            state.copy(apiKeyEditor = editor.copy(value = value.take(MAX_API_KEY_INPUT_LENGTH)))
+            state.copy(
+                apiKeyEditor = editor.copy(
+                    value = value.take(apiKeyInputLimit(editor.kind)),
+                    error = null,
+                ),
+            )
         }
     }
 
@@ -227,14 +231,6 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { state ->
             val editor = state.apiKeyEditor ?: return@update state
             state.copy(apiKeyEditor = editor.copy(visible = !editor.visible))
-        }
-    }
-
-    /** Clears only the in-memory draft; the user must still press Save to persist the clear. */
-    fun clearApiKeyDraft() {
-        _uiState.update { state ->
-            val editor = state.apiKeyEditor ?: return@update state
-            state.copy(apiKeyEditor = editor.copy(value = ""))
         }
     }
 
@@ -248,55 +244,43 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Trims the draft; empty saves as clearing. Never logs or echoes the key value. */
+    private fun apiKeyDisplayName(kind: ApiKeyKind): String = when (kind) {
+        ApiKeyKind.TMDB -> "TMDB"
+        ApiKeyKind.MDBLIST -> "MDBList"
+        ApiKeyKind.OPENSUBTITLES -> "OpenSubtitles"
+    }
+
+    private suspend fun persistApiKey(kind: ApiKeyKind, normalized: String) {
+        when (kind) {
+            ApiKeyKind.TMDB -> {
+                tmdbKeyProvider.setApiKey(normalized)
+                tmdbDataSource.invalidateCache()
+            }
+            ApiKeyKind.MDBLIST -> {
+                mdblistKeyProvider.setApiKey(normalized)
+                mdblistDataSource.invalidateCache()
+            }
+            ApiKeyKind.OPENSUBTITLES -> subtitleKeyProvider.setApiKey(normalized)
+        }
+    }
+
+    /** Strict dialog validation on Save / OK: invalid drafts stay open with an inline error. */
     fun saveApiKeyEditor() {
         val editor = _uiState.value.apiKeyEditor ?: return
+        val validation = validateApiKeyDraft(editor.kind, editor.value)
+        if (validation != null) {
+            _uiState.update { state ->
+                val current = state.apiKeyEditor ?: return@update state
+                state.copy(apiKeyEditor = current.copy(error = validation))
+            }
+            return
+        }
         val normalized = normalizeApiKeyDraft(editor.value)
         val kind = editor.kind
-        val displayName = when (kind) {
-            ApiKeyKind.TMDB -> "TMDB"
-            ApiKeyKind.MDBLIST -> "MDBList"
-            ApiKeyKind.OPENSUBTITLES -> "OpenSubtitles"
-        }
         viewModelScope.launch {
             try {
-                when (kind) {
-                    ApiKeyKind.TMDB -> {
-                        tmdbKeyProvider.setApiKey(normalized)
-                        tmdbDataSource.invalidateCache()
-                    }
-                    ApiKeyKind.MDBLIST -> {
-                        mdblistKeyProvider.setApiKey(normalized)
-                        mdblistDataSource.invalidateCache()
-                    }
-                    ApiKeyKind.OPENSUBTITLES -> subtitleKeyProvider.setApiKey(normalized)
-                }
-                val tmdbConfigured = try {
-                    tmdbKeyProvider.apiKey().trim().isNotEmpty()
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    false
-                }
-                val mdblistConfigured = try {
-                    mdblistKeyProvider.apiKey().trim().isNotEmpty()
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    false
-                }
-                val subtitleConfigured = try {
-                    subtitleKeyProvider.apiKey().trim().isNotEmpty()
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    false
-                }
-                val toastText = if (normalized.isEmpty()) {
-                    textProvider.apiKeyCleared(displayName)
-                } else {
-                    textProvider.apiKeySaved(displayName)
-                }
+                persistApiKey(kind, normalized)
+                val (tmdbConfigured, mdblistConfigured, subtitleConfigured) = readApiKeyConfiguredFlags()
                 _uiState.update {
                     it.copy(
                         dialog = null,
@@ -304,7 +288,37 @@ class SettingsViewModel @Inject constructor(
                         tmdbKeyConfigured = tmdbConfigured,
                         mdblistKeyConfigured = mdblistConfigured,
                         subtitleKeyConfigured = subtitleConfigured,
-                        toast = SettingsToast(incrementToastId(), toastText),
+                        toast = SettingsToast(incrementToastId(), textProvider.apiKeySaved()),
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(dialog = null, apiKeyEditor = null) }
+            }
+        }
+    }
+
+    /** Dialog 清除 action: removes the stored key immediately and closes with a cleared toast. */
+    fun clearStoredApiKeyEditor() {
+        val editor = _uiState.value.apiKeyEditor ?: return
+        val kind = editor.kind
+        val displayName = apiKeyDisplayName(kind)
+        viewModelScope.launch {
+            try {
+                persistApiKey(kind, "")
+                val (tmdbConfigured, mdblistConfigured, subtitleConfigured) = readApiKeyConfiguredFlags()
+                _uiState.update {
+                    it.copy(
+                        dialog = null,
+                        apiKeyEditor = null,
+                        tmdbKeyConfigured = tmdbConfigured,
+                        mdblistKeyConfigured = mdblistConfigured,
+                        subtitleKeyConfigured = subtitleConfigured,
+                        toast = SettingsToast(
+                            incrementToastId(),
+                            textProvider.apiKeyCleared(displayName),
+                        ),
                     )
                 }
             } catch (cancellation: CancellationException) {
@@ -773,7 +787,6 @@ class SettingsViewModel @Inject constructor(
         const val CLEAR_CACHE_COOLDOWN_MILLIS: Long = 3_000L
         const val CONNECTION_TEST_COOLDOWN_MILLIS: Long = 2_000L
         const val ABOUT_UPDATE_CHECK_MILLIS: Long = 1_200L
-        const val MAX_API_KEY_INPUT_LENGTH: Int = 512
         private const val TAG: String = "Settings"
     }
 }

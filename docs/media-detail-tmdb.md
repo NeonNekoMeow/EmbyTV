@@ -43,9 +43,8 @@ Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果�
 **推荐入口：设置页 → “账户”分区 → “元数据与评分”分组**：
 
 - **TMDB API Key** 与 **MDBList API Key** 两个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；
-- 遥控器 OK 打开编辑弹窗：输入框默认掩码显示，可切换“显示/隐藏”，支持“清空”、保存、取消；保存时自动 trim，
-  空值视为清除该 Key；无网络校验；保存后给出页内 Toast/胶囊提示（仅保存在本机，用于详情页元数据与评分）；
-- 保存后立即失效对应缓存（`tmdb:` / `mdblist:` 前缀），详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
+- 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（`0-9a-fA-F` 十六进制：TMDB 32 位、MDBList 32 位、OpenSubtitles 16 位），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
+- 保存/清除后立即失效对应缓存（`tmdb:` / `mdblist:` 前缀），详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
 - 两个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）与 `emby_mdblist_config`（`mdblist_api_key`）；
   设置重置（`emby_settings`）与退出登录都不会清除这两个 Key，除非用户主动清空。
 
@@ -126,7 +125,8 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
 - `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试保留（收藏切换测试已随功能移除删除）；新增 Emby MediaSources 规格映射、
   TMDB 元数据与分集补充、季切换复用缓存且详情 GET 仍为 1、TMDB 不可用时仍正常加载 Emby 详情、MDBList 并行加载且
   已看本地更新不重发请求、MDBList 未配置与 TMDB 未配置两条降级路径、缺失 ProviderIds 时用 TMDB 解析 id 回退。
-- `SettingsTest` / `SettingsPureHelpersTest`：API Key 编辑弹窗保存（trim/空值清除/独立存储/取消不保存）、缓存失效、
-  Toast 不回显 Key、设置重置不清空 Key、焦点返回行键与参数/提示映射。
+- `SettingsTest` / `SettingsPureHelpersTest`：API Key 编辑弹窗严格校验（空/非法字符/长度）、trim 持久化、
+  已配置时「清除」按钮直接清除、独立存储、取消不保存、缓存失效、Toast 不回显 Key、设置重置不清空 Key、
+  焦点返回行键与参数/提示映射；`ApiKeyDialogModelsTest` 覆盖长度规格、校验顺序、计数/超长、焦点与光标边缘转移。
 - 文案：新增 key 全部写入 `values/strings.xml`（仅简体中文资源，无多语言切换），占位符一致，
   `ResourceStringsCompletenessTest` 校验。

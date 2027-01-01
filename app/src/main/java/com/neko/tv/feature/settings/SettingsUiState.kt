@@ -39,6 +39,9 @@ data class ApiKeyEditorState(
     val kind: ApiKeyKind,
     val value: String,
     val visible: Boolean = false,
+    val error: ApiKeyValidationError? = null,
+    /** True when the kind already had a persisted key when the dialog opened. */
+    val hasStoredKey: Boolean = false,
 )
 
 /** Which local (0-network) confirmation dialog is on screen. */

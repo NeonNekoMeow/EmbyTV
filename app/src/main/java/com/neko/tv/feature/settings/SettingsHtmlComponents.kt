@@ -573,6 +573,37 @@ internal object SettingsHtmlIcons {
     val Check: ImageVector = builder("SettingsHtmlIconCheck").apply {
         strokePath("M4.5 12.5l5 5 10-11", width = 2.6f)
     }.build()
+
+    /** Eye glyph for the API key reveal toggle (emby-input-dialog.html `.eye`). */
+    val Eye: ImageVector = builder("SettingsHtmlIconEye").apply {
+        strokePath(
+            "M2.6 12S6.2 5.4 12 5.4 21.4 12 21.4 12 17.8 18.6 12 18.6 2.6 12 2.6 12z",
+            width = 2f,
+        )
+        strokePath("M12 12m-3.2 0a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0 -6.4 0", width = 2f)
+    }.build()
+
+    /** Slashed eye glyph shown when the API key is revealed. */
+    val EyeOff: ImageVector = builder("SettingsHtmlIconEyeOff").apply {
+        strokePath("M3.4 3.4l17.2 17.2", width = 2f)
+        strokePath(
+            "M9.6 5.8A9.4 9.4 0 0 1 12 5.4c5.8 0 9.4 6.6 9.4 6.6a16.8 16.8 0 0 1-3 3.8M6.4 8.2A16.6 16.6 0 0 0 2.6 12s3.6 6.6 9.4 6.6a9.6 9.6 0 0 0 3.6-.7",
+            width = 2f,
+        )
+        strokePath("M9.8 9.9a3.2 3.2 0 0 0 4.3 4.3", width = 2f)
+    }.build()
+
+    /** Warning circle with stem + dot used by the API key error line. */
+    val Warn: ImageVector = builder("SettingsHtmlIconWarn").apply {
+        strokePath("M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0", width = 2.2f)
+        strokePath("M12 7.6v5.8", width = 2.2f)
+        path(fill = SolidColor(Color.White)) {
+            moveTo(10.9f, 16.6f)
+            arcToRelative(1.1f, 1.1f, 0f, true, false, 2.2f, 0f)
+            arcToRelative(1.1f, 1.1f, 0f, true, false, -2.2f, 0f)
+            close()
+        }
+    }.build()
 }
 
 /**

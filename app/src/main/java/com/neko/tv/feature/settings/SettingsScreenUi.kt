@@ -10,7 +10,9 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +20,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -47,9 +52,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -60,6 +65,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -72,18 +78,22 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -171,7 +181,7 @@ fun SettingsRoute(
         onConfirmSwitchUser = viewModel::confirmSwitchUser,
         onApiKeyDraftChange = viewModel::updateApiKeyDraft,
         onToggleApiKeyVisibility = viewModel::toggleApiKeyVisibility,
-        onClearApiKeyDraft = viewModel::clearApiKeyDraft,
+        onClearApiKey = viewModel::clearStoredApiKeyEditor,
         onDismissApiKeyEditor = viewModel::dismissApiKeyEditor,
         onSaveApiKey = viewModel::saveApiKeyEditor,
         onPostToast = viewModel::postToast,
@@ -233,7 +243,7 @@ fun SettingsScreen(
     onConfirmSwitchUser: () -> Unit,
     onApiKeyDraftChange: (String) -> Unit,
     onToggleApiKeyVisibility: () -> Unit,
-    onClearApiKeyDraft: () -> Unit,
+    onClearApiKey: () -> Unit,
     onDismissApiKeyEditor: () -> Unit,
     onSaveApiKey: () -> Unit,
     onPostToast: (String) -> Unit,
@@ -295,11 +305,39 @@ fun SettingsScreen(
     }
 
     // The settings page always renders on the fixed HTML dark stage, even with the light theme.
+    val apiKeyDialogOpen = uiState.dialog is SettingsDialog.ApiKeyEditor
+    val apiKeyBackdropProgress by animateFloatAsState(
+        targetValue = if (apiKeyDialogOpen) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (LocalTvMotionEnabled.current) 220 else 0,
+            easing = SettingsHtmlEase,
+        ),
+        label = "apiKeyBackdrop",
+    )
     Box(modifier = modifier.fillMaxSize().background(SettingsHtmlColors.STAGE_BG)) {
         SettingsAmbientBackground(section = selectedSection)
+        // API key dialog keeps the HTML layering: the .5 mask sits between the ambient stage and
+        // the main area, while the main area itself blurs (5px) and dims to ~90% behind the sheet.
+        if (apiKeyBackdropProgress > 0f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = apiKeyBackdropProgress }
+                    .background(Color.Black.copy(alpha = 0.5f)),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (apiKeyBackdropProgress > 0f) {
+                        Modifier
+                            .graphicsLayer { alpha = 1f - 0.1f * apiKeyBackdropProgress }
+                            .blur(radius = 2.5.dp * apiKeyBackdropProgress)
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(start = 48.dp, top = 38.dp, end = 48.dp),
         ) {
             val networkOnline = uiState.networkLabel.isNotBlank() && uiState.networkLabel != "none"
@@ -430,9 +468,9 @@ fun SettingsScreen(
                 ?: ApiKeyEditorState(kind = dialog.kind, value = "", visible = false),
             onValueChange = onApiKeyDraftChange,
             onToggleVisibility = onToggleApiKeyVisibility,
-            onClear = onClearApiKeyDraft,
             onDismiss = onDismissApiKeyEditor,
             onSave = onSaveApiKey,
+            onClear = onClearApiKey,
         )
         null -> Unit
     }
@@ -1552,162 +1590,511 @@ private fun LicenseDialog(onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
 }
 
+private fun apiKeyDialogTitleRes(kind: ApiKeyKind): Int = when (kind) {
+    ApiKeyKind.TMDB -> R.string.settings_tmdb_key_title
+    ApiKeyKind.MDBLIST -> R.string.settings_mdblist_key_title
+    ApiKeyKind.OPENSUBTITLES -> R.string.settings_subtitles_key_title
+}
+
+private fun apiKeyDialogHintRes(kind: ApiKeyKind): Int = when (kind) {
+    ApiKeyKind.TMDB -> R.string.settings_api_key_hint_tmdb
+    ApiKeyKind.MDBLIST -> R.string.settings_api_key_hint_mdblist
+    ApiKeyKind.OPENSUBTITLES -> R.string.settings_api_key_hint_opensubtitles
+}
+
+/**
+ * API key input dialog rebuilt from `emby-input-dialog.html` (1920x1080 design px x 0.5 -> dp).
+ *
+ * The dialog window is transparent and only hosts the centered sheet; the dim mask + blurred main
+ * area live in [SettingsScreen] so the HTML layering (mask under main content, sheet on top) is
+ * preserved. Input is a real BasicTextField for remote-app keyboards / paste / IME; D-pad focus
+ * is handled manually from the pure models in `ApiKeyDialogModels.kt`.
+ */
 @Composable
 private fun ApiKeyEditorDialog(
     state: ApiKeyEditorState,
     onValueChange: (String) -> Unit,
     onToggleVisibility: () -> Unit,
-    onClear: () -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
+    onClear: () -> Unit,
 ) {
-    val fieldFocus = remember { FocusRequester() }
+    val kind = state.kind
+    val motion = LocalTvMotionEnabled.current
+    val expectedLength = expectedApiKeyLength(kind)
+    val inputLimit = apiKeyInputLimit(kind)
+    val actions = remember(state.hasStoredKey) { apiKeyDialogActions(state.hasStoredKey) }
     val title = stringResource(
-        when (state.kind) {
-            ApiKeyKind.TMDB -> R.string.settings_tmdb_key_title
-            ApiKeyKind.MDBLIST -> R.string.settings_mdblist_key_title
-            ApiKeyKind.OPENSUBTITLES -> R.string.settings_subtitles_key_title
-        },
+        R.string.settings_api_key_dialog_title,
+        stringResource(apiKeyDialogTitleRes(kind)),
     )
+    val body = stringResource(apiKeyDialogHintRes(kind))
+    val placeholder = stringResource(R.string.settings_api_key_placeholder, expectedLength)
+    val errorText = when (state.error) {
+        ApiKeyValidationError.EMPTY -> stringResource(R.string.settings_api_key_error_empty)
+        ApiKeyValidationError.INVALID_CHARS -> stringResource(R.string.settings_api_key_error_invalid_chars)
+        ApiKeyValidationError.LENGTH -> stringResource(
+            R.string.settings_api_key_error_length,
+            expectedLength,
+            apiKeyDraftCount(state.value),
+        )
+        null -> null
+    }
+    val fieldFocus = remember(kind) { FocusRequester() }
+    val eyeFocus = remember(kind) { FocusRequester() }
+    val actionFocusRequesters = remember(actions) { List(actions.size) { FocusRequester() } }
+    var focus by remember(kind) { mutableStateOf(ApiKeyDialogFocus.FIELD) }
+    var textFieldValue by remember(kind) {
+        val initial = state.value.take(inputLimit)
+        mutableStateOf(TextFieldValue(text = initial, selection = TextRange(initial.length)))
+    }
+    LaunchedEffect(state.value, inputLimit) {
+        val sync = state.value.take(inputLimit)
+        if (sync != textFieldValue.text) {
+            textFieldValue = TextFieldValue(text = sync, selection = TextRange(sync.length))
+        }
+    }
+    LaunchedEffect(actions) {
+        if (focus.row == 1 && focus.col > actions.lastIndex) {
+            focus = focus.copy(col = actions.lastIndex.coerceAtLeast(0))
+        }
+    }
+
+    fun focusTo(target: ApiKeyDialogFocus) {
+        val previous = focus
+        val clamped = if (target.row == 1) {
+            target.copy(col = target.col.coerceIn(0, actions.lastIndex.coerceAtLeast(0)))
+        } else {
+            target
+        }
+        if (clamped != focus) focus = clamped
+        if (clamped == ApiKeyDialogFocus.FIELD && previous != ApiKeyDialogFocus.FIELD) {
+            val end = textFieldValue.text.length
+            textFieldValue = textFieldValue.copy(selection = TextRange(end))
+        }
+    }
+
+    fun activate(action: ApiKeyAction) {
+        when (action) {
+            ApiKeyAction.CANCEL -> onDismiss()
+            ApiKeyAction.SAVE -> onSave()
+            ApiKeyAction.CLEAR -> onClear()
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
-        SettingsDialogScrim {
+        ConfigureSettingsDialogWindow()
+        var appeared by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { appeared = true }
+        val enterProgress by animateFloatAsState(
+            targetValue = if (appeared) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (motion) 240 else 0,
+                easing = SettingsHtmlEase,
+            ),
+            label = "apiKeyDialogEnter",
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    val key = event.key
+                    val down = event.type == KeyEventType.KeyDown
+                    when (key) {
+                        Key.Escape -> {
+                            if (down) onDismiss()
+                            true
+                        }
+                        Key.Backspace, Key.Delete -> {
+                            if (focus == ApiKeyDialogFocus.FIELD) {
+                                false
+                            } else {
+                                if (down) onDismiss()
+                                true
+                            }
+                        }
+                        Key.DirectionUp -> {
+                            if (down) {
+                                focusTo(
+                                    moveApiKeyDialogFocus(
+                                        focus,
+                                        ApiKeyFocusDirection.UP,
+                                        state.hasStoredKey,
+                                    ),
+                                )
+                            }
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            if (down) {
+                                focusTo(
+                                    moveApiKeyDialogFocus(
+                                        focus,
+                                        ApiKeyFocusDirection.DOWN,
+                                        state.hasStoredKey,
+                                    ),
+                                )
+                            }
+                            true
+                        }
+                        Key.DirectionLeft -> {
+                            if (focus == ApiKeyDialogFocus.FIELD) {
+                                val selection = textFieldValue.selection
+                                when (
+                                    apiKeyFieldHorizontalAction(
+                                        ApiKeyFocusDirection.LEFT,
+                                        selection.start,
+                                        selection.end,
+                                        textFieldValue.text.length,
+                                    )
+                                ) {
+                                    ApiKeyFieldHorizontal.CURSOR -> false
+                                    ApiKeyFieldHorizontal.STAY -> true
+                                    ApiKeyFieldHorizontal.MOVE_TO_EYE -> {
+                                        if (down) focusTo(ApiKeyDialogFocus.EYE)
+                                        true
+                                    }
+                                }
+                            } else {
+                                if (down) {
+                                    focusTo(
+                                        moveApiKeyDialogFocus(
+                                            focus,
+                                            ApiKeyFocusDirection.LEFT,
+                                            state.hasStoredKey,
+                                        ),
+                                    )
+                                }
+                                true
+                            }
+                        }
+                        Key.DirectionRight -> {
+                            if (focus == ApiKeyDialogFocus.FIELD) {
+                                val selection = textFieldValue.selection
+                                when (
+                                    apiKeyFieldHorizontalAction(
+                                        ApiKeyFocusDirection.RIGHT,
+                                        selection.start,
+                                        selection.end,
+                                        textFieldValue.text.length,
+                                    )
+                                ) {
+                                    ApiKeyFieldHorizontal.CURSOR -> false
+                                    ApiKeyFieldHorizontal.STAY -> true
+                                    ApiKeyFieldHorizontal.MOVE_TO_EYE -> {
+                                        if (down) focusTo(ApiKeyDialogFocus.EYE)
+                                        true
+                                    }
+                                }
+                            } else {
+                                if (down) {
+                                    focusTo(
+                                        moveApiKeyDialogFocus(
+                                            focus,
+                                            ApiKeyFocusDirection.RIGHT,
+                                            state.hasStoredKey,
+                                        ),
+                                    )
+                                }
+                                true
+                            }
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            if (down) {
+                                when {
+                                    focus.row == 1 -> apiKeyActionAt(
+                                        state.hasStoredKey,
+                                        focus.col,
+                                    )?.let { activate(it) }
+                                    focus.col == 1 -> onToggleVisibility()
+                                    else -> onSave()
+                                }
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            // Tapping outside the sheet closes without saving (like clicking the HTML mask).
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+            )
+            LaunchedEffect(focus, actions) {
+                val requester = when {
+                    focus == ApiKeyDialogFocus.FIELD -> fieldFocus
+                    focus == ApiKeyDialogFocus.EYE -> eyeFocus
+                    focus.row == 1 -> actionFocusRequesters.getOrNull(
+                        focus.col.coerceIn(0, actions.lastIndex.coerceAtLeast(0)),
+                    )
+                    else -> null
+                }
+                if (requester != null) {
+                    var attempts = 0
+                    while (attempts < 10) {
+                        if (tryRequestFocus(requester)) break
+                        androidx.compose.runtime.withFrameNanos { }
+                        attempts++
+                    }
+                }
+            }
             Column(
                 modifier = Modifier
-                    .width(520.dp)
-                    .settingsDialogShell(),
+                    .width(460.dp)
+                    .pointerInput(Unit) { detectTapGestures(onTap = { }) }
+                    .graphicsLayer {
+                        alpha = enterProgress
+                        val scale = 0.96f + 0.04f * enterProgress
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .shadow(elevation = 30.dp, shape = RoundedCornerShape(22.dp), clip = false)
+                    .background(Color(0xDB26262B), RoundedCornerShape(22.dp))
+                    .border(0.5.dp, SettingsHtmlColors.SHEET_LINE, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 28.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                SettingsDialogTitle(text = title, isDanger = false)
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = stringResource(R.string.settings_api_key_privacy_hint),
+                    text = title,
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    text = body,
                     color = SettingsHtmlColors.TEXT_2,
                     fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 19.5.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(14.dp))
-                SettingsKeyField(
-                    value = state.value,
-                    onValueChange = onValueChange,
-                    visible = state.visible,
-                    label = title,
-                    placeholder = stringResource(R.string.settings_api_key_placeholder),
-                    focusRequester = fieldFocus,
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsDialogButton(
-                        text = stringResource(
-                            if (state.visible) R.string.settings_api_key_hide
-                            else R.string.settings_api_key_show,
-                        ),
-                        onClick = onToggleVisibility,
-                        isDanger = false,
-                        modifier = Modifier.weight(1f),
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    ApiKeyInputField(
+                        value = textFieldValue,
+                        onValueChange = { raw ->
+                            val limited = raw.copy(text = raw.text.take(inputLimit))
+                            val text = limited.text
+                            val next = limited.copy(
+                                selection = TextRange(
+                                    limited.selection.start.coerceIn(0, text.length),
+                                    limited.selection.end.coerceIn(0, text.length),
+                                ),
+                            )
+                            val oldText = textFieldValue.text
+                            textFieldValue = next
+                            if (next.text != oldText) onValueChange(next.text)
+                        },
+                        visible = state.visible,
+                        placeholder = placeholder,
+                        hasError = state.error != null,
+                        focused = focus == ApiKeyDialogFocus.FIELD,
+                        focusRequester = fieldFocus,
+                        onImeDone = onSave,
+                        modifier = Modifier
+                            .weight(1f)
+                            .pointerInput(kind) {
+                                detectTapGestures(onTap = { focusTo(ApiKeyDialogFocus.FIELD) })
+                            },
                     )
-                    SettingsDialogButton(
-                        text = stringResource(R.string.settings_api_key_clear),
-                        onClick = onClear,
-                        isDanger = false,
-                        modifier = Modifier.weight(1f),
+                    ApiKeyEyeButton(
+                        visible = state.visible,
+                        focused = focus == ApiKeyDialogFocus.EYE,
+                        focusRequester = eyeFocus,
+                        onClick = {
+                            focusTo(ApiKeyDialogFocus.EYE)
+                            onToggleVisibility()
+                        },
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsDialogButton(
-                        text = stringResource(R.string.action_cancel),
-                        onClick = onDismiss,
-                        isDanger = false,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SettingsDialogButton(
-                        text = stringResource(R.string.settings_api_key_save),
-                        onClick = onSave,
-                        isDanger = false,
-                        modifier = Modifier.weight(1f),
-                    )
+                Spacer(Modifier.height(7.dp))
+                ApiKeyMetaRow(
+                    errorText = errorText,
+                    draft = textFieldValue.text,
+                    expectedLength = expectedLength,
+                    isOver = isApiKeyCountOver(kind, textFieldValue.text),
+                )
+                Spacer(Modifier.height(17.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions.forEachIndexed { index, action ->
+                        val label = when (action) {
+                            ApiKeyAction.CANCEL -> stringResource(R.string.action_cancel)
+                            ApiKeyAction.SAVE -> stringResource(R.string.settings_api_key_save)
+                            ApiKeyAction.CLEAR -> stringResource(R.string.settings_api_key_clear)
+                        }
+                        ApiKeyDialogButton(
+                            label = label,
+                            action = action,
+                            focused = focus == ApiKeyDialogFocus(1, index),
+                            focusRequester = actionFocusRequesters[index],
+                            onClick = {
+                                focusTo(ApiKeyDialogFocus(1, index))
+                                activate(action)
+                            },
+                        )
+                    }
                 }
             }
         }
     }
-    LaunchedEffect(Unit) { tryRequestFocus(fieldFocus) }
 }
 
-/** Page-local TV text field styled with the settings HTML focus tokens (no ripples / blue). */
-@OptIn(ExperimentalComposeUiApi::class)
+/** Focus-ring + white-card chrome shared by the input field, eye button and pill buttons. */
 @Composable
-private fun SettingsKeyField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    visible: Boolean,
-    label: String,
-    placeholder: String,
-    focusRequester: FocusRequester,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val keyboard = LocalSoftwareKeyboardController.current
+private fun Modifier.apiKeyChrome(
+    focused: Boolean,
+    cornerRadius: Dp,
+    focusedScale: Float,
+    focusedElevation: Dp,
+    baseColor: Color,
+    focusedColor: Color,
+    ringColor: Color,
+    insetColor: Color?,
+    insetWidth: Dp,
+): Modifier {
     val motion = LocalTvMotionEnabled.current
-    val background = htmlAnimatedColor(Color(0x14FFFFFF), SettingsHtmlColors.FOCUS_BG, focused)
-    val foreground = htmlAnimatedColor(SettingsHtmlColors.TEXT, SettingsHtmlColors.FOCUS_TEXT, focused)
-    val placeholderColor = htmlAnimatedColor(SettingsHtmlColors.TEXT_3, SettingsHtmlColors.FOCUS_TEXT_2, focused)
-    val borderColor = htmlAnimatedColor(SettingsHtmlColors.SHEET_LINE, Color.Transparent, focused)
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.01f else 1f,
-        animationSpec = tween(if (motion) 200 else 0, easing = SettingsHtmlEase),
-        label = "settingsKeyFieldScale",
+        targetValue = if (focused) focusedScale else 1f,
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = SettingsHtmlEase),
+        label = "apiKeyChromeScale",
     )
-    val textStyle = TextStyle(
-        color = foreground,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        fontFamily = HarmonyOsFontFamily,
+    val bg by animateColorAsState(
+        targetValue = if (focused) focusedColor else baseColor,
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = SettingsHtmlEase),
+        label = "apiKeyChromeBg",
     )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) focusedElevation else 0.dp,
+        animationSpec = if (focused && motion) {
+            tween(durationMillis = 240, easing = SettingsHtmlEase)
+        } else {
+            snap()
+        },
+        label = "apiKeyChromeElev",
+    )
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = SettingsHtmlEase),
+        label = "apiKeyChromeRing",
+    )
+    val density = LocalDensity.current
+    val ringWidthPx = with(density) { 2.dp.toPx() }
+    val radiusPx = with(density) { cornerRadius.toPx() }
+    val shape = RoundedCornerShape(cornerRadius)
+    var result = this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .shadow(
+            elevation = elevation,
+            shape = shape,
+            clip = false,
+            ambientColor = Color.Black,
+            spotColor = Color.Black,
+        )
+        .background(bg, shape)
+    if (insetColor != null && insetWidth > 0.dp) {
+        result = result.border(insetWidth, insetColor, shape)
+    }
+    return result.drawBehind {
+        if (ringAlpha > 0f) {
+            val expand = ringWidthPx / 2f
+            drawRoundRect(
+                color = ringColor.copy(alpha = ringColor.alpha * ringAlpha),
+                topLeft = Offset(-expand, -expand),
+                size = Size(size.width + ringWidthPx, size.height + ringWidthPx),
+                cornerRadius = CornerRadius(radiusPx + expand, radiusPx + expand),
+                style = Stroke(width = ringWidthPx),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApiKeyInputField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    visible: Boolean,
+    placeholder: String,
+    hasError: Boolean,
+    focused: Boolean,
+    focusRequester: FocusRequester,
+    onImeDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val insetColor = when {
+        hasError -> Color(0xCCFF5A52)
+        focused -> null
+        else -> Color(0x1AFFFFFF)
+    }
+    val interaction = remember { MutableInteractionSource() }
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .height(48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .background(background, RoundedCornerShape(12.dp))
-            .border(0.5.dp, borderColor, RoundedCornerShape(12.dp))
-            .focusRequester(focusRequester)
-            .onPreviewKeyEvent { event ->
-                val activate = event.key == Key.DirectionCenter ||
-                    event.key == Key.Enter ||
-                    event.key == Key.NumPadEnter
-                if (!activate) {
-                    false
-                } else if (event.type == KeyEventType.KeyUp) {
-                    keyboard?.show()
-                    true
-                } else {
-                    event.type == KeyEventType.KeyDown
-                }
-            },
+            .apiKeyChrome(
+                focused = focused,
+                cornerRadius = 12.dp,
+                focusedScale = 1.02f,
+                focusedElevation = 20.dp,
+                baseColor = Color(0x14FFFFFF),
+                focusedColor = Color(0x24FFFFFF),
+                ringColor = Color.White,
+                insetColor = insetColor,
+                insetWidth = if (hasError) 1.dp else 0.5.dp,
+            )
+            .focusRequester(focusRequester),
         enabled = true,
-        textStyle = textStyle,
+        textStyle = TextStyle(
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 0.56.sp,
+            lineHeight = 20.sp,
+        ),
         singleLine = true,
+        visualTransformation = if (visible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        cursorBrush = SolidColor(Color.White),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
-        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardActions = KeyboardActions(onDone = { onImeDone() }),
         interactionSource = interaction,
-        cursorBrush = SolidColor(foreground),
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (value.isEmpty()) {
+                if (value.text.isEmpty()) {
                     Text(
                         text = placeholder,
-                        color = placeholderColor,
+                        color = Color(0x4DFFFFFF),
                         fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = HarmonyOsFontFamily,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1716,8 +2103,158 @@ private fun SettingsKeyField(
             }
         },
     )
-    @Suppress("UNUSED_VARIABLE")
-    val unusedLabel = label
+}
+
+@Composable
+private fun ApiKeyEyeButton(
+    visible: Boolean,
+    focused: Boolean,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val iconTint = htmlAnimatedColor(Color(0xB8FFFFFF), SettingsHtmlColors.FOCUS_TEXT, focused)
+    Row(
+        modifier = modifier
+            .size(48.dp)
+            .apiKeyChrome(
+                focused = focused,
+                cornerRadius = 24.dp,
+                focusedScale = 1.06f,
+                focusedElevation = 20.dp,
+                baseColor = Color(0x1AFFFFFF),
+                focusedColor = SettingsHtmlColors.FOCUS_BG,
+                ringColor = Color(0x6BFFFFFF),
+                insetColor = if (focused) null else Color(0x1AFFFFFF),
+                insetWidth = 0.5.dp,
+            )
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (visible) SettingsHtmlIcons.EyeOff else SettingsHtmlIcons.Eye,
+            contentDescription = stringResource(
+                if (visible) R.string.settings_api_key_mask else R.string.settings_api_key_reveal,
+            ),
+            tint = iconTint,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun ApiKeyMetaRow(
+    errorText: String?,
+    draft: String,
+    expectedLength: Int,
+    isOver: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (errorText != null) {
+                Icon(
+                    imageVector = SettingsHtmlIcons.Warn,
+                    contentDescription = null,
+                    tint = SettingsHtmlColors.RED,
+                    modifier = Modifier.size(11.dp),
+                )
+                Text(
+                    text = errorText,
+                    color = SettingsHtmlColors.RED,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = stringResource(
+                R.string.settings_api_key_count,
+                apiKeyDraftCount(draft),
+                expectedLength,
+            ),
+            color = if (isOver) SettingsHtmlColors.RED else SettingsHtmlColors.TEXT_3,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                fontFamily = HarmonyOsFontFamily,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ApiKeyDialogButton(
+    label: String,
+    action: ApiKeyAction,
+    focused: Boolean,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val isPrimary = action == ApiKeyAction.SAVE
+    val isDanger = action == ApiKeyAction.CLEAR
+    val baseColor = if (isPrimary) Color(0x3DFFFFFF) else Color(0x24FFFFFF)
+    val labelColor = htmlAnimatedColor(
+        base = if (isDanger) SettingsHtmlColors.RED else SettingsHtmlColors.TEXT,
+        focusedColor = if (isDanger) SettingsHtmlColors.RED_ON_FOCUS else SettingsHtmlColors.FOCUS_TEXT,
+        focused = focused,
+    )
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .widthIn(min = 120.dp)
+            .apiKeyChrome(
+                focused = focused,
+                cornerRadius = 21.dp,
+                focusedScale = 1.06f,
+                focusedElevation = 20.dp,
+                baseColor = baseColor,
+                focusedColor = SettingsHtmlColors.FOCUS_BG,
+                ringColor = Color(0x6BFFFFFF),
+                insetColor = if (focused) null else Color(0x1AFFFFFF),
+                insetWidth = 0.5.dp,
+            )
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 22.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
 }
 
 internal val SettingsFullScreenDialogProperties = DialogProperties(
