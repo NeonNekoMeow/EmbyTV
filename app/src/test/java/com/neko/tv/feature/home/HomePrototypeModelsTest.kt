@@ -493,4 +493,32 @@ class HomePrototypeModelsTest {
         repeat(10) { state = moveHomeStatusFocus(state, HomeDirection.RIGHT) }
         assertEquals(HOME_TOP_SETTINGS, state.topIndex)
     }
+
+    @Test
+    fun homeCardImageCandidates_prefersThumb_thenBackdrop_thenPrimaryFallback() {
+        val thumb = HomeItem(
+            id = "m1",
+            name = "A",
+            imageTag = "p1",
+            thumbTag = "t1",
+            backdropTag = "b1",
+        )
+        val thumbUrls = homeCardImageCandidates("https://host", thumb, maxWidth = 720)
+        assertEquals(3, thumbUrls.size)
+        assertTrue(thumbUrls[0].contains("/Images/Thumb?tag=t1&maxWidth=720"))
+        assertTrue(thumbUrls[1].contains("/Images/Primary?tag=p1&maxWidth=720"))
+        assertTrue(thumbUrls[2].contains("/Images/Primary?maxWidth=720"))
+
+        val backdropOnly = HomeItem(id = "m2", name = "B", backdropTag = "b2")
+        val backdropUrls = homeCardImageCandidates("https://host", backdropOnly, maxWidth = 720)
+        assertTrue(backdropUrls[0].contains("/Images/Backdrop/0?tag=b2&maxWidth=720"))
+        assertTrue(backdropUrls[1].endsWith("/Items/m2/Images/Primary?maxWidth=720"))
+
+        val untagged = HomeItem(id = "m3", name = "C")
+        val untaggedUrls = homeCardImageCandidates("https://host", untagged, maxWidth = 720)
+        assertTrue(untaggedUrls[0].endsWith("/Items/m3/Images/Thumb?maxWidth=720"))
+        assertTrue(untaggedUrls[1].endsWith("/Items/m3/Images/Primary?maxWidth=720"))
+
+        assertTrue(homeCardImageCandidates("", thumb).isEmpty())
+    }
 }

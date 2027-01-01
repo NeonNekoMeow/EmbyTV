@@ -36,6 +36,11 @@ class LibraryRepository @Inject constructor(
     private val libraryInvalidationEpoch = AtomicLong(0L)
     private val historyInvalidationEpoch = AtomicLong(0L)
 
+    /** Short-lived suppression for a 404 `Items/Filters` endpoint (server lacks the API). */
+    private data class GenreEndpointFailure(val error: LibraryLoadError, val expiresAtNanos: Long)
+
+    private val genreEndpointFailures = java.util.concurrent.ConcurrentHashMap<String, GenreEndpointFailure>()
+
     /**
      * Recent-played / watch-history page: played movies and episodes sorted by `DatePlayed`
      * descending, cached 30s like library pages. Failures are never cached or auto-retried.
@@ -90,7 +95,9 @@ class LibraryRepository @Inject constructor(
     fun invalidateLibraryCache(userId: String, libraryId: String) {
         libraryInvalidationEpoch.incrementAndGet()
         cache.invalidateByPrefix(LibraryCacheKeys.pagePrefix(userId, libraryId))
-        cache.invalidate(LibraryCacheKeys.genres(userId, libraryId))
+        val genresKey = LibraryCacheKeys.genres(userId, libraryId)
+        cache.invalidate(genresKey)
+        genreEndpointFailures.remove(genresKey)
     }
 
     suspend fun getPage(
@@ -144,6 +151,11 @@ class LibraryRepository @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             return LibraryResult.Success(cached as List<String>)
         }
+        val now = System.nanoTime()
+        genreEndpointFailures[key]?.let { failure ->
+            if (now - failure.expiresAtNanos < 0L) return LibraryResult.Failure(failure.error)
+            genreEndpointFailures.remove(key, failure)
+        }
         val epoch = libraryInvalidationEpoch.get()
         return try {
             val response = limiter.withPermit {
@@ -160,7 +172,17 @@ class LibraryRepository @Inject constructor(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (throwable: Throwable) {
-            LibraryResult.Failure(mapError(throwable))
+            val error = mapError(throwable)
+            // A 404 means this server does not implement the Filters endpoint at all. Remember
+            // that briefly so re-entering the library does not keep firing guaranteed 404s;
+            // transient failures are still never cached.
+            if (throwable is HttpException && throwable.code() == 404) {
+                genreEndpointFailures[key] = GenreEndpointFailure(
+                    error = error,
+                    expiresAtNanos = now + EmbyCacheTtls.LIBRARY_FILTERS_MILLIS * 1_000_000L,
+                )
+            }
+            LibraryResult.Failure(error)
         }
     }
 

@@ -22,7 +22,15 @@ class EmbyNetworkLoggingInterceptor @Inject constructor() : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val method = request.method
-        val safeUrl = LogRedactor.redactUrl(request.url)
+        // Requests without Emby identity headers are third-party fetches (CDN artwork etc.);
+        // log only their host, never paths or query strings.
+        val carriesEmbyIdentity = request.header("Authorization") != null ||
+            request.header("X-Emby-Token") != null
+        val safeUrl = if (carriesEmbyIdentity) {
+            LogRedactor.redactUrl(request.url)
+        } else {
+            LogRedactor.externalUrl(request.url)
+        }
         DiagnosticLog.d(TAG, "--> $method $safeUrl")
 
         val startedAt = System.nanoTime()

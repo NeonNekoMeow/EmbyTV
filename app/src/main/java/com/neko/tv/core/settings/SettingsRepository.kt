@@ -2,6 +2,7 @@ package com.neko.tv.core.settings
 
 import android.content.Context
 import coil3.ImageLoader
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.network.EmbyApi
@@ -203,11 +204,13 @@ class CoilImageCacheCleaner @Inject constructor(
         imageLoader.memoryCache?.clear()
         imageLoader.diskCache?.clear()
         freshnessIndex.clear()
+        EmbyImageFailureCache.clear()
     }
 
     override suspend fun clearDisk() {
         imageLoader.diskCache?.clear()
         freshnessIndex.clear()
+        EmbyImageFailureCache.clear()
     }
 }
 

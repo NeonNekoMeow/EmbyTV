@@ -59,6 +59,16 @@ internal object LogRedactor {
         return "${parsed.scheme}://<redacted-host>$portSuffix"
     }
 
+    /**
+     * Host-only form for third-party requests (for example TMDB / CDN images loaded through the
+     * shared OkHttp client). Never exposes paths or query strings of external services.
+     */
+    fun externalUrl(url: HttpUrl): String {
+        val defaultPort = if (url.scheme == "https") 443 else 80
+        val portSuffix = if (url.port != defaultPort) ":${url.port}" else ""
+        return "${url.scheme}://${url.host}$portSuffix"
+    }
+
     /** Redacts credential-like query parameters from a URL before logging it. */
     fun redactUrl(url: HttpUrl): String {
         val sensitiveNames = url.queryParameterNames.filter { name ->

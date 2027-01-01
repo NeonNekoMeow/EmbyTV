@@ -93,6 +93,7 @@ import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 import kotlinx.coroutines.delay
 
@@ -1558,31 +1559,12 @@ private fun HomeCard(
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
     val palette = remember(item.id) { cardPlaceholderColors(item.id) }
 
-    val imageUrl = remember(serverUrl, item.id, item.thumbTag, item.backdropTag) {
-        if (serverUrl.isBlank()) {
-            null
-        } else {
-            when {
-                !item.thumbTag.isNullOrBlank() -> EmbyImageUrlBuilder.thumb(
-                    serverUrl = serverUrl,
-                    itemId = item.id,
-                    imageTag = item.thumbTag,
-                    maxWidth = 720,
-                )
-                !item.backdropTag.isNullOrBlank() -> EmbyImageUrlBuilder.backdrop(
-                    serverUrl = serverUrl,
-                    itemId = item.id,
-                    imageTag = item.backdropTag,
-                    maxWidth = 720,
-                )
-                else -> EmbyImageUrlBuilder.thumb(
-                    serverUrl = serverUrl,
-                    itemId = item.id,
-                    imageTag = null,
-                    maxWidth = 720,
-                )
-            }
-        }
+    val imageCandidates = remember(serverUrl, item.id, item.imageTag, item.thumbTag, item.backdropTag) {
+        homeCardImageCandidates(serverUrl = serverUrl, item = item, maxWidth = 720)
+    }
+    var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+    val imageUrl = imageCandidates.firstOrNull { candidate ->
+        candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
     }
 
     val badgeText = remainingMinutes(item)?.let {
@@ -1615,6 +1597,10 @@ private fun HomeCard(
                 model = imageUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onError = {
+                    EmbyImageFailureCache.markFailed(imageUrl)
+                    failedImageUrls = failedImageUrls + imageUrl
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
