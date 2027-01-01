@@ -392,8 +392,13 @@ private fun DetailStage(
     val infoEpisode = episodesUi.getOrNull(infoEpisodeIndex.coerceIn(0, (episodesUi.size - 1).coerceAtLeast(0)))
     val playEpisode = episodesUi.firstOrNull { it.id == playEpisodeId }
         ?: episodesUi.getOrNull(defaultEpisodeIndex(episodesUi))
-    val infoMediaGroups = remember(selectedVersion, infoEpisode?.sizeBytes, isSeries) {
-        buildMediaGroups(selectedVersion, infoEpisode?.sizeBytes, isSeries)
+    val infoMediaSource = if (isSeries) {
+        infoEpisode?.mediaSource ?: selectedVersion
+    } else {
+        selectedVersion
+    }
+    val infoMediaGroups = remember(infoMediaSource, infoEpisode?.sizeBytes, isSeries) {
+        buildMediaGroups(infoMediaSource, infoEpisode?.sizeBytes, isSeries)
     }
 
     val creditDirector = stringResource(R.string.detail_credits_director)

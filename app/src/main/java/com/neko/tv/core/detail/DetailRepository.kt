@@ -269,15 +269,15 @@ class DetailRepository @Inject constructor(
         )
     }
 
-    private fun MediaSourceDto.toMediaSourceInfo(): MediaSourceInfo? {
-        if (id.isBlank()) return null
+    private fun MediaSourceDto.toMediaSourceInfo(fallbackId: String? = null): MediaSourceInfo? {
+        val sourceId = id.takeIf { it.isNotBlank() } ?: fallbackId?.takeIf { it.isNotBlank() } ?: return null
         val videoStream = mediaStreams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
         val audioStream = mediaStreams.firstOrNull {
             it.type.equals("Audio", ignoreCase = true) && it.isDefault
         } ?: mediaStreams.firstOrNull { it.type.equals("Audio", ignoreCase = true) }
         val subtitles = mediaStreams.filter { it.type.equals("Subtitle", ignoreCase = true) }
         return MediaSourceInfo(
-            id = id,
+            id = sourceId,
             name = name?.trim().orEmpty(),
             container = container.takeIf { it.isNotBlank() },
             sizeBytes = size?.coerceAtLeast(0L) ?: 0L,
@@ -332,6 +332,7 @@ class DetailRepository @Inject constructor(
         rememberEpisodeSeries(id, seriesId)
         val data = userData
         val firstSource = mediaSources.firstOrNull()
+        val sourceInfo = firstSource?.toMediaSourceInfo(fallbackId = id)
         return EpisodeInfo(
             id = id,
             name = name,
@@ -347,8 +348,10 @@ class DetailRepository @Inject constructor(
                 playbackPositionTicks = data?.playbackPositionTicks?.coerceAtLeast(0L) ?: 0L,
                 playCount = data?.playCount?.coerceAtLeast(0) ?: 0,
             ),
-            sizeBytes = firstSource?.size?.takeIf { it > 0L },
+            sizeBytes = sourceInfo?.sizeBytes?.takeIf { it > 0L }
+                ?: firstSource?.size?.takeIf { it > 0L },
             mediaSourceId = firstSource?.id?.takeIf { it.isNotBlank() },
+            mediaSource = sourceInfo,
         )
     }
 

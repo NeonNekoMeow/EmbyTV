@@ -648,6 +648,7 @@ data class DetailEpisodeUi(
     val mediaSourceId: String?,
     val userData: DetailUserData,
     val progressFraction: Float,
+    val mediaSource: MediaSourceInfo? = null,
 ) {
     val isPlayed: Boolean get() = userData.played
     val isInProgress: Boolean get() = isEpisodeInProgress(userData, runtimeTicks)
@@ -675,6 +676,7 @@ fun mergeEpisodes(episodes: List<EpisodeInfo>, tmdbEpisodes: Map<Int, TmdbEpisod
             mediaSourceId = episode.mediaSourceId,
             userData = episode.userData,
             progressFraction = progressFraction(episode.userData, runtimeTicks),
+            mediaSource = episode.mediaSource,
         )
     }
 

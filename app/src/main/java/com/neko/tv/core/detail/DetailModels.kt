@@ -155,6 +155,8 @@ data class EpisodeInfo(
     // Appended Emby MediaSources fields for episode size and play target.
     val sizeBytes: Long? = null,
     val mediaSourceId: String? = null,
+    /** Full first MediaSource (video/audio/container/subtitles) used by the series media info panel. */
+    val mediaSource: MediaSourceInfo? = null,
 )
 
 /** One playback chapter mapped from `Item.Chapters`. */

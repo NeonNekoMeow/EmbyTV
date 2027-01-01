@@ -541,6 +541,32 @@ class DetailPrototypeModelsTest {
     }
 
     @Test
+    fun episodeMediaSource_survivesMerge_andDrivesSeriesMediaGroups() {
+        val source = MediaSourceInfo(
+            id = "ep-src-1",
+            container = "mkv",
+            sizeBytes = 774L * 1024L * 1024L,
+            video = VideoSpec(width = 1920, height = 1080, codec = "hevc"),
+            audio = AudioSpec(codec = "eac3", channels = 6),
+            embeddedSubtitleCount = 1,
+        )
+        val episode = episode(1).copy(mediaSource = source)
+        val merged = mergeEpisodes(listOf(episode), emptyMap()).single()
+        assertEquals(source, merged.mediaSource)
+
+        val groups = buildMediaGroups(merged.mediaSource, merged.sizeBytes, isSeries = true)
+        val rows = groups.flatMap { it.rows }.associate { it.label to it.value }
+        assertEquals(SpecValue.Text("1920 × 1080"), rows[SpecLabel.RESOLUTION])
+        assertEquals(SpecValue.Text("HEVC (H.265)"), rows[SpecLabel.VIDEO_CODEC])
+        assertEquals(SpecValue.Text("EAC3"), rows[SpecLabel.AUDIO_CODEC])
+        assertEquals(SpecValue.Text("5.1"), rows[SpecLabel.AUDIO_CHANNELS])
+        assertEquals(SpecValue.Text("774 MB"), rows[SpecLabel.EPISODE_SIZE])
+        assertEquals(SpecValue.Text("MKV"), rows[SpecLabel.CONTAINER])
+        assertEquals(SpecValue.Subtitles(1, 0), rows[SpecLabel.SUBTITLES])
+        assertFalse(rows.containsKey(SpecLabel.SIZE))
+    }
+
+    @Test
     fun formatters_coverUnitsCodecsAndCopyText() {
         assertEquals("54.6 GB", formatFileSize(58_640_000_000L))
         assertEquals("512 MB", formatFileSize(512L * 1024L * 1024L))
