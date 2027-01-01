@@ -20,6 +20,21 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
+        // Real dependency versions exposed to the About page / license sheet (no UI hardcoding).
+        buildConfigField("String", "COMPOSE_BOM_VERSION", "\"${libs.versions.composeBom.get()}\"")
+        buildConfigField("String", "MEDIA3_VERSION", "\"${libs.versions.media3.get()}\"")
+        buildConfigField("String", "MPV_LIB_VERSION", "\"${libs.versions.mpvLib.get()}\"")
+        buildConfigField("String", "COIL_VERSION", "\"${libs.versions.coil.get()}\"")
+        buildConfigField("String", "OKHTTP_VERSION", "\"${libs.versions.okhttp.get()}\"")
+        buildConfigField("String", "RETROFIT_VERSION", "\"${libs.versions.retrofit.get()}\"")
+        buildConfigField("String", "HILT_VERSION", "\"${libs.versions.hilt.get()}\"")
+        buildConfigField(
+            "String",
+            "KOTLINX_SERIALIZATION_VERSION",
+            "\"${libs.versions.kotlinxSerializationJson.get()}\"",
+        )
+        buildConfigField("String", "DATASTORE_VERSION", "\"${libs.versions.datastore.get()}\"")
+
         // TMDB API key is never hardcoded or committed. Configure via a Gradle property /
         // environment variable (TMDB_API_KEY) or the runtime DataStore override; blank means
         // TMDB metadata is silently skipped and the detail page falls back to Emby fields.

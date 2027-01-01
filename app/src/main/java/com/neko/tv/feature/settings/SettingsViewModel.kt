@@ -33,6 +33,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -75,6 +76,7 @@ class SettingsViewModel @Inject constructor(
     private val tmdbDataSource: TmdbDataSource = NoOpTmdbDataSource,
     private val mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
     private val subtitleKeyProvider: SubtitleApiKeyProvider = EmptySubtitleApiKeyProvider,
+    private val aboutDeviceInfoProvider: AboutDeviceInfoProvider = AboutDeviceInfoProvider.EMPTY,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -119,7 +121,45 @@ class SettingsViewModel @Inject constructor(
         loadSystemInfoIfNeeded()
         observeSearchHistory(session?.userId.orEmpty())
         refreshNetworkInfo()
+        refreshAboutDeviceInfo()
         viewModelScope.launch { refreshApiKeyStatus() }
+    }
+
+    /** Local-only device facts for the About page; never issues HTTP. */
+    private fun refreshAboutDeviceInfo() {
+        viewModelScope.launch {
+            val info = withContext(ioDispatcher) {
+                runCatching { aboutDeviceInfoProvider.load() }.getOrDefault(AboutDeviceInfo())
+            }
+            _uiState.update { it.copy(aboutDeviceInfo = info) }
+        }
+    }
+
+    /**
+     * About-page update check: honest local busy state only. No online update source exists, so
+     * the result toast states the current version and never claims "already up to date".
+     */
+    fun startAboutUpdateCheck() {
+        if (_uiState.value.aboutUpdateChecking) return
+        _uiState.update { it.copy(aboutUpdateChecking = true) }
+        viewModelScope.launch {
+            delay(ABOUT_UPDATE_CHECK_MILLIS)
+            val message = textProvider.aboutUpdateUnavailable(BuildConfig.VERSION_NAME)
+            _uiState.update {
+                it.copy(
+                    aboutUpdateChecking = false,
+                    toast = SettingsToast(incrementToastId(), message),
+                )
+            }
+        }
+    }
+
+    /** Shows a page-local toast with a stable incrementing id (copy / license pick feedback). */
+    fun postToast(text: String) {
+        if (text.isBlank()) return
+        _uiState.update {
+            it.copy(toast = SettingsToast(incrementToastId(), text))
+        }
     }
 
     private suspend fun refreshApiKeyStatus() {
@@ -732,6 +772,7 @@ class SettingsViewModel @Inject constructor(
     companion object {
         const val CLEAR_CACHE_COOLDOWN_MILLIS: Long = 3_000L
         const val CONNECTION_TEST_COOLDOWN_MILLIS: Long = 2_000L
+        const val ABOUT_UPDATE_CHECK_MILLIS: Long = 1_200L
         const val MAX_API_KEY_INPUT_LENGTH: Int = 512
         private const val TAG: String = "Settings"
     }

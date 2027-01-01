@@ -138,6 +138,7 @@ class SettingsTest {
         mdblistKeyProvider: MdblistApiKeyProvider = EmptyMdblistApiKeyProvider,
         tmdbDataSource: TmdbDataSource = NoOpTmdbDataSource,
         mdblistDataSource: MdblistDataSource = NoOpMdblistDataSource,
+        aboutDeviceInfoProvider: AboutDeviceInfoProvider = AboutDeviceInfoProvider.EMPTY,
     ): SettingsViewModel = SettingsViewModel(
         settingsStore = settingsStore,
         settingsRepository = settingsRepository,
@@ -151,6 +152,7 @@ class SettingsTest {
         mdblistKeyProvider = mdblistKeyProvider,
         tmdbDataSource = tmdbDataSource,
         mdblistDataSource = mdblistDataSource,
+        aboutDeviceInfoProvider = aboutDeviceInfoProvider,
     )
 
     private class FakeKeyProvider(
@@ -337,6 +339,69 @@ class SettingsTest {
         assertEquals(SettingsDialog.Licenses, viewModel.uiState.value.dialog)
         viewModel.dismissLicenses()
         assertNull(viewModel.uiState.value.dialog)
+    }
+
+    @Test
+    fun aboutUpdateCheck_isHonestAndGuardsReentry() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.start()
+        withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingSystemInfo } }
+        viewModel.startAboutUpdateCheck()
+        assertTrue(viewModel.uiState.value.aboutUpdateChecking)
+        // A second press while checking is ignored (busy state remains until the single delay).
+        viewModel.startAboutUpdateCheck()
+        assertTrue(viewModel.uiState.value.aboutUpdateChecking)
+        val finished = withTimeout(5_000L) {
+            viewModel.uiState.first { !it.aboutUpdateChecking && it.toast != null }
+        }
+        val toast = finished.toast!!.text
+        assertTrue(toast.contains("0.1.0"))
+        assertFalse(toast.contains("已是最新版本"))
+        assertFalse(toast.contains("up to date", ignoreCase = true))
+        assertFalse(toast.contains("最新"))
+        // Existing legacy dialog state stays untouched by the About page action.
+        assertNull(finished.dialog)
+    }
+
+    @Test
+    fun postToast_incrementsStableId() = runBlocking {
+        val viewModel = newViewModel()
+        viewModel.postToast("first")
+        val first = viewModel.uiState.value.toast!!
+        viewModel.postToast("second")
+        val second = viewModel.uiState.value.toast!!
+        assertEquals("first", first.text)
+        assertEquals("second", second.text)
+        assertTrue(second.id > first.id)
+        viewModel.postToast("   ")
+        assertEquals("second", viewModel.uiState.value.toast?.text)
+    }
+
+    @Test
+    fun aboutDeviceInfo_loadsLocallyOnStart_withoutExtraHttp() = runBlocking {
+        val provider = object : AboutDeviceInfoProvider {
+            var calls = 0
+            override fun load(): AboutDeviceInfo {
+                calls++
+                return AboutDeviceInfo(
+                    buildDate = "2026-12-20",
+                    displayResolution = "1920 × 1080",
+                    displayRefreshRate = "60 Hz",
+                    availableStorageBytes = 20_000_000_000L,
+                )
+            }
+        }
+        val viewModel = newViewModel(aboutDeviceInfoProvider = provider)
+        val baseline = dispatcher.requests.size
+        viewModel.start()
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.aboutDeviceInfo.buildDate == "2026-12-20" }
+        }
+        withTimeout(5_000L) { viewModel.uiState.first { !it.isLoadingSystemInfo } }
+        assertEquals(1, provider.calls)
+        assertEquals("1920 × 1080", viewModel.uiState.value.aboutDeviceInfo.displayResolution)
+        // start() keeps its existing network footprint (only System/Info, cached elsewhere).
+        assertEquals(baseline + 1, dispatcher.requests.size)
     }
 
     @Test

@@ -26,6 +26,7 @@ interface SettingsTextProvider {
     fun imageCacheCleared(): String
     fun apiKeySaved(name: String): String
     fun apiKeyCleared(name: String): String
+    fun aboutUpdateUnavailable(appVersion: String): String
 
     companion object {
         val DEFAULT: SettingsTextProvider = object : SettingsTextProvider {
@@ -43,6 +44,8 @@ interface SettingsTextProvider {
             override fun apiKeySaved(name: String) =
                 "$name API key saved (stored on this device only; used for detail metadata and ratings)"
             override fun apiKeyCleared(name: String) = "$name API key cleared"
+            override fun aboutUpdateUnavailable(appVersion: String) =
+                "Current version $appVersion; no online update source configured"
         }
     }
 }
@@ -76,6 +79,9 @@ class AndroidSettingsTextProvider(
 
     override fun apiKeyCleared(name: String): String =
         context.getString(R.string.settings_toast_api_key_cleared, name)
+
+    override fun aboutUpdateUnavailable(appVersion: String): String =
+        context.getString(R.string.about_update_unavailable, appVersion)
 }
 
 @Module

@@ -37,7 +37,7 @@ internal fun rememberSettingsGroups(
     SettingsSectionId.INTERFACE -> rememberInterfaceGroups(settings)
     SettingsSectionId.NETWORK -> rememberNetworkGroups(uiState)
     SettingsSectionId.ACCOUNT -> rememberAccountGroups(uiState)
-    SettingsSectionId.ABOUT -> rememberAboutGroups(uiState, settings)
+    SettingsSectionId.ABOUT -> emptyList()
 }
 
 @Composable
@@ -773,75 +773,6 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                     SettingsRow.Action(
                         key = "account/switch_user",
                         titleRes = R.string.settings_switch_user_title,
-                    ),
-                ),
-            ),
-        )
-    }
-}
-
-@Composable
-private fun rememberAboutGroups(
-    uiState: SettingsUiState,
-    @Suppress("UNUSED_PARAMETER") settings: AppSettings,
-): List<SettingsGroup> {
-    val kernelDisplay = stringResource(R.string.settings_about_kernel_value)
-    val deviceDisplay = stringResource(
-        R.string.settings_about_device_value,
-        android.os.Build.MODEL,
-        android.os.Build.VERSION.RELEASE,
-        android.os.Build.VERSION.SDK_INT,
-    )
-    return remember(uiState.appVersion, uiState.deviceId, uiState.serverUrl, uiState.systemInfo,
-        kernelDisplay, deviceDisplay,
-    ) {
-        listOf(
-            SettingsGroup(
-                titleRes = R.string.settings_group_about_app,
-                rows = listOf(
-                    SettingsRow.Info(
-                        key = "about/version",
-                        titleRes = R.string.settings_version_title,
-                        displayValue = uiState.appVersion,
-                    ),
-                    SettingsRow.Info(
-                        key = "about/kernel",
-                        titleRes = R.string.settings_kernel_about_title,
-                        displayValue = kernelDisplay,
-                    ),
-                    SettingsRow.Info(
-                        key = "about/device",
-                        titleRes = R.string.settings_device_title,
-                        displayValue = deviceDisplay,
-                    ),
-                    SettingsRow.Info(
-                        key = "about/server",
-                        titleRes = R.string.settings_server_title,
-                        displayValue = uiState.systemInfo?.serverName?.ifBlank { uiState.serverUrl }
-                            ?: uiState.serverUrl,
-                    ),
-                    SettingsRow.Info(
-                        key = "about/server_version",
-                        titleRes = R.string.settings_server_version_title,
-                        displayValue = uiState.systemInfo?.version ?: "",
-                    ),
-                    SettingsRow.Info(
-                        key = "about/device_id",
-                        titleRes = R.string.settings_device_id_title,
-                        displayValue = uiState.deviceId,
-                    ),
-                ),
-            ),
-            SettingsGroup(
-                titleRes = R.string.settings_group_about_actions,
-                rows = listOf(
-                    SettingsRow.Action(
-                        key = "about/check_update",
-                        titleRes = R.string.settings_check_update_title,
-                    ),
-                    SettingsRow.Action(
-                        key = "about/licenses",
-                        titleRes = R.string.settings_licenses_action_title,
                     ),
                     SettingsRow.Action(
                         key = "about/export_logs",

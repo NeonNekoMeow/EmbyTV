@@ -173,6 +173,8 @@ fun SettingsRoute(
         onClearApiKeyDraft = viewModel::clearApiKeyDraft,
         onDismissApiKeyEditor = viewModel::dismissApiKeyEditor,
         onSaveApiKey = viewModel::saveApiKeyEditor,
+        onStartAboutUpdateCheck = viewModel::startAboutUpdateCheck,
+        onPostToast = viewModel::postToast,
         modifier = modifier,
     )
 }
@@ -234,9 +236,13 @@ fun SettingsScreen(
     onClearApiKeyDraft: () -> Unit,
     onDismissApiKeyEditor: () -> Unit,
     onSaveApiKey: () -> Unit,
+    onStartAboutUpdateCheck: () -> Unit,
+    onPostToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedSection by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
+    var aboutOpen by remember { mutableStateOf(false) }
+    var sectionBeforeAbout by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
     var sheet by remember { mutableStateOf<SheetState?>(null) }
     // Remembers the last-focused row per section so RIGHT from the sidebar restores it.
     val lastRowKeyBySection = remember { mutableMapOf<SettingsSectionId, String>() }
@@ -265,7 +271,28 @@ fun SettingsScreen(
         lastOpenDialog = uiState.dialog
     }
 
+    if (aboutOpen) {
+        AboutScreen(
+            uiState = uiState,
+            settings = settings,
+            onBack = {
+                aboutOpen = false
+                selectedSection = sectionBeforeAbout
+                focusReturnTick++
+            },
+            onRowAction = onRowAction,
+            onDismissLicenses = onDismissLicenses,
+            onStartUpdateCheck = onStartAboutUpdateCheck,
+            onPostToast = onPostToast,
+            modifier = modifier,
+        )
+        return
+    }
+
     // BACK priority: close sheet -> right column back to sidebar -> leave page.
+    BackHandler(enabled = uiState.showLogoutConfirm) {
+        if (!uiState.isLoggingOut) onDismissLogout()
+    }
     BackHandler(enabled = sheet != null) { sheet = null }
     BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog != null) {
         when (uiState.dialog) {
@@ -303,10 +330,17 @@ fun SettingsScreen(
                 focusRequester = sidebarFocus,
                 focusReturnTick = focusReturnTick,
                 onSelect = { section ->
-                    selectedSection = section
-                    focusReturnTick++
-                    if (section == SettingsSectionId.ACCOUNT) {
-                        onRowAction("account/load_user")
+                    if (section == SettingsSectionId.ABOUT) {
+                        if (!aboutOpen) {
+                            sectionBeforeAbout = selectedSection
+                            aboutOpen = true
+                        }
+                    } else {
+                        selectedSection = section
+                        focusReturnTick++
+                        if (section == SettingsSectionId.ACCOUNT) {
+                            onRowAction("account/load_user")
+                        }
                     }
                 },
                 onRight = {
@@ -365,6 +399,18 @@ fun SettingsScreen(
                 onSelectOption(state.rowKey, optionValue)
                 sheet = null
             },
+        )
+    }
+
+    if (uiState.showLogoutConfirm) {
+        ConfirmDialog(
+            titleRes = R.string.settings_logout_confirm_title,
+            bodyRes = R.string.settings_logout_confirm_message,
+            confirmRes = R.string.settings_logout_confirm_ok,
+            isDanger = true,
+            inProgress = uiState.isLoggingOut,
+            onDismiss = onDismissLogout,
+            onConfirm = onConfirmLogout,
         )
     }
 
@@ -1700,7 +1746,7 @@ private fun SettingsKeyField(
     val unusedLabel = label
 }
 
-private val SettingsFullScreenDialogProperties = DialogProperties(
+internal val SettingsFullScreenDialogProperties = DialogProperties(
     usePlatformDefaultWidth = false,
     decorFitsSystemWindows = false,
 )
@@ -1711,7 +1757,7 @@ private val SettingsFullScreenDialogProperties = DialogProperties(
  * dialog leaves no residual window chrome/rectangle. Configured once per dialog window.
  */
 @Composable
-private fun ConfigureSettingsDialogWindow() {
+internal fun ConfigureSettingsDialogWindow() {
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
     DisposableEffect(dialogWindow) {
         if (dialogWindow != null) {
@@ -1818,7 +1864,7 @@ private fun SettingsDialogButton(
  * toasts so the exit fade does not flash an empty pill.
  */
 @Composable
-private fun SettingsToastPill(toast: SettingsToast?, modifier: Modifier = Modifier) {
+internal fun SettingsToastPill(toast: SettingsToast?, modifier: Modifier = Modifier) {
     var lastToastText by remember { mutableStateOf("") }
     LaunchedEffect(toast?.text) {
         if (!toast?.text.isNullOrBlank()) lastToastText = toast!!.text

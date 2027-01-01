@@ -83,4 +83,7 @@ data class SettingsUiState(
     val mdblistKeyConfigured: Boolean = false,
     val subtitleKeyConfigured: Boolean = false,
     val apiKeyEditor: ApiKeyEditorState? = null,
+    // --- About page (local device facts + honest update-check busy state) ---
+    val aboutDeviceInfo: AboutDeviceInfo = AboutDeviceInfo(),
+    val aboutUpdateChecking: Boolean = false,
 )
