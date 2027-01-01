@@ -59,9 +59,10 @@
 | 播放器倍速画面面板 : 倍速分组 / 画面分组 | 纯文本 | Phosphor Bold `Gauge` / `FrameCorners` |
 | 播放器轨道/选集/章节列表 : 当前选中标记 | 文本符 `●` | Phosphor Bold `Check` |
 | 播放器下一集提示 : 立即播放 / 取消 | 纯文本 | Phosphor Bold `SkipForward` / `X` |
+| 播放器底部按钮 : 上一集 / 下一集 | 纯文本 | Phosphor Bold `SkipBack` / `SkipForward` |
 | 播放器错误页 : 重试 / 切换内核播放 / 返回 | 纯文本 | Phosphor Bold `ArrowsClockwise` / `GearSix` / `ArrowLeft` |
 
-说明：当前播放器 UI 没有独立的“停止”“上一集”按钮，因此未新增对应功能控件，也未引入未使用的 Phosphor `Stop`/`SkipBack` 图片资源；`PhosphorBoldIcons` 仅包含实际使用的 16 个 Bold 图标。若后续加入停止/上一集按钮，从同一官方 Phosphor Bold 图标集补充即可。
+说明：播放器底部按钮区已提供“上一集/下一集”按钮，按同一官方 Phosphor Bold 图标集补充了 `SkipBack`；当前没有独立“停止”按钮，因此仍未引入未使用的 `Stop` 资源。
 
 ## 保持不变的原型图标
 

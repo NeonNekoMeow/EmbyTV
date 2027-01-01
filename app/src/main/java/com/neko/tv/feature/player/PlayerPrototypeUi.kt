@@ -380,21 +380,30 @@ internal fun PlayerControlButton(
     metrics: PlayerMetrics,
     icon: ImageVector,
     contentDescription: String,
-    primary: Boolean,
     focusRequester: FocusRequester,
     interactive: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focusedRaw by interaction.collectIsFocusedAsState()
     val focused = focusedRaw && interactive
+    val disabled = !enabled
     val motion = LocalTvMotionEnabled.current
-    val buttonSize = metrics.d(if (primary) 108f else 88f)
-    val iconSize = metrics.d(if (primary) 46f else 36f)
+    val buttonSize = metrics.d(88f)
+    val iconSize = metrics.d(36f)
     val bg = playerAnimatedColor(PlayerProtoColors.Glass, PlayerProtoColors.FocusBg, focused)
-    val tint = playerAnimatedColor(Color.White, PlayerProtoColors.FocusText, focused)
-    val borderColor = playerAnimatedColor(PlayerProtoColors.GlassBorder, Color.Transparent, focused)
+    val tint = playerAnimatedColor(
+        if (disabled) Color(0x61FFFFFF) else Color.White,
+        if (disabled) Color(0x66101014) else PlayerProtoColors.FocusText,
+        focused,
+    )
+    val borderColor = playerAnimatedColor(
+        if (disabled) Color(0x14FFFFFF) else PlayerProtoColors.GlassBorder,
+        Color.Transparent,
+        focused,
+    )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
         animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
@@ -434,7 +443,7 @@ internal fun PlayerControlButton(
                 indication = null,
                 enabled = interactive,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = if (disabled) ({}) else onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -462,6 +471,8 @@ internal fun PlayerHud(
     onBack: () -> Unit,
     onToggleInfo: () -> Unit,
     onTogglePlay: () -> Unit,
+    onPreviousEpisode: () -> Unit,
+    onNextEpisode: () -> Unit,
     onOpenPanel: (PlayerMenu) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -520,6 +531,8 @@ internal fun PlayerHud(
             barFocus = barFocus,
             controlFocusers = controlFocusers,
             onTogglePlay = onTogglePlay,
+            onPreviousEpisode = onPreviousEpisode,
+            onNextEpisode = onNextEpisode,
             onOpenPanel = onOpenPanel,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -661,9 +674,14 @@ private fun PlayerBottomBar(
     barFocus: FocusRequester,
     controlFocusers: List<FocusRequester>,
     onTogglePlay: () -> Unit,
+    onPreviousEpisode: () -> Unit,
+    onNextEpisode: () -> Unit,
     onOpenPanel: (PlayerMenu) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val dockControls = playerDockControls(uiState.isEpisode)
+    val neighbors = episodeNeighborAvailability(uiState.episodes, uiState.currentEpisodeId)
+    val canSwitchEpisode = !uiState.isEpisodeSwitching
     Column(modifier = modifier) {
         PlayerProgressBlock(
             metrics = metrics,
@@ -684,53 +702,70 @@ private fun PlayerBottomBar(
             ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerControlButton(
-                metrics = metrics,
-                icon = if (uiState.isPlaying) PhosphorBoldIcons.Pause else PhosphorBoldIcons.Play,
-                contentDescription = stringResource(
-                    if (uiState.isPlaying) R.string.player_pause else R.string.player_play,
-                ),
-                primary = true,
-                focusRequester = controlFocusers[0],
-                interactive = interactive,
-                onClick = onTogglePlay,
-            )
-            PlayerControlButton(
-                metrics = metrics,
-                icon = PhosphorBoldIcons.Subtitles,
-                contentDescription = stringResource(R.string.player_panel_subtitles_title),
-                primary = false,
-                focusRequester = controlFocusers[1],
-                interactive = interactive,
-                onClick = { onOpenPanel(PlayerMenu.SUBTITLES) },
-            )
-            PlayerControlButton(
-                metrics = metrics,
-                icon = PhosphorBoldIcons.SpeakerHigh,
-                contentDescription = stringResource(R.string.player_panel_audio_title),
-                primary = false,
-                focusRequester = controlFocusers[2],
-                interactive = interactive,
-                onClick = { onOpenPanel(PlayerMenu.AUDIO) },
-            )
-            PlayerControlButton(
-                metrics = metrics,
-                icon = PhosphorBoldIcons.Monitor,
-                contentDescription = stringResource(R.string.player_panel_av_title),
-                primary = false,
-                focusRequester = controlFocusers[3],
-                interactive = interactive,
-                onClick = { onOpenPanel(PlayerMenu.AV) },
-            )
-            PlayerControlButton(
-                metrics = metrics,
-                icon = PhosphorBoldIcons.DotsThree,
-                contentDescription = stringResource(R.string.player_panel_more_title),
-                primary = false,
-                focusRequester = controlFocusers[4],
-                interactive = interactive,
-                onClick = { onOpenPanel(PlayerMenu.MORE) },
-            )
+            dockControls.forEachIndexed { index, control ->
+                when (control) {
+                    PlayerDockControl.PREVIOUS_EPISODE -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = PhosphorBoldIcons.SkipBack,
+                        contentDescription = stringResource(R.string.player_more_prev_episode),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        enabled = neighbors.hasPrevious && canSwitchEpisode,
+                        onClick = onPreviousEpisode,
+                    )
+                    PlayerDockControl.PLAY_PAUSE -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = if (uiState.isPlaying) PhosphorBoldIcons.Pause else PhosphorBoldIcons.Play,
+                        contentDescription = stringResource(
+                            if (uiState.isPlaying) R.string.player_pause else R.string.player_play,
+                        ),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        onClick = onTogglePlay,
+                    )
+                    PlayerDockControl.NEXT_EPISODE -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = PhosphorBoldIcons.SkipForward,
+                        contentDescription = stringResource(R.string.player_more_next_episode),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        enabled = neighbors.hasNext && canSwitchEpisode,
+                        onClick = onNextEpisode,
+                    )
+                    PlayerDockControl.SUBTITLES -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = PhosphorBoldIcons.Subtitles,
+                        contentDescription = stringResource(R.string.player_panel_subtitles_title),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        onClick = { onOpenPanel(PlayerMenu.SUBTITLES) },
+                    )
+                    PlayerDockControl.AUDIO -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = PhosphorBoldIcons.SpeakerHigh,
+                        contentDescription = stringResource(R.string.player_panel_audio_title),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        onClick = { onOpenPanel(PlayerMenu.AUDIO) },
+                    )
+                    PlayerDockControl.AV -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = PhosphorBoldIcons.Monitor,
+                        contentDescription = stringResource(R.string.player_panel_av_title),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        onClick = { onOpenPanel(PlayerMenu.AV) },
+                    )
+                    PlayerDockControl.MORE -> PlayerControlButton(
+                        metrics = metrics,
+                        icon = PhosphorBoldIcons.DotsThree,
+                        contentDescription = stringResource(R.string.player_panel_more_title),
+                        focusRequester = controlFocusers[index],
+                        interactive = interactive,
+                        onClick = { onOpenPanel(PlayerMenu.MORE) },
+                    )
+                }
+            }
         }
     }
 }
@@ -1334,8 +1369,6 @@ private fun PlayerSidePanelContent(
                             PlayerMoreKind.EXIT -> R.string.player_more_exit
                             PlayerMoreKind.VERSIONS -> R.string.player_panel_versions_title
                             PlayerMoreKind.QUALITY -> R.string.player_panel_quality_title
-                            PlayerMoreKind.PREVIOUS_EPISODE -> R.string.player_more_prev_episode
-                            PlayerMoreKind.NEXT_EPISODE -> R.string.player_more_next_episode
                         }
                         val right = when (val right = choice.right) {
                             is PlayerMoreRight.InfoVisible -> context.getString(

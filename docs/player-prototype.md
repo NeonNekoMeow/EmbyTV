@@ -16,7 +16,7 @@
 - 暂停遮罩：`!isPlaying && isReady && !isBuffering && !isPreparing && !isReloadingStream && error == null` 时显示 `rgba(0,0,0,.28)`，0.3s ease。
 - HUD：整层 0.3s 淡入淡出；隐藏时不可聚焦、不参与按键；顶部 360px / 底部 560px scrim。
 - 顶部栏（返回圆形按钮 76px / 标题 46px + 副标题 26px / 真实音轨徽章 / 播放信息圆形按钮 76px）；`unsupportedSubtitleHint`、ASS override 提示保留为标题下小字，全部来自 `strings.xml`（`player_fallback_notice` 已删除）。`unsupportedSubtitleHint` 由纯函数 `SubtitleSupportPolicy.shouldShowUnsupportedAssHint` 判定：仅 Media3 且 plan 的 `subtitleStreams` 存在任意 `ass`/`ssa`（含内嵌与外挂、大小写不敏感）；`player_unsupported_ass_hint` 文案统一为“ass/ssa 字幕”而非仅外挂。`shouldShowAssOverrideHint` 为纯函数：Media3 && `unsupportedSubtitleHint`（plan 含 ass/ssa）&& `AssOverrideMode.fromPreference(assOverride) != NO_OVERRIDE`，不再依赖 `selectedSubtitleTrack.isExternal`；两条提示可同时显示。Media3 的 `onCues` 通过纯 Kotlin `SubtitleCue` 保留原始 `CharSequence`（`Spanned` 样式）与 line/lineType/lineAnchor/position/positionAnchor/size/textSize/textSizeType/windowColor/textAlignment/multiRowAlignment，`PlayerSubtitleOverlay` 用 `Cue.Builder` 逐项还原（Media3 1.8 无独立背景/前景色 getter，颜色由文本 span 携带）；字幕样式/字号/位置/延迟起播取快照初值，播放中由字幕面板实时调整并驱动覆盖层重绘；mpv 由 libass 直绘并实时更新 `sub-*`/`sub-ass-override`。不显示无真实来源的分辨率/HDR/Audio 徽章。
-- 底部栏：`正在播放/已暂停 · <b>当前标题</b>`（`buildAnnotatedString`）、当前/总时长、60px 进度条（轨道 10→14px、knob 26px→1.3× + 18% 光晕）、居中 5 个圆形按钮（播放/暂停主按钮 108px/46px，其余 88px/36px，间距 26px，`zIndex` 聚焦置顶）。图标全部来自本地 `PhosphorBoldIcons`（补充 `CaretLeft`、`Info`、`SpeakerHigh`、`Monitor`、`DotsThree`）。
+- 底部栏：`正在播放/已暂停 · <b>当前标题</b>`（`buildAnnotatedString`）、当前/总时长、60px 进度条（轨道 10→14px、knob 26px→1.3× + 18% 光晕）、居中圆形按钮行（全部统一 88px/36px，间距 26px，`zIndex` 聚焦置顶）：剧集为 上一集 / 播放暂停 / 下一集 / 字幕 / 音轨 / 画面 / 更多（上一集与下一集紧邻播放暂停左右两侧），非剧集为 播放暂停 / 字幕 / 音轨 / 画面 / 更多；无相邻集或切集中时对应按钮置灰但仍可聚焦、不触发切集。图标全部来自本地 `PhosphorBoldIcons`（补充 `CaretLeft`、`Info`、`SpeakerHigh`、`Monitor`、`DotsThree`、`SkipBack`）。
 - 进度气泡：按原型 `.bubble` `top: 76px` 位于进度条与按钮行之间；水平锚点夹在 8%..92%，显示当前时间与 `+N 秒 / −N 秒` 增量（无移动为空）；增量 900ms 后开始 0.25s 淡出，**淡出结束后从布局中移除增量文本及其 14dp 间距**，气泡收缩为仅当前时间宽度（`LocalTvMotionEnabled=false` 时淡出 0ms 并立即移除，不残留空白；淡出期间新 seek 通过 `seekDeltaToken` 取消旧清理并重新显示）；气泡宽度变化后 `onSizeChanged` 更新 `bubbleWidthPx`，`bubbleX` 夹紧定位保持稳定；焦点/左右 seek 防抖与 `PlaybackProtectionTest` 契约保持不变。
 - Toast：顶部居中，`#F0F0F5` 胶囊 + `#101014` 文字，1600ms；播放/暂停、字幕/音轨/倍速/画面比例/缩放、播放版本、内核、选集切换均提示；实时滑块/开关行直接在面板右侧值刷新。
 - 缓冲圈：居中 96px/8px 白色 20% 底环 + 110° 旋转弧（1s linear），淡入 0.2s，无文字，仅 `contentDescription`；显示条件 `isBuffering || isPreparing || isReloadingStream || isTrackSwitching`。
@@ -27,7 +27,7 @@
 
 ## 3. 焦点模型与按键
 
-- `PlayerPrototypeModels.kt` 提供纯函数 `movePlayerFocus` / `movePanelFocusIndex` / `initialPanelFocusIndex`：三区域 `TOP`（返回、信息）、`BAR`（进度条）、`CONTROLS`（5 个圆形按钮）。
+- `PlayerPrototypeModels.kt` 提供纯函数 `movePlayerFocus` / `movePanelFocusIndex` / `initialPanelFocusIndex`：三区域 `TOP`（返回、信息）、`BAR`（进度条）、`CONTROLS`（底部圆形按钮：`playerDockControls(uiState.isEpisode)` 生成 7 个或 5 个，`controlCount` 随槽位数量传入）。
 - HUD 显示后/唤醒后初始焦点 `BAR`；`UP`：CONTROLS→BAR、BAR→TOP(0)、TOP 夹紧；`DOWN`：TOP→BAR、BAR→CONTROLS(0)、CONTROLS 夹紧；`LEFT/RIGHT`：TOP/CONTROLS 夹紧移动，BAR 仅 KeyDown 触发 seek 预览（沿用 500ms 防抖，零 PlaybackInfo）。
 - `OK/Enter`：TOP 返回=退出、信息=切换浮层；BAR=播放/暂停；CONTROLS=对应按钮。
 - `BACK` 优先级：错误页退出 → 轨道下拉弹层关闭（回焦触发器） → 播放信息浮层关闭 → 面板关闭并恢复焦点到触发按钮 → 下一集提示取消 → 焦点回 BAR → 隐藏 HUD → 退出播放。`PlayerActivity.onKeyDown` 在 HUD 隐藏时对方向键/OK 只唤醒并消费按键（不穿透 seek/播放），BACK 直接交给 BackHandler。
@@ -39,10 +39,11 @@
 | 控件 | 映射 |
 |---|---|
 | 主按钮 | `PlayerViewModel.togglePlayPause()` + Toast 继续播放/已暂停 |
+| 上一集 / 下一集按钮（仅剧集，播放暂停两侧） | 按 `episodeNeighborAvailability` 与 `isEpisodeSwitching` 启用/置灰；点击 `selectEpisode` + Toast；无相邻集或切集中不触发 |
 | 字幕按钮 | `PlayerMenu.SUBTITLES`：首行轨道下拉触发器（标题=当前字幕，弹层列出真实 `subtitleTracks`、选中 `selectSubtitleTrack(track)` + Toast“字幕：{name}”，选择后面板保持打开）→ 普通“关闭字幕”行（`selectSubtitleTrack(null)` + Toast）→ 实时调节行：延迟 ±0.1s、字号 ±10%、位置上/下、样式四档、mpv ASS 覆盖、在线搜索字幕，全部本地零网络，保留 ASS 提示 |
 | 音轨按钮 | `PlayerMenu.AUDIO`：首行轨道下拉触发器（标题=当前音轨，弹层列出真实 `audioTracks`，选中 `selectAudioTrack(track)` + Toast“音轨：{name}”，选择后面板保持打开）→ 实时调节行：音量 ±5%、静音、mpv 音频延迟 ±50ms，全部本地零网络 |
 | 画面与倍速 | `PlayerMenu.AV`：10 档真实 `PLAYBACK_SPEEDS`（0.25–4.0）+ 画面比例 `AUTO/16:9/4:3/ORIGINAL` + FIT/ZOOM + 缩放 ±5%，`setPlaybackSpeed` / `setAspect` / `setResizeMode` / `adjustZoomPercent` + Toast；无虚假码率/分辨率档位 |
-| 更多 | `PlayerMenu.MORE`：播放信息（已显示/已隐藏开关浮层）、播放内核（`switchEngine()` + Toast“已切换到 {内核}，正在重新加载”）、播放版本（`availableVersions.size > 1`，当前版本名，进入 `PlayerMenu.VERSIONS`）、画质与解码（进入 `PlayerMenu.QUALITY`）、上一集/下一集（仅 `isEpisode` 且相邻集存在，`selectEpisode` + Toast）、选集（仅 `isEpisode`，当前集右侧值，进入 `PlayerMenu.EPISODES`）、章节（`chapters` 非空，章节数，进入 `PlayerMenu.CHAPTERS`）、退出播放（danger → `onBack`）；不实现睡眠定时 |
+| 更多 | `PlayerMenu.MORE`：播放信息（已显示/已隐藏开关浮层）、播放内核（`switchEngine()` + Toast“已切换到 {内核}，正在重新加载”）、播放版本（`availableVersions.size > 1`，当前版本名，进入 `PlayerMenu.VERSIONS`）、画质与解码（进入 `PlayerMenu.QUALITY`）、选集（仅 `isEpisode`，当前集右侧值，进入 `PlayerMenu.EPISODES`）、章节（`chapters` 非空，章节数，进入 `PlayerMenu.CHAPTERS`）、退出播放（danger → `onBack`）；不实现睡眠定时 |
 | 播放版本 | `PlayerMenu.VERSIONS`：仅列出同一次 `PlaybackInfo` 响应中可本地直放的 `availableSources`（排除纯转码源），选中调用 `selectMediaSource`，当前引擎本地 prepare 新版本（保留位置/播放暂停/音轨字幕选择），0 新增 `PlaybackInfo`/`Playing`/`Stopped`，Toast“已切换到：{name}”或当前版本提示 |
 | 画质与解码 | `PlayerMenu.QUALITY`：硬解/自动/软解、Media3 分辨率上限、缓冲策略、mpv tone mapping/缩放算法、音频声道、直通、夜间压缩；实时属性走 `applyPlaybackConfig`，构造期参数（硬解/缓冲）走同内核本地重建，右侧显示当前值，0 新增 `PlaybackInfo`/`Playing`/`Stopped`，不改写持久化设置 |
 | 播放信息浮层 | 内核、解码方式（`isDirectPlay` true=DirectPlay/false=转码，null 隐藏）、倍速、画面比例（FIT/ZOOM）、音轨（无选中隐藏）、字幕（关闭/名称）、帧率（`videoFrameRate > 0`）、真实分辨率（`videoWidth > 0 && videoHeight > 0`）、视频编码（`videoCodec`）、音频编码（`audioCodec`）、进度/时长（`durationMs > 0`）、渲染表面（surface_view/texture_view）、刷新率模式；解码器名/HDR/码率/丢帧无真实来源直接省略 |
@@ -52,7 +53,7 @@
 - `PlayerMenu` 末尾追加 `SUBTITLES`、`AUDIO`、`AV`、`MORE`、`VERSIONS`、`QUALITY`，保留旧 `TRACKS`/`SPEED_RESIZE`/`EPISODES`/`CHAPTERS` 兼容；`PlaybackController.openMenu(EPISODES)` 仍触发选集加载，`closeMenu`/`nextEpisode` 逻辑不变；Intro 逻辑与相关状态/接口已删除。
 - `PlayerSessionState`/`PlayerUiState` 追加默认字段 `seasonNumber`/`episodeNumber`（由 `PlayerItemContext` 真实派生）用于顶部剧集副标题；以及实时调节字段（`volumePercent/muted/audioDelayMs`、`hwDecPreference/resolutionPreference/bufferStrategyPreference/mpvTonemapPreference/mpvScalePreference/audioChannelsPreference/passthroughEnabled/nightMode`）、`availableVersions/currentMediaSourceId`、真实统计字段 `videoWidth/videoHeight/videoCodec/audioCodec`。
 - 新增文案全部写入 `values/strings.xml`（仅简体中文资源，无多语言切换），键唯一且占位符一致。
-- 单元测试：`PlayerPrototypeModelsTest` 覆盖焦点移动/夹紧、面板选项顺序与当前项、更多面板条件项（版本/画质/上一集下一集）、字幕/音频/缩放实时调节行、播放信息真实字段与省略、倍速/帧率格式化、seek 增量与边界、副标题派生；`PlaybackEnhancementsTest` 覆盖实时本地调节零网络、本地版本切换 0 新增 `PlaybackInfo`/`Playing`、本地画质实时/重建、上一集下一集、DirectPlay 失败无服务端转码；`PlayerAutoHideTest` 继续通过。
+- 单元测试：`PlayerPrototypeModelsTest` 覆盖焦点移动/夹紧、底部按钮槽位顺序（剧集 7 键 / 非剧集 5 键）与相邻集可用性、面板选项顺序与当前项、更多面板条件项（版本/画质）、字幕/音频/缩放实时调节行、播放信息真实字段与省略、倍速/帧率格式化、seek 增量与边界、副标题派生；`PlaybackEnhancementsTest` 覆盖实时本地调节零网络、本地版本切换 0 新增 `PlaybackInfo`/`Playing`、本地画质实时/重建、上一集下一集、DirectPlay 失败无服务端转码；`PlayerAutoHideTest` 继续通过。
 
 ## 6. 与原型/旧实现的差异说明
 

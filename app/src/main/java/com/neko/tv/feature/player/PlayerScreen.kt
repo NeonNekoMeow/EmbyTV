@@ -84,6 +84,7 @@ import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.player.EngineConfigMappers
 import com.neko.tv.core.player.PlaybackController
 import com.neko.tv.core.player.PlayerEngineType
+import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.SubtitleCue
@@ -122,7 +123,7 @@ fun PlayerScreen(
     var focusPos by remember { mutableStateOf(PlayerFocusPosition()) }
     var focusRequestTick by remember { mutableIntStateOf(0) }
     var infoOpen by remember { mutableStateOf(false) }
-    var returnControlIndex by remember { mutableIntStateOf(4) }
+    var returnControlIndex by remember { mutableIntStateOf(-1) }
     var previousMenu by remember { mutableStateOf(PlayerMenu.NONE) }
     var lastMenu by remember { mutableStateOf(PlayerMenu.NONE) }
     var panelFocusKey by remember { mutableStateOf<String?>(null) }
@@ -139,7 +140,8 @@ fun PlayerScreen(
     val topBackFocus = remember { FocusRequester() }
     val topInfoFocus = remember { FocusRequester() }
     val barFocus = remember { FocusRequester() }
-    val controlFocusers = remember { List(5) { FocusRequester() } }
+    val controlFocusers = remember { List(7) { FocusRequester() } }
+    val dockControls = remember(uiState.isEpisode) { playerDockControls(uiState.isEpisode) }
     val scope = rememberCoroutineScope()
     var heldDirection by remember { mutableIntStateOf(0) }
     var holdTriggered by remember { mutableStateOf(false) }
@@ -223,10 +225,9 @@ fun PlayerScreen(
             lastMenu = uiState.openMenu
         } else if (previous != PlayerMenu.NONE) {
             // Closing a panel returns focus to the circular button that opened it.
-            focusPos = PlayerFocusPosition(
-                PlayerFocusArea.CONTROLS,
-                returnControlIndex.coerceIn(0, 4),
-            )
+            val fallbackIndex = dockControls.indexOf(PlayerDockControl.MORE).coerceAtLeast(0)
+            val targetIndex = returnControlIndex.takeIf { it in dockControls.indices } ?: fallbackIndex
+            focusPos = PlayerFocusPosition(PlayerFocusArea.CONTROLS, targetIndex)
             focusRequestTick++
         }
     }
@@ -306,6 +307,22 @@ fun PlayerScreen(
         )
     }
 
+    fun switchEpisodeIfAvailable(episode: PlayerEpisode?, allowed: Boolean) {
+        if (!allowed || episode == null || uiState.isEpisodeSwitching) return
+        viewModel.selectEpisode(episode)
+        showToast(context.getString(R.string.player_toast_episode, episode.name))
+    }
+
+    fun playPreviousEpisodeIfAvailable() {
+        val neighbors = episodeNeighborAvailability(uiState.episodes, uiState.currentEpisodeId)
+        switchEpisodeIfAvailable(previousEpisodeOf(uiState), neighbors.hasPrevious)
+    }
+
+    fun playNextEpisodeIfAvailable() {
+        val neighbors = episodeNeighborAvailability(uiState.episodes, uiState.currentEpisodeId)
+        switchEpisodeIfAvailable(nextEpisodeChoiceOf(uiState), neighbors.hasNext)
+    }
+
     fun performSeek(direction: Int) {
         if (!uiState.seekEnabled) return
         val step = uiState.seekStepMs * direction
@@ -334,12 +351,15 @@ fun PlayerScreen(
     }
 
     fun activateControl(index: Int) {
-        when (index) {
-            0 -> togglePlayWithToast()
-            1 -> openPanel(PlayerMenu.SUBTITLES, 1)
-            2 -> openPanel(PlayerMenu.AUDIO, 2)
-            3 -> openPanel(PlayerMenu.AV, 3)
-            4 -> openPanel(PlayerMenu.MORE, 4)
+        when (dockControls.getOrNull(index)) {
+            PlayerDockControl.PREVIOUS_EPISODE -> playPreviousEpisodeIfAvailable()
+            PlayerDockControl.PLAY_PAUSE -> togglePlayWithToast()
+            PlayerDockControl.NEXT_EPISODE -> playNextEpisodeIfAvailable()
+            PlayerDockControl.SUBTITLES -> openPanel(PlayerMenu.SUBTITLES, index)
+            PlayerDockControl.AUDIO -> openPanel(PlayerMenu.AUDIO, index)
+            PlayerDockControl.AV -> openPanel(PlayerMenu.AV, index)
+            PlayerDockControl.MORE -> openPanel(PlayerMenu.MORE, index)
+            null -> Unit
         }
     }
 
@@ -484,22 +504,6 @@ fun PlayerScreen(
                     }
                     PlayerMoreKind.VERSIONS -> viewModel.openMenu(PlayerMenu.VERSIONS)
                     PlayerMoreKind.QUALITY -> viewModel.openMenu(PlayerMenu.QUALITY)
-                    PlayerMoreKind.PREVIOUS_EPISODE -> {
-                        if (choice.enabled) {
-                            previousEpisodeOf(uiState)?.let { episode ->
-                                viewModel.selectEpisode(episode)
-                                showToast(context.getString(R.string.player_toast_episode, episode.name))
-                            }
-                        }
-                    }
-                    PlayerMoreKind.NEXT_EPISODE -> {
-                        if (choice.enabled) {
-                            nextEpisodeChoiceOf(uiState)?.let { episode ->
-                                viewModel.selectEpisode(episode)
-                                showToast(context.getString(R.string.player_toast_episode, episode.name))
-                            }
-                        }
-                    }
                     PlayerMoreKind.EPISODES -> viewModel.openMenu(PlayerMenu.EPISODES)
                     PlayerMoreKind.CHAPTERS -> viewModel.openMenu(PlayerMenu.CHAPTERS)
                     PlayerMoreKind.EXIT -> onBack()
@@ -721,14 +725,22 @@ fun PlayerScreen(
                     else -> when {
                         code == android.view.KeyEvent.KEYCODE_DPAD_UP -> {
                             if (down) {
-                                focusPos = movePlayerFocus(focusPos, PlayerDirection.UP)
+                                focusPos = movePlayerFocus(
+                                    focusPos,
+                                    PlayerDirection.UP,
+                                    controlCount = dockControls.size,
+                                )
                                 focusRequestTick++
                             }
                             true
                         }
                         code == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                             if (down) {
-                                focusPos = movePlayerFocus(focusPos, PlayerDirection.DOWN)
+                                focusPos = movePlayerFocus(
+                                    focusPos,
+                                    PlayerDirection.DOWN,
+                                    controlCount = dockControls.size,
+                                )
                                 focusRequestTick++
                             }
                             true
@@ -743,6 +755,7 @@ fun PlayerScreen(
                                     focusPos = movePlayerFocus(
                                         focusPos,
                                         if (dir < 0) PlayerDirection.LEFT else PlayerDirection.RIGHT,
+                                        controlCount = dockControls.size,
                                     )
                                     focusRequestTick++
                                 }
@@ -791,7 +804,7 @@ fun PlayerScreen(
                     if (focusPos.index <= 0) topBackFocus else topInfoFocus
                 PlayerFocusArea.BAR -> barFocus
                 PlayerFocusArea.CONTROLS ->
-                    controlFocusers[focusPos.index.coerceIn(0, controlFocusers.lastIndex)]
+                    controlFocusers[focusPos.index.coerceIn(0, dockControls.lastIndex)]
             }
             var attempts = 0
             while (attempts < 10) {
@@ -875,14 +888,17 @@ fun PlayerScreen(
                         onBack = onBack,
                         onToggleInfo = { infoOpen = !infoOpen },
                         onTogglePlay = { togglePlayWithToast() },
+                        onPreviousEpisode = { playPreviousEpisodeIfAvailable() },
+                        onNextEpisode = { playNextEpisodeIfAvailable() },
                         onOpenPanel = { menu ->
-                            val trigger = when (menu) {
-                                PlayerMenu.SUBTITLES -> 1
-                                PlayerMenu.AUDIO -> 2
-                                PlayerMenu.AV -> 3
-                                PlayerMenu.MORE -> 4
-                                else -> 4
+                            val control = when (menu) {
+                                PlayerMenu.SUBTITLES -> PlayerDockControl.SUBTITLES
+                                PlayerMenu.AUDIO -> PlayerDockControl.AUDIO
+                                PlayerMenu.AV -> PlayerDockControl.AV
+                                else -> PlayerDockControl.MORE
                             }
+                            val trigger = dockControls.indexOf(control).takeIf { it >= 0 }
+                                ?: dockControls.lastIndex
                             openPanel(menu, trigger)
                         },
                     )

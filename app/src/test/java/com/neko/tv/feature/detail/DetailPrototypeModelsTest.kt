@@ -850,7 +850,10 @@ class DetailPrototypeModelsTest {
             hasRecommendations = true,
             hasInfo = true,
         )
-        val counts = mapOf(DetailFocusArea.RECOMMENDATIONS to 3)
+        val counts = mapOf(
+            DetailFocusArea.CAST to 3,
+            DetailFocusArea.RECOMMENDATIONS to 3,
+        )
         assertEquals(
             DetailFocusPosition(DetailFocusArea.RECOMMENDATIONS, 2),
             moveDetailFocus(

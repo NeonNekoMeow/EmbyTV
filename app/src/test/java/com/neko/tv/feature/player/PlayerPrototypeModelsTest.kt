@@ -129,21 +129,57 @@ class PlayerPrototypeModelsTest {
             episodes = episodes,
             currentEpisodeId = "e1",
         )
-        val firstMore = buildMoreChoices(first)
-        val prev = firstMore.first { it.kind == PlayerMoreKind.PREVIOUS_EPISODE }
-        val next = firstMore.first { it.kind == PlayerMoreKind.NEXT_EPISODE }
-        assertFalse(prev.enabled)
-        assertTrue(next.enabled)
+        assertEquals(PlayerEpisode("e2", "Two"), nextEpisodeChoiceOf(first))
+        assertNull(previousEpisodeOf(first))
 
-        val lastMore = buildMoreChoices(first.copy(currentEpisodeId = "e3"))
-        assertTrue(lastMore.first { it.kind == PlayerMoreKind.PREVIOUS_EPISODE }.enabled)
-        assertFalse(lastMore.first { it.kind == PlayerMoreKind.NEXT_EPISODE }.enabled)
+        val last = first.copy(currentEpisodeId = "e3")
+        assertEquals(PlayerEpisode("e2", "Two"), previousEpisodeOf(last))
+        assertNull(nextEpisodeChoiceOf(last))
 
-        val singleMore = buildMoreChoices(
-            first.copy(episodes = single, currentEpisodeId = "only"),
+        val singleState = first.copy(episodes = single, currentEpisodeId = "only")
+        assertNull(previousEpisodeOf(singleState))
+        assertNull(nextEpisodeChoiceOf(singleState))
+    }
+
+    @Test
+    fun dockControls_episodePlacesPrevAndNextAroundPlay_andMovieKeepsFive() {
+        assertEquals(
+            listOf(
+                PlayerDockControl.PREVIOUS_EPISODE,
+                PlayerDockControl.PLAY_PAUSE,
+                PlayerDockControl.NEXT_EPISODE,
+                PlayerDockControl.SUBTITLES,
+                PlayerDockControl.AUDIO,
+                PlayerDockControl.AV,
+                PlayerDockControl.MORE,
+            ),
+            playerDockControls(isEpisode = true),
         )
-        assertFalse(singleMore.first { it.kind == PlayerMoreKind.PREVIOUS_EPISODE }.enabled)
-        assertFalse(singleMore.first { it.kind == PlayerMoreKind.NEXT_EPISODE }.enabled)
+        assertEquals(
+            listOf(
+                PlayerDockControl.PLAY_PAUSE,
+                PlayerDockControl.SUBTITLES,
+                PlayerDockControl.AUDIO,
+                PlayerDockControl.AV,
+                PlayerDockControl.MORE,
+            ),
+            playerDockControls(isEpisode = false),
+        )
+        val controls = PlayerFocusPosition(PlayerFocusArea.CONTROLS, 0)
+        val lastEpisodeControl = movePlayerFocus(
+            PlayerFocusPosition(PlayerFocusArea.CONTROLS, 6),
+            PlayerDirection.RIGHT,
+            controlCount = playerDockControls(isEpisode = true).size,
+        )
+        assertEquals(PlayerFocusPosition(PlayerFocusArea.CONTROLS, 6), lastEpisodeControl)
+        assertEquals(
+            PlayerFocusPosition(PlayerFocusArea.CONTROLS, 1),
+            movePlayerFocus(
+                controls,
+                PlayerDirection.RIGHT,
+                controlCount = playerDockControls(isEpisode = true).size,
+            ),
+        )
     }
 
     @Test
@@ -252,8 +288,6 @@ class PlayerPrototypeModelsTest {
                 PlayerMoreKind.KERNEL,
                 PlayerMoreKind.VERSIONS,
                 PlayerMoreKind.QUALITY,
-                PlayerMoreKind.PREVIOUS_EPISODE,
-                PlayerMoreKind.NEXT_EPISODE,
                 PlayerMoreKind.EPISODES,
                 PlayerMoreKind.CHAPTERS,
                 PlayerMoreKind.EXIT,
@@ -261,10 +295,9 @@ class PlayerPrototypeModelsTest {
             choices.map { it.kind },
         )
         assertEquals(PlayerMoreRight.Version("1080p"), choices[2].right)
-        assertEquals(PlayerMoreRight.CurrentEpisode, choices[6].right)
-        assertEquals(PlayerMoreRight.ChapterCount(2), choices[7].right)
-        assertTrue(choices[4].enabled)
-        assertTrue(choices[5].enabled)
+        assertEquals(PlayerMoreRight.CurrentEpisode, choices[4].right)
+        assertEquals(PlayerMoreRight.ChapterCount(2), choices[5].right)
+        assertTrue(choices.all { it.enabled })
         assertEquals(
             PlayerEpisode("e1", "One", seasonNumber = 1, episodeNumber = 1),
             previousEpisodeOf(rich),

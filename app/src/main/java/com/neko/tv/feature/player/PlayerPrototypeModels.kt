@@ -26,6 +26,41 @@ data class PlayerFocusPosition(
     val index: Int = 0,
 )
 
+/** Circular dock buttons in the player HUD bottom bar, left to right. */
+enum class PlayerDockControl {
+    PREVIOUS_EPISODE,
+    PLAY_PAUSE,
+    NEXT_EPISODE,
+    SUBTITLES,
+    AUDIO,
+    AV,
+    MORE,
+}
+
+/**
+ * Episode playback gets previous/next buttons immediately beside play/pause; all other
+ * content keeps the five original circular buttons.
+ */
+fun playerDockControls(isEpisode: Boolean): List<PlayerDockControl> = if (isEpisode) {
+    listOf(
+        PlayerDockControl.PREVIOUS_EPISODE,
+        PlayerDockControl.PLAY_PAUSE,
+        PlayerDockControl.NEXT_EPISODE,
+        PlayerDockControl.SUBTITLES,
+        PlayerDockControl.AUDIO,
+        PlayerDockControl.AV,
+        PlayerDockControl.MORE,
+    )
+} else {
+    listOf(
+        PlayerDockControl.PLAY_PAUSE,
+        PlayerDockControl.SUBTITLES,
+        PlayerDockControl.AUDIO,
+        PlayerDockControl.AV,
+        PlayerDockControl.MORE,
+    )
+}
+
 /**
  * Pure D-pad focus transition for the prototype HUD:
  * - UP: CONTROLS -> BAR; BAR -> TOP(0); TOP stays.
@@ -415,8 +450,6 @@ enum class PlayerMoreKind {
     EXIT,
     VERSIONS,
     QUALITY,
-    PREVIOUS_EPISODE,
-    NEXT_EPISODE,
 }
 
 sealed interface PlayerMoreRight {
@@ -472,23 +505,6 @@ fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList
         ),
     )
     if (uiState.isEpisode) {
-        val neighbors = episodeNeighborAvailability(uiState.episodes, uiState.currentEpisodeId)
-        add(
-            PlayerMoreChoice(
-                key = "more:prev_episode",
-                kind = PlayerMoreKind.PREVIOUS_EPISODE,
-                right = PlayerMoreRight.None,
-                enabled = neighbors.hasPrevious,
-            ),
-        )
-        add(
-            PlayerMoreChoice(
-                key = "more:next_episode",
-                kind = PlayerMoreKind.NEXT_EPISODE,
-                right = PlayerMoreRight.None,
-                enabled = neighbors.hasNext,
-            ),
-        )
         add(
             PlayerMoreChoice(
                 key = "more:episodes",
