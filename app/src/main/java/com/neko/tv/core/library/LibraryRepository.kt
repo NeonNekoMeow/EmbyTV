@@ -34,6 +34,47 @@ class LibraryRepository @Inject constructor(
 ) {
 
     private val libraryInvalidationEpoch = AtomicLong(0L)
+    private val historyInvalidationEpoch = AtomicLong(0L)
+
+    /**
+     * Recent-played / watch-history page: played movies and episodes sorted by `DatePlayed`
+     * descending, cached 30s like library pages. Failures are never cached or auto-retried.
+     */
+    suspend fun getHistoryPage(
+        userId: String,
+        startIndex: Int,
+        limit: Int = LIBRARY_PAGE_SIZE,
+    ): LibraryResult<LibraryPage> {
+        val key = LibraryCacheKeys.historyPage(userId, startIndex)
+        (cache.get(key) as? LibraryPage)?.let { return LibraryResult.Success(it) }
+        val epoch = historyInvalidationEpoch.get()
+        return try {
+            val response = limiter.withPermit {
+                api.getHistoryItems(userId = userId, startIndex = startIndex, limit = limit)
+            }
+            val page = LibraryPage(
+                items = response.items.mapNotNull { it.toGridItem() }.distinctBy { it.id },
+                totalRecordCount = response.totalRecordCount,
+            )
+            if (epoch == historyInvalidationEpoch.get()) {
+                cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+            }
+            LibraryResult.Success(page)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            LibraryResult.Failure(mapError(throwable))
+        }
+    }
+
+    fun hasCachedHistoryPage(userId: String, startIndex: Int): Boolean =
+        cache.get(LibraryCacheKeys.historyPage(userId, startIndex)) != null
+
+    /** Invalidates every cached history page of one user only (refresh button, manual). */
+    fun invalidateHistoryCache(userId: String) {
+        historyInvalidationEpoch.incrementAndGet()
+        cache.invalidateByPrefix(LibraryCacheKeys.historyPrefix(userId))
+    }
 
     /**
      * Exact invalidation for one library: its paged results across every query scope plus the

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.settings.KernelPreference
 import kotlin.math.roundToInt
 
 /**
@@ -607,6 +608,21 @@ internal object SettingsHtmlIcons {
 }
 
 /**
+ * Rows whose value only takes effect on the mpv engine. On Media3 (and AUTO, which starts on
+ * Media3) they are rendered dimmed and non-focusable with an honest explanation instead of a
+ * switch that silently does nothing. Pure mapping so tests can cover it.
+ */
+internal val MPV_ONLY_SETTING_KEYS: Set<String> = setOf(
+    "video/hdr",
+    "video/tunnel",
+    "video/non_secure",
+    "audio/delay_slider",
+)
+
+internal fun settingsRowEnabled(key: String, kernel: KernelPreference): Boolean =
+    key !in MPV_ONLY_SETTING_KEYS || kernel == KernelPreference.MPV
+
+/**
  * Localized string resource for the monospace parameter chip (HTML `param`/`params`); null
  * hides the chip. Pure mapping so the visual layer never mutates row models.
  */
@@ -615,15 +631,15 @@ internal fun settingsRowParam(key: String, isMpv: Boolean): Int? = when (key) {
     "playback/seek_step" -> R.string.settings_param_seek_step
     "video/hwdec" -> if (isMpv) R.string.settings_param_video_hwdec_mpv else R.string.settings_param_video_hwdec_media3
     "video/buffer" -> if (isMpv) R.string.settings_param_video_buffer_mpv else R.string.settings_param_video_buffer_media3
-    "video/non_secure" -> R.string.settings_param_saved_only_os_limit
-    "video/tunnel" -> R.string.settings_param_saved_only_os_limit
+    "video/non_secure" -> if (isMpv) R.string.settings_param_saved_only_os_limit else R.string.settings_param_mpv_only
+    "video/tunnel" -> if (isMpv) R.string.settings_param_saved_only_os_limit else R.string.settings_param_mpv_only
     "video/motion" -> R.string.settings_param_video_motion
     "video/mpv_vo" -> R.string.settings_param_video_mpv_vo
     "video/mpv_gpu" -> R.string.settings_param_video_mpv_gpu
     "video/mpv_tonemap" -> R.string.settings_param_video_mpv_tonemap
     "video/mpv_scale" -> R.string.settings_param_video_mpv_scale
     "video/surface" -> if (isMpv) R.string.settings_param_video_surface_mpv else R.string.settings_param_video_surface
-    "video/hdr" -> R.string.settings_param_saved_only_os_limit
+    "video/hdr" -> if (isMpv) R.string.settings_param_saved_only_os_limit else R.string.settings_param_mpv_only
     "video/refresh" -> if (isMpv) R.string.settings_param_video_refresh_mpv else R.string.settings_param_video_refresh
     "video/aspect" -> if (isMpv) R.string.settings_param_video_aspect_mpv else R.string.settings_param_video_aspect
     "video/zoom_slider" -> if (isMpv) R.string.settings_param_video_zoom_mpv else R.string.settings_param_video_zoom
@@ -659,9 +675,9 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "video/resolution" -> R.string.settings_hint_resolution
     "video/refresh" -> R.string.settings_hint_refresh
     "video/surface" -> R.string.settings_hint_surface
-    "video/non_secure" -> R.string.settings_hint_non_secure
-    "video/tunnel" -> R.string.settings_hint_tunnel
-    "video/hdr" -> R.string.settings_hint_hdr
+    "video/non_secure" -> if (isMpv) R.string.settings_hint_non_secure else R.string.settings_hint_mpv_only_disabled
+    "video/tunnel" -> if (isMpv) R.string.settings_hint_tunnel else R.string.settings_hint_mpv_only_disabled
+    "video/hdr" -> if (isMpv) R.string.settings_hint_hdr else R.string.settings_hint_mpv_only_disabled
     "video/motion" -> R.string.settings_hint_motion_interp
     "video/mpv_vo" -> R.string.settings_hint_mpv_vo
     "video/mpv_gpu" -> R.string.settings_hint_mpv_gpu
@@ -671,7 +687,7 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "audio/passthrough_mpv" -> R.string.settings_hint_passthrough_mpv
     "audio/offload" -> R.string.settings_hint_offload
     "audio/night" -> if (isMpv) R.string.settings_hint_night_mpv else R.string.settings_hint_night
-    "audio/delay_slider" -> R.string.settings_hint_audio_delay
+    "audio/delay_slider" -> if (isMpv) R.string.settings_hint_audio_delay else R.string.settings_hint_mpv_only_disabled
     "subtitle/lang" -> R.string.settings_hint_sub_lang
     "subtitle/forced" -> R.string.settings_hint_sub_forced
     "subtitle/embedded_first" -> R.string.settings_hint_sub_embedded

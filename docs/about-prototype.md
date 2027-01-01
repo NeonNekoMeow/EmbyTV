@@ -7,8 +7,8 @@
 
 - 关于页已移出设置中心：设置侧栏为 7 分区（播放/视频/音频/字幕/界面/网络/账户），不再包含「关于」；
 - 入口位于首页顶部栏「设置」按钮旁的「关于」按钮，点击经独立 `AppRoutes.ABOUT` 路由进入
-  `AboutRoute` → 全屏 `AboutScreen`（使用 `SettingsViewModel`，`/System/Info` 仍走 120s 缓存）。
-- 关于页自带返回圆钮（TOP 区），BACK/OK 返回首页。
+  `AboutRoute` → 全屏 `AboutScreen`（使用 `SettingsViewModel`，`/System/Info` 仍走 120s 缓存）；入口为顶栏服务器胶囊打开的服务器切换页 `servers` 内的「关于服务器」按钮（返回回到 `servers`）。
+- 关于页自带返回圆钮（TOP 区），BACK/OK 返回上一页（从 `servers` 进入时回到 `servers`）。
 - 布局：`BoxWithConstraints` 按 `min(w/1920, h/1080)` 建立 `AboutMetrics`，固定 1920×1080 舞台：
   - 背景：`#0A0A0E` + 右上暖橙/左侧冷蓝紫双层径向渐变 + 水平/垂直压暗遮罩（无蓝色焦点）。
   - 顶栏：top 56、高 76、左右 96；76px 返回圆钮毛玻璃（聚焦白卡黑字 scale 1.08）+ 64px/700「关于」。

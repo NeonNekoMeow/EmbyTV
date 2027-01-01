@@ -13,8 +13,8 @@
 ## 2. 布局还原
 
 - **顶栏**（top 56、高 72，左右 `safeX`，SpaceBetween）：
-  - 左：服务器胶囊（高 64，圆角 999，padding 14/22，`#52B54B` 40 圆点 + Emby 双菱形 22 + 服务器名 26/600 + 向下箭头 20）。OK 打开 `AboutRoute`（`onOpenAbout`，与首页一致，本应用不能免登录切换服务器）。
-  - 中：页签 首页 / 媒体库 / 搜索 / 最近播放（高 64、padding 0/30、28/600、间距 10）。「媒体库」为当前页：焦点不在顶栏时白底黑字，焦点在顶栏且当前页未聚焦时降为白 16% 底 + 白字；焦点页签白底黑字 1.08 + 4px 白 42% 外环 + 投影。OK：首页回首页（`onOpenHome`）；媒体库 Toast「已在媒体库」；搜索进搜索页；最近播放 Toast「最近播放」。
+  - 左：服务器胶囊（高 64，圆角 999，padding 14/22，`#52B54B` 40 圆点 + Emby 双菱形 22 + 服务器名 26/600 + 向下箭头 20）。OK 打开快速切换已保存服务器页 `servers`（`onOpenServers`，页内可再进关于页）。
+  - 中：页签 首页 / 媒体库 / 搜索 / 最近播放（高 64、padding 0/30、28/600、间距 10）。「媒体库」为当前页：焦点不在顶栏时白底黑字，焦点在顶栏且当前页未聚焦时降为白 16% 底 + 白字；焦点页签白底黑字 1.08 + 4px 白 42% 外环 + 投影。OK：首页回首页（`onOpenHome`）；媒体库 Toast「已在媒体库」；搜索进搜索页；最近播放进入最近播放/观看历史页（`onOpenRecent`）。
   - 右：刷新 / 设置圆形按钮（64，圆角 999，图标 30）。刷新：Toast「刷新媒体库」并调用 `refresh()`（3s 冷却，只失效本库分页前缀 + 类型聚合）；设置：`onSettingsClick()`。
 - **内容列**（left `safeX`、top 152、宽 1728，整体 `translateY(-scrollOffset)` 0.5s）：
   - 标题「媒体库」64/700（行高 64）。
@@ -66,12 +66,12 @@
 - `GridItem` 追加默认字段 `played / communityRating / is4k / isHdr`（Search 调用点不受影响）；`LibrarySort` / `LibraryKind` / `LibraryQuery` / `mediaSourceBadges` / `LibraryCacheKeys.genres` 位于 `core/library/LibraryModels.kt`。
 - `LibraryUiState` 追加 `kind / kindGenre / genre / sort / genres / queryVersion / serverName` 与派生 `query`。
 - `LibraryViewModel`：新增 `selectKind / selectGenre / selectSort`（服务端重新分页）、`refresh()`（3s 冷却 + in-flight 忽略，仅 `invalidateLibraryCache(userId, libraryId)` 清本库分页前缀与类型聚合，`MonotonicClock` 可测）；`LibraryRepository.invalidateLibraryCache` 用 epoch 阻止刷新前发起的在途请求在失效后回写缓存；分页守卫改为单一 `pageJob` 活跃判断 + `loadedIndices` + `loadSeq`。
-- `LibraryRoute` 追加 `onOpenHome / onOpenSettings / onOpenAbout`（NavHost 接线：回首页 `popBackStack(HOME, false)`、设置页、关于页）。
+- `LibraryRoute` 追加 `onOpenHome / onOpenRecent / onOpenSettings / onOpenServers`（NavHost 接线：回首页 `popBackStack(HOME, false)`、最近播放页、设置页、服务器切换页）。
 
 ## 5. 与原型的有意差异
 
 - 类型页签「动画/综艺/纪录片」按真实 Genres 命中显示，未命中隐藏（Emby 无这些 ItemType，不伪造、不展示假空页）。
-- 顶部服务器胶囊打开关于页（与首页一致）；「媒体库」是当前页只 Toast；「最近播放」无对应页面只 Toast；顶栏再按 BACK 回首页（原型只 Toast，因为原型没有上级页面）。
+- 顶部服务器胶囊打开服务器切换页（与首页一致，关于页由该页进入）；「媒体库」是当前页只 Toast；「最近播放」进入真实最近播放页；顶栏再按 BACK 回首页（原型只 Toast，因为原型没有上级页面）。
 - 卡片/列表切换后视图仅影响本地渲染（不重新请求）；类型/排序切换才重新请求服务器。
 - 类型页签与类型下拉同时命中时合并成同一个 `Genres=`（逗号连接），结果以服务器为准。
 - 4K/HDR 为真实 `MediaSources` 派生；评分仅真实 `CommunityRating > 0` 显示；无数据时对应徽标/副行诚实隐藏。

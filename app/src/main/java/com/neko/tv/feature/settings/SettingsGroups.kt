@@ -110,7 +110,7 @@ private fun rememberVideoGroups(settings: AppSettings): List<SettingsGroup> {
     val tonemapDisplay = stringResource(tonemapLabelRes(settings.mpvTonemap))
     val scaleDisplay = stringResource(scaleLabelRes(settings.mpvScaleAlgorithm))
     val zoomDisplay = stringResource(R.string.settings_value_percent, settings.zoomPercent)
-    return remember(settings.hwDec, settings.bufferStrategy, settings.resolution,
+    return remember(settings.kernel, settings.hwDec, settings.bufferStrategy, settings.resolution,
         settings.refreshRateMode, settings.aspect, settings.videoRenderSurface, settings.hdrOutput,
         settings.mpvVideoOutput, settings.mpvGpuApi, settings.mpvTonemap, settings.mpvScaleAlgorithm,
         settings.mpvMotionInterpolation, settings.tunnelEnabled, settings.allowNonSecureDecoder,
@@ -219,16 +219,19 @@ private fun rememberVideoGroups(settings: AppSettings): List<SettingsGroup> {
                         ),
                         selectedValue = settings.hdrOutput.preferenceValue,
                         displayValue = hdrDisplay,
+                        isEnabled = settingsRowEnabled("video/hdr", settings.kernel),
                     ),
                     SettingsRow.Toggle(
                         key = "video/tunnel",
                         titleRes = R.string.settings_tunnel_title,
                         checked = settings.tunnelEnabled,
+                        isEnabled = settingsRowEnabled("video/tunnel", settings.kernel),
                     ),
                     SettingsRow.Toggle(
                         key = "video/non_secure",
                         titleRes = R.string.settings_non_secure_title,
                         checked = settings.allowNonSecureDecoder,
+                        isEnabled = settingsRowEnabled("video/non_secure", settings.kernel),
                     ),
                     SettingsRow.Info(
                         key = "video/mpv_header",
@@ -293,7 +296,7 @@ private fun rememberAudioGroups(settings: AppSettings): List<SettingsGroup> {
     val channelsDisplay = stringResource(channelsLabelRes(settings.audioOutputChannels))
     val volumeDisplay = stringResource(R.string.settings_value_percent, settings.defaultVolumePercent)
     val delayDisplay = stringResource(R.string.settings_value_ms, settings.audioDelayMs)
-    return remember(settings.audioOutputChannels, settings.media3AudioPassthrough,
+    return remember(settings.kernel, settings.audioOutputChannels, settings.media3AudioPassthrough,
         settings.mpvAudioPassthrough, settings.audioOffload, settings.nightMode,
         settings.defaultVolumePercent, settings.audioDelayMs,
         channelsDisplay, volumeDisplay, delayDisplay,
@@ -351,6 +354,7 @@ private fun rememberAudioGroups(settings: AppSettings): List<SettingsGroup> {
                         current = settings.audioDelayMs,
                         displayValue = delayDisplay,
                         step = 50,
+                        isEnabled = settingsRowEnabled("audio/delay_slider", settings.kernel),
                     ),
                     SettingsRow.Toggle(
                         key = "audio/night",

@@ -97,9 +97,9 @@ import com.neko.tv.core.library.LibrarySort
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 import kotlinx.coroutines.delay
 
-private val LibraryEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+internal val LibraryEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
 
-private object LibraryColors {
+internal object LibraryColors {
     val STAGE_BG = Color(0xFF060608)
     val FOCUS_BG = Color(0xFFF5F5F7)
     val FOCUS_TEXT = Color(0xFF101014)
@@ -132,7 +132,7 @@ private val LibraryPlayedFilter = ColorFilter.colorMatrix(
     ColorMatrix().apply { setToSaturation(0.62f) },
 )
 
-private data class LibraryMetrics(val scale: Float) {
+internal data class LibraryMetrics(val scale: Float) {
     fun d(px: Float): Dp = (px * scale).dp
     fun s(px: Float): TextUnit = (px * scale).sp
     val safeX: Dp get() = maxOf(48.dp, d(LIBRARY_SAFE_X))
@@ -177,8 +177,9 @@ fun LibraryRoute(
     onOpenItem: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenHome: () -> Unit,
+    onOpenRecent: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAbout: () -> Unit,
+    onOpenServers: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
@@ -194,8 +195,9 @@ fun LibraryRoute(
         onOpenItem = onOpenItem,
         onOpenSearch = onOpenSearch,
         onOpenHome = onOpenHome,
+        onOpenRecent = onOpenRecent,
         onSettingsClick = onOpenSettings,
-        onAboutClick = onOpenAbout,
+        onServersClick = onOpenServers,
         onRefreshClick = viewModel::refresh,
         onSelectKind = viewModel::selectKind,
         onSelectGenre = viewModel::selectGenre,
@@ -221,8 +223,9 @@ fun LibraryScreen(
     onOpenItem: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenHome: () -> Unit,
+    onOpenRecent: () -> Unit,
     onSettingsClick: () -> Unit,
-    onAboutClick: () -> Unit,
+    onServersClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSelectKind: (LibraryKind) -> Unit,
     onSelectGenre: (String?) -> Unit,
@@ -290,13 +293,12 @@ fun LibraryScreen(
 
     fun activateTop(index: Int) {
         when (libraryTopAction(index)) {
-            LibraryTopAction.SERVER -> onAboutClick()
+            LibraryTopAction.SERVER -> onServersClick()
             LibraryTopAction.TAB_HOME -> onOpenHome()
             LibraryTopAction.TAB_LIBRARY ->
                 postToast(context.getString(R.string.library_toast_already_library))
             LibraryTopAction.TAB_SEARCH -> onOpenSearch()
-            LibraryTopAction.TAB_RECENT ->
-                postToast(context.getString(R.string.library_toast_recent))
+            LibraryTopAction.TAB_RECENT -> onOpenRecent()
             LibraryTopAction.REFRESH -> {
                 postToast(context.getString(R.string.library_toast_refresh))
                 onRefreshClick()
@@ -644,6 +646,7 @@ fun LibraryScreen(
                     focusedIndex = focusedTopIndex,
                     navFocus = focusedTopIndex >= 0,
                     motion = motion,
+                    currentTabElementIndex = LIBRARY_TOP_TAB_LIBRARY,
                     onAction = { index -> activateTop(index) },
                 )
 
@@ -752,16 +755,16 @@ fun LibraryScreen(
     }
 }
 
-private fun tryRequestLibraryFocus(requester: FocusRequester): Boolean =
+internal fun tryRequestLibraryFocus(requester: FocusRequester): Boolean =
     runCatching { requester.requestFocus() }.isSuccess
 
 @Composable
-private fun Modifier.libraryClickable(onClick: () -> Unit): Modifier {
+internal fun Modifier.libraryClickable(onClick: () -> Unit): Modifier {
     val current by rememberUpdatedState(onClick)
     return pointerInput(Unit) { detectTapGestures(onTap = { current() }) }
 }
 
-private fun Modifier.libraryRing(
+internal fun Modifier.libraryRing(
     visible: Boolean,
     cornerRadius: Dp,
     ringWidth: Dp,
@@ -783,7 +786,7 @@ private fun Modifier.libraryRing(
 }
 
 @Composable
-private fun LibraryBackdrop(modifier: Modifier = Modifier) {
+internal fun LibraryBackdrop(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.drawBehind {
             drawRect(LibraryColors.STAGE_BG)
@@ -838,12 +841,13 @@ private fun LibraryBackdrop(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LibraryTopBar(
+internal fun LibraryTopBar(
     metrics: LibraryMetrics,
     serverName: String,
     focusedIndex: Int,
     navFocus: Boolean,
     motion: Boolean,
+    currentTabElementIndex: Int = LIBRARY_TOP_TAB_LIBRARY,
     onAction: (Int) -> Unit,
 ) {
     Row(
@@ -867,17 +871,17 @@ private fun LibraryTopBar(
             horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
         ) {
             val tabs = listOf(
-                Triple(LIBRARY_TOP_TAB_HOME, R.string.library_tab_home, false),
-                Triple(LIBRARY_TOP_TAB_LIBRARY, R.string.library_tab_library, true),
-                Triple(LIBRARY_TOP_TAB_SEARCH, R.string.library_tab_search, false),
-                Triple(LIBRARY_TOP_TAB_RECENT, R.string.library_tab_recent, false),
+                LIBRARY_TOP_TAB_HOME to R.string.library_tab_home,
+                LIBRARY_TOP_TAB_LIBRARY to R.string.library_tab_library,
+                LIBRARY_TOP_TAB_SEARCH to R.string.library_tab_search,
+                LIBRARY_TOP_TAB_RECENT to R.string.library_tab_recent,
             )
-            tabs.forEach { (elementIndex, labelRes, current) ->
+            tabs.forEach { (elementIndex, labelRes) ->
                 LibraryTabChip(
                     metrics = metrics,
                     label = stringResource(labelRes),
                     focused = focusedIndex == elementIndex,
-                    current = current,
+                    current = elementIndex == currentTabElementIndex,
                     navFocus = navFocus,
                     motion = motion,
                     onClick = { onAction(elementIndex) },
@@ -1477,7 +1481,7 @@ private fun LibraryViewButton(
 }
 
 @Composable
-private fun LibraryPosterCard(
+internal fun LibraryPosterCard(
     metrics: LibraryMetrics,
     serverUrl: String,
     item: GridItem,
@@ -2083,17 +2087,24 @@ private fun LibrarySheetOption(
 }
 
 @Composable
-private fun LibraryStatusLayer(
+internal fun LibraryStatusLayer(
     metrics: LibraryMetrics,
     loading: Boolean,
     error: LibraryLoadError?,
     primaryFocused: Boolean,
     motion: Boolean,
     onPrimaryClick: () -> Unit,
+    titleRes: Int = R.string.library_title,
+    emptyRes: Int = R.string.library_empty,
+    errorTitleRes: Int = R.string.library_error_title,
+    refreshActionRes: Int = R.string.library_action_refresh,
+    loadingTextRes: Int = R.string.library_loading,
+    gridTopDesignPx: Float = LIBRARY_CONTENT_TOP + LIBRARY_GRID_TOP,
+    showChipsSkeleton: Boolean = true,
 ) {
     // Page title stays visible in every state.
     Text(
-        text = stringResource(R.string.library_title),
+        text = stringResource(titleRes),
         color = Color.White,
         fontSize = metrics.s(64f),
         fontWeight = FontWeight.Bold,
@@ -2107,7 +2118,13 @@ private fun LibraryStatusLayer(
     )
 
     if (loading) {
-        LibraryLoadingSkeleton(metrics = metrics)
+        LibraryLoadingSkeleton(
+            metrics = metrics,
+            titleRes = titleRes,
+            showChips = showChipsSkeleton,
+            gridTopDesignPx = gridTopDesignPx,
+            loadingTextRes = loadingTextRes,
+        )
         return
     }
 
@@ -2117,13 +2134,13 @@ private fun LibraryStatusLayer(
     } else {
         errorIconFor((error ?: LibraryLoadError.Unknown).name)
     }
-    val title = stringResource(if (isEmpty) R.string.library_empty else R.string.library_error_title)
+    val title = stringResource(if (isEmpty) emptyRes else errorTitleRes)
     val message = if (isEmpty) {
         null
     } else {
         stringResource(libraryErrorTextRes(error ?: LibraryLoadError.Unknown))
     }
-    val actionLabel = stringResource(if (isEmpty) R.string.library_action_refresh else R.string.library_retry)
+    val actionLabel = stringResource(if (isEmpty) refreshActionRes else R.string.library_retry)
     val actionIcon = if (isEmpty) LibraryPrototypeIcons.Refresh else LucideIcons.RotateCcw
 
     Column(
@@ -2220,31 +2237,39 @@ private fun LibraryPrimaryButton(
 }
 
 @Composable
-private fun LibraryLoadingSkeleton(metrics: LibraryMetrics) {
+internal fun LibraryLoadingSkeleton(
+    metrics: LibraryMetrics,
+    titleRes: Int = R.string.library_title,
+    showChips: Boolean = true,
+    gridTopDesignPx: Float = LIBRARY_CONTENT_TOP + LIBRARY_GRID_TOP,
+    loadingTextRes: Int = R.string.library_loading,
+) {
     // Kind chips placeholder + grid skeleton cards (same geometry as the real grid).
-    Row(
-        modifier = Modifier
-            .offset(
-                x = metrics.safeX,
-                y = metrics.d(LIBRARY_CONTENT_TOP + LIBRARY_TITLE_HEIGHT + LIBRARY_CHIPS_GAP),
-            )
-            .height(metrics.d(LIBRARY_CHIPS_HEIGHT)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
-    ) {
-        repeat(4) { index ->
-            Box(
-                modifier = Modifier
-                    .width(metrics.d(if (index == 0) 150f else 170f))
-                    .height(metrics.d(LIBRARY_CHIPS_HEIGHT))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (index == 0) LibraryColors.SKELETON else LibraryColors.PLACEHOLDER),
-            )
+    if (showChips) {
+        Row(
+            modifier = Modifier
+                .offset(
+                    x = metrics.safeX,
+                    y = metrics.d(LIBRARY_CONTENT_TOP + LIBRARY_TITLE_HEIGHT + LIBRARY_CHIPS_GAP),
+                )
+                .height(metrics.d(LIBRARY_CHIPS_HEIGHT)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+        ) {
+            repeat(4) { index ->
+                Box(
+                    modifier = Modifier
+                        .width(metrics.d(if (index == 0) 150f else 170f))
+                        .height(metrics.d(LIBRARY_CHIPS_HEIGHT))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (index == 0) LibraryColors.SKELETON else LibraryColors.PLACEHOLDER),
+                )
+            }
         }
     }
     Box(
         modifier = Modifier
-            .offset(x = metrics.safeX, y = metrics.d(LIBRARY_CONTENT_TOP + LIBRARY_GRID_TOP)),
+            .offset(x = metrics.safeX, y = metrics.d(gridTopDesignPx)),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(metrics.d(LIBRARY_CARD_GAP))) {
             repeat(2) { row ->
@@ -2269,7 +2294,7 @@ private fun LibraryLoadingSkeleton(metrics: LibraryMetrics) {
         }
     }
     Text(
-        text = stringResource(R.string.library_loading),
+        text = stringResource(loadingTextRes),
         color = LibraryColors.TEXT_3,
         fontSize = metrics.s(24f),
         fontWeight = FontWeight.Medium,

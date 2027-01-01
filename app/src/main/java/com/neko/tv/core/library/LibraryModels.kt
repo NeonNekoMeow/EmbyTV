@@ -179,4 +179,10 @@ object LibraryCacheKeys {
     /** One library's genre aggregation (`Items/Filters`). */
     fun genres(userId: String, libraryId: String): String =
         "library:genres:$userId:$libraryId"
+
+    /** Recent-played / watch-history pages (30s TTL). */
+    fun historyPage(userId: String, startIndex: Int): String =
+        "history:page:$userId:$startIndex"
+
+    fun historyPrefix(userId: String): String = "history:page:$userId:"
 }

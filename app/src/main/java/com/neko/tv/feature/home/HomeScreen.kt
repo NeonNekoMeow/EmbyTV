@@ -160,8 +160,9 @@ private val HomeFocusStateSaver = listSaver<HomeFocusState, Int>(
 @Composable
 fun HomeRoute(
     onOpenSettings: () -> Unit,
-    onOpenAbout: () -> Unit,
+    onOpenServers: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenRecent: () -> Unit,
     onOpenLibrary: (String, String?) -> Unit,
     onItemClick: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -187,9 +188,10 @@ fun HomeRoute(
         onRefreshClick = viewModel::refresh,
         onRetryClick = viewModel::retry,
         onOpenSearch = onOpenSearch,
+        onOpenRecent = onOpenRecent,
         onOpenLibrary = onOpenLibrary,
         onSettingsClick = onOpenSettings,
-        onAboutClick = onOpenAbout,
+        onServersClick = onOpenServers,
         onItemClick = onItemClick,
         onPlayItem = onPlayItem,
         onItemFocused = viewModel::onItemFocused,
@@ -213,9 +215,10 @@ fun HomeScreen(
     onRefreshClick: () -> Unit,
     onRetryClick: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenRecent: () -> Unit,
     onOpenLibrary: (String, String?) -> Unit,
     onSettingsClick: () -> Unit,
-    onAboutClick: () -> Unit,
+    onServersClick: () -> Unit,
     onItemClick: (String) -> Unit,
     onPlayItem: (String) -> Unit = onItemClick,
     onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
@@ -352,7 +355,7 @@ fun HomeScreen(
 
     fun activateTop(index: Int) {
         when (homeTopAction(index)) {
-            HomeTopAction.SERVER -> onAboutClick()
+            HomeTopAction.SERVER -> onServersClick()
             HomeTopAction.TAB_HOME -> postToast(context.getString(R.string.home_title))
             HomeTopAction.TAB_LIBRARY -> {
                 val first = uiState.libraries.firstOrNull()
@@ -363,7 +366,7 @@ fun HomeScreen(
                 }
             }
             HomeTopAction.TAB_SEARCH -> onOpenSearch()
-            HomeTopAction.TAB_RECENT -> postToast(context.getString(R.string.home_toast_recent))
+            HomeTopAction.TAB_RECENT -> onOpenRecent()
             HomeTopAction.REFRESH -> {
                 postToast(context.getString(R.string.home_toast_refresh))
                 onRefreshClick()

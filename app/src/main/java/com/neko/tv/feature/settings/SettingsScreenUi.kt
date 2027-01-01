@@ -795,8 +795,15 @@ private fun SettingsContent(
 /** First focusable row key of a section's groups; RIGHT from the sidebar lands here by default. */
 private fun firstFocusableRowKey(groups: List<SettingsGroup>): String? = groups.asSequence()
     .flatMap { it.rows.asSequence() }
-    .filterNot { it is SettingsRow.Info }
-    .filterNot { it is SettingsRow.Info && it.key == "playback/direct_value" }
+    .filter { row ->
+        when (row) {
+            is SettingsRow.Info -> false
+            is SettingsRow.Toggle -> row.isEnabled
+            is SettingsRow.Select -> row.isEnabled
+            is SettingsRow.Slider -> row.isEnabled
+            is SettingsRow.Action -> row.isEnabled
+        }
+    }
     .map { it.key }
     .firstOrNull()
 
@@ -961,7 +968,7 @@ private fun SettingsRowItem(
             rowKey = row.key,
             value = "",
             isDanger = false,
-            enabled = true,
+            enabled = row.isEnabled,
             showsToggle = true,
             toggleChecked = row.checked,
             isMpv = isMpv,
@@ -975,7 +982,7 @@ private fun SettingsRowItem(
             rowKey = row.key,
             value = row.displayValue,
             isDanger = false,
-            enabled = true,
+            enabled = row.isEnabled,
             showsToggle = false,
             toggleChecked = false,
             isMpv = isMpv,
@@ -992,6 +999,7 @@ private fun SettingsRowItem(
             current = row.current,
             displayValue = row.displayValue,
             step = row.step,
+            enabled = row.isEnabled,
             isMpv = isMpv,
             focusRequester = focusRequester,
             onFocused = onFocused,
@@ -1108,7 +1116,8 @@ private fun SettingsActionRowBase(
                     false
                 }
             }
-            .padding(horizontal = 15.dp, vertical = 8.dp),
+            .padding(horizontal = 15.dp, vertical = 8.dp)
+            .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left text column: label + param chip, optional hint underneath.
@@ -1233,6 +1242,7 @@ private fun SliderRowInternal(
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
     onDelta: (Int) -> Unit,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -1251,9 +1261,11 @@ private fun SliderRowInternal(
                 focusedScale = 1.014f,
                 focusedElevation = 20.dp,
                 shape = RoundedCornerShape(11.dp),
+                enabled = enabled,
                 onClick = null, // pure focus target; LEFT/RIGHT adjust the value below
             )
             .onKeyEvent { event ->
+                if (!enabled) return@onKeyEvent false
                 when (event.key) {
                     Key.DirectionLeft -> {
                         if (event.type == KeyEventType.KeyDown) onDelta(-step)
@@ -1267,7 +1279,8 @@ private fun SliderRowInternal(
                     else -> false
                 }
             }
-            .padding(horizontal = 15.dp, vertical = 8.dp),
+            .padding(horizontal = 15.dp, vertical = 8.dp)
+            .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 20.dp)) {

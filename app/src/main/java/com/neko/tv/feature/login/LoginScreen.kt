@@ -142,12 +142,17 @@ internal const val DAY_MILLIS: Long = 24L * 60L * 60L * 1000L
 fun LoginRoute(
     loginEpoch: Int,
     modifier: Modifier = Modifier,
+    pendingServerUrl: String? = null,
     viewModel: LoginViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(loginEpoch) {
+    LaunchedEffect(loginEpoch, pendingServerUrl) {
         viewModel.syncLoginEpoch(loginEpoch)
+        if (pendingServerUrl != null) {
+            // Quick server switch: fill the server fields and run the existing connect flow once.
+            viewModel.connectPendingSwitchServer()
+        }
     }
 
     // The ViewModel clears uiState.toast after ~1.6s; the in-page pill plays its own exit fade.
@@ -422,7 +427,7 @@ fun LoginScreen(
 
 /** Three-layer radial ambient light + top/bottom darkening mask, painted behind the stage. */
 @Composable
-private fun LoginBackdrop() {
+internal fun LoginBackdrop() {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()

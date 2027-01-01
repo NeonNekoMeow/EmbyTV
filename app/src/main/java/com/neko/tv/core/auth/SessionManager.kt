@@ -61,6 +61,15 @@ class SessionManager @Inject constructor(
     private val _loginEpoch = MutableStateFlow(0)
     val loginEpoch: StateFlow<Int> = _loginEpoch.asStateFlow()
 
+    /**
+     * One-shot target server URL for a quick server switch. Published before the session is
+     * cleared so the login screen's first composition after logout already knows which saved
+     * server to reconnect to; consumed exactly once by
+     * [consumePendingSwitchServerUrl].
+     */
+    private val _pendingSwitchServerUrl = MutableStateFlow<String?>(null)
+    val pendingSwitchServerUrl: StateFlow<String?> = _pendingSwitchServerUrl.asStateFlow()
+
     private val started = AtomicBoolean(false)
     private val verifying = AtomicBoolean(false)
     private val connecting = AtomicBoolean(false)
@@ -294,9 +303,36 @@ class SessionManager @Inject constructor(
      * persisted session (keeping device id), clears every TtlCache entry, resets state and
      * returns to login step A. Returns false when another logout is already in progress.
      */
-    suspend fun logout(): Boolean {
+    suspend fun logout(): Boolean = logoutInternal(pendingSwitchServerUrl = null)
+
+    /**
+     * Quick switch to another saved server: performs the same single-flight logout cleanup and
+     * hands [serverUrl] to the login flow as a one-shot pending target (device id, saved servers
+     * and the shared Hilt singletons stay intact). Returns false when a logout is in progress.
+     */
+    suspend fun switchServer(serverUrl: String): Boolean {
+        if (serverUrl.isBlank()) return false
+        return logoutInternal(pendingSwitchServerUrl = serverUrl)
+    }
+
+    /**
+     * Consumes the pending quick-switch target (returns it once, then clears it) so repeated
+     * recompositions or configuration changes never reconnect twice.
+     */
+    fun consumePendingSwitchServerUrl(): String? {
+        val target = _pendingSwitchServerUrl.value ?: return null
+        _pendingSwitchServerUrl.value = null
+        return target
+    }
+
+    private suspend fun logoutInternal(pendingSwitchServerUrl: String?): Boolean {
         if (!loggingOut.compareAndSet(false, true)) return false
-        DiagnosticLog.i(TAG, "Logout start")
+        DiagnosticLog.i(
+            TAG,
+            if (pendingSwitchServerUrl != null) "Server switch start" else "Logout start",
+        )
+        // Published before the session is cleared so the first login composition sees it.
+        _pendingSwitchServerUrl.value = pendingSwitchServerUrl
         return try {
             val completed = withTimeoutOrNull(logoutTimeouts.timeoutMillis) {
                 repository.logout()

@@ -155,6 +155,25 @@ interface EmbyApi {
         @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
     ): QueryFiltersDto
 
+    /**
+     * Recently played / watch history: played movies and episodes, newest `DatePlayed` first
+     * (same library fields so the shared poster card can render 4K/HDR/rating/watch state).
+     */
+    @GET("Users/{userId}/Items")
+    suspend fun getHistoryItems(
+        @Path("userId") userId: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Episode",
+        @Query("Filters") filters: String = "IsPlayed",
+        @Query("SortBy") sortBy: String = "DatePlayed",
+        @Query("SortOrder") sortOrder: String = "Descending",
+        @Query("StartIndex") startIndex: Int,
+        @Query("Limit") limit: Int = 50,
+        @Query("Fields") fields: String = LIBRARY_ITEM_FIELDS,
+        @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
+        @Query("EnableImageTypes") enableImageTypes: String = LIBRARY_IMAGE_TYPES,
+    ): ItemsResultDto
+
     /** Search with a mandatory non-blank [searchTerm]. */
     @GET("Users/{userId}/Items")
     suspend fun searchItems(

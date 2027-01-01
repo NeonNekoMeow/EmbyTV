@@ -232,6 +232,18 @@ class FakeEngineFactory(
     fun latest(): FakePlayerEngine = created.last()
 }
 
+/** PlayerExtrasSource double for episode/next-episode tests (no DetailRepository). */
+class FakeExtrasSource(
+    private val contextById: Map<String, PlayerItemContext> = emptyMap(),
+    private val episodesBySeries: Map<String, List<PlayerEpisode>> = emptyMap(),
+) : PlayerExtrasSource {
+    override suspend fun loadItemContext(userId: String, itemId: String): PlayerItemContext? =
+        contextById[itemId]
+
+    override suspend fun loadSeriesEpisodes(userId: String, seriesId: String): List<PlayerEpisode> =
+        episodesBySeries[seriesId].orEmpty()
+}
+
 /** MockWebServer dispatcher emulating PlaybackInfo and session reporting endpoints. */
 class PlaybackDispatcher(
     var directPlay: Boolean = true,
@@ -337,6 +349,7 @@ class RecordingPlaybackRepository(
     val playbackInfoRequests = mutableListOf<PlaybackInfoRequestDto>()
     val directPlayFlags = mutableListOf<Boolean>()
     val requestedItems = mutableListOf<String>()
+    val fetchAttempts = mutableListOf<String>()
     val requestedAudioIndexes = mutableListOf<Int?>()
     val requestedSubtitleIndexes = mutableListOf<Int?>()
     val playingRequests = mutableListOf<PlaybackSessionPlan>()
@@ -349,6 +362,7 @@ class RecordingPlaybackRepository(
 
     var fetchPlanGate: (suspend () -> Unit)? = null
     var failNextFetch: Boolean = false
+    val failItems: MutableSet<String> = mutableSetOf()
 
     override suspend fun fetchPlan(
         itemId: String,
@@ -359,10 +373,14 @@ class RecordingPlaybackRepository(
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
     ): PlaybackSessionPlan {
+        fetchAttempts += itemId
         fetchPlanGate?.invoke()
         if (failNextFetch) {
             failNextFetch = false
             error("simulated PlaybackInfo failure")
+        }
+        if (itemId in failItems) {
+            error("simulated PlaybackInfo failure for $itemId")
         }
         requestedItems += itemId
         requestedAudioIndexes += audioStreamIndex

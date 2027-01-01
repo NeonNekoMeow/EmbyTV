@@ -202,6 +202,10 @@ class PlaybackController(
     private var nextEpisodePromptDismissedFor: String? = null
     private var nextEpisodePromptFor: String? = null
     private var nextEpisodeCountdownJob: Job? = null
+    // Next-episode prefetch: at most one in-flight PlaybackInfo for the next episode, reused when
+    // the switch happens so each episode still requests PlaybackInfo at most once in total.
+    private var nextEpisodePrefetchJob: Job? = null
+    private var prefetchedNextEpisodePlan: Pair<String, PlaybackSessionPlan>? = null
 
     // Remembered user selection for the current session (same series keeps subtitle choice).
     private var sessionSeriesId: String? = null
@@ -341,6 +345,9 @@ class PlaybackController(
         nextEpisodeCountdownJob = null
         nextEpisodePromptFor = null
         nextEpisodeCheckedFor = null
+        nextEpisodePrefetchJob?.cancel()
+        nextEpisodePrefetchJob = null
+        prefetchedNextEpisodePlan = null
         pendingAudioEmbyIndex = null
         pendingSubtitleApply = false
         pendingSubtitleEmbyIndex = null
@@ -1004,6 +1011,53 @@ class PlaybackController(
         val index = episodes.indexOfFirst { it.id == itemId }
         val next = if (index >= 0 && index + 1 < episodes.size) episodes[index + 1] else null
         _state.update { it.copy(nextEpisode = next) }
+        if (next != null) prefetchNextEpisodePlan(next)
+    }
+
+    /**
+     * Pre-resolves the next episode's direct-play plan while the current episode is playing:
+     * one extra PlaybackInfo for the next episode only (no Playing/Progress side effects), reused
+     * by [playEpisode] so the switch itself issues no PlaybackInfo. Silent on failure — the
+     * switch falls back to a normal fetchPlan. Only runs while auto-play-next is enabled.
+     */
+    private fun prefetchNextEpisodePlan(episode: PlayerEpisode) {
+        if (destroyed) return
+        if (!_state.value.autoPlayNextEnabled) return
+        val existing = prefetchedNextEpisodePlan
+        if (existing != null && existing.first == episode.id) return
+        if (nextEpisodePrefetchJob?.isActive == true) return
+        prefetchedNextEpisodePlan = null
+        nextEpisodePrefetchJob = scope.launch {
+            try {
+                val plan = repository.fetchPlan(
+                    itemId = episode.id,
+                    mediaSourceId = null,
+                    engineType = _state.value.engineType,
+                    enableDirectPlay = true,
+                    itemTitle = episode.name,
+                )
+                if (destroyed) return@launch
+                // Keep it only while it is still the next episode of the current item.
+                if (_state.value.nextEpisode?.id == episode.id) {
+                    prefetchedNextEpisodePlan = episode.id to plan
+                    DiagnosticLog.i(TAG, "Prefetched next episode plan item=${episode.id.take(64)}")
+                }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                DiagnosticLog.w(
+                    TAG,
+                    "Next episode prefetch failed: ${error.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
+    /** Takes the prefetched plan when it belongs to [episodeId]; always clears the cache slot. */
+    private fun takePrefetchedPlan(episodeId: String): PlaybackSessionPlan? {
+        val cached = prefetchedNextEpisodePlan
+        prefetchedNextEpisodePlan = null
+        return cached?.takeIf { it.first == episodeId }?.second
     }
 
     private fun errorKindForEngineReason(reason: PlayerEngineErrorReason): PlayerErrorKind = when (reason) {
@@ -1748,6 +1802,11 @@ class PlaybackController(
         val previousPreferences = savedPlaybackPreferences
         val knownSeriesId = _state.value.seriesId
 
+        // Cancel any in-flight prefetch and take a completed prefetched plan for this episode.
+        nextEpisodePrefetchJob?.cancel()
+        nextEpisodePrefetchJob = null
+        val prefetchedPlan = takePrefetchedPlan(episodeId)
+
         // Snapshot fresh settings for the new episode (not a Flow observer).
         nextEpisodeCountdownJob?.cancel()
         nextEpisodeCountdownJob = null
@@ -1810,8 +1869,9 @@ class PlaybackController(
                 val request = PlaybackRequest(episodeId, null, episodeName)
                 currentRequest = request
 
-                // 3. Fresh PlaybackInfo for the new episode.
-                val plan = repository.fetchPlan(
+                // 3. Reuse the prefetched plan when available (still exactly one PlaybackInfo per
+                // episode); otherwise request a fresh PlaybackInfo for the new episode.
+                val plan = prefetchedPlan ?: repository.fetchPlan(
                     itemId = episodeId,
                     mediaSourceId = null,
                     engineType = _state.value.engineType,
@@ -2044,6 +2104,9 @@ class PlaybackController(
         freezeNextEpisodeCountdown()
         trackSwitchJob?.cancel()
         trackSwitchJob = null
+        nextEpisodePrefetchJob?.cancel()
+        nextEpisodePrefetchJob = null
+        prefetchedNextEpisodePlan = null
         prepareJob?.cancel()
         seekDebouncer?.cancel()
         seekDebouncer = null

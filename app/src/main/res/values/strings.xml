@@ -373,6 +373,7 @@
     <string name="settings_hint_tunnel">系统限制：当前未开放隧道播放接口，仅保存偏好，不影响播放</string>
     <string name="settings_hint_hdr">系统限制：未开放强制 HDR 切换接口，仅保存偏好，不改变实际输出</string>
     <string name="settings_hint_audio_delay">仅 mpv 内核下发音频延迟；Media3 暂不支持，仅保存偏好</string>
+    <string name="settings_hint_mpv_only_disabled">当前为 Media3 内核（AUTO 同样默认 Media3），该项不生效且不可修改；在「播放内核」切换为 mpv 后可用</string>
     <string name="settings_hint_motion_interp">低帧率内容插帧更流畅，可能产生拖影</string>
     <string name="settings_hint_mpv_vo">固定使用 gpu-next（libplacebo）；不支持或初始化失败时会明确报错，不回退 gpu</string>
     <string name="settings_hint_mpv_gpu">Android 上通常使用 OpenGL，部分设备支持 Vulkan</string>
@@ -964,4 +965,25 @@
     <string name="library_toast_kind">类型：%1$s</string>
     <string name="library_toast_genre">类型：%1$s</string>
     <string name="library_toast_sort">排序：%1$s</string>
+
+    <!-- 快速切换已保存服务器（servers 路由） -->
+    <string name="servers_title">切换服务器</string>
+    <string name="servers_subtitle">选择要连接并登录的服务器</string>
+    <string name="servers_current_label">当前服务器：%1$s</string>
+    <string name="servers_current">当前</string>
+    <string name="servers_empty">暂无已保存的服务器</string>
+    <string name="servers_empty_hint">成功连接过的服务器会显示在这里</string>
+    <string name="servers_about">关于服务器</string>
+    <string name="servers_back">返回</string>
+    <string name="servers_toast_current">已是当前服务器</string>
+    <string name="servers_toast_switching">正在切换服务器…</string>
+
+    <!-- 最近播放 / 观看历史（recent 路由，复用媒体库舞台） -->
+    <string name="recent_title">最近播放</string>
+    <string name="recent_empty">暂无观看记录</string>
+    <string name="recent_error_title">最近播放加载失败</string>
+    <string name="recent_loading">正在加载最近播放…</string>
+    <string name="recent_action_refresh">刷新最近播放</string>
+    <string name="recent_toast_already">已在最近播放</string>
+    <string name="recent_toast_refresh">刷新最近播放</string>
 </resources>

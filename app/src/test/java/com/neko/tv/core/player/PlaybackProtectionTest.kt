@@ -33,6 +33,7 @@ class PlaybackProtectionTest {
         defaultEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
         settings: com.neko.tv.core.settings.AppSettings =
             com.neko.tv.core.settings.AppSettings(),
+        extrasSource: PlayerExtrasSource = NoOpPlayerExtrasSource,
     ): PlaybackController {
         preferences.defaultEngineValue = defaultEngine
         val clock = MonotonicClock { clockMillis }
@@ -44,6 +45,7 @@ class PlaybackProtectionTest {
             progressReporter = reporter,
             scope = scope,
             clock = clock,
+            extrasSource = extrasSource,
             settingsSnapshot = { settings },
         ).also { it.setEngineType(defaultEngine) }
     }
@@ -216,6 +218,103 @@ class PlaybackProtectionTest {
         controller.onStart()
         runCurrent()
         assertTrue(controller.state.value.isPlaying)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    private fun episodeExtras(): FakeExtrasSource = FakeExtrasSource(
+        contextById = mapOf(
+            "ep-1" to PlayerItemContext(
+                id = "ep-1",
+                name = "第 1 集",
+                type = "Episode",
+                seriesId = "series-1",
+                seriesName = "测试剧集",
+            ),
+            "ep-2" to PlayerItemContext(
+                id = "ep-2",
+                name = "第 2 集",
+                type = "Episode",
+                seriesId = "series-1",
+                seriesName = "测试剧集",
+            ),
+        ),
+        episodesBySeries = mapOf(
+            "series-1" to listOf(
+                PlayerEpisode(id = "ep-1", name = "第 1 集", seasonNumber = 1, episodeNumber = 1),
+                PlayerEpisode(id = "ep-2", name = "第 2 集", seasonNumber = 1, episodeNumber = 2),
+            ),
+        ),
+    )
+
+    @Test
+    fun nextEpisodePrefetch_switchesWithPrefetchedPlanAndOnePlaybackInfoPerEpisode() = runTest {
+        setUp()
+        controller = createController(this, extrasSource = episodeExtras())
+        controller.start("ep-1", null)
+        waitFor("episode ready") {
+            controller.state.value.plan != null && controller.state.value.isEpisode
+        }
+        // The next episode is resolved from the in-memory list and prefetched once.
+        waitFor("next episode prefetched") {
+            controller.state.value.nextEpisode?.id == "ep-2" &&
+                repository.fetchAttempts.count { it == "ep-2" } == 1
+        }
+        assertEquals(listOf("ep-1", "ep-2"), repository.fetchAttempts)
+        assertEquals(2, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+
+        controller.playEpisode("ep-2", "第 2 集")
+        waitFor("switched to ep-2") {
+            controller.state.value.itemId == "ep-2" && controller.state.value.plan?.itemId == "ep-2"
+        }
+        runCurrent()
+        // The prefetched plan is reused: the switch issues no extra PlaybackInfo.
+        assertEquals(2, repository.fetchAttempts)
+        assertEquals(2, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.stoppedRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped ep-2") { repository.stoppedRequests.size == 2 }
+    }
+
+    @Test
+    fun nextEpisodePrefetchFailure_isSilentAndSwitchFallsBackToNormalFetch() = runTest {
+        setUp()
+        repository.failItems += "ep-2"
+        controller = createController(this, extrasSource = episodeExtras())
+        controller.start("ep-1", null)
+        waitFor("next episode resolved after failed prefetch") {
+            controller.state.value.nextEpisode?.id == "ep-2" &&
+                repository.fetchAttempts.count { it == "ep-2" } == 1
+        }
+        // The failed prefetch never surfaces as a playback error.
+        assertEquals(null, controller.state.value.error)
+        assertEquals(listOf("ep-1"), repository.requestedItems)
+        assertEquals(1, repository.playbackInfoRequests.size)
+
+        repository.failItems.clear()
+        controller.playEpisode("ep-2", "第 2 集")
+        waitFor("switched to ep-2 via fallback fetch") {
+            controller.state.value.itemId == "ep-2" && controller.state.value.plan?.itemId == "ep-2"
+        }
+        assertEquals(2, repository.fetchAttempts.count { it == "ep-2" })
+        assertEquals(listOf("ep-1", "ep-2"), repository.requestedItems)
+        assertEquals(2, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 2 }
+    }
+
+    @Test
+    fun nextEpisodePrefetch_skippedWhenAutoPlayNextDisabled() = runTest {
+        setUp()
+        controller = createController(this, extrasSource = episodeExtras())
+        controller.start("ep-1", null, autoPlayNext = false)
+        waitFor("next episode resolved without prefetch") {
+            controller.state.value.plan != null && controller.state.value.nextEpisode?.id == "ep-2"
+        }
+        runCurrent()
+        assertEquals(listOf("ep-1"), repository.fetchAttempts)
         assertEquals(1, repository.playbackInfoRequests.size)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }

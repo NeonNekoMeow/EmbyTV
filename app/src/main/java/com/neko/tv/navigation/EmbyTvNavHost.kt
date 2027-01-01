@@ -20,6 +20,8 @@ import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.feature.detail.DetailRoute
 import com.neko.tv.feature.home.HomeRoute
 import com.neko.tv.feature.library.LibraryRoute
+import com.neko.tv.feature.library.RecentRoute
+import com.neko.tv.feature.login.ServerSwitchRoute
 import com.neko.tv.feature.player.PlayerActivity
 import com.neko.tv.feature.search.SearchRoute
 import com.neko.tv.feature.settings.AboutRoute
@@ -55,8 +57,9 @@ fun EmbyTvNavHost(
         composable(AppRoutes.HOME) {
             HomeRoute(
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
-                onOpenAbout = { navController.navigateTo(AppRoutes.ABOUT) },
+                onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
+                onOpenRecent = { navController.navigateTo(AppRoutes.RECENT) },
                 onOpenLibrary = { libraryId, libraryName ->
                     navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
                 },
@@ -87,7 +90,29 @@ fun EmbyTvNavHost(
                 },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
                 onOpenHome = { navController.popBackStack(AppRoutes.HOME, inclusive = false) },
+                onOpenRecent = { navController.navigateTo(AppRoutes.RECENT) },
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
+                onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
+            )
+        }
+        composable(AppRoutes.RECENT) {
+            RecentRoute(
+                onBack = { navController.popBackStack() },
+                onOpenItem = { itemId ->
+                    navController.navigateTo(AppRoutes.detailRoute(itemId))
+                },
+                onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
+                onOpenHome = { navController.popBackStack(AppRoutes.HOME, inclusive = false) },
+                onOpenLibrary = { libraryId, libraryName ->
+                    navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
+                },
+                onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
+                onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
+            )
+        }
+        composable(AppRoutes.SERVERS) {
+            ServerSwitchRoute(
+                onBack = { navController.popBackStack() },
                 onOpenAbout = { navController.navigateTo(AppRoutes.ABOUT) },
             )
         }

@@ -2,9 +2,12 @@ package com.neko.tv.feature.settings
 
 import com.neko.tv.R
 import com.neko.tv.core.settings.AppSettings
+import com.neko.tv.core.settings.KernelPreference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsPureHelpersTest {
@@ -92,11 +95,38 @@ class SettingsPureHelpersTest {
         assertEquals(R.string.settings_param_audio_delay_mpv, settingsRowParam("audio/delay_slider", true))
         assertEquals(R.string.settings_param_video_hwdec_media3, settingsRowParam("video/hwdec", false))
         assertEquals(R.string.settings_param_video_hwdec_mpv, settingsRowParam("video/hwdec", true))
-        assertEquals(R.string.settings_param_saved_only_os_limit, settingsRowParam("video/hdr", false))
+        assertEquals(R.string.settings_param_mpv_only, settingsRowParam("video/hdr", false))
+        assertEquals(R.string.settings_param_saved_only_os_limit, settingsRowParam("video/hdr", true))
+        assertEquals(R.string.settings_param_mpv_only, settingsRowParam("video/tunnel", false))
+        assertEquals(R.string.settings_param_mpv_only, settingsRowParam("video/non_secure", false))
         assertEquals(R.string.settings_param_media3_only, settingsRowParam("audio/offload", true))
         assertEquals(R.string.settings_param_mpv_only, settingsRowParam("subtitle/ass_override", false))
         assertNotNull(settingsRowParam("subtitle/style", false))
         assertNull(settingsRowParam("playback/kernel", false))
+    }
+
+    @Test
+    fun mpvOnlyRows_areDisabledWithExplanationOnMedia3AndAuto() {
+        val mpvOnly = listOf("video/hdr", "video/tunnel", "video/non_secure", "audio/delay_slider")
+        mpvOnly.forEach { key ->
+            assertTrue(key, settingsRowEnabled(key, KernelPreference.MPV))
+            assertFalse(key, settingsRowEnabled(key, KernelPreference.MEDIA3))
+            assertFalse(key, settingsRowEnabled(key, KernelPreference.AUTO))
+            // Disabled state carries an honest explanation instead of a silent no-op switch.
+            assertEquals(
+                key,
+                R.string.settings_hint_mpv_only_disabled,
+                settingsRowHintRes(key, isMpv = false) ?: 0,
+            )
+            assertNotNull(key, settingsRowParam(key, isMpv = false))
+        }
+        // mpv keeps the previous save-only hints (audio delay is actually applied there).
+        assertEquals(R.string.settings_hint_audio_delay, settingsRowHintRes("audio/delay_slider", true))
+        assertEquals(R.string.settings_hint_hdr, settingsRowHintRes("video/hdr", true))
+        // Unrelated rows stay enabled for Media3.
+        listOf("video/hwdec", "video/resolution", "audio/passthrough_media3", "subtitle/lang").forEach { key ->
+            assertTrue(key, settingsRowEnabled(key, KernelPreference.MEDIA3))
+        }
     }
 
     @Test

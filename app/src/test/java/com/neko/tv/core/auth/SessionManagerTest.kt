@@ -611,6 +611,60 @@ class SessionManagerTest {
         }
     }
 
+    @Test
+    fun quickSwitchServer_publishesOneShotTargetAndPerformsLogoutCleanup() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        manager.start()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        }
+        cache.put("history:page:user-1:0", "cached", 60_000L)
+        val epochBefore = manager.loginEpoch.value
+
+        val target = "http://192.168.1.50:8096"
+        assertTrue(manager.switchServer(target))
+
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
+        assertNull(store.session)
+        assertEquals(DEVICE_ID, store.deviceId)
+        assertEquals(0, cache.size)
+        assertEquals(epochBefore + 1, manager.loginEpoch.value)
+        assertEquals(target, manager.pendingSwitchServerUrl.value)
+
+        // One-shot: the login flow consumes the target exactly once.
+        assertEquals(target, manager.consumePendingSwitchServerUrl())
+        assertNull(manager.pendingSwitchServerUrl.value)
+        assertNull(manager.consumePendingSwitchServerUrl())
+
+        server.takeRequest() // GET /Users/user-1 (cold-start verification)
+        val logout = server.takeRequest()
+        assertEquals("POST", logout.method)
+        assertEquals("/Sessions/Logout", logout.path)
+    }
+
+    @Test
+    fun logout_clearsStalePendingSwitchTarget() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        server.enqueue(MockResponse().setResponseCode(200)) // logout of the switch
+        server.enqueue(MockResponse().setResponseCode(200)) // explicit logout()
+
+        manager.start()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        }
+        assertTrue(manager.switchServer("http://192.168.1.50:8096"))
+        assertEquals("http://192.168.1.50:8096", manager.pendingSwitchServerUrl.value)
+
+        assertTrue(manager.logout())
+        assertNull(manager.pendingSwitchServerUrl.value)
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+    }
+
     private fun savedSession(
         serverUrl: String = this.serverUrl,
         accessToken: String = "saved-token",

@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
                         ) {
                             val authState by sessionManager.authState.collectAsStateWithLifecycle()
                             val loginEpoch by sessionManager.loginEpoch.collectAsStateWithLifecycle()
+                            val pendingServerUrl by
+                                sessionManager.pendingSwitchServerUrl.collectAsStateWithLifecycle()
                             val splashViewModel: SplashViewModel = hiltViewModel()
                             val splashState by splashViewModel.uiState.collectAsStateWithLifecycle()
                             LaunchedEffect(Unit) {
@@ -149,7 +151,10 @@ class MainActivity : ComponentActivity() {
                                     is AuthState.Authenticated -> EmbyTvNavHost()
                                     AuthState.Unauthenticated,
                                     AuthState.Authenticating,
-                                    -> LoginRoute(loginEpoch = loginEpoch)
+                                    -> LoginRoute(
+                                        loginEpoch = loginEpoch,
+                                        pendingServerUrl = pendingServerUrl,
+                                    )
                                 }
                             }
                         }

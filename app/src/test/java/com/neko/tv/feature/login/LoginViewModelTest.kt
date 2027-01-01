@@ -650,6 +650,41 @@ class LoginViewModelTest {
         assertEquals("user-7", autoLoginPref.userId)
     }
 
+    @Test
+    fun pendingServerSwitch_consumesTargetOnceAndRunsSavedServerConnect() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    request.method == "POST" && path == "/Sessions/Logout" ->
+                        MockResponse().setResponseCode(200)
+                    path == "/System/Info/Public" ->
+                        publicInfoJson(serverName = "Second Server", version = "4.8.0.0")
+                    path.endsWith("/Users/Public") -> jsonResponse("[]")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        assertTrue(manager.switchServer(serverUrl))
+        assertEquals(serverUrl, manager.pendingSwitchServerUrl.value)
+
+        viewModel.connectPendingSwitchServer()
+        val users = withTimeout(5_000L) {
+            viewModel.uiState.first { it.step == LoginStep.USERS }
+        }
+        assertEquals("Second Server", users.serverName)
+        assertEquals(serverUrl, users.connectedServerUrl)
+        assertFalse(users.isConnecting)
+        assertNull(manager.pendingSwitchServerUrl.value)
+
+        // A second call without a new pending target does nothing (no extra probe).
+        val requestsAfterConnect = server.requestCount
+        viewModel.connectPendingSwitchServer()
+        Thread.sleep(100L)
+        assertEquals(requestsAfterConnect, server.requestCount)
+    }
+
     private fun jsonResponse(body: String): MockResponse = MockResponse()
         .setResponseCode(200)
         .setHeader("Content-Type", "application/json")

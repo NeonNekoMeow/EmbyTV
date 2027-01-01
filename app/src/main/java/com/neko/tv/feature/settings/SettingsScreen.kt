@@ -120,6 +120,8 @@ sealed class SettingsRow {
         override val key: String,
         val titleRes: Int,
         val checked: Boolean,
+        /** False renders the row dimmed and non-focusable (the setting cannot take effect). */
+        val isEnabled: Boolean = true,
     ) : SettingsRow()
 
     data class Select(
@@ -129,6 +131,8 @@ sealed class SettingsRow {
         /** Stable machine value of the currently selected option. */
         val selectedValue: String,
         val displayValue: String,
+        /** False renders the row dimmed and non-focusable (the setting cannot take effect). */
+        val isEnabled: Boolean = true,
     ) : SettingsRow()
 
     /** Pre-formatted [displayValue]; the slider owns LEFT/RIGHT while focused. */
@@ -141,6 +145,8 @@ sealed class SettingsRow {
         val displayValue: String,
         /** Value delta applied per LEFT/RIGHT press (e.g. 5 for percent, 50 for ms). */
         val step: Int = 1,
+        /** False renders the row dimmed and non-focusable (the setting cannot take effect). */
+        val isEnabled: Boolean = true,
     ) : SettingsRow()
 
     data class Action(

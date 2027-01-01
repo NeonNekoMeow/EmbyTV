@@ -218,6 +218,17 @@ class LoginViewModel @Inject constructor(
         connect()
     }
 
+    /**
+     * One-shot handoff from the quick server switcher: consumes the pending target URL and runs
+     * the existing saved-server connect flow (probe -> public users). Does nothing when there is
+     * no pending target or a connect is already in flight.
+     */
+    fun connectPendingSwitchServer() {
+        if (_uiState.value.isConnecting) return
+        val target = sessionManager.consumePendingSwitchServerUrl() ?: return
+        onSavedServerClicked(target)
+    }
+
     // ---------------------------------------------------------------------------------------
     // USERS step
     // ---------------------------------------------------------------------------------------
