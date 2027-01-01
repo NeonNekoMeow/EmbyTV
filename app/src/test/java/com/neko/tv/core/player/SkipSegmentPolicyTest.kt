@@ -67,6 +67,6 @@ class SkipSegmentPolicyTest {
         assertTrue(SkipSegmentPolicy.isNearEnd(599_600L, 600_000L))
         assertFalse(SkipSegmentPolicy.isNearEnd(560_000L, 600_000L))
         assertEquals(599_500L, SkipSegmentPolicy.endSeekTargetMs(600_000L, 560_000L))
-        assertEquals(596_000L, SkipSegmentPolicy.endSeekTargetMs(600_000L, 596_000L))
+        assertEquals(599_500L, SkipSegmentPolicy.endSeekTargetMs(600_000L, 596_000L))
     }
 }

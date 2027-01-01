@@ -331,6 +331,8 @@ class PlaybackControllerSkipTest {
             s.controller.state.value.plan != null && s.controller.state.value.nextEpisode?.id == "ep-2"
         }
         pumpUntil("skip lookup") { source.requests.size == 1 }
+        // Let the lookup continuation store the segments before advancing into the credits.
+        runCurrent()
         assertTrue(extras.seriesProviderRequests.contains("series-1"))
         assertEquals("71663", source.requests.single().mediaId.value)
         assertEquals(1, source.requests.single().seasonNumber)
