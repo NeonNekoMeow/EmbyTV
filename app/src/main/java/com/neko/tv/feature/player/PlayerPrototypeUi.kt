@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.neko.tv.R
@@ -111,6 +112,7 @@ import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.settings.RefreshRateMode
 import com.neko.tv.core.settings.VideoRenderSurfaceMode
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.StateFlow
 
 /** Screen-space scale derived from the 1920x1080 prototype canvas (dp ratio: 960dp width -> 0.5). */
 internal data class PlayerMetrics(val scale: Float) {
@@ -448,6 +450,7 @@ internal fun PlayerControlButton(
 internal fun PlayerHud(
     metrics: PlayerMetrics,
     uiState: PlayerUiState,
+    progressFlow: StateFlow<PlayerProgressState>,
     interactive: Boolean,
     seekDeltaSeconds: Int?,
     seekDeltaVisible: Boolean,
@@ -509,6 +512,7 @@ internal fun PlayerHud(
         PlayerBottomBar(
             metrics = metrics,
             uiState = uiState,
+            progressFlow = progressFlow,
             interactive = interactive,
             seekDeltaSeconds = seekDeltaSeconds,
             seekDeltaVisible = seekDeltaVisible,
@@ -644,6 +648,7 @@ private fun playerSubtitleText(metrics: PlayerMetrics, uiState: PlayerUiState): 
 private fun PlayerBottomBar(
     metrics: PlayerMetrics,
     uiState: PlayerUiState,
+    progressFlow: StateFlow<PlayerProgressState>,
     interactive: Boolean,
     seekDeltaSeconds: Int?,
     seekDeltaVisible: Boolean,
@@ -653,46 +658,10 @@ private fun PlayerBottomBar(
     onOpenPanel: (PlayerMenu) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val displayPositionMs = uiState.seekPreviewMs ?: uiState.positionMs
     Column(modifier = modifier) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = formatPlaybackClock(displayPositionMs),
-                    color = Color.White,
-                    fontSize = metrics.s(32f),
-                    fontWeight = FontWeight.SemiBold,
-                    style = TnumTextStyle,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "/",
-                    color = PlayerProtoColors.Text3,
-                    fontSize = metrics.s(10f),
-                    fontWeight = FontWeight.Normal,
-                    modifier = Modifier.padding(horizontal = metrics.d(10f)),
-                )
-                Text(
-                    text = formatPlaybackClock(uiState.durationMs),
-                    color = PlayerProtoColors.Text2,
-                    fontSize = metrics.s(32f),
-                    fontWeight = FontWeight.SemiBold,
-                    style = TnumTextStyle,
-                    maxLines = 1,
-                )
-            }
-        }
-        Spacer(Modifier.height(metrics.d(20f)))
-
-        PlayerProgressBar(
+        PlayerProgressBlock(
             metrics = metrics,
-            uiState = uiState,
-            displayPositionMs = displayPositionMs,
+            progressFlow = progressFlow,
             interactive = interactive,
             seekDeltaSeconds = seekDeltaSeconds,
             seekDeltaVisible = seekDeltaVisible,
@@ -760,11 +729,65 @@ private fun PlayerBottomBar(
     }
 }
 
+/** Isolated progress leaf: only this small subtree recomposes on 500ms position updates. */
+@Composable
+private fun PlayerProgressBlock(
+    metrics: PlayerMetrics,
+    progressFlow: StateFlow<PlayerProgressState>,
+    interactive: Boolean,
+    seekDeltaSeconds: Int?,
+    seekDeltaVisible: Boolean,
+    barFocus: FocusRequester,
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = formatPlaybackClock(progress.displayPositionMs),
+                    color = Color.White,
+                    fontSize = metrics.s(32f),
+                    fontWeight = FontWeight.SemiBold,
+                    style = TnumTextStyle,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "/",
+                    color = PlayerProtoColors.Text3,
+                    fontSize = metrics.s(10f),
+                    fontWeight = FontWeight.Normal,
+                    modifier = Modifier.padding(horizontal = metrics.d(10f)),
+                )
+                Text(
+                    text = formatPlaybackClock(progress.durationMs),
+                    color = PlayerProtoColors.Text2,
+                    fontSize = metrics.s(32f),
+                    fontWeight = FontWeight.SemiBold,
+                    style = TnumTextStyle,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.d(20f)))
+        PlayerProgressBar(
+            metrics = metrics,
+            progress = progress,
+            interactive = interactive,
+            seekDeltaSeconds = seekDeltaSeconds,
+            seekDeltaVisible = seekDeltaVisible,
+            barFocus = barFocus,
+        )
+    }
+}
+
 @Composable
 private fun PlayerProgressBar(
     metrics: PlayerMetrics,
-    uiState: PlayerUiState,
-    displayPositionMs: Long,
+    progress: PlayerProgressState,
     interactive: Boolean,
     seekDeltaSeconds: Int?,
     seekDeltaVisible: Boolean,
@@ -814,8 +837,9 @@ private fun PlayerProgressBar(
         animationSpec = tween(if (motion) 250 else 0, easing = PlayerProtoEase),
         label = "seekDeltaAlpha",
     )
-    val fraction = if (uiState.durationMs > 0L) {
-        (displayPositionMs.toFloat() / uiState.durationMs.toFloat()).coerceIn(0f, 1f)
+    val displayPositionMs = progress.displayPositionMs
+    val fraction = if (progress.durationMs > 0L) {
+        (displayPositionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -1948,10 +1972,12 @@ private fun SelectOptionRow(
 internal fun PlayerInfoOverlay(
     metrics: PlayerMetrics,
     uiState: PlayerUiState,
+    progressFlow: StateFlow<PlayerProgressState>,
     infoOpen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val progress by progressFlow.collectAsStateWithLifecycle()
     val motion = LocalTvMotionEnabled.current
     val alpha by animateFloatAsState(
         targetValue = if (infoOpen) 1f else 0f,
@@ -1963,7 +1989,7 @@ internal fun PlayerInfoOverlay(
         animationSpec = tween(if (motion) 300 else 0, easing = PlayerProtoEase),
         label = "infoOffset",
     )
-    val entries = buildPlayerInfoEntries(uiState)
+    val entries = buildPlayerInfoEntries(uiState, progress)
     val density = LocalDensity.current
     val offsetYPx = with(density) { offsetY.toPx() }
     Box(

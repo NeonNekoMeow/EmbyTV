@@ -216,7 +216,9 @@ fun SplashScreen(
         }
     }
 
-    val glowAlpha by animateFloatAsState(
+    // Values are read only inside graphicsLayer lambdas so entrance animations update layers
+    // without recomposing the whole splash stage each frame.
+    val glowAlphaState = animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.GLOW_FADE_MILLIS.toInt() else 0,
@@ -224,7 +226,7 @@ fun SplashScreen(
         ),
         label = "splashGlow",
     )
-    val logoProgress by animateFloatAsState(
+    val logoProgressState = animateFloatAsState(
         targetValue = if (logoIn) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.LOGO_FADE_MILLIS.toInt() else 0,
@@ -232,7 +234,7 @@ fun SplashScreen(
         ),
         label = "splashLogo",
     )
-    val nameProgress by animateFloatAsState(
+    val nameProgressState = animateFloatAsState(
         targetValue = if (nameIn) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.NAME_FADE_MILLIS.toInt() else 0,
@@ -240,7 +242,7 @@ fun SplashScreen(
         ),
         label = "splashName",
     )
-    val panelProgress by animateFloatAsState(
+    val panelProgressState = animateFloatAsState(
         targetValue = if (panelIn) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.PANEL_IN_MILLIS.toInt() else 0,
@@ -306,7 +308,7 @@ fun SplashScreen(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .graphicsLayer { alpha = glowAlpha }
+                        .graphicsLayer { alpha = glowAlphaState.value }
                         .drawBehind {
                             drawRect(
                                 brush = Brush.radialGradient(
@@ -330,9 +332,10 @@ fun SplashScreen(
                         modifier = Modifier
                             .size(metrics.d(176f))
                             .graphicsLayer {
-                                alpha = logoProgress
-                                scaleX = 0.92f + 0.08f * logoProgress
-                                scaleY = 0.92f + 0.08f * logoProgress
+                                val progress = logoProgressState.value
+                                alpha = progress
+                                scaleX = 0.92f + 0.08f * progress
+                                scaleY = 0.92f + 0.08f * progress
                             }
                             .drawBehind {
                                 // Compose has no CSS drop-shadow: soft green glow behind the mark.
@@ -370,8 +373,9 @@ fun SplashScreen(
                         modifier = Modifier
                             .padding(top = metrics.d(26f))
                             .graphicsLayer {
-                                alpha = nameProgress
-                                translationY = (1f - nameProgress) * metrics.d(8f).toPx()
+                                val progress = nameProgressState.value
+                                alpha = progress
+                                translationY = (1f - progress) * metrics.d(8f).toPx()
                             },
                     )
 
@@ -381,15 +385,16 @@ fun SplashScreen(
                             .width(metrics.d(1000f))
                             .height(metrics.d(300f))
                             .graphicsLayer {
-                                alpha = panelProgress
-                                translationY = (1f - panelProgress) * metrics.d(14f).toPx()
+                                val progress = panelProgressState.value
+                                alpha = progress
+                                translationY = (1f - progress) * metrics.d(14f).toPx()
                             },
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         key(uiState.mode) {
                             var modeVisible by remember { mutableStateOf(false) }
                             LaunchedEffect(Unit) { modeVisible = true }
-                            val modeProgress by animateFloatAsState(
+                            val modeProgressState = animateFloatAsState(
                                 targetValue = if (modeVisible) 1f else 0f,
                                 animationSpec = tween(
                                     durationMillis = if (motion) {
@@ -405,8 +410,9 @@ fun SplashScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        alpha = modeProgress
-                                        translationY = (1f - modeProgress) * metrics.d(14f).toPx()
+                                        val progress = modeProgressState.value
+                                        alpha = progress
+                                        translationY = (1f - progress) * metrics.d(14f).toPx()
                                     },
                                 contentAlignment = Alignment.TopCenter,
                             ) {

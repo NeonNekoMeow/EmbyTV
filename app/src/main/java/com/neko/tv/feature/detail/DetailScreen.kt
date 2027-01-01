@@ -1034,7 +1034,9 @@ private fun DetailBackdrop(
     tmdb: TmdbMetadata?,
     deepAlpha: Float,
 ) {
-    val tmdbBackdrop = tmdbImageUrl(imageBase, "w1280", tmdb?.backdropPath)
+    val tmdbBackdrop = remember(imageBase, tmdb?.backdropPath) {
+        tmdbImageUrl(imageBase, "w1280", tmdb?.backdropPath)
+    }
     val embyBackdrop = remember(serverUrl, item.id, item.backdropTag, item.imageTag) {
         runCatching {
             if (!item.backdropTag.isNullOrBlank()) {
@@ -2160,7 +2162,9 @@ private fun DetailEpisodeCard(
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
     val descColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
-    val tmdbStillUrl = tmdbImageUrl(imageBase, "w500", episode.stillPath)
+    val tmdbStillUrl = remember(imageBase, episode.stillPath) {
+        tmdbImageUrl(imageBase, "w500", episode.stillPath)
+    }
     val embyStillUrl = remember(serverUrl, episode.id, episode.embyImageTag) {
         runCatching {
             if (!episode.embyImageTag.isNullOrBlank()) {
@@ -2464,7 +2468,9 @@ private fun DetailCastCard(
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
     val roleColor = detailAnimatedColor(DetailText2, Color(0xDBFFFFFF), focused)
-    val tmdbAvatarUrl = tmdbImageUrl(imageBase, "w185", member.profilePath)
+    val tmdbAvatarUrl = remember(imageBase, member.profilePath) {
+        tmdbImageUrl(imageBase, "w185", member.profilePath)
+    }
     val embyAvatarUrl = remember(serverUrl, member.embyId, member.embyImageTag) {
         runCatching {
             val personId = member.embyId

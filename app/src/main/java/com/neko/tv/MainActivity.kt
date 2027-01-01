@@ -46,6 +46,15 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+/** Only the settings consumed by the root Activity; playback/subtitle edits do not recompose it. */
+private data class RootSettings(
+    val theme: UiThemeSetting,
+    val motionEnabled: Boolean,
+    val screenSaverMinutes: Int,
+)
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -75,20 +84,34 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
-            val settings by settingsStore.settings.collectAsStateWithLifecycle()
+            val rootSettings by remember(settingsStore) {
+                settingsStore.settings
+                    .map {
+                        RootSettings(
+                            theme = it.theme,
+                            motionEnabled = it.motionEnabled,
+                            screenSaverMinutes = it.screenSaverMinutes,
+                        )
+                    }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = settingsStore.settings.value.let {
+                    RootSettings(it.theme, it.motionEnabled, it.screenSaverMinutes)
+                },
+            )
 
-            LaunchedEffect(settings.screenSaverMinutes) {
-                idleSaverController.configure(settings.screenSaverMinutes)
+            LaunchedEffect(rootSettings.screenSaverMinutes) {
+                idleSaverController.configure(rootSettings.screenSaverMinutes)
             }
 
-            val darkTheme = when (settings.theme) {
+            val darkTheme = when (rootSettings.theme) {
                 UiThemeSetting.DARK -> true
                 UiThemeSetting.LIGHT -> false
                 UiThemeSetting.SYSTEM -> resources.configuration.uiMode and
                     android.content.res.Configuration.UI_MODE_NIGHT_MASK !=
                     android.content.res.Configuration.UI_MODE_NIGHT_NO
             }
-            CompositionLocalProvider(LocalTvMotionEnabled provides settings.motionEnabled) {
+            CompositionLocalProvider(LocalTvMotionEnabled provides rootSettings.motionEnabled) {
                 EmbyTvTheme(darkTheme = darkTheme) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Surface(

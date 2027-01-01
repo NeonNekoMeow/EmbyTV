@@ -95,6 +95,7 @@ import com.neko.tv.core.settings.SubtitleStyleMode
 import com.neko.tv.core.settings.VideoRenderSurfaceMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -111,7 +112,9 @@ fun PlayerScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Chrome state excludes 500ms position/duration updates; progress is collected by leaves.
+    val uiState by viewModel.chromeUiState.collectAsStateWithLifecycle()
+    val progressFlow = viewModel.progressState
     val context = LocalContext.current
     val motion = LocalTvMotionEnabled.current
 
@@ -306,8 +309,9 @@ fun PlayerScreen(
     fun performSeek(direction: Int) {
         if (!uiState.seekEnabled) return
         val step = uiState.seekStepMs * direction
-        val base = uiState.seekPreviewMs ?: uiState.positionMs
-        val target = computeSeekTargetMs(base, step, uiState.durationMs)
+        val progress = viewModel.currentProgress()
+        val base = progress.displayPositionMs
+        val target = computeSeekTargetMs(base, step, progress.durationMs)
         val deltaSeconds = computeSeekDeltaSeconds(base, target)
         viewModel.previewSeekBy(step)
         if (deltaSeconds != null) {
@@ -563,7 +567,7 @@ fun PlayerScreen(
                 showToast(context.getString(R.string.player_toast_fast_forward))
             } else {
                 val stepMs = uiState.seekStepMs.coerceAtLeast(1_000L)
-                val startPosition = uiState.seekPreviewMs ?: uiState.positionMs
+                val startPosition = viewModel.currentProgress().displayPositionMs
                 var steps = 0
                 rewindJob = scope.launch {
                     while (heldDirection == -1 && holdTriggered) {
@@ -828,6 +832,7 @@ fun PlayerScreen(
         if (uiState.engineType == PlayerEngineType.MEDIA3) {
             PlayerSubtitleOverlay(
                 uiState = uiState,
+                progressFlow = progressFlow,
                 hudVisible = hudVisible && !panelOpen,
                 rightInset = if (panelOpen) metrics.d(800f) else 0.dp,
             )
@@ -856,6 +861,7 @@ fun PlayerScreen(
                     PlayerHud(
                         metrics = metrics,
                         uiState = uiState,
+                        progressFlow = progressFlow,
                         interactive = hudInteractive,
                         seekDeltaSeconds = seekDeltaSeconds,
                         seekDeltaVisible = seekDeltaVisible,
@@ -900,6 +906,7 @@ fun PlayerScreen(
                 PlayerInfoOverlay(
                     metrics = metrics,
                     uiState = uiState,
+                    progressFlow = progressFlow,
                     infoOpen = infoOpen,
                     modifier = Modifier.align(Alignment.TopEnd),
                 )
@@ -1097,6 +1104,7 @@ private fun PlayerVideoLayer(
 @Composable
 private fun PlayerSubtitleOverlay(
     uiState: PlayerUiState,
+    progressFlow: StateFlow<PlayerProgressState>,
     hudVisible: Boolean,
     rightInset: Dp,
 ) {
@@ -1108,22 +1116,22 @@ private fun PlayerSubtitleOverlay(
     LaunchedEffect(
         uiState.subtitleCues,
         uiState.subtitleCuePresentationMs,
-        uiState.positionMs,
         uiState.subtitleDelayTenths,
     ) {
         val incoming = uiState.subtitleCues
         val presentationMs = uiState.subtitleCuePresentationMs
         val delayTenths = uiState.subtitleDelayTenths
+        val currentPositionMs = progressFlow.value.positionMs
         val waitMs = if (incoming.isNotEmpty()) {
             EngineConfigMappers.subtitleCueDisplayDelayMs(
                 cuePresentationMs = presentationMs,
-                currentPositionMs = uiState.positionMs,
+                currentPositionMs = currentPositionMs,
                 subtitleDelayTenths = delayTenths,
             )
         } else {
             EngineConfigMappers.subtitleCueClearDelayMs(
                 lastPresentationMs = if (presentationMs > 0L) presentationMs else lastPresentationMs,
-                currentPositionMs = uiState.positionMs,
+                currentPositionMs = currentPositionMs,
                 subtitleDelayTenths = delayTenths,
             )
         }

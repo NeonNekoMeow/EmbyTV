@@ -38,7 +38,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Exposes an immutable PlayerUiState and forwards all control events to PlaybackController. */
@@ -71,6 +70,20 @@ class PlayerViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    /**
+     * Low-frequency player state: excludes position/duration/seek preview, so periodic progress
+     * updates do not recompose PlayerScreen's video layer, subtitle overlay or HUD chrome.
+     */
+    private val _chromeUiState = MutableStateFlow(PlayerUiState())
+    val chromeUiState: StateFlow<PlayerUiState> = _chromeUiState.asStateFlow()
+
+    /** High-frequency progress flow collected only by the clock, progress bar and info overlay. */
+    private val _progressState = MutableStateFlow(PlayerProgressState())
+    val progressState: StateFlow<PlayerProgressState> = _progressState.asStateFlow()
+
+    /** Synchronous latest progress snapshot for key handlers without a composition subscription. */
+    fun currentProgress(): PlayerProgressState = _uiState.value.toProgressState()
+
     private var autoHideJob: Job? = null
     private var started = false
     private var subtitleSearchJob: Job? = null
@@ -81,7 +94,17 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             controller.state.collect { session ->
                 val previous = _uiState.value
-                _uiState.update { session.toUiState(previous) }
+                val next = session.toUiState(previous)
+                _uiState.value = next
+                val previousChrome = previous.withoutProgress()
+                val nextChrome = next.withoutProgress()
+                if (nextChrome != previousChrome) {
+                    _chromeUiState.value = nextChrome
+                }
+                val nextProgress = next.toProgressState()
+                if (nextProgress != _progressState.value) {
+                    _progressState.value = nextProgress
+                }
                 val blockingOverlay = session.openMenu != PlayerMenu.NONE ||
                     session.nextEpisodePrompt != null
                 val busyBuffering = session.isBuffering || session.isPreparing ||
@@ -134,7 +157,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun wakeControls() {
-        _uiState.update { it.copy(controlsVisible = true) }
+        updateChromeState { it.copy(controlsVisible = true) }
         if (_uiState.value.isPlaying) scheduleAutoHide()
     }
 
@@ -142,7 +165,7 @@ class PlayerViewModel @Inject constructor(
     fun hideControls() {
         autoHideJob?.cancel()
         autoHideJob = null
-        _uiState.update { it.copy(controlsVisible = false) }
+        updateChromeState { it.copy(controlsVisible = false) }
     }
 
     fun togglePlayPause() {
@@ -175,13 +198,13 @@ class PlayerViewModel @Inject constructor(
             state.title
         }
         controller.closeMenu()
-        _uiState.update {
+        updateChromeState {
             it.copy(subtitleSearch = PlayerSubtitleSearchState(open = true, query = defaultQuery))
         }
         viewModelScope.launch {
             val configured = runCatching { subtitleRepository.isConfigured() }.getOrDefault(false)
             if (!configured) {
-                _uiState.update { current ->
+                updateChromeState { current ->
                     if (current.subtitleSearch.open) {
                         current.copy(
                             subtitleSearch = current.subtitleSearch.copy(
@@ -203,14 +226,14 @@ class PlayerViewModel @Inject constructor(
         subtitleSearchJob = null
         subtitleDownloadJob?.cancel()
         subtitleDownloadJob = null
-        _uiState.update {
+        updateChromeState {
             it.copy(subtitleSearch = PlayerSubtitleSearchState())
         }
     }
 
     fun updateSubtitleSearchQuery(value: String) {
-        _uiState.update { current ->
-            if (!current.subtitleSearch.open) return@update current
+        updateChromeState { current ->
+            if (!current.subtitleSearch.open) return@updateChromeState current
             current.copy(
                 subtitleSearch = current.subtitleSearch.copy(
                     query = value.take(MAX_SUBTITLE_QUERY_LENGTH),
@@ -221,8 +244,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun cycleSubtitleSearchLanguage() {
-        _uiState.update { current ->
-            if (!current.subtitleSearch.open) return@update current
+        updateChromeState { current ->
+            if (!current.subtitleSearch.open) return@updateChromeState current
             val next = (current.subtitleSearch.languageIndex + 1) % PLAYER_SUBTITLE_LANGUAGES.size
             current.copy(
                 subtitleSearch = current.subtitleSearch.copy(languageIndex = next, error = null),
@@ -236,7 +259,7 @@ class PlayerViewModel @Inject constructor(
         if (!search.open || search.isSearching || search.downloadingFileId != null) return
         val query = search.query.trim()
         if (query.isEmpty()) {
-            _uiState.update {
+            updateChromeState {
                 it.copy(subtitleSearch = it.subtitleSearch.copy(error = SubtitleSearchError.EMPTY))
             }
             return
@@ -251,7 +274,7 @@ class PlayerViewModel @Inject constructor(
             episodeNumber = if (state.isEpisode) state.episodeNumber else null,
         )
         subtitleSearchJob?.cancel()
-        _uiState.update {
+        updateChromeState {
             it.copy(
                 subtitleSearch = it.subtitleSearch.copy(
                     isSearching = true,
@@ -264,8 +287,8 @@ class PlayerViewModel @Inject constructor(
         subtitleSearchJob = viewModelScope.launch {
             when (val result = subtitleRepository.search(request)) {
                 is SubtitleResult.Success -> {
-                    _uiState.update { current ->
-                        if (!current.subtitleSearch.open) return@update current
+                    updateChromeState { current ->
+                        if (!current.subtitleSearch.open) return@updateChromeState current
                         current.copy(
                             subtitleSearch = current.subtitleSearch.copy(
                                 isSearching = false,
@@ -276,8 +299,8 @@ class PlayerViewModel @Inject constructor(
                     }
                 }
                 is SubtitleResult.Failure -> {
-                    _uiState.update { current ->
-                        if (!current.subtitleSearch.open) return@update current
+                    updateChromeState { current ->
+                        if (!current.subtitleSearch.open) return@updateChromeState current
                         current.copy(
                             subtitleSearch = current.subtitleSearch.copy(
                                 isSearching = false,
@@ -298,7 +321,7 @@ class PlayerViewModel @Inject constructor(
         val search = _uiState.value.subtitleSearch
         if (!search.open || search.downloadingFileId != null) return
         subtitleDownloadJob?.cancel()
-        _uiState.update {
+        updateChromeState {
             it.copy(
                 subtitleSearch = it.subtitleSearch.copy(
                     downloadingFileId = result.fileId,
@@ -312,7 +335,7 @@ class PlayerViewModel @Inject constructor(
                     val applied = controller.addExternalSubtitle(downloaded.value)
                     when (applied) {
                         AddExternalSubtitleResult.APPLIED -> {
-                            _uiState.update {
+                            updateChromeState {
                                 it.copy(subtitleSearch = PlayerSubtitleSearchState())
                             }
                             onApplied(downloaded.value.fileName)
@@ -336,8 +359,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun updateSubtitleDownloadError(error: SubtitleSearchError) {
-        _uiState.update { current ->
-            if (!current.subtitleSearch.open) return@update current
+        updateChromeState { current ->
+            if (!current.subtitleSearch.open) return@updateChromeState current
             current.copy(
                 subtitleSearch = current.subtitleSearch.copy(
                     downloadingFileId = null,
@@ -469,9 +492,19 @@ class PlayerViewModel @Inject constructor(
         autoHideJob = viewModelScope.launch {
             delay(CONTROLS_AUTO_HIDE_MILLIS)
             if (!fastForwardHolding) {
-                _uiState.update { it.copy(controlsVisible = false) }
+                updateChromeState { it.copy(controlsVisible = false) }
             }
         }
+    }
+
+    /**
+     * Applies a low-frequency state edit to both the full state and the chrome flow without
+     * waiting for the controller's next emission (keeps focus/visibility updates immediate).
+     */
+    private inline fun updateChromeState(transform: (PlayerUiState) -> PlayerUiState) {
+        _uiState.value = transform(_uiState.value)
+        val chrome = _uiState.value.withoutProgress()
+        if (_chromeUiState.value != chrome) _chromeUiState.value = chrome
     }
 
     companion object {

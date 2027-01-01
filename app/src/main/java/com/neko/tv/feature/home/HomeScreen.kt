@@ -96,8 +96,9 @@ fun HomeRoute(
         }
     }
 
+    val screenState = remember(uiState, displayRows) { uiState.copy(rows = displayRows) }
     HomeScreen(
-        uiState = uiState.copy(rows = displayRows),
+        uiState = screenState,
         homeLayout = settings.homeLayout,
         showItemTitles = settings.showItemTitles,
         onRefreshClick = viewModel::refresh,

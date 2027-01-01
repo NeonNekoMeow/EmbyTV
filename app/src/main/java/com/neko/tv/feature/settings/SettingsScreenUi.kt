@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -694,10 +695,11 @@ private fun SettingsContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = rowTopSpacing)
-                                .drawBehind {
+                                .drawWithCache {
                                     // HTML `.card`: continuous glass card across the group's rows
                                     // (15dp corner radius + 1px inset ring), each row inset by the
-                                    // card's 4dp padding with 2dp gaps between rows.
+                                    // card's 4dp padding with 2dp gaps between rows. Paths are
+                                    // built once per size instead of on every draw/focus frame.
                                     val cardCorner = 15.dp.toPx()
                                     val topRadii = CornerRadius(if (isFirst) cardCorner else 0f)
                                     val bottomRadii = CornerRadius(if (isLast) cardCorner else 0f)
@@ -712,8 +714,6 @@ private fun SettingsContent(
                                             ),
                                         )
                                     }
-                                    drawPath(path, SettingsHtmlColors.CARD_BG)
-                                    // 1px inset hairline that follows the card's rounded outline.
                                     val stroke = 1f
                                     val half = stroke / 2f
                                     val ringCorner = (cardCorner - half).coerceAtLeast(0f)
@@ -730,11 +730,14 @@ private fun SettingsContent(
                                             ),
                                         )
                                     }
-                                    drawPath(
-                                        path = ring,
-                                        color = SettingsHtmlColors.CARD_LINE,
-                                        style = Stroke(width = stroke),
-                                    )
+                                    onDrawBehind {
+                                        drawPath(path, SettingsHtmlColors.CARD_BG)
+                                        drawPath(
+                                            path = ring,
+                                            color = SettingsHtmlColors.CARD_LINE,
+                                            style = Stroke(width = stroke),
+                                        )
+                                    }
                                 },
                         ) {
                             Box(

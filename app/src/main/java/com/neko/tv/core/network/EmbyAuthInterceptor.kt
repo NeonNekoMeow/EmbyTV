@@ -24,6 +24,14 @@ class EmbyAuthInterceptor @Inject constructor(
     private val sessionProvider: SessionSnapshotProvider,
 ) : Interceptor {
 
+    private data class ServerOrigin(val scheme: String, val host: String, val port: Int)
+
+    @Volatile
+    private var cachedServerUrlRaw: String? = null
+
+    @Volatile
+    private var cachedServerOrigin: ServerOrigin? = null
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         // Playback progress POSTs have their own short timeout; media/stream requests are long-lived
@@ -65,8 +73,8 @@ class EmbyAuthInterceptor @Inject constructor(
             // Once a session exists, Emby credentials and client identity are only ever sent to
             // the active Emby server origin. Shared OkHttp users such as Coil may request
             // third-party artwork (for example TMDB images) that must never receive the token.
-            val serverUrl = session.serverUrl.trim().toHttpUrlOrNull()
-            if (serverUrl == null || !matchesServerOrigin(request.url, serverUrl)) {
+            val serverOrigin = serverOriginFor(session.serverUrl)
+            if (serverOrigin == null || !matchesServerOrigin(request.url, serverOrigin)) {
                 return baseBuilder.proceed(request)
             }
         }
@@ -88,10 +96,29 @@ class EmbyAuthInterceptor @Inject constructor(
         return baseBuilder.proceed(requestBuilder.build())
     }
 
-    private fun matchesServerOrigin(requestUrl: HttpUrl, serverUrl: HttpUrl): Boolean =
-        requestUrl.scheme == serverUrl.scheme &&
-            requestUrl.host.equals(serverUrl.host, ignoreCase = true) &&
-            requestUrl.port == serverUrl.port
+    /**
+     * Image-heavy screens issue one request per poster. Cache the parsed server origin keyed by
+     * the raw snapshot URL so each request does not re-parse the URL; server switches/logout
+     * still take effect immediately because the raw string changes.
+     */
+    private fun serverOriginFor(rawServerUrl: String): ServerOrigin? {
+        val cached = cachedServerOrigin
+        if (rawServerUrl == cachedServerUrlRaw && cached != null) return cached
+        val url = rawServerUrl.trim().toHttpUrlOrNull() ?: return null
+        val origin = ServerOrigin(
+            scheme = url.scheme,
+            host = url.host,
+            port = url.port,
+        )
+        cachedServerUrlRaw = rawServerUrl
+        cachedServerOrigin = origin
+        return origin
+    }
+
+    private fun matchesServerOrigin(requestUrl: HttpUrl, serverOrigin: ServerOrigin): Boolean =
+        requestUrl.scheme == serverOrigin.scheme &&
+            requestUrl.host.equals(serverOrigin.host, ignoreCase = true) &&
+            requestUrl.port == serverOrigin.port
 
     private companion object {
         const val PROGRESS_REPORT_TIMEOUT_MILLIS: Int = 8_000

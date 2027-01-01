@@ -308,11 +308,13 @@ class PreferencesSettingsStore @Inject constructor(
 
     /** One atomic edit block: read latest, transform, write all keys, publish before returning. */
     override suspend fun update(transform: (AppSettings) -> AppSettings) {
-        dataStore.edit { prefs ->
+        val updated = dataStore.edit { prefs ->
             val current = SettingsPreferencesMapping.toAppSettings(prefs)
             SettingsPreferencesMapping.write(transform(current), prefs)
         }
-        publishFresh()
+        // `edit` already returns the resulting Preferences, so publish directly without a
+        // second DataStore read on every toggle/slider step.
+        _settings.value = SettingsPreferencesMapping.toAppSettings(updated)
     }
 
     override suspend fun resetToDefaults() {
@@ -320,10 +322,6 @@ class PreferencesSettingsStore @Inject constructor(
         _settings.value = AppSettings()
         // clear() only wipes the emby_settings preferences file; session tokens, device id,
         // saved servers and search history live in other files and are never touched.
-    }
-
-    private suspend fun publishFresh() {
-        _settings.value = safeData.first().let(SettingsPreferencesMapping::toAppSettings)
     }
 }
 

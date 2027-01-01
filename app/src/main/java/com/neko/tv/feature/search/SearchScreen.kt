@@ -399,7 +399,9 @@ fun SearchScreen(
                 null
             }
             val targetScroll = contentScrollOffset(focusedRowTop, contentHeightPx)
-            val animatedScroll by animateFloatAsState(
+            // Keep the animation as State and read .value inside graphicsLayer so each scroll
+            // frame only invalidates the layer, not the whole search screen and its result cards.
+            val animatedScrollState = animateFloatAsState(
                 targetValue = targetScroll,
                 animationSpec = tween(durationMillis = if (motion) 500 else 0, easing = SearchEase),
                 label = "searchScroll",
@@ -548,7 +550,7 @@ fun SearchScreen(
                         .align(Alignment.TopStart)
                         .offset(y = metrics.d(SEARCH_CONTENT_TOP))
                         .fillMaxWidth()
-                        .graphicsLayer { translationY = -animatedScroll * unit }
+                        .graphicsLayer { translationY = -animatedScrollState.value * unit }
                         .onGloballyPositioned { coordinates ->
                             val height = coordinates.size.height / unit
                             if (contentHeightPx != height) contentHeightPx = height
@@ -776,8 +778,8 @@ fun SearchScreen(
                 }
 
                 // Top fade mask, visible only when the content actually scrolled up.
-                val maskAlpha by animateFloatAsState(
-                    targetValue = if (animatedScroll > 0f) 1f else 0f,
+                val maskAlphaState = animateFloatAsState(
+                    targetValue = if (targetScroll > 0f) 1f else 0f,
                     animationSpec = tween(
                         durationMillis = if (motion) 400 else 0,
                         easing = SearchEase,
@@ -790,7 +792,7 @@ fun SearchScreen(
                         .fillMaxWidth()
                         .padding(top = metrics.d(326f))
                         .height(metrics.d(90f))
-                        .graphicsLayer { alpha = maskAlpha }
+                        .graphicsLayer { alpha = maskAlphaState.value }
                         .background(
                             Brush.verticalGradient(
                                 listOf(
@@ -1551,6 +1553,7 @@ private fun SearchResultCard(
         label = "cardSubtitle",
     )
     val shape = RoundedCornerShape(metrics.d(radiusPx))
+    val placeholder = remember(item.id) { placeholderBrush(item.id) }
     Column(
         modifier = modifier
             .width(metrics.d(cardWidthPx))
@@ -1567,7 +1570,7 @@ private fun SearchResultCard(
                 .searchRing(focused, metrics.d(radiusPx), metrics.d(4f), color = Color.White)
                 .shadow(shadow, shape, clip = false)
                 .clip(shape)
-                .background(placeholderBrush(item.id))
+                .background(placeholder)
                 .border(metrics.d(1f), Color(0x14FFFFFF), shape),
         ) {
             val imageUrl = remember(serverUrl, item.id, item.thumbTag, item.imageTag) {

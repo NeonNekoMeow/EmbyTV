@@ -634,7 +634,10 @@ data class PlayerInfoEntry(
  * Builds the playback-info overlay strictly from real [PlayerUiState] fields. Rows without a
  * real source (decoder name, resolution, HDR, bitrate, dropped frames) are intentionally absent.
  */
-fun buildPlayerInfoEntries(uiState: PlayerUiState): List<PlayerInfoEntry> = buildList {
+fun buildPlayerInfoEntries(
+    uiState: PlayerUiState,
+    progress: PlayerProgressState = uiState.toProgressState(),
+): List<PlayerInfoEntry> = buildList {
     add(PlayerInfoEntry(PlayerInfoField.KERNEL, PlayerInfoValue.Kernel(uiState.engineType)))
     uiState.isDirectPlay?.let { direct ->
         add(PlayerInfoEntry(PlayerInfoField.DECODE, PlayerInfoValue.Decode(direct)))
@@ -662,11 +665,11 @@ fun buildPlayerInfoEntries(uiState: PlayerUiState): List<PlayerInfoEntry> = buil
     uiState.audioCodec?.takeIf { it.isNotBlank() }?.let { codec ->
         add(PlayerInfoEntry(PlayerInfoField.AUDIO_CODEC, PlayerInfoValue.Codec(codec)))
     }
-    if (uiState.durationMs > 0L) {
+    if (progress.durationMs > 0L) {
         add(
             PlayerInfoEntry(
                 PlayerInfoField.PROGRESS,
-                PlayerInfoValue.Progress(uiState.positionMs, uiState.durationMs),
+                PlayerInfoValue.Progress(progress.positionMs, progress.durationMs),
             ),
         )
     }

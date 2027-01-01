@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -659,17 +660,17 @@ internal fun AboutScreen(
 
                     // Right column: groups inside an 800px-high clipped viewport.
                     val density = LocalDensity.current
-                    val topFadeAlpha by animateFloatAsState(
+                    val topFadeAlphaState = animateFloatAsState(
                         targetValue = if (scrollOffsetPx > 0.5f) 1f else 0f,
                         animationSpec = tween(if (motion) 400 else 0, easing = AboutEase),
                         label = "aboutTopFade",
                     )
-                    val bottomFadeAlpha by animateFloatAsState(
+                    val bottomFadeAlphaState = animateFloatAsState(
                         targetValue = if (aboutMaxScrollOffset(contentHeightPx) > 0.5f) 1f else 0f,
                         animationSpec = tween(if (motion) 400 else 0, easing = AboutEase),
                         label = "aboutBottomFade",
                     )
-                    val animatedOffset by androidx.compose.animation.core.animateDpAsState(
+                    val animatedOffsetState = androidx.compose.animation.core.animateDpAsState(
                         targetValue = metrics.d(scrollOffsetPx),
                         animationSpec = tween(if (motion) 450 else 0, easing = AboutEase),
                         label = "aboutScrollOffset",
@@ -683,7 +684,7 @@ internal fun AboutScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .offset(y = -animatedOffset)
+                                .offset { IntOffset(0, -animatedOffsetState.value.roundToPx()) }
                                 .onSizeChanged { size ->
                                     val heightDp = with(density) { size.height.toDp().value }
                                     if (metrics.scale > 0f) {
@@ -730,39 +731,37 @@ internal fun AboutScreen(
                             }
                         }
 
-                        // Fixed 120px edge fades (not part of the scrolling content).
-                        if (topFadeAlpha > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .height(metrics.d(120f))
-                                    .graphicsLayer { alpha = topFadeAlpha }
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0f to Color(0xF50A0A0D),
-                                            0.46f to Color(0xB30A0A0D),
-                                            1f to Color(0x000A0A0D),
-                                        ),
+                        // Fixed 120px edge fades (not part of the scrolling content). Both stay
+                        // composed and read their animated alpha inside graphicsLayer so fade
+                        // frames do not recompose the right column.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(metrics.d(120f))
+                                .graphicsLayer { alpha = topFadeAlphaState.value }
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color(0xF50A0A0D),
+                                        0.46f to Color(0xB30A0A0D),
+                                        1f to Color(0x000A0A0D),
                                     ),
-                            )
-                        }
-                        if (bottomFadeAlpha > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(metrics.d(120f))
-                                    .graphicsLayer { alpha = bottomFadeAlpha }
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0f to Color(0x000A0A0D),
-                                            0.54f to Color(0xB30A0A0D),
-                                            1f to Color(0xF50A0A0D),
-                                        ),
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(metrics.d(120f))
+                                .graphicsLayer { alpha = bottomFadeAlphaState.value }
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color(0x000A0A0D),
+                                        0.54f to Color(0xB30A0A0D),
+                                        1f to Color(0xF50A0A0D),
                                     ),
-                            )
-                        }
+                                ),
+                        )
                     }
                 }
 

@@ -57,6 +57,18 @@ data class PlayerSubtitleSearchState(
     val downloadingFileId: Long? = null,
 )
 
+/**
+ * High-frequency playback progress fields, collected only by leaf composables (clock, seek bar,
+ * info overlay) so a 500ms position poll never invalidates the whole player stage.
+ */
+data class PlayerProgressState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val seekPreviewMs: Long? = null,
+) {
+    val displayPositionMs: Long get() = seekPreviewMs ?: positionMs
+}
+
 /** Immutable UI state consumed by PlayerScreen. */
 data class PlayerUiState(
     val itemId: String = "",
@@ -141,6 +153,19 @@ data class PlayerUiState(
     val seekEnabled: Boolean
         get() = !isBusyReloading
 }
+
+fun PlayerUiState.toProgressState(): PlayerProgressState = PlayerProgressState(
+    positionMs = positionMs,
+    durationMs = durationMs,
+    seekPreviewMs = seekPreviewMs,
+)
+
+/** Copy with only the high-frequency progress fields reset, used for chrome-change detection. */
+fun PlayerUiState.withoutProgress(): PlayerUiState = copy(
+    positionMs = 0L,
+    durationMs = 0L,
+    seekPreviewMs = null,
+)
 
 fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previous.copy(
     itemId = itemId,
