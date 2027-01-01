@@ -226,6 +226,7 @@ data class AboutLicenseItem(
 fun aboutLicenseItems(
     composeBomVersion: String = BuildConfig.COMPOSE_BOM_VERSION,
     media3Version: String = BuildConfig.MEDIA3_VERSION,
+    jellyfinMedia3Version: String = BuildConfig.JELLYFIN_MEDIA3_FFMPEG_VERSION,
     mpvVersion: String = BuildConfig.MPV_LIB_VERSION,
     coilVersion: String = BuildConfig.COIL_VERSION,
     okhttpVersion: String = BuildConfig.OKHTTP_VERSION,
@@ -236,6 +237,7 @@ fun aboutLicenseItems(
 ): List<AboutLicenseItem> = listOf(
     AboutLicenseItem("Compose for TV", composeBomVersion, "Apache-2.0"),
     AboutLicenseItem("Media3 (ExoPlayer)", media3Version, "Apache-2.0"),
+    AboutLicenseItem("Jellyfin Media3 FFmpeg Decoder", jellyfinMedia3Version, "GPL-3.0"),
     AboutLicenseItem("libmpv-android / mpv", mpvVersion, "GPL-2.0+"),
     AboutLicenseItem("Coil", coilVersion, "Apache-2.0"),
     AboutLicenseItem("OkHttp", okhttpVersion, "Apache-2.0"),

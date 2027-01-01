@@ -895,6 +895,7 @@
     <string name="about_min_system_value">Android 8.0（API %1$d）</string>
     <string name="about_row_current_kernel">当前内核</string>
     <string name="about_row_media3">Media3</string>
+    <string name="about_row_media3_ffmpeg">FFmpeg 音频扩展</string>
     <string name="about_row_libmpv">libmpv</string>
     <string name="about_row_device_model">设备型号</string>
     <string name="about_row_system_version">系统版本</string>

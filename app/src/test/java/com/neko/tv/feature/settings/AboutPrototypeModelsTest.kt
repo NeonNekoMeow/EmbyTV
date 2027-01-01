@@ -205,6 +205,7 @@ class AboutPrototypeModelsTest {
         val items = aboutLicenseItems(
             composeBomVersion = "2025.06.01",
             media3Version = "1.8.0",
+            jellyfinMedia3Version = "1.8.0+1",
             mpvVersion = "1.0.0",
             coilVersion = "3.2.0",
             okhttpVersion = "4.12.1",
@@ -216,6 +217,10 @@ class AboutPrototypeModelsTest {
         assertTrue(items.size >= 4)
         assertEquals("Media3 (ExoPlayer)", items.first { it.name == "Media3 (ExoPlayer)" }.name)
         assertEquals("1.8.0 · Apache-2.0", items.first { it.name == "Media3 (ExoPlayer)" }.meta)
+        assertEquals(
+            "1.8.0+1 · GPL-3.0",
+            items.first { it.name == "Jellyfin Media3 FFmpeg Decoder" }.meta,
+        )
         assertEquals("1.0.0 · GPL-2.0+", items.first { it.name.startsWith("libmpv") }.meta)
         assertEquals("HarmonyOS Sans Fonts License Agreement", items.first { it.name == "HarmonyOS Sans" }.meta)
         assertFalse(items.any { it.meta.isBlank() })

@@ -76,6 +76,9 @@ class Media3PlayerEngine(
     private fun buildPlayer(okHttpClient: OkHttpClient): ExoPlayer {
         val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
+            // Jellyfin FFmpeg extension: software audio decoding only when MediaCodec has no
+            // usable decoder; working hardware decoders and passthrough stay in front.
+            .setExtensionRendererMode(EngineConfigMappers.media3ExtensionRendererMode())
         when (playbackConfig.hwDec) {
             HwDecMode.AUTO -> Unit
             HwDecMode.FORCE_HW, HwDecMode.SOFTWARE -> renderersFactory.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresHardwareAccelerated ->
@@ -408,6 +411,7 @@ class Media3PlayerEngine(
         DiagnosticLog.i(
             TAG,
             "Engine ready kernel=Media3 hwDec=${currentConfig.hwDec.preferenceValue} " +
+                "ffmpegAudio=on " +
                 "audio=${audio?.let { "${it.embyIndex}:${it.language ?: "-"}" } ?: "-"} " +
                 "subtitle=${subtitle?.let { "${it.embyIndex}:${it.language ?: "-"}" } ?: "off"}",
         )

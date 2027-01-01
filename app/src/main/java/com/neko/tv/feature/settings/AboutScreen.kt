@@ -273,6 +273,11 @@ internal fun AboutScreen(
             listOf(
                 AboutRowInput("kernel/current", context.getString(R.string.about_row_current_kernel), kernelValue),
                 AboutRowInput("kernel/media3", context.getString(R.string.about_row_media3), BuildConfig.MEDIA3_VERSION),
+                AboutRowInput(
+                    "kernel/ffmpeg",
+                    context.getString(R.string.about_row_media3_ffmpeg),
+                    BuildConfig.JELLYFIN_MEDIA3_FFMPEG_VERSION,
+                ),
                 AboutRowInput("kernel/libmpv", context.getString(R.string.about_row_libmpv), BuildConfig.MPV_LIB_VERSION),
             ),
         ).map { AboutUiRow(it.key, it.label, it.value, it.action) }

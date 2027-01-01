@@ -23,6 +23,11 @@ android {
         // Real dependency versions exposed to the About page / license sheet (no UI hardcoding).
         buildConfigField("String", "COMPOSE_BOM_VERSION", "\"${libs.versions.composeBom.get()}\"")
         buildConfigField("String", "MEDIA3_VERSION", "\"${libs.versions.media3.get()}\"")
+        buildConfigField(
+            "String",
+            "JELLYFIN_MEDIA3_FFMPEG_VERSION",
+            "\"${libs.versions.jellyfinMedia3.get()}\"",
+        )
         buildConfigField("String", "MPV_LIB_VERSION", "\"${libs.versions.mpvLib.get()}\"")
         buildConfigField("String", "COIL_VERSION", "\"${libs.versions.coil.get()}\"")
         buildConfigField("String", "OKHTTP_VERSION", "\"${libs.versions.okhttp.get()}\"")
@@ -164,6 +169,12 @@ dependencies {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
     }
     implementation(libs.androidx.media3.ui) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
+    }
+    // Jellyfin's Media3 FFmpeg extension: software audio decoders (AC3/EAC3/DTS/TrueHD/FLAC/
+    // ALAC/AAC/MP3/PCM) as a fallback when MediaCodec has no usable decoder. Audio-only; video
+    // stays on MediaCodec. Same kotlin-bom exclusion as the other Media3 1.8.0 artifacts.
+    implementation(libs.jellyfin.media3.ffmpeg.decoder) {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-bom")
     }
     implementation(libs.mpv.lib)

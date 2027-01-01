@@ -18,6 +18,8 @@ kotlinxSerializationJson = "1.8.1"
 coroutines = "1.10.2"
 coil = "3.2.0"
 media3 = "1.8.0"
+# Jellyfin's Media3 FFmpeg audio decoder extension; 1.8.0+1 matches androidx.media3 1.8.0.
+jellyfinMedia3 = "1.8.0+1"
 mpvLib = "1.0.0"
 gdx = "1.10.0"
 ashley = "1.7.3"
@@ -64,6 +66,8 @@ androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", versi
 androidx-media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
 androidx-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+# Jellyfin-maintained Media3 FFmpeg extension (audio software decoding: AC3/EAC3/DTS/TrueHD/FLAC/ALAC/AAC/MP3/PCM).
+jellyfin-media3-ffmpeg-decoder = { module = "org.jellyfin.media3:media3-ffmpeg-decoder", version.ref = "jellyfinMedia3" }
 
 # mpv native player (Maven Central, includes arm64-v8a / armeabi-v7a / x86 / x86_64, 16KB aligned)
 mpv-lib = { module = "dev.jdtech.mpv:libmpv", version.ref = "mpvLib" }

@@ -75,6 +75,12 @@
 -dontwarn com.google.common.util.concurrent.**
 -keepclassmembers class * implements androidx.media3.common.Player$Listener { *; }
 -keepclasseswithmembers class * extends androidx.media3.common.Player { *; }
+# Jellyfin Media3 FFmpeg audio decoder extension: loaded reflectively by DefaultRenderersFactory
+# (also covered by the androidx.media3 keep above; AAR consumer rules keep JNI native methods).
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
 
 # ---------------------------------------------------------------------------------------------
 # Hilt / Dagger / javax.inject

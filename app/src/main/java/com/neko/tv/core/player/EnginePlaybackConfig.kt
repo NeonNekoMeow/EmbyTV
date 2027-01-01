@@ -152,6 +152,16 @@ object EngineConfigMappers {
         "audio/true-hd",
     )
 
+    /**
+     * Media3 extension renderer mode used by Media3PlayerEngine. The Jellyfin Media3 FFmpeg
+     * extension (`org.jellyfin.media3:media3-ffmpeg-decoder`) provides software audio decoders
+     * (AC3/EAC3/DTS/TrueHD/FLAC/ALAC/AAC/MP3/PCM) and is only selected when the platform
+     * MediaCodec has no usable decoder for the track. ON keeps working hardware decoders and
+     * passthrough ahead of the extension; PREFER is intentionally not used.
+     */
+    fun media3ExtensionRendererMode(): Int =
+        androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+
     /** Media3 subtitle caption style mapping input (pure, testable). */
     enum class Media3CaptionStyle { DEFAULT, OUTLINE, TRANSLUCENT_BG, PURE_WHITE }
 

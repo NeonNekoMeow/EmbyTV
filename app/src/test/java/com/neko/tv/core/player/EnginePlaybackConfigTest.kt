@@ -200,6 +200,24 @@ class EnginePlaybackConfigTest {
     }
 
     @Test
+    fun media3FfmpegExtension_isEnabledAsFallbackOnly() {
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            EngineConfigMappers.media3ExtensionRendererMode(),
+        )
+        assertTrue(
+            "Jellyfin Media3 FFmpeg extension must be on the test/runtime classpath",
+            runCatching {
+                Class.forName(
+                    "androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer",
+                    false,
+                    javaClass.classLoader,
+                )
+            }.isSuccess,
+        )
+    }
+
+    @Test
     fun subtitleDelayHelpers_clampAndHandleNegativeDelay() {
         assertEquals(0L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 2000, 0))
         assertEquals(0L, EngineConfigMappers.subtitleCueDisplayDelayMs(1000, 2000, -5))
