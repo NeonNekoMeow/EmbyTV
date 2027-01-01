@@ -261,19 +261,6 @@ enum class UiThemeSetting(val preferenceValue: String) {
     }
 }
 
-/** In-app language; switches the Locale for the whole app without a network round trip. */
-enum class AppLanguage(val preferenceValue: String, val languageTag: String) {
-    ZH_HANS("zh-CN", "zh-CN"),
-    ZH_HANT("zh-TW", "zh-TW"),
-    EN("en", "en"),
-    JA("ja", "ja");
-
-    companion object {
-        fun fromPreference(value: String?): AppLanguage =
-            entries.firstOrNull { it.preferenceValue == value } ?: ZH_HANS
-    }
-}
-
 /** Home screen row layout. STANDARD keeps the original order and card sizes. */
 enum class HomeLayoutMode(val preferenceValue: String) {
     STANDARD("standard"),
@@ -332,7 +319,6 @@ data class AppSettings(
     val assOverride: AssOverrideMode = AssOverrideMode.NO_OVERRIDE,
     val subtitleDelayTenths: Int = 0,
     val theme: UiThemeSetting = UiThemeSetting.DARK,
-    val appLanguage: AppLanguage = AppLanguage.ZH_HANS,
     val motionEnabled: Boolean = true,
     val showItemTitles: Boolean = true,
     val homeLayout: HomeLayoutMode = HomeLayoutMode.STANDARD,

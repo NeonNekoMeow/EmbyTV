@@ -524,16 +524,15 @@ private fun rememberSubtitleGroups(settings: AppSettings): List<SettingsGroup> {
 @Composable
 private fun rememberInterfaceGroups(settings: AppSettings): List<SettingsGroup> {
     val themeDisplay = stringResource(themeLabelRes(settings.theme))
-    val languageDisplay = stringResource(languageLabelRes(settings.appLanguage))
     val layoutDisplay = stringResource(layoutLabelRes(settings.homeLayout))
     val saverDisplay = stringResource(
         R.string.settings_value_minutes,
         settings.screenSaverMinutes,
     )
-    return remember(settings.theme, settings.appLanguage, settings.motionEnabled,
+    return remember(settings.theme, settings.motionEnabled,
         settings.showItemTitles, settings.homeLayout, settings.hideWatched,
         settings.screenSaverMinutes,
-        themeDisplay, languageDisplay, layoutDisplay, saverDisplay,
+        themeDisplay, layoutDisplay, saverDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -549,18 +548,6 @@ private fun rememberInterfaceGroups(settings: AppSettings): List<SettingsGroup> 
                         ),
                         selectedValue = settings.theme.preferenceValue,
                         displayValue = themeDisplay,
-                    ),
-                    SettingsRow.Select(
-                        key = "interface/language",
-                        titleRes = R.string.settings_language_title,
-                        options = listOf(
-                            SettingsOption("zh-CN", R.string.settings_language_zh),
-                            SettingsOption("zh-TW", R.string.settings_language_zh_hant),
-                            SettingsOption("en", R.string.settings_language_en),
-                            SettingsOption("ja", R.string.settings_language_ja),
-                        ),
-                        selectedValue = settings.appLanguage.preferenceValue,
-                        displayValue = languageDisplay,
                     ),
                     SettingsRow.Toggle(
                         key = "interface/motion",

@@ -61,7 +61,6 @@ import com.neko.tv.core.settings.BufferStrategy
 import com.neko.tv.core.settings.HdrOutputMode
 import com.neko.tv.core.settings.HomeLayoutMode
 import com.neko.tv.core.settings.HwDecMode
-import com.neko.tv.core.settings.AppLanguage
 import com.neko.tv.core.settings.KernelPreference
 import com.neko.tv.core.settings.MpvGpuApiMode
 import com.neko.tv.core.settings.MpvScaleAlgorithm
@@ -289,11 +288,6 @@ internal object ThemeEntries {
         UiThemeSetting.entries.firstOrNull { it.preferenceValue == value } ?: UiThemeSetting.DARK
 }
 
-internal object LanguageEntries {
-    fun from(value: String): AppLanguage =
-        AppLanguage.entries.firstOrNull { it.preferenceValue == value } ?: AppLanguage.ZH_HANS
-}
-
 internal object LayoutEntries {
     fun from(value: String): HomeLayoutMode =
         HomeLayoutMode.entries.firstOrNull { it.preferenceValue == value } ?: HomeLayoutMode.STANDARD
@@ -330,7 +324,6 @@ internal fun applyOption(settings: AppSettings, key: String, optionValue: String
         "subtitle/ass_override" -> settings.copy(assOverride = AssEntries.from(optionValue))
         "subtitle/delay" -> settings.copy(subtitleDelayTenths = optionValue.toIntOrNull() ?: settings.subtitleDelayTenths)
         "interface/theme" -> settings.copy(theme = ThemeEntries.from(optionValue))
-        "interface/language" -> settings.copy(appLanguage = LanguageEntries.from(optionValue))
         "interface/layout" -> settings.copy(homeLayout = LayoutEntries.from(optionValue))
         "interface/saver" -> settings.copy(screenSaverMinutes = optionValue.toIntOrNull() ?: settings.screenSaverMinutes)
         else -> settings

@@ -1,6 +1,5 @@
 package com.neko.tv.feature.player
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -15,7 +14,6 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import com.neko.tv.core.designsystem.theme.EmbyTvTheme
 import com.neko.tv.core.logging.DiagnosticLog
-import com.neko.tv.core.settings.AppLocale
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -28,10 +26,6 @@ import dagger.hilt.android.AndroidEntryPoint
 class PlayerActivity : ComponentActivity() {
 
     private val viewModel: PlayerViewModel by viewModels()
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(AppLocale.wrap(newBase))
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

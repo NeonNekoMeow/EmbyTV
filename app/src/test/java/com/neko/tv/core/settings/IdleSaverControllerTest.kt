@@ -90,18 +90,4 @@ class IdleSaverControllerTest {
         assertTrue(idle)
         assertEquals(listOf(true), changes)
     }
-
-    @Test
-    fun appLocale_mapsLanguageTags() {
-        assertEquals("zh-CN", AppLanguage.ZH_HANS.languageTag)
-        assertEquals("zh-TW", AppLanguage.ZH_HANT.languageTag)
-        assertEquals("en", AppLanguage.EN.languageTag)
-        assertEquals("ja", AppLanguage.JA.languageTag)
-        assertEquals("zh", AppLocale.localeFor(AppLanguage.ZH_HANS).language)
-        assertEquals("TW", AppLocale.localeFor(AppLanguage.ZH_HANT).country)
-        assertEquals("en", AppLocale.localeFor(AppLanguage.EN).language)
-        assertEquals("ja", AppLocale.localeFor(AppLanguage.JA).language)
-        assertEquals(AppLanguage.EN, AppLanguage.fromPreference("en"))
-        assertEquals(AppLanguage.ZH_HANS, AppLanguage.fromPreference("unknown"))
-    }
 }

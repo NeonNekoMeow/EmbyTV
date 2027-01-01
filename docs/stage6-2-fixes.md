@@ -7,7 +7,7 @@
 
 ### 1. Media3 字幕真实渲染
 - `Media3PlayerEngine.onCues` 将每条 cue 的原始 `CharSequence`（保留 `Spanned` 内嵌样式）与布局字段（line/lineType/lineAnchor/position/positionAnchor/size/textSize/textSizeType/windowColor/textAlignment/multiRowAlignment）复制为纯 Kotlin `SubtitleCue`，连同 `cueGroup.presentationTimeUs / 1000` 写入 `PlayerEngineState.subtitleCues: List<SubtitleCue>` / `subtitleCuePresentationMs`，并在 `prepare()` 时清空旧 cue；`PlayerScreen.PlayerSubtitleOverlay` 用 `Cue.Builder().setText(cue.text)`（保留 span）并逐项还原非空布局字段，`CaptionStyleCompat`/字体参数/延迟调度不变（Media3 1.8 Cue 无独立背景/前景色 getter，颜色由 span 携带）。
-- `unsupportedSubtitleHint` 由 `SubtitleSupportPolicy.shouldShowUnsupportedAssHint` 判定：仅 Media3 且 plan 含任意 ass/ssa 流（含内嵌与外挂、大小写不敏感），四语言 `player_unsupported_ass_hint` 文案统一为“ass/ssa 字幕”；`shouldShowAssOverrideHint` 为纯函数：Media3 && plan 含 ass/ssa（`unsupportedSubtitleHint`）&& assOverride != NO_OVERRIDE，不再用 `selectedSubtitleTrack.isExternal`（避免在 srt/vtt 上误显示、mpv 上误显示），两条提示可同时显示；引擎切换时重算 `unsupportedSubtitleHint`。测试：`SubtitleSupportPolicyTest`、`PlayerPrototypeModelsTest.assOverrideHint_requiresMedia3AssPlanAndNonNoOverride`。
+- `unsupportedSubtitleHint` 由 `SubtitleSupportPolicy.shouldShowUnsupportedAssHint` 判定：仅 Media3 且 plan 含任意 ass/ssa 流（含内嵌与外挂、大小写不敏感），简体中文 `player_unsupported_ass_hint` 文案统一为“ass/ssa 字幕”；`shouldShowAssOverrideHint` 为纯函数：Media3 && plan 含 ass/ssa（`unsupportedSubtitleHint`）&& assOverride != NO_OVERRIDE，不再用 `selectedSubtitleTrack.isExternal`（避免在 srt/vtt 上误显示、mpv 上误显示），两条提示可同时显示；引擎切换时重算 `unsupportedSubtitleHint`。测试：`SubtitleSupportPolicyTest`、`PlayerPrototypeModelsTest.assOverrideHint_requiresMedia3AssPlanAndNonNoOverride`。
 - `PlayerScreen` 在视频层之上、控制层之下挂载不可聚焦的 `androidx.media3.ui.SubtitleView`
   （仅 Media3；mpv 由 libass 直绘）。样式全部取自起播快照：
   `subtitleStyle/subtitleSizePercent/subtitlePosition/subtitleDelayTenths/assOverride`。
@@ -37,7 +37,7 @@
 - `SettingsScreen` 移除未使用的 `onRetrySystemInfo` 幽灵参数。
 
 ### 4. 应用内语言全量生效
-- 新增 `core/settings/AppLocale.kt`：`@Volatile` 内存 holder，`wrap(base)` 只读 holder，
+- （已移除）原新增 `core/settings/AppLocale.kt`：`@Volatile` 内存 holder，`wrap(base)` 只读 holder，
   不 `runBlocking`；`EmbyTvApplication`/`MainActivity`/`PlayerActivity` 的 `attachBaseContext`
   统一包裹。`MainActivity` 观察 `settings.appLanguage`，不一致时 `AppLocale.apply` 并单次
   `recreate()`，不触发缓存清空或网络请求。
@@ -124,7 +124,7 @@
 ## 代码审查 P1/P2 修复补充
 - 播放器：自动隐藏只在播放开始/唤醒时重启计时；进度条左右键只在 KeyDown 触发预览；mpv PLAYBACK_RESTART 事件号修正为 21，主动 loadfile replace 的 END_FILE 静默，FILE_LOADED 后挂载外挂字幕并读取 track-list，interpolation 选项生效；引擎错误在 reload/track switch 期间忽略；下一集倒计时暂停/后台冻结、恢复播放后续跑并在触发前校验前台与播放态；Surface 销毁记录播放态并在重新 attach 后恢复 play；起播 settings 快照只读一次并复用；pending 字幕未匹配时不强制 OFF；retry 清理 debouncer。
 - 字幕延迟：按 cue presentationTimeUs 与 subtitleCueDisplayDelayMs/subtitleCueClearDelayMs 调度，不再每次 cue 变化整体 sleep。
-- 设置页：方向键在 KeyDown 处理并消费 KeyUp；sidebarFocus 实际绑定选中侧栏项，请求失败回退首条可聚焦行；分区焦点隔离并清理失效 requester；参数胶囊资源化（四语言一致）；离线/在线网络胶囊、导出日志 busy 文案、日志大小单位与头像 fallback 资源化；清观看历史增加 maxPages=20 页上限；三个弹窗显式请求 Close 初始焦点。
+- 设置页：方向键在 KeyDown 处理并消费 KeyUp；sidebarFocus 实际绑定选中侧栏项，请求失败回退首条可聚焦行；分区焦点隔离并清理失效 requester；参数胶囊资源化（简体中文一致）；离线/在线网络胶囊、导出日志 busy 文案、日志大小单位与头像 fallback 资源化；清观看历史增加 maxPages=20 页上限；三个弹窗显式请求 Close 初始焦点。
 - 登录/路由：无密码公开用户失败保留 selectedUser；loginEpoch 重置保留 savedServers；地址解析支持 host:port/path、IPv6 空端口回退与 base path；USERS 超过 5 个用户可滚动；Library 路由可选 libraryName 避免额外 Views GET。
 - 主题与搜索：基础组件与首页/详情/媒体库/搜索统一读取 LocalTvPalette，tvFocusable 默认边框随主题切换；SearchViewModel 同词 retry/历史点击强制重发；HomeDisplayPreferences.LIBRARY_FIRST 只移动非占位非空 LATEST 行。
 - Media3 夜间模式保持真实可用的 DynamicsProcessing MBC 并支持音频 sessionId 变化重绑，AGENTS/docs 同步更正；无音轨视频也应用初始字幕；PlayerActivity 任意键唤醒控制层且 busy 按钮保持可聚焦。
@@ -132,7 +132,7 @@
 ## 应用字体：HarmonyOS Sans
 - 新增 `res/font/harmonyos_sans_sc_regular.ttf` / `_medium.ttf` / `_bold.ttf`（HarmonyOS Sans SC，原样未修改），`Type.kt` 定义 `HarmonyOsFontFamily` 并应用到 `EmbyTvTypography` 全部角色，`Theme.kt` 同时将 `HarmonyOsFontFamily` 写入 `LocalTextStyle`，覆盖所有未显式指定样式的 `Text`。
 - `TvTextField`、`LoginHtmlStyle` 的输入框样式、`LoginScreen` 的 `LocalTextStyle` 覆盖以及设置页两处 `tnum` 等宽数字样式显式携带 `HarmonyOsFontFamily`，避免 `TextStyle(...)` 替换后回退系统默认字体。
-- HarmonyOS Sans 字体许可全文内置为 `app/src/main/assets/licenses/HARMONYOS_SANS_LICENSE.txt`，设置“开源许可”弹窗四语言文案同步注明 HarmonyOS Sans 及版权归属（© Huawei Device Co., Ltd.）。
+- HarmonyOS Sans 字体许可全文内置为 `app/src/main/assets/licenses/HARMONYOS_SANS_LICENSE.txt`，设置“开源许可”弹窗简体中文文案同步注明 HarmonyOS Sans 及版权归属（© Huawei Device Co., Ltd.）。
 
 ## 焦点卡片阴影残影修复（设置/登录/播放页）
 

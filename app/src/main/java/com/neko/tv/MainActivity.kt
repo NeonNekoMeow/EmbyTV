@@ -1,6 +1,5 @@
 package com.neko.tv
 
-import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
@@ -34,7 +33,6 @@ import com.neko.tv.core.auth.SessionRestoreState
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.designsystem.theme.EmbyTvTheme
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
-import com.neko.tv.core.settings.AppLocale
 import com.neko.tv.core.settings.IdleSaverController
 import com.neko.tv.core.settings.SettingsStore
 import com.neko.tv.core.settings.UiThemeSetting
@@ -62,10 +60,6 @@ class MainActivity : ComponentActivity() {
     private var consumeSaverKeyUp = false
     private lateinit var idleSaverController: IdleSaverController
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(AppLocale.wrap(newBase))
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         idleSaverController = IdleSaverController(
@@ -83,13 +77,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by settingsStore.settings.collectAsStateWithLifecycle()
 
-            // Persisted language differs from the process-wide holder -> apply and recreate once.
-            LaunchedEffect(settings.appLanguage) {
-                if (settings.appLanguage != AppLocale.currentLanguage) {
-                    AppLocale.apply(application, settings.appLanguage)
-                    recreate()
-                }
-            }
             LaunchedEffect(settings.screenSaverMinutes) {
                 idleSaverController.configure(settings.screenSaverMinutes)
             }

@@ -182,7 +182,7 @@ Release 使用本地 debug keystore 签名（仅用于侧载测试，不提交�
 本地不做 Gradle 构建，但可以做以下纯静态检查减少 CI 往返：
 
 - 搜索旧/新引用、括号 `{}` 是否平衡（注意别用简单计数误判字符串/注释）。
-- 四套 `strings.xml`（`values/`、`values-en/`、`values-zh-rTW/`、`values-ja/`）键集合与 `%` 占位符一致。
+- 仅保留简体中文 `values/strings.xml`（`values-en/`、`values-zh-rTW/`、`values-ja/` 已移除），键唯一且 `%` 占位符与代码调用一致。
 - 确认所有 `R.string.<name>` 在 `values/strings.xml` 中存在。
 - 检查 `git diff` 没有临时调试输出、密钥、本地产物。
 

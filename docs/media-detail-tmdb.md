@@ -128,5 +128,5 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   已看本地更新不重发请求、MDBList 未配置与 TMDB 未配置两条降级路径、缺失 ProviderIds 时用 TMDB 解析 id 回退。
 - `SettingsTest` / `SettingsPureHelpersTest`：API Key 编辑弹窗保存（trim/空值清除/独立存储/取消不保存）、缓存失效、
   Toast 不回显 Key、设置重置不清空 Key、焦点返回行键与参数/提示映射。
-- 文案：新增 key 全部同步 `values/`、`values-en/`、`values-zh-rTW/`、`values-ja/`，占位符一致，
+- 文案：新增 key 全部写入 `values/strings.xml`（仅简体中文资源，无多语言切换），占位符一致，
   `ResourceStringsCompletenessTest` 校验。

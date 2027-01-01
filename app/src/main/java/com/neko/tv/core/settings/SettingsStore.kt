@@ -152,7 +152,6 @@ object SettingsPreferencesMapping {
         assOverride = AssOverrideMode.fromPreference(prefs[Keys.ASS_OVERRIDE]),
         subtitleDelayTenths = prefs[Keys.SUBTITLE_DELAY_TENTHS] ?: 0,
         theme = UiThemeSetting.fromPreference(prefs[Keys.THEME]),
-        appLanguage = AppLanguage.fromPreference(prefs[Keys.APP_LANGUAGE]),
         motionEnabled = prefs[Keys.MOTION_ENABLED] ?: true,
         showItemTitles = prefs[Keys.SHOW_ITEM_TITLES] ?: true,
         homeLayout = HomeLayoutMode.fromPreference(prefs[Keys.HOME_LAYOUT]),
@@ -203,7 +202,6 @@ object SettingsPreferencesMapping {
             prefs[Keys.ASS_OVERRIDE] = assOverride.preferenceValue
             prefs[Keys.SUBTITLE_DELAY_TENTHS] = subtitleDelayTenths
             prefs[Keys.THEME] = theme.preferenceValue
-            prefs[Keys.APP_LANGUAGE] = appLanguage.preferenceValue
             prefs[Keys.MOTION_ENABLED] = motionEnabled
             prefs[Keys.SHOW_ITEM_TITLES] = showItemTitles
             prefs[Keys.HOME_LAYOUT] = homeLayout.preferenceValue
@@ -253,7 +251,6 @@ object SettingsPreferencesMapping {
         val ASS_OVERRIDE = stringPreferencesKey("ass_override")
         val SUBTITLE_DELAY_TENTHS = intPreferencesKey("sub_delay_tenths")
         val THEME = stringPreferencesKey("theme")
-        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val MOTION_ENABLED = booleanPreferencesKey("motion_enabled")
         val SHOW_ITEM_TITLES = booleanPreferencesKey("show_item_titles")
         val HOME_LAYOUT = stringPreferencesKey("home_layout")

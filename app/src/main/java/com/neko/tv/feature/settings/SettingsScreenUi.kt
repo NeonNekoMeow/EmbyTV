@@ -100,7 +100,6 @@ import com.neko.tv.R
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.settings.AppSettings
-import com.neko.tv.core.settings.AppLanguage
 import com.neko.tv.core.settings.AssOverrideMode
 import com.neko.tv.core.settings.AudioOutputChannels
 import com.neko.tv.core.settings.BufferStrategy
@@ -2074,13 +2073,6 @@ internal fun themeLabelRes(mode: UiThemeSetting): Int = when (mode) {
     UiThemeSetting.DARK -> R.string.settings_theme_dark
     UiThemeSetting.SYSTEM -> R.string.settings_theme_system
     UiThemeSetting.LIGHT -> R.string.settings_theme_light
-}
-
-internal fun languageLabelRes(mode: AppLanguage): Int = when (mode) {
-    AppLanguage.ZH_HANS -> R.string.settings_language_zh
-    AppLanguage.ZH_HANT -> R.string.settings_language_zh_hant
-    AppLanguage.EN -> R.string.settings_language_en
-    AppLanguage.JA -> R.string.settings_language_ja
 }
 
 internal fun layoutLabelRes(mode: HomeLayoutMode): Int = when (mode) {

@@ -1,14 +1,12 @@
 package com.neko.tv
 
 import android.app.Application
-import android.content.Context
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.logging.AndroidCrashLogging
 import com.neko.tv.core.logging.DiagnosticLog
-import com.neko.tv.core.settings.AppLocale
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -29,10 +27,6 @@ class EmbyTvApplication : Application() {
 
     @Inject
     lateinit var sessionProvider: SessionSnapshotProvider
-
-    override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(AppLocale.wrap(base))
-    }
 
     override fun onCreate() {
         super.onCreate()

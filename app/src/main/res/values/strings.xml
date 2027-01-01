@@ -311,7 +311,7 @@
     <string name="settings_section_video_subtitle">渲染输出、分辨率与画质</string>
     <string name="settings_section_audio_subtitle">输出格式、直通与动态范围</string>
     <string name="settings_section_subtitle_subtitle">默认语言、样式与同步</string>
-    <string name="settings_section_interface_subtitle">外观、语言与首页布局</string>
+    <string name="settings_section_interface_subtitle">外观与首页布局</string>
     <string name="settings_section_network_subtitle">连接状态、缓存与流量限制</string>
     <string name="settings_section_account_subtitle">当前登录的用户与本地数据</string>
     <string name="settings_section_about_subtitle">版本信息与支持</string>
@@ -487,11 +487,6 @@
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_system">跟随系统</string>
     <string name="settings_theme_light">浅色</string>
-    <string name="settings_language_title">应用语言</string>
-    <string name="settings_language_zh">简体中文</string>
-    <string name="settings_language_zh_hant">繁體中文</string>
-    <string name="settings_language_en">English</string>
-    <string name="settings_language_ja">日本語</string>
     <string name="settings_motion_title">动态效果</string>
     <string name="settings_layout_title">首页布局</string>
     <string name="settings_layout_standard">标准</string>

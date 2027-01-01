@@ -18,7 +18,7 @@
 
 - `MpvVideoOutputMode` 仅保留 `GPU_NEXT("gpu_next", "gpu-next")`；`fromPreference("gpu"/""/未知/null)` 一律返回 `GPU_NEXT`，旧 DataStore 值不会失败或回落 `gpu`。
 - `AppSettings.mpvVideoOutput` 与 `EnginePlaybackConfig.mpvVideoOutput` 默认值改为 `GPU_NEXT`。
-- 设置页 `video/mpv_vo` 从 Select 改为只读 `SettingsRow.Info`（显示 `gpu-next`），不再提供 gpu/gpu-next 切换；四语言删除 `settings_mpv_vo_gpu`，`settings_hint_mpv_vo` 说明固定 gpu-next 且失败明确报错不回退 gpu。播放器“更多”面板不添加 vo 切换项。
+- 设置页 `video/mpv_vo` 从 Select 改为只读 `SettingsRow.Info`（显示 `gpu-next`），不再提供 gpu/gpu-next 切换；简体中文删除 `settings_mpv_vo_gpu`，`settings_hint_mpv_vo` 说明固定 gpu-next 且失败明确报错不回退 gpu。播放器“更多”面板不添加 vo 切换项。
 - 初始化选项由纯函数 `MpvInitOptions.build(config)` 生成：`vo=gpu-next`（critical，无 fallback）、`gpu-context=android`（critical）、`keep-open=yes`、`idle=yes`、`force-window=no`、`ao=audiotrack`、`hwdec`/`gpu-api`/`scale`/`tone-mapping` 等带安全 fallback（失败记日志并降级，不卡死）。`vo`/`gpu-context`/`init()` 失败直接 emit `VO_INIT` 错误，不调用 loadfile。
 - 运行期验证：
   - 观察 `vo-configured`、`current-vo`、`paused-for-cache`、`core-idle`、`eof-reached` 等属性（检查 `observeProperty` 返回码）。
@@ -88,7 +88,7 @@
 ## 9. 错误模型与资源
 
 - `PlayerEngineError.Playback` 追加 `reason: PlayerEngineErrorReason`（默认 GENERIC）：GENERIC、AUTH_HEADERS、VO_INIT、LOAD_TIMEOUT、DECODE、AUDIO_OUTPUT、HTTP_ERROR、SHUTDOWN。
-- `PlayerErrorKind` 追加 AUTH_HEADERS、MPV_VO_INIT、MPV_LOAD_TIMEOUT、MPV_DECODE、MPV_AUDIO_OUTPUT、MPV_HTTP；`PlaybackController` 在最终错误态按 reason 映射；`PlayerErrorState` 通过 `textRes()` 展示对应四语言资源 `player_error_mpv_*`。DirectPlay→Transcode 回退与 AUTO→mpv 兜底仍各最多一次。
+- `PlayerErrorKind` 追加 AUTH_HEADERS、MPV_VO_INIT、MPV_LOAD_TIMEOUT、MPV_DECODE、MPV_AUDIO_OUTPUT、MPV_HTTP；`PlaybackController` 在最终错误态按 reason 映射；`PlayerErrorState` 通过 `textRes()` 展示对应简体中文资源 `player_error_mpv_*`。DirectPlay→Transcode 回退与 AUTO→mpv 兜底仍各最多一次。
 - `DiagnosticLog` 记录：mpv 版本、实际 vo 目标/current-vo/`gpu-api`/`hwdec`、init 与关键选项成败（只记名字与返回码）、auth 头设置布尔结果、loadfile 代次/replace/startMs/ok、START_FILE/FILE_LOADED/END_FILE 代次与 eof、轨道映射数量；绝不记录 URL、header、token、密码、完整异常 message。
 
 ## 10. 单测与仍需真机验证

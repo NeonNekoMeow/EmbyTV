@@ -110,6 +110,5 @@ class SettingsPureHelpersTest {
         assertEquals(com.neko.tv.core.settings.VideoRenderSurfaceMode.TEXTURE_VIEW, surface.videoRenderSurface)
         assertEquals(200, applyOption(base, "video/zoom", "200").zoomPercent)
         assertEquals(30, applyOption(base, "interface/saver", "30").screenSaverMinutes)
-        assertEquals(com.neko.tv.core.settings.AppLanguage.JA, applyOption(base, "interface/language", "ja").appLanguage)
     }
 }

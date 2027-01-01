@@ -3,17 +3,14 @@ package com.neko.tv.core.settings
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Static resource audit: every locale must define every base key with identical format
- * placeholders so switching language never silently falls back to Chinese or crashes formatting.
+ * Static resource audit: the app ships only Simplified Chinese resources, so there must be no
+ * localized `values-*` string files and no leftover language-switching settings/copy keys.
  */
 class ResourceStringsCompletenessTest {
-
-    private val locales = listOf("values-en", "values-zh-rTW", "values-ja")
 
     private fun resDir(): File {
         val candidates = listOf(
@@ -41,47 +38,26 @@ class ResourceStringsCompletenessTest {
         return map
     }
 
-    private fun placeholders(value: String): List<String> =
-        Regex("%%(?:\\d+\\$)?[sd]?|%(?:\\d+\\$)?[sd]").findAll(value).map { it.value }.sorted().toList()
-
     @Test
-    fun allLocalesDefineEveryBaseKeyWithMatchingPlaceholders() {
+    fun onlySimplifiedChineseStringsExist() {
         val baseDir = resDir()
         val base = parseStrings(File(baseDir, "values/strings.xml"))
         assertTrue("Base strings unexpectedly small", base.size > 400)
 
-        locales.forEach { locale ->
-            val file = File(baseDir, "$locale/strings.xml")
-            assertTrue("Missing locale file $locale", file.isFile)
-            val translated = parseStrings(file)
-            val missing = base.keys - translated.keys
-            val extra = translated.keys - base.keys
-            assertEquals("Missing keys in $locale: $missing", emptySet<String>(), missing)
-            assertEquals("Unexpected keys in $locale: $extra", emptySet<String>(), extra)
-            base.forEach { (key, baseValue) ->
-                assertEquals(
-                    "Placeholder mismatch for $locale:$key",
-                    placeholders(baseValue),
-                    placeholders(translated.getValue(key)),
-                )
-            }
-        }
+        val localized = baseDir.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.startsWith("values-") }
+            .filter { File(it, "strings.xml").isFile }
+            .map { it.name }
+            .sorted()
+        assertEquals("Only Simplified Chinese values/strings.xml should remain", emptyList<String>(), localized)
     }
 
     @Test
-    fun englishLocaleHasNoUnexpectedCjkFallbackText() {
-        val resDir = resDir()
-        val english = parseStrings(File(resDir, "values-en/strings.xml"))
-        val allowedNativeLanguageLabels = setOf("简体中文", "繁體中文", "日本語")
-        val cjk = Regex("[\\u4E00-\\u9FFF]")
-        english.forEach { (key, value) ->
-            if (value in allowedNativeLanguageLabels) return@forEach
-            // Product/language labels may keep native script words only for language names.
-            if (key.startsWith("settings_language_")) return@forEach
-            assertFalse(
-                "English string $key still contains CJK text: $value",
-                cjk.containsMatchIn(value),
-            )
-        }
+    fun noLanguageSwitchingKeysRemain() {
+        val base = parseStrings(File(resDir(), "values/strings.xml"))
+        assertTrue(
+            "Language switching strings should be removed",
+            base.keys.none { it.startsWith("settings_language_") },
+        )
     }
 }

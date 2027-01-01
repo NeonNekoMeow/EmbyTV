@@ -50,7 +50,7 @@
 
 - `PlayerMenu` 末尾追加 `SUBTITLES`、`AUDIO`、`AV`、`MORE`、`VERSIONS`、`QUALITY`，保留旧 `TRACKS`/`SPEED_RESIZE`/`EPISODES`/`CHAPTERS` 兼容；`PlaybackController.openMenu(EPISODES)` 仍触发选集加载，`closeMenu`/`nextEpisode` 逻辑不变；Intro 逻辑与相关状态/接口已删除。
 - `PlayerSessionState`/`PlayerUiState` 追加默认字段 `seasonNumber`/`episodeNumber`（由 `PlayerItemContext` 真实派生）用于顶部剧集副标题；以及实时调节字段（`volumePercent/muted/audioDelayMs`、`hwDecPreference/resolutionPreference/bufferStrategyPreference/mpvTonemapPreference/mpvScalePreference/audioChannelsPreference/passthroughEnabled/nightMode`）、`availableVersions/currentMediaSourceId`、真实统计字段 `videoWidth/videoHeight/videoCodec/audioCodec`。
-- 新增文案全部写入 `values/`、`values-en/`、`values-zh-rTW/`、`values-ja/` 四套 `strings.xml`，键集合与占位符一致。
+- 新增文案全部写入 `values/strings.xml`（仅简体中文资源，无多语言切换），键唯一且占位符一致。
 - 单元测试：`PlayerPrototypeModelsTest` 覆盖焦点移动/夹紧、面板选项顺序与当前项、更多面板条件项（版本/画质/上一集下一集）、字幕/音频/缩放实时调节行、播放信息真实字段与省略、倍速/帧率格式化、seek 增量与边界、副标题派生；`PlaybackEnhancementsTest` 覆盖实时本地调节零网络、本地版本切换 0 新增 `PlaybackInfo`/`Playing`、本地画质实时/重建、上一集下一集、DirectPlay 失败无服务端转码；`PlayerAutoHideTest` 继续通过。
 
 ## 6. 与原型/旧实现的差异说明
