@@ -232,6 +232,8 @@ class TraktRepository @Inject constructor(
                             refreshToken = stored.refreshToken,
                             clientId = creds.clientId,
                             clientSecret = creds.clientSecret,
+                            redirectUri = REFRESH_REDIRECT_URI,
+                            grantType = REFRESH_GRANT_TYPE,
                         ),
                     )
                 }
@@ -398,6 +400,8 @@ class TraktRepository @Inject constructor(
     companion object {
         const val DEFAULT_VERIFICATION_URL: String = "https://auth.trakt.tv/activate"
         const val API_VERSION: String = "2"
+        const val REFRESH_REDIRECT_URI: String = "urn:ietf:wg:oauth:2.0:oob"
+        const val REFRESH_GRANT_TYPE: String = "refresh_token"
         const val REFRESH_BUFFER_MILLIS: Long = 10 * 60 * 1_000L
         private const val TAG: String = "Trakt"
     }
