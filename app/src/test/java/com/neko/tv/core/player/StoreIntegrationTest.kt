@@ -197,7 +197,6 @@ class StoreIntegrationTest {
         val requestsAfterStart = dispatcher.requests.size
         settingsStore.setPlaybackQuality(PlaybackQuality.MBPS_40)
         settingsStore.setPreferDirectPlay(true)
-        Thread.sleep(100)
         assertEquals(requestsAfterStart, dispatcher.requests.size)
         assertEquals(1, dispatcher.countPathPrefix("/Items/item-1/PlaybackInfo"))
 

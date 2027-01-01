@@ -3,6 +3,7 @@ package com.neko.tv.testutil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -16,11 +17,10 @@ import org.junit.runner.Description
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainDispatcherRule(
-    val testDispatcher: TestDispatcher = StandardTestDispatcher(),
+    val scheduler: TestCoroutineScheduler = TestCoroutineScheduler(),
 ) : TestWatcher() {
 
-    /** Scheduler shared by [testDispatcher] and `runTest(rule.testDispatcher)`. */
-    val scheduler get() = testDispatcher.scheduler
+    val testDispatcher: TestDispatcher = StandardTestDispatcher(scheduler)
 
     override fun starting(description: Description) {
         Dispatchers.setMain(testDispatcher)

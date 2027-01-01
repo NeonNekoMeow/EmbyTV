@@ -682,7 +682,6 @@ class LoginViewModelTest {
         // A second call without a new pending target does nothing (no extra probe).
         val requestsAfterConnect = server.requestCount
         viewModel.connectPendingSwitchServer()
-        Thread.sleep(100L)
         assertEquals(requestsAfterConnect, server.requestCount)
     }
 

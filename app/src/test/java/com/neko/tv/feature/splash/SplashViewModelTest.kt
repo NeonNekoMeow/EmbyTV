@@ -11,72 +11,72 @@ import com.neko.tv.core.auth.SavedServer
 import com.neko.tv.core.auth.SavedServerStore
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.datastore.AuthSession
-import com.neko.tv.core.datastore.SessionPersistence
-import com.neko.tv.core.datastore.SessionSnapshot
-import com.neko.tv.core.network.EmbyApi
-import com.neko.tv.core.network.EmbyAuthInterceptor
-import com.neko.tv.core.network.EmbyBaseUrlInterceptor
-import com.neko.tv.core.network.EmbyDefaults
 import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.UserDto
 import com.neko.tv.core.network.cache.TtlCache
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
+import com.neko.tv.testutil.FakeEmbyApi
+import com.neko.tv.testutil.FakeSessionPersistence
+import com.neko.tv.testutil.MainDispatcherRule
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import org.junit.After
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.HttpException
+import retrofit2.Response
 
-/** JVM tests for the launch splash coordinator against MockWebServer + real SessionManager. */
+/**
+ * Deterministic JVM tests for the launch splash coordinator.
+ *
+ * Main/ViewModel holds advance on virtual time; session verification uses the in-memory
+ * [FakeEmbyApi] (gates via CompletableDeferred) instead of MockWebServer header delays.
+ * SessionManager timeouts still use its real LaunchTimeouts (short 200ms) because it owns an IO
+ * scope; the abandoned-response check completes the deferred gate instead of sleeping 900ms.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SplashViewModelTest {
 
-    private lateinit var server: MockWebServer
+    @get:Rule
+    val mainRule = MainDispatcherRule()
+
+    private lateinit var api: FakeEmbyApi
     private lateinit var store: FakeSessionPersistence
     private lateinit var savedStore: FakeSavedServerStore
-    private lateinit var dispatcher: SplashDispatcher
-    private lateinit var serverUrl: String
     private lateinit var manager: SessionManager
+    private val verificationRequests = AtomicInteger(0)
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        server = MockWebServer()
-        server.start()
-        serverUrl = server.url("/").toString().trimEnd('/')
-        store = FakeSessionPersistence()
+        api = FakeEmbyApi()
+        store = FakeSessionPersistence(deviceId = DEVICE_ID)
         savedStore = FakeSavedServerStore()
-        dispatcher = SplashDispatcher()
-        server.dispatcher = dispatcher
-    }
-
-    @After
-    fun tearDown() {
-        server.shutdown()
-        Dispatchers.resetMain()
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            UserDto(id = userId, name = "Alice")
+        }
     }
 
     private fun savedSession() = AuthSession(
-        serverUrl = serverUrl,
+        serverUrl = SERVER_URL,
         serverName = "Living Room",
         serverId = "server-1",
         sessionId = "session-1",
@@ -89,21 +89,6 @@ class SplashViewModelTest {
     private fun buildManager(timeouts: LaunchTimeouts = LaunchTimeouts()): SessionManager {
         val cache = TtlCache<String, Any>()
         val limiter = NetworkRequestLimiter()
-        val client = OkHttpClient.Builder()
-            .retryOnConnectionFailure(false)
-            .addInterceptor(EmbyBaseUrlInterceptor(store))
-            .addInterceptor(EmbyAuthInterceptor(store))
-            .build()
-        val json = Json {
-            ignoreUnknownKeys = true
-            coerceInputValues = true
-        }
-        val api = Retrofit.Builder()
-            .baseUrl(EmbyDefaults.PLACEHOLDER_BASE_URL)
-            .client(client)
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build()
-            .create(EmbyApi::class.java)
         val repository = AuthRepository(api = api, cache = cache, limiter = limiter)
         return SessionManager(
             repository = repository,
@@ -121,7 +106,7 @@ class SplashViewModelTest {
         bootHoldMillis: Long = 0L,
         readyHoldMillis: Long = 0L,
         authHoldMillis: Long = 0L,
-        toastMillis: Long = 80L,
+        toastMillis: Long = 0L,
     ): SplashViewModel {
         store.session = session
         savedStore.servers.value = savedServers
@@ -136,81 +121,136 @@ class SplashViewModelTest {
         }
     }
 
-    @Test
-    fun coldStart_validSession_showsConnectThenReady_andFinishesWithOneVerification() {
-        dispatcher.delayFirstMillis = 200L
-        val vm = launch(session = savedSession())
-        awaitState(vm) { it.mode == SplashMode.CONNECT }
-        assertEquals("Living Room", vm.uiState.value.serverName)
-        assertEquals(serverUrl, vm.uiState.value.serverUrl)
-        assertFalse(vm.uiState.value.launchFinished)
+    private fun httpError(code: Int): HttpException =
+        HttpException(Response.error<Any>(code, "{}".toResponseBody("application/json".toMediaType())))
 
-        awaitState(vm) { it.launchFinished }
+    private fun startTest(block: suspend TestScope.() -> Unit) = runTest(mainRule.testDispatcher) {
+        block()
+    }
+
+    private suspend fun TestScope.awaitState(
+        vm: SplashViewModel,
+        label: String = "state",
+        timeoutMs: Long = 4_000L,
+        predicate: (SplashUiState) -> Boolean,
+    ): SplashUiState {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            runCurrent()
+            val last = vm.uiState.value
+            if (predicate(last)) return last
+            if (System.nanoTime() > deadline) {
+                throw AssertionError(
+                    "Timed out waiting for splash state ($label); last=$last requests=${verificationRequests.get()}",
+                )
+            }
+            withContext(Dispatchers.Default) { delay(2L) }
+        }
+    }
+
+    @Test
+    fun coldStart_validSession_showsConnectThenReady_andFinishesWithOneVerification() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            started.complete(Unit)
+            gate.await()
+            UserDto(id = userId, name = "Alice")
+        }
+        val vm = launch(session = savedSession())
+        awaitState(vm, "connect") { it.mode == SplashMode.CONNECT }
+        assertEquals("Living Room", vm.uiState.value.serverName)
+        assertEquals(SERVER_URL, vm.uiState.value.serverUrl)
+        assertFalse(vm.uiState.value.launchFinished)
+        assertTrue(started.isCompleted)
+
+        gate.complete(Unit)
+        awaitState(vm, "ready") { it.launchFinished }
         assertEquals(SplashMode.READY, vm.uiState.value.mode)
         assertEquals("Alice", vm.uiState.value.userName)
-        assertEquals(1, dispatcher.searchRequests())
+        assertEquals(1, verificationRequests.get())
         assertTrue(manager.authState.value is AuthState.Authenticated)
     }
 
     @Test
-    fun coldStart_verificationFinishesDuringBoot_skipsConnect() {
-        val modes = CopyOnWriteArrayList<SplashMode>()
+    fun coldStart_verificationFinishesDuringBoot_skipsConnect() = startTest {
+        val modes = mutableListOf<SplashMode>()
+        val verified = CompletableDeferred<Unit>()
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            UserDto(id = userId, name = "Alice").also { verified.complete(Unit) }
+        }
         val vm = launch(session = savedSession(), bootHoldMillis = 120L)
-        val collector = Thread {
-            while (!vm.uiState.value.launchFinished) {
-                val mode = vm.uiState.value.mode
-                if (modes.lastOrNull() != mode) modes += mode
-                Thread.sleep(5L)
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(mainRule.scheduler)) {
+            vm.uiState.collect { state ->
+                if (modes.lastOrNull() != state.mode) modes += state.mode
             }
-            val mode = vm.uiState.value.mode
-            if (modes.lastOrNull() != mode) modes += mode
-        }.apply { start() }
-        awaitState(vm) { it.launchFinished }
-        collector.join(2_000L)
+        }
+        awaitState(vm, "boot pending") { it.mode == SplashMode.BOOT }
+        withContext(Dispatchers.Default) {
+            kotlinx.coroutines.withTimeout(3_000L) { verified.await() }
+        }
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (manager.authState.value !is AuthState.Authenticated && System.nanoTime() < deadline) {
+            runCurrent()
+            withContext(Dispatchers.Default) { delay(2L) }
+        }
+        runCurrent()
+        advanceTimeBy(120L)
+        awaitState(vm, "ready") { it.launchFinished }
+        collector.cancel()
         assertEquals(SplashMode.READY, vm.uiState.value.mode)
         assertFalse(
             "connect must be skipped when verification finished during boot",
             modes.contains(SplashMode.CONNECT),
         )
-        assertEquals(1, dispatcher.searchRequests())
+        assertEquals(1, verificationRequests.get())
     }
 
     @Test
-    fun coldStart_verificationFailure_showsFail_noAutoRetry_andRetryRecovers() {
-        dispatcher.enqueue(500, 200)
+    fun coldStart_verificationFailure_showsFail_noAutoRetry_andRetryRecovers() = startTest {
+        var calls = 0
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            calls++
+            if (calls == 1) throw httpError(500)
+            UserDto(id = userId, name = "Alice")
+        }
         val vm = launch(session = savedSession())
-        awaitState(vm) { it.mode == SplashMode.FAIL }
+        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.ServerError, vm.uiState.value.error)
         assertFalse(vm.uiState.value.launchFinished)
-        Thread.sleep(200L)
-        assertEquals(1, dispatcher.searchRequests())
+        advanceTimeBy(200L)
+        runCurrent()
+        assertEquals(1, verificationRequests.get())
 
         vm.onConfirm() // primary button: 重试
-        awaitState(vm) { it.launchFinished }
+        awaitState(vm, "ready after retry") { it.launchFinished }
         assertEquals(SplashMode.READY, vm.uiState.value.mode)
-        assertEquals(2, dispatcher.searchRequests())
+        assertEquals(2, verificationRequests.get())
         assertTrue(manager.authState.value is AuthState.Authenticated)
     }
 
     @Test
-    fun coldStart_failureDuringBoot_keepsErrorWhenFailIsShown() {
+    fun coldStart_failureDuringBoot_keepsErrorWhenFailIsShown() = startTest {
         // Verification fails while the boot hold is still running: the boot decision itself
         // reports FAIL and must carry the real error instead of an empty fail panel.
-        dispatcher.enqueue(500)
+        api.onUserInfo = { throw httpError(500) }
         val vm = launch(session = savedSession(), bootHoldMillis = 300L)
-        awaitState(vm) { it.mode == SplashMode.FAIL }
+        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.ServerError, vm.uiState.value.error)
         assertFalse(vm.uiState.value.launchFinished)
-        assertEquals(1, dispatcher.searchRequests())
+        assertEquals(1, verificationRequests.get())
     }
 
     @Test
-    fun coldStart_401_showsAuth_andAutoFinishesToLogin() {
-        dispatcher.enqueue(401)
+    fun coldStart_401_showsAuth_andAutoFinishesToLogin() = startTest {
+        api.onUserInfo = { throw httpError(401) }
         val vm = launch(session = savedSession())
-        awaitState(vm) { it.launchFinished }
+        awaitState(vm, "auth finished") { it.launchFinished }
         assertEquals(SplashMode.AUTH, vm.uiState.value.mode)
-        assertEquals(1, dispatcher.searchRequests())
+        assertEquals(1, verificationRequests.get())
         assertNull(store.session)
         // The launch still remembers which saved session started this launch.
         val launchSession = manager.launchSession.value
@@ -219,62 +259,82 @@ class SplashViewModelTest {
     }
 
     @Test
-    fun coldStart_noSession_noSavedServers_showsFirst_andAddServerFinishes() {
+    fun coldStart_noSession_noSavedServers_showsFirst_andAddServerFinishes() = startTest {
         val vm = launch(session = null, savedServers = emptyList())
-        awaitState(vm) { it.mode == SplashMode.FIRST }
+        awaitState(vm, "first") { it.mode == SplashMode.FIRST }
         assertFalse(vm.uiState.value.launchFinished)
-        assertEquals(0, dispatcher.searchRequests())
+        assertEquals(0, verificationRequests.get())
         vm.onConfirm()
+        runCurrent()
         assertTrue(vm.uiState.value.launchFinished)
     }
 
     @Test
-    fun coldStart_noSession_withSavedServers_handsOffToLoginWithoutFirst() {
+    fun coldStart_noSession_withSavedServers_handsOffToLoginWithoutFirst() = startTest {
         val saved = SavedServer("http://192.168.1.10:8096", "家庭服务器", 1_000L)
         val vm = launch(session = null, savedServers = listOf(saved))
-        awaitState(vm) { it.launchFinished }
+        awaitState(vm, "finished") { it.launchFinished }
         assertEquals(SplashMode.BOOT, vm.uiState.value.mode)
-        assertEquals(0, dispatcher.searchRequests())
+        assertEquals(0, verificationRequests.get())
     }
 
     @Test
-    fun coldStart_timeout_becomesFailTimeout_withoutLateOverwrite() {
-        dispatcher.delayFirstMillis = 800L
-        dispatcher.enqueue(200, 200)
+    fun coldStart_timeout_becomesFailTimeout_withoutLateOverwrite() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            started.complete(Unit)
+            gate.await()
+            UserDto(id = userId, name = "Alice")
+        }
         val vm = launch(
             session = savedSession(),
             timeouts = LaunchTimeouts(connectMillis = 200L, overallMillis = 3_000L),
         )
-        awaitState(vm) { it.mode == SplashMode.FAIL }
+        awaitState(vm, "timeout fail") { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.Timeout, vm.uiState.value.error)
         assertFalse(vm.uiState.value.launchFinished)
+        assertTrue(started.isCompleted)
 
         // The abandoned delayed response must never flip the fail panel to ready later.
-        Thread.sleep(900L)
+        gate.complete(Unit)
+        val deadline = System.nanoTime() + 200_000_000L
+        while (System.nanoTime() < deadline) {
+            runCurrent()
+            withContext(Dispatchers.Default) { delay(5L) }
+        }
+        runCurrent()
         assertEquals(SplashMode.FAIL, vm.uiState.value.mode)
         assertEquals(AuthError.Timeout, vm.uiState.value.error)
         assertFalse(vm.uiState.value.launchFinished)
-        assertEquals(1, dispatcher.searchRequests())
+        assertEquals(1, verificationRequests.get())
     }
 
     @Test
-    fun retryFromFail_showsRetryingToast_andRecovers() {
-        dispatcher.enqueue(500, 200)
+    fun retryFromFail_showsRetryingToast_andRecovers() = startTest {
+        var calls = 0
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            calls++
+            if (calls == 1) throw httpError(500)
+            UserDto(id = userId, name = "Alice")
+        }
         val vm = launch(session = savedSession())
-        awaitState(vm) { it.mode == SplashMode.FAIL }
+        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.ServerError, vm.uiState.value.error)
         vm.onConfirm() // 重试
         assertEquals(R.string.splash_toast_retrying, vm.uiState.value.toast?.messageRes)
-        awaitState(vm) { it.launchFinished }
+        awaitState(vm, "ready") { it.launchFinished }
         assertEquals(SplashMode.READY, vm.uiState.value.mode)
-        assertEquals(2, dispatcher.searchRequests())
+        assertEquals(2, verificationRequests.get())
     }
 
     @Test
-    fun failFocus_switchesWithDpad_andSwitchServerFinishesToLogin() {
-        dispatcher.enqueue(500)
+    fun failFocus_switchesWithDpad_andSwitchServerFinishesToLogin() = startTest {
+        api.onUserInfo = { throw httpError(500) }
         val vm = launch(session = savedSession())
-        awaitState(vm) { it.mode == SplashMode.FAIL }
+        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         assertEquals(0, vm.uiState.value.focusedIndex)
 
         vm.onMoveFocus(SplashDirection.LEFT)
@@ -287,130 +347,62 @@ class SplashViewModelTest {
         assertEquals(1, vm.uiState.value.focusedIndex)
 
         vm.onConfirm() // secondary button: 切换服务器
+        runCurrent()
         assertTrue(vm.uiState.value.launchFinished)
         // The saved token is kept until the user actually signs in to another server.
         assertEquals(savedSession(), store.session)
-        assertEquals(1, dispatcher.searchRequests())
+        assertEquals(1, verificationRequests.get())
     }
 
     @Test
-    fun backOnFirst_showsToast_andDoesNotFinish() {
+    fun backOnFirst_showsToast_andDoesNotFinish() = startTest {
         val vm = launch(session = null, savedServers = emptyList())
-        awaitState(vm) { it.mode == SplashMode.FIRST }
+        awaitState(vm, "first") { it.mode == SplashMode.FIRST }
         vm.onBack()
+        runCurrent()
         assertFalse(vm.uiState.value.launchFinished)
         assertEquals(R.string.splash_toast_already_home, vm.uiState.value.toast?.messageRes)
         assertEquals(SplashMode.FIRST, vm.uiState.value.mode)
     }
 
     @Test
-    fun autoStates_ignoreFocusAndBack() {
-        dispatcher.delayFirstMillis = 250L
+    fun autoStates_ignoreFocusAndBack() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        api.onUserInfo = { userId ->
+            verificationRequests.incrementAndGet()
+            started.complete(Unit)
+            gate.await()
+            UserDto(id = userId, name = "Alice")
+        }
         val vm = launch(session = savedSession())
-        awaitState(vm) { it.mode == SplashMode.CONNECT }
+        awaitState(vm, "connect") { it.mode == SplashMode.CONNECT }
         vm.onBack()
         vm.onConfirm()
         vm.onMoveFocus(SplashDirection.RIGHT)
+        runCurrent()
         assertFalse(vm.uiState.value.launchFinished)
         assertEquals(0, vm.uiState.value.focusedIndex)
         assertNull(vm.uiState.value.toast)
 
-        awaitState(vm) { it.launchFinished }
+        gate.complete(Unit)
+        awaitState(vm, "ready") { it.launchFinished }
         assertEquals(SplashMode.READY, vm.uiState.value.mode)
         vm.onBack()
+        runCurrent()
         assertTrue(vm.uiState.value.launchFinished)
         assertNull(vm.uiState.value.toast)
     }
 
     @Test
-    fun backOnFail_finishesToLogin() {
-        dispatcher.enqueue(500)
+    fun backOnFail_finishesToLogin() = startTest {
+        api.onUserInfo = { throw httpError(500) }
         val vm = launch(session = savedSession())
-        awaitState(vm) { it.mode == SplashMode.FAIL }
+        awaitState(vm, "fail") { it.mode == SplashMode.FAIL }
         vm.onBack()
+        runCurrent()
         assertTrue(vm.uiState.value.launchFinished)
         assertFalse(manager.authState.value is AuthState.Authenticated)
-    }
-
-    private fun awaitState(
-        vm: SplashViewModel,
-        label: String = "state",
-        timeoutMs: Long = 4_000L,
-        predicate: (SplashUiState) -> Boolean,
-    ) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var last: SplashUiState? = null
-        while (System.currentTimeMillis() < deadline) {
-            last = vm.uiState.value
-            if (predicate(last)) return
-            Thread.sleep(10L)
-        }
-        throw AssertionError(
-            "Timed out waiting for splash state ($label); last=$last requests=${dispatcher.searchRequests()}",
-        )
-    }
-
-    private class SplashDispatcher : Dispatcher() {
-        private val codes = ConcurrentLinkedQueue<Int>()
-        private val searchCount = AtomicInteger(0)
-        private val firstDelayed = java.util.concurrent.atomic.AtomicBoolean(false)
-
-        @Volatile
-        var delayFirstMillis: Long = 0L
-
-        fun enqueue(vararg responseCodes: Int) {
-            responseCodes.forEach { codes.add(it) }
-        }
-
-        fun searchRequests(): Int = searchCount.get()
-
-        override fun dispatch(request: RecordedRequest): MockResponse {
-            val path = request.path ?: ""
-            if (request.method == "GET" && path.startsWith("/Users/")) {
-                searchCount.incrementAndGet()
-                val code = codes.poll() ?: 200
-                val response = if (code == 200) {
-                    jsonResponse("""{"Id":"$USER_ID","Name":"Alice"}""")
-                } else {
-                    MockResponse().setResponseCode(code).setBody("{}")
-                }
-                val delay = delayFirstMillis
-                if (delay > 0L && firstDelayed.compareAndSet(false, true)) {
-                    response.setHeadersDelay(delay, TimeUnit.MILLISECONDS)
-                }
-                return response
-            }
-            return MockResponse().setResponseCode(404)
-        }
-
-        private fun jsonResponse(body: String): MockResponse = MockResponse()
-            .setResponseCode(200)
-            .setHeader("Content-Type", "application/json")
-            .setBody(body)
-    }
-
-    private class FakeSessionPersistence : SessionPersistence {
-        @Volatile
-        var session: AuthSession? = null
-
-        override fun currentSnapshot(): SessionSnapshot =
-            SessionSnapshot(session = session, deviceId = DEVICE_ID)
-
-        override suspend fun getOrCreateDeviceId(): String = DEVICE_ID
-
-        override suspend fun loadSession(): AuthSession? = session
-
-        override suspend fun saveSession(session: AuthSession) {
-            this.session = session
-        }
-
-        override suspend fun saveSessionInMemory(session: AuthSession) {
-            this.session = session
-        }
-
-        override suspend fun clearSession() {
-            session = null
-        }
     }
 
     private class FakeSavedServerStore : SavedServerStore {
@@ -440,5 +432,6 @@ class SplashViewModelTest {
     private companion object {
         const val USER_ID = "user-1"
         const val DEVICE_ID = "device-uuid-1234"
+        const val SERVER_URL = "http://emby.test"
     }
 }

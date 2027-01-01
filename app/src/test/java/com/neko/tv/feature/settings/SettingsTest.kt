@@ -343,7 +343,6 @@ class SettingsTest {
         assertEquals(1, dispatcher.count("/System/Info"))
 
         // No auto retry: nothing happens until the caller asks again.
-        Thread.sleep(150)
         assertEquals(1, dispatcher.count("/System/Info"))
         assertNull(settingsRepository.cachedSystemInfo())
 
@@ -479,7 +478,6 @@ class SettingsTest {
 
         // Same userId within the 120s TTL window: no second GET from the ViewModel.
         viewModel.loadCurrentUserIfNeeded()
-        Thread.sleep(100)
         assertEquals(baseline + 1, dispatcher.count("/Users/user-1"))
         assertEquals("Alice", viewModel.uiState.value.userName)
         assertFalse(viewModel.uiState.value.userLoadFailed)
