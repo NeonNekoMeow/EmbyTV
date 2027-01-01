@@ -128,6 +128,7 @@ fun mediaSourceBadges(sources: List<MediaSourceDto>): MediaBadges {
         range.contains("HDR") ||
         type.contains("HDR") ||
         type.contains("DOLBY") ||
+        type.contains("DOVI") ||
         type.contains("HLG") ||
         type == "DV" ||
         transfer.contains("PQ") ||

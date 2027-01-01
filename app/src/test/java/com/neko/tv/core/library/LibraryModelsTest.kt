@@ -50,6 +50,10 @@ class LibraryModelsTest {
         val badges = mediaSourceBadges(listOf(source(width = 2560, height = 2160, rangeType = "DOVI")))
         assertTrue(badges.is4k)
         assertTrue(badges.isHdr)
+        // Emby also reports variant range types such as DOVIWithHDR10 / HDR10Plus.
+        assertTrue(mediaSourceBadges(listOf(source(rangeType = "DOVIWithHDR10"))).isHdr)
+        assertTrue(mediaSourceBadges(listOf(source(rangeType = "HDR10Plus"))).isHdr)
+        assertFalse(mediaSourceBadges(listOf(source(rangeType = "SDR"))).isHdr)
     }
 
     @Test

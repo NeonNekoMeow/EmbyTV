@@ -54,7 +54,7 @@
 | 原型项 | 实现 |
 |---|---|
 | 海报 / 缩略图 | `ImageTags.Primary` → `primary(maxWidth=536)`；列表优先 `ImageTags.Thumb` → `thumb(maxWidth=480)`，无 tag 回退 Primary |
-| 规格徽标 4K / HDR | 请求 `Fields` 含 `MediaSources`，`mediaSourceBadges(mediaSources)`：首个 Video 流 `width≥3840 ‖ height≥2160` → 4K；HDR 判定与详情 `VideoSpec.isHdr` 同规格（`videoRange`/`videoRangeType` 含 HDR/DOLBY/HLG/DV、`colorTransfer` 含 PQ/HLG/2084）；剧集无 MediaSources 不显示 |
+| 规格徽标 4K / HDR | 请求 `Fields` 含 `MediaSources`，`mediaSourceBadges(mediaSources)`：首个 Video 流 `width≥3840 ‖ height≥2160` → 4K；HDR 判定与详情 `VideoSpec.isHdr` 同规格并额外识别 `DOVI`/`DOVIWithHDR10` 变体（`videoRange`/`videoRangeType` 含 HDR/DOLBY/DOVI/HLG/DV、`colorTransfer` 含 PQ/HLG/2084）；剧集无 MediaSources 不显示 |
 | 已看完 / 观看中 / 评分 | `UserData.Played` → `GridItem.played`；`UserData.PlaybackPositionTicks / RunTimeTicks` → 进度（百分比四舍五入夹紧 1..99）；`CommunityRating` → `GridItem.communityRating`（`> 0` 才显示） |
 | 副行（年 · 类型 · 时长） | `ProductionYear` / `Genres.first()` / `RunTimeTicks` 分钟数，缺项省略 |
 | 类型页签 | 始终 全部/电影/电视剧（`IncludeItemTypes=Movie,Series / Movie / Series`）；动画/综艺/纪录片仅在当前库 Genres 聚合命中别名（动画|动漫|Animation|Anime、综艺|真人秀|脱口秀|Reality|Variety|Talk Show、纪录片|Documentary）时显示，选中时用命中的服务器 genre 值作为 `Genres` 参数（缺项隐藏，不做假空页） |
