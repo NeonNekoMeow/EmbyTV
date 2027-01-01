@@ -129,9 +129,9 @@ internal object PlayerProtoColors {
     val GreenFocus = Color(0xFF16A13A)
     val Red = Color(0xFFFF5A52)
     val RedOnFocus = Color(0xFFD92A22)
-    val PanelBg = Color(0xCC1A1A1F)     // rgba(26,26,31,.8)
+    val PanelBg = Color(0xFF1A1A1F)      // opaque content panel
     val InfoBg = Color(0xC71A1A1F)      // rgba(26,26,31,.78)
-    val Mask = Color(0x61000000)        // black 38% scrim
+    val Mask = Color(0x8C000000)        // full-screen scrim while a side panel is open
     val ToastBg = Color(0xF0F0F0F5)
     val TagBg = Color(0x24FFFFFF)
     val TagText = Color(0xD1FFFFFF)
@@ -648,34 +648,9 @@ private fun PlayerBottomBar(
     Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val prefix = stringResource(
-                if (uiState.isPlaying) R.string.player_status_playing_prefix
-                else R.string.player_status_paused_prefix,
-            )
-            val episodeTitle = uiState.title.ifBlank { stringResource(R.string.player_title) }
-            val nowText = buildAnnotatedString {
-                append(prefix)
-                withStyle(
-                    androidx.compose.ui.text.SpanStyle(
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = HarmonyOsFontFamily,
-                    ),
-                ) {
-                    append(episodeTitle)
-                }
-            }
-            Text(
-                text = nowText,
-                color = PlayerProtoColors.Text2,
-                fontSize = metrics.s(28f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).padding(end = metrics.d(20f)),
-            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = formatPlaybackClock(displayPositionMs),
@@ -1273,6 +1248,7 @@ private fun PlayerSidePanelContent(
                             selected = false,
                             danger = choice.danger,
                             enabled = panelOpen,
+                            disabled = !choice.enabled,
                             focusKey = focusKey,
                             focusRequesters = focusRequesters,
                             onClick = { onActivate(choice.key) },
@@ -1464,6 +1440,7 @@ private fun PanelOptionRow(
     focusKey: String?,
     focusRequesters: MutableMap<String, FocusRequester>,
     onClick: () -> Unit,
+    disabled: Boolean = false,
 ) {
     val interaction = remember(key) { MutableInteractionSource() }
     val focusedRaw by interaction.collectIsFocusedAsState()
@@ -1477,12 +1454,28 @@ private fun PanelOptionRow(
         }
     }
     val bg = playerAnimatedColor(Color.Transparent, PlayerProtoColors.FocusBg, focused)
-    val baseText = if (danger) PlayerProtoColors.Red else Color(0xE0FFFFFF)
-    val focusText = if (danger) PlayerProtoColors.RedOnFocus else PlayerProtoColors.FocusText
+    val baseText = when {
+        disabled -> Color(0x61FFFFFF)
+        danger -> PlayerProtoColors.Red
+        else -> Color(0xE0FFFFFF)
+    }
+    val focusText = when {
+        disabled -> Color(0x66101014)
+        danger -> PlayerProtoColors.RedOnFocus
+        else -> PlayerProtoColors.FocusText
+    }
     val textColor = playerAnimatedColor(baseText, focusText, focused)
-    val descColor = playerAnimatedColor(PlayerProtoColors.Text2, PlayerProtoColors.FocusDesc, focused)
+    val descColor = playerAnimatedColor(
+        if (disabled) Color(0x47FFFFFF) else PlayerProtoColors.Text2,
+        if (disabled) Color(0x4D101014) else PlayerProtoColors.FocusDesc,
+        focused,
+    )
     val tagBg = playerAnimatedColor(PlayerProtoColors.TagBg, PlayerProtoColors.FocusTagBg, focused)
-    val tagText = playerAnimatedColor(PlayerProtoColors.TagText, PlayerProtoColors.FocusTagText, focused)
+    val tagText = playerAnimatedColor(
+        if (disabled) Color(0x52FFFFFF) else PlayerProtoColors.TagText,
+        if (disabled) Color(0x52101014) else PlayerProtoColors.FocusTagText,
+        focused,
+    )
     val checkColor = playerAnimatedColor(PlayerProtoColors.Green, PlayerProtoColors.GreenFocus, focused)
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.015f else 1f,
@@ -1522,7 +1515,7 @@ private fun PanelOptionRow(
                 indication = null,
                 enabled = enabled,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = if (disabled) ({}) else onClick,
             )
             .padding(horizontal = metrics.d(28f), vertical = metrics.d(14f)),
         verticalAlignment = Alignment.CenterVertically,

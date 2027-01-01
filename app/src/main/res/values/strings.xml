@@ -661,6 +661,8 @@
     <string name="detail_top_settings">设置</string>
     <string name="detail_action_more">更多</string>
     <string name="detail_action_replay">重新播放</string>
+    <string name="detail_action_continue_plain">继续播放</string>
+    <string name="detail_play_continue_progress">继续播放 · %1$s</string>
     <string name="detail_play_continue_episode">继续播放 · %1$s</string>
     <string name="detail_play_continue_source">继续播放 · %1$s</string>
     <string name="detail_meta_season_count">共 %1$d 季</string>
@@ -683,6 +685,8 @@
     <string name="detail_version_switched">已切换到：%1$s</string>
     <string name="detail_cast_row_title">演职人员</string>
     <string name="detail_cast_count">%1$d 人</string>
+    <string name="detail_cast_actor">演员</string>
+    <string name="detail_cast_role_separator">" / "</string>
     <string name="detail_info_row_title">详情信息</string>
     <string name="detail_info_copy_hint">按 OK 复制</string>
     <string name="detail_info_about">关于</string>

@@ -10,6 +10,7 @@ import com.neko.tv.core.detail.SeasonInfo
 import com.neko.tv.core.detail.VideoSpec
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbCastMember
+import com.neko.tv.core.tmdb.TmdbCrewMember
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbSeason
@@ -390,6 +391,36 @@ class DetailPrototypeModelsTest {
         assertEquals(PlayButtonMode.CONTINUE, moviePlay.mode)
         assertEquals(0.2f, moviePlay.progressFraction, 0.001f)
         assertEquals("4K UHD 原盘", moviePlay.versionName)
+        assertEquals(12_000_000L, moviePlay.progressMs)
+    }
+
+    @Test
+    fun playButtonLabel_neverShowsVersionFileName_andKeepsShortProgress() {
+        val fileName = "厨房春光 (2008) - 1080p - BluRay.mkv"
+        val continueLabel = buildPlayButtonLabel(
+            mode = PlayButtonMode.CONTINUE,
+            progressMs = 28_000L,
+            durationMs = 6_000_000L,
+            versionName = fileName,
+        )
+        assertEquals(PlayButtonMode.CONTINUE, continueLabel.mode)
+        assertEquals("00:28", continueLabel.progressClock)
+        val rendered = "${continueLabel.mode} ${continueLabel.progressClock.orEmpty()}"
+        assertFalse(rendered.contains("mkv"))
+        assertFalse(rendered.contains("BluRay"))
+        assertFalse(rendered.contains("1080p"))
+        assertFalse(rendered.contains("厨房春光"))
+
+        val playLabel = buildPlayButtonLabel(PlayButtonMode.PLAY, null, 6_000_000L, fileName)
+        assertEquals(PlayButtonMode.PLAY, playLabel.mode)
+        assertNull(playLabel.progressClock)
+        val replayLabel = buildPlayButtonLabel(PlayButtonMode.REPLAY, 28_000L, 6_000_000L, fileName)
+        assertEquals(PlayButtonMode.REPLAY, replayLabel.mode)
+        assertNull(replayLabel.progressClock)
+        val longClock = buildPlayButtonLabel(PlayButtonMode.CONTINUE, 12_000_000L, null, fileName)
+        assertEquals("3:20:00", longClock.progressClock)
+        val clamped = buildPlayButtonLabel(PlayButtonMode.CONTINUE, 99_000L, 60_000L, fileName)
+        assertEquals("01:00", clamped.progressClock)
     }
 
     @Test
@@ -482,8 +513,7 @@ class DetailPrototypeModelsTest {
         assertEquals(SpecValue.Text("23.976 fps"), rows[SpecLabel.FRAME_RATE])
         assertEquals(SpecValue.Text("HEVC (H.265)"), rows[SpecLabel.VIDEO_CODEC])
         assertEquals(SpecValue.Text("HDR10"), rows[SpecLabel.HDR])
-        assertEquals(SpecValue.Text("bt2020nc"), rows[SpecLabel.COLOR_SPACE])
-        assertEquals(SpecValue.Text("Limited"), rows[SpecLabel.COLOR_RANGE])
+        assertEquals(SpecValue.Text("BT.2020"), rows[SpecLabel.COLOR_SPACE])        assertEquals(SpecValue.Text("Limited"), rows[SpecLabel.COLOR_RANGE])
         assertEquals(SpecValue.Text("TrueHD"), rows[SpecLabel.AUDIO_CODEC])
         assertEquals(SpecValue.Text("7.1"), rows[SpecLabel.AUDIO_CHANNELS])
         assertEquals(SpecValue.Text("48000 Hz"), rows[SpecLabel.SAMPLE_RATE])
@@ -550,6 +580,121 @@ class DetailPrototypeModelsTest {
                 "【文件】当集大小：8.4 GB",
             copy,
         )
+    }
+
+    @Test
+    fun colorSpaceFormatter_normalizesBt709AndBt2020() {
+        assertEquals("BT.709", formatColorSpace("bt709"))
+        assertEquals("BT.709", formatColorSpace("BT.709"))
+        assertEquals("BT.2020", formatColorSpace("bt2020nc"))
+        assertEquals("BT.2020", formatColorSpace("bt2020c"))
+        assertEquals("SMPTE 2084", formatColorSpace("smpte2084"))
+        assertNull(formatColorSpace(null))
+        assertNull(formatColorSpace("  "))
+        val groups = buildMediaGroups(
+            MediaSourceInfo(
+                id = "s",
+                video = VideoSpec(width = 1920, height = 1080, colorSpace = "bt709", codec = "hevc"),
+            ),
+            null,
+            false,
+        )
+        val rows = groups.flatMap { it.rows }.associate { it.label to it.value }
+        assertEquals(SpecValue.Text("BT.709"), rows[SpecLabel.COLOR_SPACE])
+        assertEquals(SpecValue.Text("HEVC (H.265)"), rows[SpecLabel.VIDEO_CODEC])
+    }
+
+    @Test
+    fun cast_deduplicatesByPersonId_mergesRoles_andKeepsSameNameDifferentPeople() {
+        val tmdb = TmdbMetadata(
+            cast = listOf(
+                TmdbCastMember("丁度·巴拉斯", "导演客串", "/actor1.jpg", 0, id = 11),
+                TmdbCastMember("Angelita Franco", "角色 A", "/actor2.jpg", 1, id = 22),
+                TmdbCastMember("Angelita Franco", "角色 B", "/actor3.jpg", 2, id = 33),
+            ),
+            directors = listOf("丁度·巴拉斯"),
+            writers = listOf("Angelita Franco"),
+            crew = listOf(
+                TmdbCrewMember(11, "丁度·巴拉斯", "Director", "/director1.jpg"),
+                TmdbCrewMember(22, "Angelita Franco", "Screenplay", null),
+                TmdbCrewMember(44, "无图导演", "Director", null),
+            ),
+        )
+        val cast = buildCastUi(tmdb, seriesItem())
+        // Actor first, merged roles, directors/writers after; duplicate names with different ids stay.
+        assertEquals(
+            listOf("丁度·巴拉斯", "Angelita Franco", "Angelita Franco", "无图导演"),
+            cast.map { it.name },
+        )
+        assertEquals(3, cast.map { it.name }.distinct().size)
+        assertEquals("tmdb:11", cast[0].personId)
+        assertEquals(listOf(CastRoleKind.CHARACTER, CastRoleKind.DIRECTOR), cast[0].roles.map { it.kind })
+        assertEquals("/actor1.jpg", cast[0].profilePath)
+        assertEquals("tmdb:22", cast[1].personId)
+        assertEquals(listOf(CastRoleKind.CHARACTER, CastRoleKind.WRITER), cast[1].roles.map { it.kind })
+        assertEquals("tmdb:33", cast[2].personId)
+        assertEquals(listOf(CastRoleKind.CHARACTER), cast[2].roles.map { it.kind })
+        assertEquals("无图导演", cast[3].name)
+        assertNull(cast[3].profilePath)
+        assertEquals(listOf(CastRoleKind.DIRECTOR), cast[3].roles.map { it.kind })
+    }
+
+    @Test
+    fun cast_mergesSamePersonWithoutIdsByNormalizedName_andFallbackCountMatchesCards() {
+        val tmdb = TmdbMetadata(
+            cast = listOf(TmdbCastMember("Angie Franco", "Lead", null)),
+            crew = listOf(TmdbCrewMember(null, " angie  franco ", "Director", null)),
+        )
+        val cast = buildCastUi(tmdb, seriesItem())
+        assertEquals(1, cast.size)
+        assertEquals(listOf(CastRoleKind.CHARACTER, CastRoleKind.DIRECTOR), cast.single().roles.map { it.kind })
+        assertNull(cast.single().profilePath)
+
+        val item = DetailItem(
+            id = "i",
+            name = "n",
+            type = "Movie",
+            credits = listOf(
+                PersonCredit("A", role = "Hero", type = "Actor", id = "p1", imageTag = "t1"),
+                PersonCredit("A", type = "Director", id = "p1"),
+                PersonCredit("A", type = "Writer", id = "p2"),
+            ),
+        )
+        val fallback = buildCastUi(null, item)
+        assertEquals(2, fallback.size)
+        assertEquals(listOf(CastRoleKind.CHARACTER, CastRoleKind.DIRECTOR), fallback[0].roles.map { it.kind })
+        assertEquals("p1", fallback[0].embyId)
+        assertEquals("A", fallback[1].name)
+    }
+
+    @Test
+    fun infoCardHeight_adaptsToContentAndUpdatesScrollLayout() {
+        assertEquals(DetailLayoutPx.INFO_CARD_MIN_HEIGHT, detailInfoCardHeightPx(0, 0, 0), 0.01f)
+        val shortHeight = detailInfoCardHeightPx(1, 1, 2)
+        val richHeight = detailInfoCardHeightPx(6, 4, 12)
+        assertTrue(shortHeight < DetailLayoutPx.INFO_CARD_HEIGHT)
+        assertTrue(richHeight > shortHeight)
+        assertTrue(shortHeight >= DetailLayoutPx.INFO_CARD_MIN_HEIGHT)
+
+        val areas = detailBelowRowAreas(isSeries = false, hasCast = false, hasInfo = true)
+        val defaultRows = detailBelowRows(areas)
+        val adaptiveRows = detailBelowRows(areas, infoCardHeightPx = shortHeight)
+        val defaultInfo = defaultRows.single()
+        val adaptiveInfo = adaptiveRows.single()
+        assertEquals(DetailLayoutPx.INFO_CARD_HEIGHT - shortHeight, defaultInfo.heightPx - adaptiveInfo.heightPx, 0.01f)
+        val defaultOffset = detailScrollOffsetPx(DetailFocusArea.INFO, defaultRows, detailBelowHeightPx(defaultRows))
+        val adaptiveOffset = detailScrollOffsetPx(DetailFocusArea.INFO, adaptiveRows, detailBelowHeightPx(adaptiveRows))
+        assertTrue(adaptiveOffset <= defaultOffset)
+    }
+
+    @Test
+    fun copyHint_onlyShownWhileInfoPanelFocusedWithoutSheet() {
+        assertTrue(shouldShowDetailCopyHint(DetailFocusArea.INFO, sheetOpen = false))
+        assertFalse(shouldShowDetailCopyHint(DetailFocusArea.INFO, sheetOpen = true))
+        assertFalse(shouldShowDetailCopyHint(DetailFocusArea.CAST, sheetOpen = false))
+        assertFalse(shouldShowDetailCopyHint(DetailFocusArea.VERSIONS, sheetOpen = false))
+        assertFalse(shouldShowDetailCopyHint(DetailFocusArea.TOP, sheetOpen = false))
+        assertFalse(shouldShowDetailCopyHint(DetailFocusArea.ACTIONS, sheetOpen = false))
     }
 
     @Test

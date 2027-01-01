@@ -202,10 +202,17 @@ object EngineConfigMappers {
         subtitleSizePercent.coerceIn(80, 200) / 100f
 
     /** Bottom padding fraction for SubtitleView; BOTTOM sits low, TOP pushed down. */
-    fun media3SubtitleBottomPadding(position: SubtitlePositionMode): Float = when (position) {
-        SubtitlePositionMode.BOTTOM -> 0.08f
+    fun media3SubtitleBottomPadding(
+        position: SubtitlePositionMode,
+        controlsVisible: Boolean = false,
+    ): Float = when (position) {
+        SubtitlePositionMode.BOTTOM ->
+            if (controlsVisible) HUD_SUBTITLE_BOTTOM_PADDING else 0.08f
         SubtitlePositionMode.TOP -> 0.80f
     }
+
+    /** Bottom padding used while the control HUD is visible (above progress bar/buttons). */
+    const val HUD_SUBTITLE_BOTTOM_PADDING: Float = 0.40f
 
     /** Whether embedded cue styling is kept (DEFAULT) or overridden by the caption style. */
     fun media3ApplyEmbeddedStyles(mode: SubtitleStyleMode): Boolean =

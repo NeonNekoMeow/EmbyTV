@@ -98,13 +98,34 @@ fun trackTags(track: PlayerTrack?): List<PlayerTrackTag> {
 }
 
 /** Subtitle panel: every subtitle track followed by the trailing "off" row. */
-fun buildSubtitleChoices(uiState: PlayerUiState): List<PlayerTrackChoice> = buildList {
-    uiState.subtitleTracks.forEach { track ->
+fun buildSubtitleChoices(uiState: PlayerUiState): List<PlayerTrackChoice> =
+    buildSubtitleTrackChoices(uiState.subtitleTracks, uiState.selectedSubtitleTrack)
+
+/**
+ * Strict single-select subtitle rows: at most one track is selected. Matching prefers the exact
+ * engine instance and Emby index, then falls back to the Emby index across engine switches.
+ * "Off" is selected only when there is no active subtitle track selection.
+ */
+fun buildSubtitleTrackChoices(
+    tracks: List<PlayerTrack>,
+    selectedSubtitleTrack: PlayerTrack?,
+): List<PlayerTrackChoice> = buildList {
+    val selectedIndex = when {
+        selectedSubtitleTrack == null -> -1
+        else -> {
+            val exact = tracks.indexOfFirst { track ->
+                track.engineId == selectedSubtitleTrack.engineId &&
+                    track.embyIndex == selectedSubtitleTrack.embyIndex
+            }
+            if (exact >= 0) exact else tracks.indexOfFirst { it.embyIndex == selectedSubtitleTrack.embyIndex }
+        }
+    }
+    tracks.forEachIndexed { index, track ->
         add(
             PlayerTrackChoice(
                 key = "subtitle:${track.engineId}:${track.embyIndex}",
                 track = track,
-                selected = uiState.selectedSubtitleTrack?.embyIndex == track.embyIndex,
+                selected = index == selectedIndex,
                 tags = trackTags(track),
             ),
         )
@@ -113,7 +134,7 @@ fun buildSubtitleChoices(uiState: PlayerUiState): List<PlayerTrackChoice> = buil
         PlayerTrackChoice(
             key = "subtitle:off",
             track = null,
-            selected = uiState.selectedSubtitleTrack == null,
+            selected = selectedSubtitleTrack == null,
             tags = emptyList(),
         ),
     )
@@ -201,6 +222,7 @@ data class PlayerMoreChoice(
     val kind: PlayerMoreKind,
     val right: PlayerMoreRight,
     val danger: Boolean = false,
+    val enabled: Boolean = true,
 )
 
 fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList {
@@ -239,24 +261,23 @@ fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList
         ),
     )
     if (uiState.isEpisode) {
-        if (previousEpisodeOf(uiState) != null) {
-            add(
-                PlayerMoreChoice(
-                    key = "more:prev_episode",
-                    kind = PlayerMoreKind.PREVIOUS_EPISODE,
-                    right = PlayerMoreRight.None,
-                ),
-            )
-        }
-        if (nextEpisodeChoiceOf(uiState) != null) {
-            add(
-                PlayerMoreChoice(
-                    key = "more:next_episode",
-                    kind = PlayerMoreKind.NEXT_EPISODE,
-                    right = PlayerMoreRight.None,
-                ),
-            )
-        }
+        val neighbors = episodeNeighborAvailability(uiState.episodes, uiState.currentEpisodeId)
+        add(
+            PlayerMoreChoice(
+                key = "more:prev_episode",
+                kind = PlayerMoreKind.PREVIOUS_EPISODE,
+                right = PlayerMoreRight.None,
+                enabled = neighbors.hasPrevious,
+            ),
+        )
+        add(
+            PlayerMoreChoice(
+                key = "more:next_episode",
+                kind = PlayerMoreKind.NEXT_EPISODE,
+                right = PlayerMoreRight.None,
+                enabled = neighbors.hasNext,
+            ),
+        )
         add(
             PlayerMoreChoice(
                 key = "more:episodes",
@@ -281,6 +302,24 @@ fun buildMoreChoices(uiState: PlayerUiState): List<PlayerMoreChoice> = buildList
             right = PlayerMoreRight.None,
             danger = true,
         ),
+    )
+}
+
+data class EpisodeNeighborAvailability(
+    val hasPrevious: Boolean,
+    val hasNext: Boolean,
+)
+
+/** Pure prev/next availability for the current episode inside the cached episode list. */
+fun episodeNeighborAvailability(
+    episodes: List<PlayerEpisode>,
+    currentEpisodeId: String,
+): EpisodeNeighborAvailability {
+    val index = episodes.indexOfFirst { it.id == currentEpisodeId }
+    if (index < 0) return EpisodeNeighborAvailability(hasPrevious = false, hasNext = false)
+    return EpisodeNeighborAvailability(
+        hasPrevious = index > 0 && episodes.getOrNull(index - 1) != null,
+        hasNext = episodes.getOrNull(index + 1) != null,
     )
 }
 

@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -414,15 +415,19 @@ fun PlayerScreen(
                     PlayerMoreKind.VERSIONS -> viewModel.openMenu(PlayerMenu.VERSIONS)
                     PlayerMoreKind.QUALITY -> viewModel.openMenu(PlayerMenu.QUALITY)
                     PlayerMoreKind.PREVIOUS_EPISODE -> {
-                        previousEpisodeOf(uiState)?.let { episode ->
-                            viewModel.selectEpisode(episode)
-                            showToast(context.getString(R.string.player_toast_episode, episode.name))
+                        if (choice.enabled) {
+                            previousEpisodeOf(uiState)?.let { episode ->
+                                viewModel.selectEpisode(episode)
+                                showToast(context.getString(R.string.player_toast_episode, episode.name))
+                            }
                         }
                     }
                     PlayerMoreKind.NEXT_EPISODE -> {
-                        nextEpisodeChoiceOf(uiState)?.let { episode ->
-                            viewModel.selectEpisode(episode)
-                            showToast(context.getString(R.string.player_toast_episode, episode.name))
+                        if (choice.enabled) {
+                            nextEpisodeChoiceOf(uiState)?.let { episode ->
+                                viewModel.selectEpisode(episode)
+                                showToast(context.getString(R.string.player_toast_episode, episode.name))
+                            }
                         }
                     }
                     PlayerMoreKind.EPISODES -> viewModel.openMenu(PlayerMenu.EPISODES)
@@ -713,7 +718,11 @@ fun PlayerScreen(
         // Video + subtitles + pause veil are always present underneath the HUD.
         PlayerVideoLayer(uiState = uiState, viewModel = viewModel)
         if (uiState.engineType == PlayerEngineType.MEDIA3) {
-            PlayerSubtitleOverlay(uiState = uiState)
+            PlayerSubtitleOverlay(
+                uiState = uiState,
+                hudVisible = hudVisible && !panelOpen,
+                rightInset = if (panelOpen) metrics.d(800f) else 0.dp,
+            )
         }
         Box(
             modifier = Modifier
@@ -726,36 +735,41 @@ fun PlayerScreen(
                 PlayerErrorState(uiState = uiState, viewModel = viewModel, onBack = onBack)
             }
         } else {
-            AnimatedVisibility(
-                visible = hudVisible,
-                enter = fadeIn(tween(if (motion) 300 else 0, easing = PlayerProtoEase)),
-                exit = fadeOut(tween(if (motion) 300 else 0, easing = PlayerProtoEase)),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                PlayerHud(
-                    metrics = metrics,
-                    uiState = uiState,
-                    interactive = hudInteractive,
-                    seekDeltaSeconds = seekDeltaSeconds,
-                    seekDeltaVisible = seekDeltaVisible,
-                    topBackFocus = topBackFocus,
-                    topInfoFocus = topInfoFocus,
-                    barFocus = barFocus,
-                    controlFocusers = controlFocusers,
-                    onBack = onBack,
-                    onToggleInfo = { infoOpen = !infoOpen },
-                    onTogglePlay = { togglePlayWithToast() },
-                    onOpenPanel = { menu ->
-                        val trigger = when (menu) {
-                            PlayerMenu.SUBTITLES -> 1
-                            PlayerMenu.AUDIO -> 2
-                            PlayerMenu.AV -> 3
-                            PlayerMenu.MORE -> 4
-                            else -> 4
-                        }
-                        openPanel(menu, trigger)
-                    },
-                )
+            // Panels are a modal layer: the whole HUD (top bar/badge/info button, bottom bar,
+            // progress bar, dock buttons) is removed while a side panel is open so nothing leaks
+            // through or takes focus from the panel.
+            if (!panelOpen) {
+                AnimatedVisibility(
+                    visible = hudVisible,
+                    enter = fadeIn(tween(if (motion) 300 else 0, easing = PlayerProtoEase)),
+                    exit = fadeOut(tween(if (motion) 300 else 0, easing = PlayerProtoEase)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    PlayerHud(
+                        metrics = metrics,
+                        uiState = uiState,
+                        interactive = hudInteractive,
+                        seekDeltaSeconds = seekDeltaSeconds,
+                        seekDeltaVisible = seekDeltaVisible,
+                        topBackFocus = topBackFocus,
+                        topInfoFocus = topInfoFocus,
+                        barFocus = barFocus,
+                        controlFocusers = controlFocusers,
+                        onBack = onBack,
+                        onToggleInfo = { infoOpen = !infoOpen },
+                        onTogglePlay = { togglePlayWithToast() },
+                        onOpenPanel = { menu ->
+                            val trigger = when (menu) {
+                                PlayerMenu.SUBTITLES -> 1
+                                PlayerMenu.AUDIO -> 2
+                                PlayerMenu.AV -> 3
+                                PlayerMenu.MORE -> 4
+                                else -> 4
+                            }
+                            openPanel(menu, trigger)
+                        },
+                    )
+                }
             }
 
             val bufferingVisible = uiState.isBuffering || uiState.isPreparing ||
@@ -774,12 +788,14 @@ fun PlayerScreen(
                 label = bufferingLabel,
             )
 
-            PlayerInfoOverlay(
-                metrics = metrics,
-                uiState = uiState,
-                infoOpen = infoOpen,
-                modifier = Modifier.align(Alignment.TopEnd),
-            )
+            if (!panelOpen) {
+                PlayerInfoOverlay(
+                    metrics = metrics,
+                    uiState = uiState,
+                    infoOpen = infoOpen,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
+            }
 
             PlayerSidePanelOverlay(
                 metrics = metrics,
@@ -823,10 +839,12 @@ fun PlayerScreen(
             onDismiss = viewModel::closeSubtitleSearch,
         )
 
-        PlayerToastHost(
-            metrics = metrics,
-            toast = toast,
-        )
+        if (!panelOpen) {
+            PlayerToastHost(
+                metrics = metrics,
+                toast = toast,
+            )
+        }
     }
 }
 
@@ -959,7 +977,11 @@ private fun PlayerVideoLayer(
  * delay schedules cue/clear updates, negative/zero show immediately. Non-focusable.
  */
 @Composable
-private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
+private fun PlayerSubtitleOverlay(
+    uiState: PlayerUiState,
+    hudVisible: Boolean,
+    rightInset: Dp,
+) {
     val styleMode = SubtitleStyleMode.fromPreference(uiState.subtitleStyle)
     val positionMode = SubtitlePositionMode.fromPreference(uiState.subtitlePosition)
     var displayedCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
@@ -993,7 +1015,7 @@ private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
     }
 
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(end = rightInset),
         factory = { context ->
             SubtitleView(context).apply {
                 setViewType(SubtitleView.VIEW_TYPE_CANVAS)
@@ -1019,8 +1041,13 @@ private fun PlayerSubtitleOverlay(uiState: PlayerUiState) {
                 SubtitleView.DEFAULT_TEXT_SIZE_FRACTION *
                     EngineConfigMappers.media3SubtitleFraction(uiState.subtitleSizePercent),
             )
+            // Lift subtitles above the bottom HUD while controls are visible so they never sit
+            // behind the progress bar/buttons; hidden HUD returns to the configured padding.
             view.setBottomPaddingFraction(
-                EngineConfigMappers.media3SubtitleBottomPadding(positionMode),
+                EngineConfigMappers.media3SubtitleBottomPadding(
+                    position = positionMode,
+                    controlsVisible = hudVisible,
+                ),
             )
             view.setCues(displayedCues.map { cue -> cue.toMedia3Cue() })
         },

@@ -541,6 +541,8 @@ class Media3PlayerEngine(
         val subtitles = mutableListOf<PlayerTrack>()
         val consumedAudio = mutableSetOf<Int>()
         val consumedSubtitles = mutableSetOf<Int>()
+        val usedEngineIndexes = mutableSetOf<Int>()
+        var syntheticIndex = -1
 
         player.currentTracks.groups.forEachIndexed { groupIndex, group ->
             val type = when (group.type) {
@@ -557,9 +559,20 @@ class Media3PlayerEngine(
                 // distinct Emby indexes and local TrackSelectionOverride switches the right one.
                 val matched = streams.firstOrNull { stream ->
                     stream.embyIndex !in consumed && matches(stream, format)
-                }?.also { consumed += it.embyIndex }
+                } ?: streams.firstOrNull { stream -> stream.embyIndex !in consumed }
+                val assignedIndex = matched?.let { stream ->
+                    consumed += stream.embyIndex
+                    stream.embyIndex
+                } ?: run {
+                    // No matching/unconsumed Emby stream: never reuse a per-group track index
+                    // (all single-track groups would otherwise collide on index 0 and make every
+                    // subtitle row look selected); assign a unique synthetic index instead.
+                    while (syntheticIndex in usedEngineIndexes) syntheticIndex--
+                    syntheticIndex.also { usedEngineIndexes += it }
+                }
+                usedEngineIndexes += assignedIndex
                 val playerTrack = PlayerTrack(
-                    embyIndex = matched?.embyIndex ?: trackIndex,
+                    embyIndex = assignedIndex,
                     engineId = engineId,
                     title = matched?.displayTitle?.ifBlank { format.label.orEmpty() }
                         ?: format.label.orEmpty(),
@@ -611,7 +624,10 @@ class Media3PlayerEngine(
         if (stream.codec.isNotBlank() && stream.codec.equals(format.codecs, ignoreCase = true)) {
             return true
         }
-        return stream.isExternal && format.sampleMimeType?.startsWith("text/") == true
+        return stream.isExternal && (
+            format.sampleMimeType?.startsWith("text/") == true ||
+                format.sampleMimeType?.startsWith("application/") == true
+            )
     }
 
     private fun applyTrackOverride(track: PlayerTrack?, trackType: Int) {

@@ -60,6 +60,7 @@ object DetailLayoutPx {
     const val CAST_CARD_HEIGHT = 260f
     const val INFO_CARD_WIDTH = 1728f
     const val INFO_CARD_HEIGHT = 478f
+    const val INFO_CARD_MIN_HEIGHT = 220f
     const val ROW_VIEW_WIDTH = STAGE_WIDTH - SAFE_X
 }
 
@@ -88,19 +89,52 @@ fun detailCardHeight(area: DetailFocusArea): Float = when (area) {
     else -> 0f
 }
 
-fun detailBelowRows(rowAreas: List<DetailFocusArea>): List<BelowRow> {
+fun detailBelowRows(
+    rowAreas: List<DetailFocusArea>,
+    infoCardHeightPx: Float = DetailLayoutPx.INFO_CARD_HEIGHT,
+): List<BelowRow> {
     var top = 0f
     val result = ArrayList<BelowRow>(rowAreas.size)
     rowAreas.forEachIndexed { index, area ->
         if (index > 0) top += DetailLayoutPx.BLOCK_GAP
+        val cardHeight = if (area == DetailFocusArea.INFO) {
+            infoCardHeightPx.coerceAtLeast(DetailLayoutPx.INFO_CARD_MIN_HEIGHT)
+        } else {
+            detailCardHeight(area)
+        }
         val height = DetailLayoutPx.ROW_HEAD_HEIGHT +
             DetailLayoutPx.TRACK_PAD_TOP +
-            detailCardHeight(area) +
+            cardHeight +
             DetailLayoutPx.TRACK_PAD_BOTTOM
         result += BelowRow(area = area, topPx = top, heightPx = height)
         top += height
     }
     return result
+}
+
+/** Estimated adaptive height of the info card from real content counts (design px). */
+fun detailInfoCardHeightPx(
+    aboutRowCount: Int,
+    ratingCount: Int,
+    mediaRowCount: Int,
+): Float {
+    val verticalPadding = 68f
+    val sectionTitle = 26f + 18f
+    val aboutHeight = if (aboutRowCount > 0) {
+        sectionTitle + aboutRowCount * 34f + (aboutRowCount - 1).coerceAtLeast(0) * 12f
+    } else {
+        0f
+    }
+    val ratingRows = (ratingCount + 1) / 2
+    val ratingsHeight = if (ratingCount > 0) {
+        (if (aboutRowCount > 0) 28f else 0f) +
+            sectionTitle + ratingRows * 34f + (ratingRows - 1).coerceAtLeast(0) * 12f
+    } else {
+        0f
+    }
+    val mediaHeight = if (mediaRowCount > 0) sectionTitle + mediaRowCount * 33f else 0f
+    val contentHeight = maxOf(aboutHeight + ratingsHeight, mediaHeight)
+    return maxOf(DetailLayoutPx.INFO_CARD_MIN_HEIGHT, verticalPadding + contentHeight)
 }
 
 fun detailBelowHeightPx(rows: List<BelowRow>): Float =
@@ -151,6 +185,10 @@ fun detailAreaItemCount(area: DetailFocusArea, counts: Map<DetailFocusArea, Int>
     DetailFocusArea.INFO -> 1
     else -> (counts[area] ?: 0).coerceAtLeast(0)
 }
+
+/** "按 OK 复制" hint is only shown while the info panel owns focus (no sheet open). */
+fun shouldShowDetailCopyHint(focusArea: DetailFocusArea, sheetOpen: Boolean): Boolean =
+    !sheetOpen && focusArea == DetailFocusArea.INFO
 
 /** Pure D-pad focus transition: vertical moves across areas without wrapping, horizontal clamps. */
 fun moveDetailFocus(
@@ -445,7 +483,55 @@ data class PlayButtonUi(
     val episodeSeasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val versionName: String? = null,
+    val progressMs: Long? = null,
+    val durationMs: Long? = null,
 )
+
+/** Localized UI label inputs for the main play button (never carries file/version names). */
+data class DetailPlayButtonLabel(
+    val mode: PlayButtonMode,
+    val progressClock: String? = null,
+)
+
+/** Formats milliseconds as mm:ss or h:mm:ss for concise button progress copy. */
+fun formatDetailPlayClock(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+/**
+ * Pure main-button label model: PLAY/REPLAY keep the plain action copy; CONTINUE exposes at most a
+ * short clock progress. [versionName] is accepted only to document that it is intentionally never
+ * surfaced (no full filename/container/release-group text in the primary action).
+ */
+fun buildPlayButtonLabel(
+    mode: PlayButtonMode,
+    progressMs: Long?,
+    durationMs: Long?,
+    versionName: String?,
+): DetailPlayButtonLabel {
+    @Suppress("UNUSED_VARIABLE")
+    val versionNameIsNeverShown = versionName
+    if (mode != PlayButtonMode.CONTINUE) return DetailPlayButtonLabel(mode)
+    val safeProgress = progressMs?.takeIf { it > 0L }
+    val safeDuration = durationMs?.takeIf { it > 0L }
+    val clamped = if (safeProgress != null && safeDuration != null) {
+        safeProgress.coerceAtMost(safeDuration)
+    } else {
+        safeProgress
+    }
+    return DetailPlayButtonLabel(
+        mode = mode,
+        progressClock = clamped?.let { formatDetailPlayClock(it) },
+    )
+}
 
 fun progressFraction(userData: DetailUserData, runtimeTicks: Long): Float {
     if (userData.played) return 1f
@@ -490,6 +576,12 @@ fun buildPlayButtonUi(
             progressFraction = if (mode == PlayButtonMode.CONTINUE) fraction else 0f,
             episodeSeasonNumber = playEpisode?.seasonNumber,
             episodeNumber = playEpisode?.episodeNumber,
+            progressMs = if (mode == PlayButtonMode.CONTINUE) {
+                userData.playbackPositionTicks.takeIf { it > 0L }?.let { it / 10_000L }
+            } else {
+                null
+            },
+            durationMs = runtimeTicks.takeIf { it > 0L }?.let { it / 10_000L },
         )
     }
     val fraction = progressFraction(item.userData, item.runTimeTicks)
@@ -502,6 +594,12 @@ fun buildPlayButtonUi(
         mode = mode,
         progressFraction = if (mode == PlayButtonMode.CONTINUE) fraction else 0f,
         versionName = selectedSource?.name?.takeIf { it.isNotBlank() },
+        progressMs = if (mode == PlayButtonMode.CONTINUE) {
+            item.userData.playbackPositionTicks.takeIf { it > 0L }?.let { it / 10_000L }
+        } else {
+            null
+        },
+        durationMs = item.runTimeTicks.takeIf { it > 0L }?.let { it / 10_000L },
     )
 }
 
@@ -589,6 +687,12 @@ enum class CastRoleKind {
     OTHER,
 }
 
+/** One role of a cast/crew member; a person can hold several roles (actor + director). */
+data class DetailCastRole(
+    val kind: CastRoleKind,
+    val character: String? = null,
+)
+
 data class DetailCastUi(
     val name: String,
     val role: String?,
@@ -596,40 +700,160 @@ data class DetailCastUi(
     val profilePath: String? = null,
     val embyId: String? = null,
     val embyImageTag: String? = null,
+    val personId: String? = null,
+    val roles: List<DetailCastRole> = emptyList(),
 )
 
+private class CastBuilder(
+    val name: String,
+    var profilePath: String? = null,
+    var embyId: String? = null,
+    var embyImageTag: String? = null,
+    var personId: String? = null,
+    val roles: MutableList<DetailCastRole> = mutableListOf(),
+)
+
+private fun normalizePersonName(name: String): String =
+    name.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+private fun isWriterJob(job: String?): Boolean =
+    job.equals("Writer", ignoreCase = true) ||
+        job.equals("Screenplay", ignoreCase = true) ||
+        job.equals("Teleplay", ignoreCase = true)
+
 fun buildCastUi(tmdb: TmdbMetadata?, item: DetailItem): List<DetailCastUi> {
-    val tmdbCast = tmdb?.cast.orEmpty()
-        .filter { it.name.isNotBlank() }
-        .map { member ->
-            DetailCastUi(
-                name = member.name,
-                role = member.character?.takeIf { it.isNotBlank() },
-                roleKind = if (member.character.isNullOrBlank()) CastRoleKind.OTHER else CastRoleKind.CHARACTER,
-                profilePath = member.profilePath,
+    val builders = mutableListOf<CastBuilder>()
+
+    fun add(
+        name: String,
+        kind: CastRoleKind,
+        character: String?,
+        profilePath: String?,
+        personId: String?,
+        embyId: String? = null,
+        embyImageTag: String? = null,
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val normalized = normalizePersonName(trimmed)
+        val existingIndex = if (personId != null) {
+            val byId = builders.indexOfFirst { it.personId == personId }
+            if (byId >= 0) {
+                byId
+            } else {
+                builders.indexOfFirst {
+                    it.personId == null && normalizePersonName(it.name) == normalized
+                }
+            }
+        } else {
+            builders.indexOfFirst { normalizePersonName(it.name) == normalized }
+        }
+        val newRole = DetailCastRole(kind, character?.trim()?.takeIf { it.isNotEmpty() })
+        if (existingIndex >= 0) {
+            val builder = builders[existingIndex]
+            if (builder.profilePath == null && !profilePath.isNullOrBlank()) {
+                builder.profilePath = profilePath
+            }
+            if (builder.embyId == null && !embyId.isNullOrBlank()) builder.embyId = embyId
+            if (builder.embyImageTag == null && !embyImageTag.isNullOrBlank()) {
+                builder.embyImageTag = embyImageTag
+            }
+            if (builder.personId == null && !personId.isNullOrBlank()) builder.personId = personId
+            val sameKindIndex = builder.roles.indexOfFirst { it.kind == kind }
+            if (sameKindIndex < 0) {
+                builder.roles += newRole
+            } else if (builder.roles[sameKindIndex].character == null && newRole.character != null) {
+                builder.roles[sameKindIndex] = builder.roles[sameKindIndex].copy(character = newRole.character)
+            }
+        } else {
+            builders += CastBuilder(
+                name = trimmed,
+                profilePath = profilePath?.takeIf { it.isNotBlank() },
+                embyId = embyId?.takeIf { it.isNotBlank() },
+                embyImageTag = embyImageTag?.takeIf { it.isNotBlank() },
+                personId = personId?.takeIf { it.isNotBlank() },
+                roles = mutableListOf(newRole),
             )
         }
-    val directors = tmdb?.directors.orEmpty()
-        .filter { it.isNotBlank() }
-        .map { DetailCastUi(it, null, CastRoleKind.DIRECTOR) }
-    val writers = tmdb?.writers.orEmpty()
-        .filter { it.isNotBlank() }
-        .map { DetailCastUi(it, null, CastRoleKind.WRITER) }
-    val combined = (tmdbCast + directors + writers).distinctBy { it.name }
-    if (combined.isNotEmpty()) return combined
-    return item.credits.filter { it.name.isNotBlank() }.map { credit ->
-        val kind = when {
-            credit.type.equals("Director", ignoreCase = true) -> CastRoleKind.DIRECTOR
-            credit.type.equals("Writer", ignoreCase = true) -> CastRoleKind.WRITER
-            !credit.role.isNullOrBlank() -> CastRoleKind.CHARACTER
-            else -> CastRoleKind.OTHER
+    }
+
+    val hasTmdbCredits = tmdb != null && (
+        tmdb.cast.isNotEmpty() || tmdb.crew.isNotEmpty() ||
+            tmdb.directors.isNotEmpty() || tmdb.writers.isNotEmpty()
+        )
+    if (hasTmdbCredits) {
+        val meta = tmdb!!
+        meta.cast.filter { it.name.isNotBlank() }.forEach { member ->
+            add(
+                name = member.name,
+                kind = CastRoleKind.CHARACTER,
+                character = member.character,
+                profilePath = member.profilePath,
+                personId = member.id?.let { "tmdb:$it" },
+            )
+        }
+        if (meta.crew.isNotEmpty()) {
+            meta.crew.forEach { member ->
+                val kind = when {
+                    member.job.equals("Director", ignoreCase = true) -> CastRoleKind.DIRECTOR
+                    isWriterJob(member.job) -> CastRoleKind.WRITER
+                    else -> null
+                }
+                if (kind != null) {
+                    add(
+                        name = member.name,
+                        kind = kind,
+                        character = null,
+                        profilePath = member.profilePath,
+                        personId = member.id?.let { "tmdb:$it" },
+                    )
+                }
+            }
+        } else {
+            meta.directors.filter { it.isNotBlank() }.forEach { name ->
+                add(name = name, kind = CastRoleKind.DIRECTOR, character = null, profilePath = null, personId = null)
+            }
+            meta.writers.filter { it.isNotBlank() }.forEach { name ->
+                add(name = name, kind = CastRoleKind.WRITER, character = null, profilePath = null, personId = null)
+            }
+        }
+    } else {
+        item.credits.filter { it.name.isNotBlank() }.forEach { credit ->
+            val kind = when {
+                credit.type.equals("Director", ignoreCase = true) -> CastRoleKind.DIRECTOR
+                credit.type.equals("Writer", ignoreCase = true) -> CastRoleKind.WRITER
+                !credit.role.isNullOrBlank() -> CastRoleKind.CHARACTER
+                else -> CastRoleKind.OTHER
+            }
+            val character = if (kind == CastRoleKind.CHARACTER) credit.role else null
+            add(
+                name = credit.name,
+                kind = kind,
+                character = character,
+                profilePath = null,
+                personId = credit.id?.takeIf { it.isNotBlank() }?.let { "emby:$it" },
+                embyId = credit.id,
+                embyImageTag = credit.imageTag,
+            )
+        }
+    }
+
+    return builders.map { builder ->
+        val primary = builder.roles.first()
+        val roleKind = if (primary.kind == CastRoleKind.CHARACTER && primary.character.isNullOrBlank()) {
+            CastRoleKind.OTHER
+        } else {
+            primary.kind
         }
         DetailCastUi(
-            name = credit.name,
-            role = credit.role?.takeIf { it.isNotBlank() },
-            roleKind = kind,
-            embyId = credit.id,
-            embyImageTag = credit.imageTag,
+            name = builder.name,
+            role = builder.roles.firstOrNull { !it.character.isNullOrBlank() }?.character,
+            roleKind = roleKind,
+            profilePath = builder.profilePath,
+            embyId = builder.embyId,
+            embyImageTag = builder.embyImageTag,
+            personId = builder.personId,
+            roles = builder.roles.toList(),
         )
     }
 }
@@ -702,6 +926,22 @@ fun codecLabel(raw: String?): String? {
     }
 }
 
+/** Normalizes technical color-space labels (bt709 -> BT.709, bt2020nc -> BT.2020). */
+fun formatColorSpace(raw: String?): String? {
+    val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val key = value.lowercase(Locale.US)
+        .replace("_", "")
+        .replace("-", "")
+        .replace(".", "")
+    return when (key) {
+        "bt709" -> "BT.709"
+        "bt2020", "bt2020nc", "bt2020c" -> "BT.2020"
+        "bt601" -> "BT.601"
+        "smpte2084" -> "SMPTE 2084"
+        else -> value
+    }
+}
+
 fun formatFrameRate(fps: Double?): String? {
     if (fps == null || fps <= 0.0) return null
     val formatted = String.format(Locale.US, "%.3f", fps)
@@ -768,7 +1008,7 @@ fun buildMediaGroups(
         hdrLabel(video)?.let {
             rows += SpecRow(SpecGroup.QUALITY, SpecLabel.HDR, SpecValue.Text(it))
         }
-        video.colorSpace?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        formatColorSpace(video.colorSpace)?.let {
             rows += SpecRow(SpecGroup.QUALITY, SpecLabel.COLOR_SPACE, SpecValue.Text(it))
         }
         video.colorRange?.trim()?.takeIf { it.isNotEmpty() }?.let {

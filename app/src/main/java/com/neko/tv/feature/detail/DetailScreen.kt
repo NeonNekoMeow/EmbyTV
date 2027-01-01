@@ -27,10 +27,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -300,11 +302,28 @@ private fun ratingSourceText(context: Context, source: RatingSource): String = w
     RatingSource.METACRITIC -> context.getString(R.string.detail_rating_metacritic)
 }
 
-private fun castRoleText(context: Context, cast: DetailCastUi): String? = when (cast.roleKind) {
-    CastRoleKind.CHARACTER -> cast.role?.let { context.getString(R.string.detail_cast_as, it) }
-    CastRoleKind.DIRECTOR -> context.getString(R.string.detail_credits_director)
-    CastRoleKind.WRITER -> context.getString(R.string.detail_credits_writer)
-    CastRoleKind.OTHER -> cast.role
+private fun castRoleText(context: Context, cast: DetailCastUi): String? {
+    if (cast.roles.isNotEmpty()) {
+        val parts = cast.roles.mapNotNull { role ->
+            when (role.kind) {
+                CastRoleKind.CHARACTER -> role.character?.takeIf { it.isNotBlank() }
+                    ?.let { context.getString(R.string.detail_cast_as, it) }
+                    ?: context.getString(R.string.detail_cast_actor)
+                CastRoleKind.DIRECTOR -> context.getString(R.string.detail_credits_director)
+                CastRoleKind.WRITER -> context.getString(R.string.detail_credits_writer)
+                CastRoleKind.OTHER -> role.character
+            }
+        }.distinct()
+        if (parts.isNotEmpty()) {
+            return parts.joinToString(context.getString(R.string.detail_cast_role_separator))
+        }
+    }
+    return when (cast.roleKind) {
+        CastRoleKind.CHARACTER -> cast.role?.let { context.getString(R.string.detail_cast_as, it) }
+        CastRoleKind.DIRECTOR -> context.getString(R.string.detail_credits_director)
+        CastRoleKind.WRITER -> context.getString(R.string.detail_credits_writer)
+        CastRoleKind.OTHER -> cast.role
+    }
 }
 
 // --- Stage ---
@@ -428,7 +447,16 @@ private fun DetailStage(
     )
 
     val rowAreas = detailBelowRowAreas(isSeries, castUi.isNotEmpty(), infoHasContent)
-    val staticBelowRows = remember(rowAreas) { detailBelowRows(rowAreas) }
+    val infoCardHeight = remember(aboutRows, hero.ratings, infoMediaGroups) {
+        detailInfoCardHeightPx(
+            aboutRowCount = aboutRows.size,
+            ratingCount = hero.ratings.size,
+            mediaRowCount = infoMediaGroups.sumOf { it.rows.size },
+        )
+    }
+    val staticBelowRows = remember(rowAreas, infoCardHeight) {
+        detailBelowRows(rowAreas, infoCardHeightPx = infoCardHeight)
+    }
     val staticBelowHeight = remember(staticBelowRows) { detailBelowHeightPx(staticBelowRows) }
     // Actual measured content height / row top offsets (design px) from the unbounded below layer.
     var measuredBelowHeight by remember { mutableFloatStateOf(0f) }
@@ -1485,6 +1513,12 @@ private fun DetailPlayButton(
         animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
         label = "detailPlayElevation",
     )
+    val playLabel = buildPlayButtonLabel(
+        mode = playUi.mode,
+        progressMs = playUi.progressMs,
+        durationMs = playUi.durationMs,
+        versionName = playUi.versionName,
+    )
     val label = when (playUi.mode) {
         PlayButtonMode.PLAY -> context.getString(R.string.detail_action_play)
         PlayButtonMode.REPLAY -> context.getString(R.string.detail_action_replay)
@@ -1496,10 +1530,10 @@ private fun DetailPlayButton(
                     playUi.episodeNumber,
                 )
                 context.getString(R.string.detail_play_continue_episode, code)
-            } else if (!playUi.versionName.isNullOrBlank()) {
-                context.getString(R.string.detail_play_continue_source, playUi.versionName.orEmpty())
+            } else if (!playLabel.progressClock.isNullOrBlank()) {
+                context.getString(R.string.detail_play_continue_progress, playLabel.progressClock.orEmpty())
             } else {
-                context.getString(R.string.detail_action_continue, "")
+                context.getString(R.string.detail_action_continue_plain)
             }
         }
     }
@@ -1507,6 +1541,7 @@ private fun DetailPlayButton(
     Box(
         modifier = Modifier
             .height(metrics.d(80f))
+            .widthIn(max = metrics.d(1000f))
             .wrapContentWidth()
             .graphicsLayer {
                 scaleX = scale
@@ -1539,6 +1574,7 @@ private fun DetailPlayButton(
                 fontSize = metrics.s(30f),
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 softWrap = false,
             )
         }
@@ -1638,6 +1674,20 @@ private fun DetailCredits(
             .fillMaxSize()
             .zIndex(6f),
     ) {
+        // Local right-side scrim keeps the credit rows readable over bright backdrops without
+        // touching the left hero title/overview layout.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(width = metrics.d(780f), height = metrics.d(620f))
+                .background(
+                    Brush.horizontalGradient(
+                        0f to Color(0x00000000),
+                        0.42f to Color(0x8C000000),
+                        1f to Color(0xCC000000),
+                    ),
+                ),
+        )
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -1652,8 +1702,10 @@ private fun DetailCredits(
                     Text(
                         text = label,
                         color = DetailText2,
-                        fontSize = metrics.s(22f),
+                        fontSize = metrics.s(24f),
+                        lineHeight = metrics.s(24f * 1.35f),
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                         modifier = Modifier.width(metrics.d(92f)),
                     )
                     Text(
@@ -1664,6 +1716,7 @@ private fun DetailCredits(
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -1877,17 +1930,11 @@ private fun DetailBelowContent(
                     letterSpacing = metrics.s(38f * 0.01f),
                     maxLines = 1,
                 )
-                val countAlpha by animateFloatAsState(
-                    targetValue = if (activeArea == DetailFocusArea.CAST) 1f else 0f,
-                    animationSpec = tween(detailMotion(250)),
-                    label = "castCountAlpha",
-                )
                 Text(
                     text = context.getString(R.string.detail_cast_count, castUi.size),
                     color = DetailText3,
                     fontSize = metrics.s(24f),
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
                 )
             }
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
@@ -1939,13 +1986,15 @@ private fun DetailBelowContent(
                     maxLines = 1,
                 )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    text = stringResource(R.string.detail_info_copy_hint),
-                    color = DetailText3,
-                    fontSize = metrics.s(24f),
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
+                if (shouldShowDetailCopyHint(focus.area, sheetOpen)) {
+                    Text(
+                        text = stringResource(R.string.detail_info_copy_hint),
+                        color = DetailText3,
+                        fontSize = metrics.s(24f),
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
             DetailInfoPanel(
@@ -2316,69 +2365,77 @@ private fun DetailVersionCard(
                 shape = shape,
             )
             .detailFocusTarget(key, focusRequesters, enabled)
-            .padding(horizontal = metrics.d(24f), vertical = metrics.d(20f)),
-        verticalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = metrics.d(24f), vertical = metrics.d(18f)),
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
         ) {
-            Box(
-                modifier = Modifier
-                    .border(1.5.dp, resBorder, RoundedCornerShape(metrics.d(8f)))
-                    .padding(horizontal = metrics.d(11f), vertical = metrics.d(3f)),
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = resText,
-                    color = resColor,
-                    fontSize = metrics.s(20f),
+                    text = versionDisplayName(version, context, index),
+                    color = textColor,
+                    fontSize = metrics.s(27f),
+                    lineHeight = metrics.s(27f * 1.22f),
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = metrics.s(20f * 0.04f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(metrics.d(6f)))
+                Text(
+                    text = specParts.joinToString(" · "),
+                    color = specColor,
+                    fontSize = metrics.s(21f),
+                    lineHeight = metrics.s(21f * 1.4f),
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = versionDisplayName(version, context, index),
-                color = textColor,
-                fontSize = metrics.s(27f),
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (current) {
-                Row(
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(metrics.d(8f)),
+            ) {
+                Box(
                     modifier = Modifier
-                        .background(currentBg, RoundedCornerShape(metrics.d(8f)))
+                        .border(1.5.dp, resBorder, RoundedCornerShape(metrics.d(8f)))
                         .padding(horizontal = metrics.d(11f), vertical = metrics.d(3f)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(metrics.d(6f)),
                 ) {
-                    Icon(
-                        imageVector = LucideIcons.Check,
-                        contentDescription = null,
-                        tint = currentText,
-                        modifier = Modifier.size(metrics.d(18f)),
-                    )
                     Text(
-                        text = context.getString(R.string.detail_version_current),
-                        color = currentText,
-                        fontSize = metrics.s(19f),
+                        text = resText,
+                        color = resColor,
+                        fontSize = metrics.s(20f),
                         fontWeight = FontWeight.Bold,
+                        letterSpacing = metrics.s(20f * 0.04f),
                         maxLines = 1,
                     )
                 }
+                if (current) {
+                    Row(
+                        modifier = Modifier
+                            .background(currentBg, RoundedCornerShape(metrics.d(8f)))
+                            .padding(horizontal = metrics.d(11f), vertical = metrics.d(3f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.d(6f)),
+                    ) {
+                        Icon(
+                            imageVector = LucideIcons.Check,
+                            contentDescription = null,
+                            tint = currentText,
+                            modifier = Modifier.size(metrics.d(18f)),
+                        )
+                        Text(
+                            text = context.getString(R.string.detail_version_current),
+                            color = currentText,
+                            fontSize = metrics.s(19f),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
-        Text(
-            text = specParts.joinToString(" · "),
-            color = specColor,
-            fontSize = metrics.s(21f),
-            lineHeight = metrics.s(21f * 1.5f),
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -2520,6 +2577,7 @@ private fun DetailInfoPanel(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = metrics.safeX, end = metrics.safeX)
+            .heightIn(min = metrics.d(DetailLayoutPx.INFO_CARD_MIN_HEIGHT))
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale

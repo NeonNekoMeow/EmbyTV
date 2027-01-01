@@ -74,6 +74,106 @@ class PlayerPrototypeModelsTest {
     }
 
     @Test
+    fun subtitleChoices_fourTracks_strictSingleSelection_andOffWhenClosed() {
+        val tracks = listOf(
+            PlayerTrack(1, 10, "CASO-SC", "chi", isExternal = true),
+            PlayerTrack(2, 11, "CASO-TC", "chi", isExternal = true),
+            PlayerTrack(3, 12, "FLsnow-SC", "chi", isExternal = true),
+            PlayerTrack(4, 13, "FLsnow-TC", "chi", isExternal = true),
+        )
+        tracks.forEachIndexed { selectedIndex, selected ->
+            val choices = buildSubtitleTrackChoices(tracks, selected)
+            assertEquals(5, choices.size)
+            val selectedChoices = choices.filter { it.selected }
+            assertEquals(1, selectedChoices.size)
+            assertEquals(selected, selectedChoices.single().track)
+            assertEquals(selectedIndex, choices.indexOfFirst { it.selected })
+            assertFalse(choices.last().selected)
+        }
+        // Closed subtitles: only the trailing off row is checked.
+        val offChoices = buildSubtitleTrackChoices(tracks, null)
+        assertEquals(1, offChoices.count { it.selected })
+        assertTrue(offChoices.last().selected)
+        assertTrue(offChoices.dropLast(1).none { it.selected })
+        // Empty track list still offers the selected off row.
+        val emptyChoices = buildSubtitleTrackChoices(emptyList(), null)
+        assertEquals(listOf("subtitle:off"), emptyChoices.map { it.key })
+        assertTrue(emptyChoices.single().selected)
+        // Legacy duplicate Emby indexes still never check more than one row.
+        val duplicateIndexes = listOf(
+            PlayerTrack(0, 10, "A", isExternal = true),
+            PlayerTrack(0, 11, "B", isExternal = true),
+        )
+        val dupChoices = buildSubtitleTrackChoices(duplicateIndexes, duplicateIndexes[1])
+        assertEquals(1, dupChoices.count { it.selected })
+        assertEquals("subtitle:11:0", dupChoices.first { it.selected }.key)
+    }
+
+    @Test
+    fun episodeNeighbors_firstLastAndSingleEpisodeAvailability() {
+        val episodes = listOf(
+            PlayerEpisode("e1", "One"),
+            PlayerEpisode("e2", "Two"),
+            PlayerEpisode("e3", "Three"),
+        )
+        assertEquals(EpisodeNeighborAvailability(false, true), episodeNeighborAvailability(episodes, "e1"))
+        assertEquals(EpisodeNeighborAvailability(true, true), episodeNeighborAvailability(episodes, "e2"))
+        assertEquals(EpisodeNeighborAvailability(true, false), episodeNeighborAvailability(episodes, "e3"))
+        val single = listOf(PlayerEpisode("only", "Only"))
+        assertEquals(EpisodeNeighborAvailability(false, false), episodeNeighborAvailability(single, "only"))
+        assertEquals(EpisodeNeighborAvailability(false, false), episodeNeighborAvailability(emptyList(), "x"))
+
+        val first = PlayerUiState(
+            isEpisode = true,
+            episodes = episodes,
+            currentEpisodeId = "e1",
+        )
+        val firstMore = buildMoreChoices(first)
+        val prev = firstMore.first { it.kind == PlayerMoreKind.PREVIOUS_EPISODE }
+        val next = firstMore.first { it.kind == PlayerMoreKind.NEXT_EPISODE }
+        assertFalse(prev.enabled)
+        assertTrue(next.enabled)
+
+        val lastMore = buildMoreChoices(first.copy(currentEpisodeId = "e3"))
+        assertTrue(lastMore.first { it.kind == PlayerMoreKind.PREVIOUS_EPISODE }.enabled)
+        assertFalse(lastMore.first { it.kind == PlayerMoreKind.NEXT_EPISODE }.enabled)
+
+        val singleMore = buildMoreChoices(
+            first.copy(episodes = single, currentEpisodeId = "only"),
+        )
+        assertFalse(singleMore.first { it.kind == PlayerMoreKind.PREVIOUS_EPISODE }.enabled)
+        assertFalse(singleMore.first { it.kind == PlayerMoreKind.NEXT_EPISODE }.enabled)
+    }
+
+    @Test
+    fun subtitleBottomPadding_liftsOnlyWhileControlsVisible() {
+        assertEquals(
+            0.40f,
+            com.neko.tv.core.player.EngineConfigMappers.media3SubtitleBottomPadding(
+                com.neko.tv.core.settings.SubtitlePositionMode.BOTTOM,
+                controlsVisible = true,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0.08f,
+            com.neko.tv.core.player.EngineConfigMappers.media3SubtitleBottomPadding(
+                com.neko.tv.core.settings.SubtitlePositionMode.BOTTOM,
+                controlsVisible = false,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0.80f,
+            com.neko.tv.core.player.EngineConfigMappers.media3SubtitleBottomPadding(
+                com.neko.tv.core.settings.SubtitlePositionMode.TOP,
+                controlsVisible = true,
+            ),
+            0.0001f,
+        )
+    }
+
+    @Test
     fun audioChoices_mapEveryTrackAndSelection() {
         val a1 = PlayerTrack(0, 1, "English", "eng")
         val a2 = PlayerTrack(1, 2, "普通话")
@@ -162,6 +262,8 @@ class PlayerPrototypeModelsTest {
         assertEquals(PlayerMoreRight.Version("1080p"), choices[2].right)
         assertEquals(PlayerMoreRight.CurrentEpisode, choices[6].right)
         assertEquals(PlayerMoreRight.ChapterCount(2), choices[7].right)
+        assertTrue(choices[4].enabled)
+        assertTrue(choices[5].enabled)
         assertEquals(
             PlayerEpisode("e1", "One", seasonNumber = 1, episodeNumber = 1),
             previousEpisodeOf(rich),

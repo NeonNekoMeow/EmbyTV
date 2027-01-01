@@ -37,6 +37,8 @@ data class TmdbMetadata(
     val directors: List<String> = emptyList(),
     val writers: List<String> = emptyList(),
     val seasons: List<TmdbSeason> = emptyList(),
+    // Raw crew entries with TMDB person ids/profile paths for cast-card avatars.
+    val crew: List<TmdbCrewMember> = emptyList(),
 )
 
 data class TmdbCastMember(
@@ -44,6 +46,14 @@ data class TmdbCastMember(
     val character: String? = null,
     val profilePath: String? = null,
     val order: Int = 0,
+    val id: Int? = null,
+)
+
+data class TmdbCrewMember(
+    val id: Int? = null,
+    val name: String,
+    val job: String? = null,
+    val profilePath: String? = null,
 )
 
 data class TmdbSeason(
@@ -110,6 +120,7 @@ data class TmdbCastDto(
     val character: String? = null,
     @SerialName("profile_path") val profilePath: String? = null,
     val order: Int = 0,
+    val id: Int = 0,
 )
 
 @Serializable
@@ -118,6 +129,7 @@ data class TmdbCrewDto(
     val job: String? = null,
     val department: String? = null,
     @SerialName("profile_path") val profilePath: String? = null,
+    val id: Int = 0,
 )
 
 @Serializable
@@ -259,14 +271,23 @@ object TmdbMappers {
                     character = member.character?.trim()?.takeIf { it.isNotEmpty() },
                     profilePath = member.profilePath?.takeIf { it.isNotBlank() },
                     order = member.order,
+                    id = member.id.takeIf { it > 0 },
                 )
             }
-        val crew = dto.credits?.crew.orEmpty().filter { it.name.isNotBlank() }
-        val directors = crew
+        val crewDto = dto.credits?.crew.orEmpty().filter { it.name.isNotBlank() }
+        val crew = crewDto.map { member ->
+            TmdbCrewMember(
+                id = member.id.takeIf { it > 0 },
+                name = member.name.trim(),
+                job = member.job?.trim()?.takeIf { it.isNotEmpty() },
+                profilePath = member.profilePath?.takeIf { it.isNotBlank() },
+            )
+        }
+        val directors = crewDto
             .filter { it.job.equals("Director", ignoreCase = true) }
             .map { it.name.trim() }
             .distinct()
-        val writers = crew
+        val writers = crewDto
             .filter { job ->
                 job.job.equals("Writer", ignoreCase = true) ||
                     job.job.equals("Screenplay", ignoreCase = true) ||
@@ -318,6 +339,7 @@ object TmdbMappers {
             directors = directors,
             writers = writers,
             seasons = seasons,
+            crew = crew,
         )
     }
 
