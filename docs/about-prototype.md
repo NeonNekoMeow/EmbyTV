@@ -19,6 +19,8 @@
     标签 26/500 62% 白、值 26/600 白右对齐单行省略 tabular；聚焦白卡反色 scale 1.02 + 投影。
   - 滚动：视口高 800 设计 px，焦点行保持在上下 120px 内；上下 120px 固定渐隐遮罩；
     焦点离开右栏回到顶部；纯函数 `computeAboutScrollOffset` / `aboutMaxScrollOffset`。
+    右栏内容 `Column` 以 `wrapContentHeight(unbounded = true)` 测量，内容总高取末行 top + 84
+    （设计 px），不受 800px 视口高度约束；否则固定行高会被压缩、最大滚动偏移只有 120px。
   - 页脚 bottom 32 居中「© 2026 {appName}」；Toast 右上 right 96 / top 158、26/600 奶白胶囊 1.6s。
 
 ## 焦点与按键（AboutPrototypeModels.kt）
@@ -27,7 +29,7 @@
   - UP/DOWN 区域内移动，到首尾切相邻区域并记住各区域上次 index；
   - LEFT 仅 RIGHT→LEFT；RIGHT TOP→LEFT、LEFT→RIGHT；左右夹紧不循环；右栏为空时跳过 RIGHT。
 - OK：TOP=返回设置；LEFT=检查更新 / 打开开源许可弹层；RIGHT=复制该行真实值到剪贴板并 Toast
-  「已复制：{标签}」（失败提示「复制失败」）；服务器失败行 OK 调 `network/retry_info` 手动重试。
+  「已复制：{标签}」（失败提示「复制失败」）。
 - 许可弹层：`SettingsDialog.Licenses` + 全屏透明 Dialog，遮罩 rgba(0,0,0,.55)；面板 900 宽、
   圆角 46、padding 40、标题 42/700 + 「N 个第三方库」；选项高 88、圆角 24、名称 30/500 +
   右侧 meta 24/500；UP/DOWN 夹紧，OK 关闭并 Toast「{name} · {license}」，BACK 关闭后焦点回左栏。
@@ -40,7 +42,6 @@
 |---|---|---|
 | 应用 | 版本 / 构建日期 / 发布渠道 / 最低系统 | `BuildConfig.VERSION_NAME/VERSION_CODE`、`PackageManager.lastUpdateTime`、`BuildConfig.DEBUG`、`minSdk=26` |
 | 播放内核 | 当前内核 / Media3 / libmpv | `AppSettings.kernel`（与设置页一致）、`BuildConfig.MEDIA3_VERSION`、`BuildConfig.MPV_LIB_VERSION` |
-| 服务器 | 名称 / 地址 / 服务器版本 / 操作系统 | `SettingsUiState.serverUrl` + `/System/Info` 120s 缓存；加载中显示状态行，失败显示手动重试行 |
 | 设备 | 设备型号 / 系统版本 / 显示 / IP 地址 / 可用存储 | `Build.MODEL`、`Build.VERSION.RELEASE`、`DisplayMetrics + refreshRate`、`NetworkInterface`（现有 `localIp`）、`StatFs(filesDir).availableBytes` |
 
 `AboutDeviceInfoProvider` 纯本地系统 API（默认 `EMPTY` 供 JVM 测试），`start()` 异步加载，0 HTTP。
@@ -55,7 +56,10 @@
   `LogExportResultDialog`，关闭后焦点回到关于页根）。
 - 「清除图片缓存 / 退出当前账号」仍在设置中心「账户」分区数据分组（`about/clear_image_cache`、
   `about/logout`），继续复用原有对话框/二次确认/焦点与 ViewModel 逻辑。
-- 缺失字段（构建日期、显示、IP、存储、服务器信息等）隐藏对应行，不展示占位假数据。
+- 关于页已移除「服务器」分组（名称 / 地址 / 服务器版本 / 操作系统 / 加载中 / 失败重试行）；
+  右栏仅保留 应用 / 播放内核 / 设备 三组，`AboutRoute` 不再转发 `network/retry_info`。服务器信息与
+  `/System/Info` 120s 缓存、手动重试仍保留在设置中心「网络 / 账户」分区与 `SettingsViewModel`。
+- 缺失字段（构建日期、显示、IP、存储等）隐藏对应行，不展示占位假数据。
 - 文案仅维护 `values/strings.xml`（仓库单语言约定，`ResourceStringsCompletenessTest` 校验）。
 
 ## 测试

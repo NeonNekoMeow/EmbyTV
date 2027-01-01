@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,7 +76,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -247,7 +247,6 @@ internal fun AboutScreen(
         KernelPreference.MEDIA3 -> stringResource(R.string.settings_kernel_media3_value)
         KernelPreference.MPV -> stringResource(R.string.settings_kernel_mpv_value)
     }
-    val serverInfo = uiState.systemInfo
     val deviceInfo = uiState.aboutDeviceInfo
     val displayParts = listOf(deviceInfo.displayResolution, deviceInfo.displayRefreshRate)
         .filter { it.isNotBlank() }
@@ -277,60 +276,6 @@ internal fun AboutScreen(
                 AboutRowInput("kernel/libmpv", context.getString(R.string.about_row_libmpv), BuildConfig.MPV_LIB_VERSION),
             ),
         ).map { AboutUiRow(it.key, it.label, it.value, it.action) }
-    }
-    val serverRows = remember(
-        uiState.serverUrl, serverInfo, uiState.isLoadingSystemInfo, uiState.systemInfoFailed,
-    ) {
-        val rows = buildList {
-            add(
-                AboutRowInput(
-                    "server/address",
-                    context.getString(R.string.about_row_address),
-                    uiState.serverUrl,
-                ),
-            )
-            if (serverInfo != null) {
-                add(
-                    AboutRowInput(
-                        "server/name",
-                        context.getString(R.string.about_row_server_name),
-                        serverInfo.serverName,
-                    ),
-                )
-                add(
-                    AboutRowInput(
-                        "server/version",
-                        context.getString(R.string.settings_server_version_title),
-                        serverInfo.version,
-                    ),
-                )
-                add(
-                    AboutRowInput(
-                        "server/os",
-                        context.getString(R.string.about_row_os),
-                        serverInfo.operatingSystem,
-                    ),
-                )
-            } else if (uiState.systemInfoFailed) {
-                add(
-                    AboutRowInput(
-                        "network/retry_info",
-                        context.getString(R.string.settings_about_server_failed),
-                        context.getString(R.string.settings_about_retry),
-                        AboutRowAction.RETRY,
-                    ),
-                )
-            } else if (uiState.isLoadingSystemInfo) {
-                add(
-                    AboutRowInput(
-                        "server/status",
-                        context.getString(R.string.about_row_status),
-                        context.getString(R.string.settings_about_server_loading),
-                    ),
-                )
-            }
-        }
-        buildAboutRows(rows).map { AboutUiRow(it.key, it.label, it.value, it.action) }
     }
     val deviceRows = remember(
         deviceInfo, displayValue, uiState.localIp,
@@ -362,7 +307,6 @@ internal fun AboutScreen(
     val groups = buildList {
         if (appRows.isNotEmpty()) add(AboutUiGroup(context.getString(R.string.settings_group_about_app), appRows))
         if (kernelRows.isNotEmpty()) add(AboutUiGroup(context.getString(R.string.about_group_kernel), kernelRows))
-        if (serverRows.isNotEmpty()) add(AboutUiGroup(context.getString(R.string.about_group_server), serverRows))
         if (deviceRows.isNotEmpty()) add(AboutUiGroup(context.getString(R.string.about_group_device), deviceRows))
     }
     val rightRows = groups.flatMap { it.rows }
@@ -375,7 +319,6 @@ internal fun AboutScreen(
     val licenseItems = remember { aboutLicenseItems() }
     val rootFocus = remember { FocusRequester() }
     val rowTops = remember { mutableStateMapOf<String, Float>() }
-    var contentHeightPx by remember { mutableStateOf(0f) }
     var scrollOffsetPx by remember { mutableStateOf(0f) }
 
     LaunchedEffect(rightRows.size) {
@@ -413,6 +356,12 @@ internal fun AboutScreen(
         null
     }
     val focusedRowTop = focusedRightKey?.let { rowTops[it] } ?: 0f
+    // The scrolling column measures unbounded, so its real height is the bottom of its last row
+    // (every group ends with a row). Using the measured viewport height here would clamp the
+    // content to 800px and restrict scrolling to the 120px pad only.
+    val contentHeightPx = rightRows.lastOrNull()?.let { lastRow ->
+        rowTops[lastRow.key]?.plus(ABOUT_ROW_HEIGHT_PX)
+    } ?: 0f
     LaunchedEffect(
         focus.position.area,
         focusedRightKey,
@@ -722,13 +671,8 @@ internal fun AboutScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .offset { IntOffset(0, -animatedOffsetState.value.roundToPx()) }
-                                .onSizeChanged { size ->
-                                    val heightDp = with(density) { size.height.toDp().value }
-                                    if (metrics.scale > 0f) {
-                                        contentHeightPx = heightDp / metrics.scale
-                                    }
-                                },
+                                .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                                .offset { IntOffset(0, -animatedOffsetState.value.roundToPx()) },
                         ) {
                             groups.forEachIndexed { groupIndex, group ->
                                 if (groupIndex > 0) {

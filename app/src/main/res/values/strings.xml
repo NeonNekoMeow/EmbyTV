@@ -879,7 +879,6 @@
     <string name="about_app_tagline">面向 Android TV 的 Emby 客户端</string>
     <string name="about_version_line">版本 %1$s · 构建 %2$d</string>
     <string name="about_group_kernel">播放内核</string>
-    <string name="about_group_server">服务器</string>
     <string name="about_group_device">设备</string>
     <string name="about_row_version">版本</string>
     <string name="about_row_build_date">构建日期</string>
@@ -891,10 +890,6 @@
     <string name="about_row_current_kernel">当前内核</string>
     <string name="about_row_media3">Media3</string>
     <string name="about_row_libmpv">libmpv</string>
-    <string name="about_row_server_name">名称</string>
-    <string name="about_row_address">地址</string>
-    <string name="about_row_os">操作系统</string>
-    <string name="about_row_status">状态</string>
     <string name="about_row_device_model">设备型号</string>
     <string name="about_row_system_version">系统版本</string>
     <string name="about_row_display">显示</string>

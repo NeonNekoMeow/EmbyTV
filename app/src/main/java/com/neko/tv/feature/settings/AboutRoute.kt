@@ -35,7 +35,6 @@ fun AboutRoute(
         onBack = onBack,
         onRowAction = { key ->
             when (key) {
-                "network/retry_info" -> viewModel.retrySystemInfo()
                 "about/licenses" -> viewModel.openLicenseDialog()
                 "about/export_logs" -> viewModel.exportLogs()
             }
