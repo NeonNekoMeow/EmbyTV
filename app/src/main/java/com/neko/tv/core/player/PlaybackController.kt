@@ -853,6 +853,7 @@ class PlaybackController(
                 ),
             )
         }
+        prefetchNextEpisodePlan(episode)
         resumeNextEpisodeCountdownIfNeeded()
     }
 
@@ -1011,14 +1012,15 @@ class PlaybackController(
         val index = episodes.indexOfFirst { it.id == itemId }
         val next = if (index >= 0 && index + 1 < episodes.size) episodes[index + 1] else null
         _state.update { it.copy(nextEpisode = next) }
-        if (next != null) prefetchNextEpisodePlan(next)
     }
 
     /**
-     * Pre-resolves the next episode's direct-play plan while the current episode is playing:
-     * one extra PlaybackInfo for the next episode only (no Playing/Progress side effects), reused
-     * by [playEpisode] so the switch itself issues no PlaybackInfo. Silent on failure — the
-     * switch falls back to a normal fetchPlan. Only runs while auto-play-next is enabled.
+     * Pre-resolves the next episode's direct-play plan when the end-of-episode prompt appears
+     * (remaining <= 30s while auto-play-next is enabled): one PlaybackInfo for the next episode
+     * only (no Playing/Progress side effects), reused by [playEpisode] so the switch itself
+     * issues no PlaybackInfo. Silent on failure — the switch falls back to a normal fetchPlan.
+     * Starting an episode never prefetches, so existing "one PlaybackInfo per episode start"
+     * assertions stay intact.
      */
     private fun prefetchNextEpisodePlan(episode: PlayerEpisode) {
         if (destroyed) return

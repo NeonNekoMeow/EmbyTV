@@ -256,10 +256,17 @@ class PlaybackProtectionTest {
         waitFor("episode ready") {
             controller.state.value.plan != null && controller.state.value.isEpisode
         }
-        // The next episode is resolved from the in-memory list and prefetched once.
+        waitFor("next episode resolved") { controller.state.value.nextEpisode?.id == "ep-2" }
+        // Starting an episode never prefetches: one PlaybackInfo so far.
+        runCurrent()
+        assertEquals(listOf("ep-1"), repository.fetchAttempts)
+        assertEquals(1, repository.playbackInfoRequests.size)
+
+        // Entering the end-of-episode prompt window (remaining <= 30s) prefetches once.
+        factory.latest().setPosition(595_000L)
+        runCurrent()
         waitFor("next episode prefetched") {
-            controller.state.value.nextEpisode?.id == "ep-2" &&
-                repository.fetchAttempts.count { it == "ep-2" } == 1
+            repository.fetchAttempts.count { it == "ep-2" } == 1
         }
         assertEquals(listOf("ep-1", "ep-2"), repository.fetchAttempts)
         assertEquals(2, repository.playbackInfoRequests.size)
@@ -271,7 +278,7 @@ class PlaybackProtectionTest {
         }
         runCurrent()
         // The prefetched plan is reused: the switch issues no extra PlaybackInfo.
-        assertEquals(2, repository.fetchAttempts)
+        assertEquals(2, repository.fetchAttempts.size)
         assertEquals(2, repository.playbackInfoRequests.size)
         assertEquals(1, repository.stoppedRequests.size)
         controller.stopAndRelease()
@@ -284,9 +291,11 @@ class PlaybackProtectionTest {
         repository.failItems += "ep-2"
         controller = createController(this, extrasSource = episodeExtras())
         controller.start("ep-1", null)
-        waitFor("next episode resolved after failed prefetch") {
-            controller.state.value.nextEpisode?.id == "ep-2" &&
-                repository.fetchAttempts.count { it == "ep-2" } == 1
+        waitFor("next episode resolved") { controller.state.value.nextEpisode?.id == "ep-2" }
+        factory.latest().setPosition(595_000L)
+        runCurrent()
+        waitFor("next episode prefetch attempted once") {
+            repository.fetchAttempts.count { it == "ep-2" } == 1
         }
         // The failed prefetch never surfaces as a playback error.
         assertEquals(null, controller.state.value.error)
@@ -314,6 +323,10 @@ class PlaybackProtectionTest {
             controller.state.value.plan != null && controller.state.value.nextEpisode?.id == "ep-2"
         }
         runCurrent()
+        // Even in the end-of-episode window, auto-play-next off means no prompt and no prefetch.
+        factory.latest().setPosition(595_000L)
+        runCurrent()
+        assertEquals(null, controller.state.value.nextEpisodePrompt)
         assertEquals(listOf("ep-1"), repository.fetchAttempts)
         assertEquals(1, repository.playbackInfoRequests.size)
         controller.stopAndRelease()

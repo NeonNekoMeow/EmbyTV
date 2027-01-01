@@ -670,8 +670,9 @@ class LoginViewModelTest {
         assertEquals(serverUrl, manager.pendingSwitchServerUrl.value)
 
         viewModel.connectPendingSwitchServer()
+        // Wait for USERS step and the follow-up public-users request so the snapshot below is stable.
         val users = withTimeout(5_000L) {
-            viewModel.uiState.first { it.step == LoginStep.USERS }
+            viewModel.uiState.first { it.step == LoginStep.USERS && !it.isLoadingUsers }
         }
         assertEquals("Second Server", users.serverName)
         assertEquals(serverUrl, users.connectedServerUrl)
