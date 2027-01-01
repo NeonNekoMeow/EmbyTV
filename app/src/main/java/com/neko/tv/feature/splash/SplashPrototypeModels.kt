@@ -94,7 +94,12 @@ fun splashBackBehavior(mode: SplashMode): SplashBackBehavior = when (mode) {
 
 /** Outcome of the 1.4s boot hold, derived only from real session/restore/auth state. */
 sealed interface SplashBootDecision {
-    data class Show(val mode: SplashMode, val userName: String = "") : SplashBootDecision
+    data class Show(
+        val mode: SplashMode,
+        val userName: String = "",
+        /** Failure reason carried when boot finishes after verification already failed. */
+        val error: AuthError? = null,
+    ) : SplashBootDecision
     data object FinishToLogin : SplashBootDecision
 }
 
@@ -118,7 +123,10 @@ fun splashAfterBoot(
         SplashBootDecision.FinishToLogin
     }
     is LaunchSessionState.Saved -> when {
-        restore is SessionRestoreState.Failed -> SplashBootDecision.Show(SplashMode.FAIL)
+        restore is SessionRestoreState.Failed -> SplashBootDecision.Show(
+            SplashMode.FAIL,
+            error = restore.error,
+        )
         restore == SessionRestoreState.Checking -> SplashBootDecision.Show(SplashMode.CONNECT)
         auth is AuthState.Authenticated -> SplashBootDecision.Show(
             SplashMode.READY,

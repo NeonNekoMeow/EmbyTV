@@ -127,7 +127,7 @@ class SplashPrototypeModelsTest {
             ),
         )
         assertEquals(
-            SplashBootDecision.Show(SplashMode.FAIL),
+            SplashBootDecision.Show(SplashMode.FAIL, error = AuthError.Timeout),
             splashAfterBoot(
                 saved,
                 1,

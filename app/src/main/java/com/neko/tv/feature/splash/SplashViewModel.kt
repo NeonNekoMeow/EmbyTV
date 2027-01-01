@@ -109,7 +109,11 @@ class SplashViewModel @Inject constructor(
                 expired = sessionManager.launchExpired.value,
             )
             when (decision) {
-                is SplashBootDecision.Show -> enterMode(decision.mode, userName = decision.userName)
+                is SplashBootDecision.Show -> enterMode(
+                    decision.mode,
+                    userName = decision.userName,
+                    error = decision.error,
+                )
                 SplashBootDecision.FinishToLogin -> finishLaunch()
             }
         }

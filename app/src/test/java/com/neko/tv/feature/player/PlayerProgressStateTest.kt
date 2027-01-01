@@ -44,6 +44,7 @@ class PlayerProgressStateTest {
             durationMs = 1000L,
             isPlaying = false,
             engineType = PlayerEngineType.MEDIA3,
+            subtitleDelayTenths = 2,
         )
         val next = session.toUiState(previous)
 

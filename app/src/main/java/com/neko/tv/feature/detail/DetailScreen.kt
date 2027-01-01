@@ -1085,7 +1085,7 @@ private fun DetailBackdrop(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x9E000000),
+                        0f to Color(0x00000000),
                         0.24f to Color(0x00000000),
                         0.46f to Color(0x00000000),
                         1f to Color(0xE6000000),
@@ -1676,20 +1676,6 @@ private fun DetailCredits(
             .fillMaxSize()
             .zIndex(6f),
     ) {
-        // Local right-side scrim keeps the credit rows readable over bright backdrops without
-        // touching the left hero title/overview layout.
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(width = metrics.d(780f), height = metrics.d(620f))
-                .background(
-                    Brush.horizontalGradient(
-                        0f to Color(0x00000000),
-                        0.42f to Color(0x8C000000),
-                        1f to Color(0xCC000000),
-                    ),
-                ),
-        )
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)

@@ -193,6 +193,18 @@ class SplashViewModelTest {
     }
 
     @Test
+    fun coldStart_failureDuringBoot_keepsErrorWhenFailIsShown() {
+        // Verification fails while the boot hold is still running: the boot decision itself
+        // reports FAIL and must carry the real error instead of an empty fail panel.
+        dispatcher.enqueue(500)
+        val vm = launch(session = savedSession(), bootHoldMillis = 300L)
+        awaitState(vm) { it.mode == SplashMode.FAIL }
+        assertEquals(AuthError.ServerError, vm.uiState.value.error)
+        assertFalse(vm.uiState.value.launchFinished)
+        assertEquals(1, dispatcher.searchRequests())
+    }
+
+    @Test
     fun coldStart_401_showsAuth_andAutoFinishesToLogin() {
         dispatcher.enqueue(401)
         val vm = launch(session = savedSession())
