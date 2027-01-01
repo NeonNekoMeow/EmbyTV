@@ -141,6 +141,16 @@ data class PlayerUiState(
     val videoCodec: String? = null,
     val audioCodec: String? = null,
     val subtitleSearch: PlayerSubtitleSearchState = PlayerSubtitleSearchState(),
+    // Real dynamic range / channels reported by the engine plus source metadata from the plan.
+    val videoDynamicRange: String? = null,
+    val audioChannels: Int = 0,
+    val sourceVideoRangeType: String? = null,
+    val sourceVideoRange: String? = null,
+    val sourceColorTransfer: String? = null,
+    val sourceAudioProfile: String? = null,
+    val sourceAudioChannels: Int = 0,
+    val sourceIsDolbyVision: Boolean = false,
+    val sourceIsDolbyAtmos: Boolean = false,
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
@@ -234,6 +244,15 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     videoHeight = videoHeight,
     videoCodec = videoCodec,
     audioCodec = audioCodec,
+    videoDynamicRange = videoDynamicRange,
+    audioChannels = audioChannels,
+    sourceVideoRangeType = plan?.videoRangeType,
+    sourceVideoRange = plan?.videoRange,
+    sourceColorTransfer = plan?.colorTransfer,
+    sourceAudioProfile = plan?.audioProfile,
+    sourceAudioChannels = plan?.audioChannels ?: 0,
+    sourceIsDolbyVision = plan?.sourceIsDolbyVision ?: false,
+    sourceIsDolbyAtmos = plan?.sourceIsDolbyAtmos ?: false,
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {

@@ -3,6 +3,7 @@ package com.neko.tv.feature.player
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerTrack
+import com.neko.tv.core.player.VideoDynamicRange
 import com.neko.tv.core.player.VideoResizeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -289,6 +290,7 @@ class PlayerPrototypeModelsTest {
                 PlayerInfoField.SUBTITLE,
                 PlayerInfoField.SURFACE,
                 PlayerInfoField.REFRESH,
+                PlayerInfoField.PASSTHROUGH,
             ),
             minimalFields,
         )
@@ -308,9 +310,24 @@ class PlayerPrototypeModelsTest {
             durationMs = 3_480_000L,
             videoSurfaceType = "texture_view",
             refreshRateMode = "force_60",
+            videoDynamicRange = "HDR10",
+            audioChannels = 6,
+            sourceAudioProfile = "Dolby Digital Plus with Dolby Atmos",
+            sourceIsDolbyAtmos = true,
+            passthroughEnabled = true,
         )
         val entries = buildPlayerInfoEntries(full)
         assertEquals(PlayerInfoField.entries, entries.map { it.field })
+        assertEquals(
+            PlayerInfoValue.DynamicRange(VideoDynamicRange.HDR10, fromSource = false),
+            entries.first { it.field == PlayerInfoField.DYNAMIC_RANGE }.value,
+        )
+        assertEquals(
+            PlayerInfoValue.AudioProfile("Dolby Digital Plus with Dolby Atmos", isAtmos = true),
+            entries.first { it.field == PlayerInfoField.AUDIO_PROFILE }.value,
+        )
+        assertEquals(PlayerInfoValue.Channels(6), entries.first { it.field == PlayerInfoField.AUDIO_CHANNELS }.value)
+        assertEquals(PlayerInfoValue.Passthrough(true), entries.first { it.field == PlayerInfoField.PASSTHROUGH }.value)
         assertEquals(PlayerInfoValue.Decode(false), entries.first { it.field == PlayerInfoField.DECODE }.value)
         assertEquals(PlayerInfoValue.Speed(1.25f), entries.first { it.field == PlayerInfoField.SPEED }.value)
         assertEquals(PlayerInfoValue.Resize(VideoResizeMode.ZOOM), entries.first { it.field == PlayerInfoField.ASPECT }.value)
@@ -478,6 +495,37 @@ class PlayerPrototypeModelsTest {
         assertFalse(shouldShowAssOverrideHint(base.copy(engineType = PlayerEngineType.MPV)))
         // Both hint flags can be true simultaneously (unsupported + override hint); no merging.
         assertTrue(base.unsupportedSubtitleHint && shouldShowAssOverrideHint(base))
+    }
+
+    @Test
+    fun dolbyVisionHint_onlyForMedia3WhenSourceIsDvAndEngineHasNotReportedDv() {
+        val dvSource = PlayerUiState(
+            engineType = PlayerEngineType.MEDIA3,
+            sourceIsDolbyVision = true,
+            sourceVideoRangeType = "DOVIWithHDR10",
+        )
+        assertTrue(shouldShowDolbyVisionHint(dvSource))
+        assertFalse(
+            shouldShowDolbyVisionHint(
+                dvSource.copy(videoDynamicRange = VideoDynamicRange.DOLBY_VISION.name),
+            ),
+        )
+        assertFalse(shouldShowDolbyVisionHint(dvSource.copy(engineType = PlayerEngineType.MPV)))
+        assertFalse(shouldShowDolbyVisionHint(dvSource.copy(sourceIsDolbyVision = false)))
+    }
+
+    @Test
+    fun infoDynamicRange_fallsBackToSourceMetadataLabeledAsSource() {
+        val state = PlayerUiState(
+            engineType = PlayerEngineType.MEDIA3,
+            sourceIsDolbyVision = true,
+            sourceVideoRangeType = "DOVIWithHDR10",
+        )
+        val entry = buildPlayerInfoEntries(state).first { it.field == PlayerInfoField.DYNAMIC_RANGE }
+        assertEquals(
+            PlayerInfoValue.DynamicRange(VideoDynamicRange.DOLBY_VISION, fromSource = true),
+            entry.value,
+        )
     }
 
     @Test

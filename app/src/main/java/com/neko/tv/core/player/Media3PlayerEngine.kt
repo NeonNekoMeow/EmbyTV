@@ -234,6 +234,8 @@ class Media3PlayerEngine(
                 videoHeight = 0,
                 videoCodec = null,
                 audioCodec = null,
+                videoDynamicRange = null,
+                audioChannels = 0,
             )
         }
         player.trackSelectionParameters = buildBaseTrackSelectionParameters()
@@ -429,9 +431,22 @@ class Media3PlayerEngine(
             ?: video?.sampleMimeType?.substringAfter('/', "")?.takeIf { it.isNotBlank() }
         val audioCodec = audio?.codecs?.takeIf { it.isNotBlank() }
             ?: audio?.sampleMimeType?.substringAfter('/', "")?.takeIf { it.isNotBlank() }
+        val videoMime = video?.sampleMimeType?.lowercase().orEmpty()
+        val videoCodecs = video?.codecs?.lowercase().orEmpty()
+        val isDolbyVision = videoMime == "video/dolby-vision" ||
+            videoCodecs.startsWith("dvhe") || videoCodecs.startsWith("dvh1") ||
+            videoCodecs.startsWith("dva1") || videoCodecs.startsWith("dvav")
+        val videoDynamicRange = when {
+            isDolbyVision -> VideoDynamicRange.DOLBY_VISION.name
+            video?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> VideoDynamicRange.HDR10.name
+            video?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> VideoDynamicRange.HLG.name
+            else -> null
+        }
+        val audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0
         val current = _state.value
         if (current.videoWidth != width || current.videoHeight != height ||
-            current.videoCodec != videoCodec || current.audioCodec != audioCodec
+            current.videoCodec != videoCodec || current.audioCodec != audioCodec ||
+            current.videoDynamicRange != videoDynamicRange || current.audioChannels != audioChannels
         ) {
             _state.update {
                 it.copy(
@@ -439,6 +454,8 @@ class Media3PlayerEngine(
                     videoHeight = height,
                     videoCodec = videoCodec,
                     audioCodec = audioCodec,
+                    videoDynamicRange = videoDynamicRange,
+                    audioChannels = audioChannels,
                 )
             }
         }

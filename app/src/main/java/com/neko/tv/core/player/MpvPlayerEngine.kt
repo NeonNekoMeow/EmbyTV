@@ -379,6 +379,8 @@ class MpvPlayerEngine(
                 videoHeight = 0,
                 videoCodec = null,
                 audioCodec = null,
+                videoDynamicRange = null,
+                audioChannels = 0,
             )
         }
         if (b == null) {
@@ -912,9 +914,22 @@ class MpvPlayerEngine(
         val height = safeGetInt(b, "height")?.takeIf { it > 0 } ?: 0
         val videoCodec = safeGetString(b, "video-codec")?.takeIf { it.isNotBlank() }
         val audioCodec = safeGetString(b, "audio-codec")?.takeIf { it.isNotBlank() }
+        val gamma = safeGetString(b, "video-params/gamma")?.lowercase().orEmpty()
+        val codecRaw = safeGetString(b, "video-codec")?.lowercase().orEmpty()
+        val dvProfile = safeGetString(b, "video-params/dolby-vision-profile")
+            ?.takeIf { it.isNotBlank() }
+        val videoDynamicRange = when {
+            dvProfile != null || codecRaw.contains("dolby vision") || codecRaw.contains("dovi") ->
+                VideoDynamicRange.DOLBY_VISION.name
+            gamma.contains("pq") || gamma.contains("2084") -> VideoDynamicRange.HDR10.name
+            gamma.contains("hlg") -> VideoDynamicRange.HLG.name
+            else -> null
+        }
+        val audioChannels = safeGetInt(b, "audio-params/channel-count")?.takeIf { it > 0 } ?: 0
         val current = _state.value
         if (current.videoWidth != width || current.videoHeight != height ||
-            current.videoCodec != videoCodec || current.audioCodec != audioCodec
+            current.videoCodec != videoCodec || current.audioCodec != audioCodec ||
+            current.videoDynamicRange != videoDynamicRange || current.audioChannels != audioChannels
         ) {
             _state.update {
                 it.copy(
@@ -922,6 +937,8 @@ class MpvPlayerEngine(
                     videoHeight = height,
                     videoCodec = videoCodec,
                     audioCodec = audioCodec,
+                    videoDynamicRange = videoDynamicRange,
+                    audioChannels = audioChannels,
                 )
             }
         }
@@ -946,7 +963,7 @@ class MpvPlayerEngine(
         setPropertyStringChecked(
             b,
             "audio-spdif",
-            if (config.passthroughEnabled) "ac3,dts,eac3" else "",
+            EngineConfigMappers.mpvAudioSpdif(config.passthroughEnabled),
         )
         setPropertyStringChecked(b, "af", if (config.nightMode) "loudnorm" else "")
         applyVolumeChecked(b)

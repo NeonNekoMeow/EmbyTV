@@ -159,7 +159,7 @@ class StoreIntegrationTest {
     }
 
     @Test
-    fun playbackStart_readsSettingsSnapshotOnce_forBitrateDirectPlayAndSubtitles() = runBlocking {
+    fun playbackStart_alwaysRequestsDirectPlay_ignoresLegacyQualityAndDirectPlaySettings() = runBlocking {
         val settingsStore = InMemorySettingsStore(
             com.neko.tv.core.settings.AppSettings(
                 playbackQuality = PlaybackQuality.MBPS_10,
@@ -184,10 +184,14 @@ class StoreIntegrationTest {
             engineType = PlayerEngineType.MEDIA3,
         )
         val body = dispatcher.lastRequestBody("/PlaybackInfo").orEmpty()
-        assertTrue(body.contains("\"MaxStreamingBitrate\":10000000"))
-        assertTrue(body.contains("\"DirectPlayProfiles\":[]"))
-        assertTrue(body.contains("\"EnableDirectPlay\":false"))
-        assertFalse("DirectPlay must be forced off by settings", plan.isDirectPlay)
+        assertTrue(body.contains("\"MaxStreamingBitrate\":1000000000"))
+        assertTrue(body.contains("\"DirectPlayProfiles\":[{"))
+        assertTrue(body.contains("\"EnableDirectPlay\":true"))
+        assertTrue(body.contains("\"EnableDirectStream\":true"))
+        assertTrue(body.contains("\"EnableTranscoding\":false"))
+        assertTrue(body.contains("\"TranscodingProfiles\":[]"))
+        assertTrue("Playback must stay direct play", plan.isDirectPlay)
+        assertTrue(plan.streamUrl.contains("/Videos/item-1/stream.mkv"))
 
         // Changing settings must NOT retroactively trigger any network request.
         val requestsAfterStart = dispatcher.requests.size
@@ -197,11 +201,12 @@ class StoreIntegrationTest {
         assertEquals(requestsAfterStart, dispatcher.requests.size)
         assertEquals(1, dispatcher.countPathPrefix("/Items/item-1/PlaybackInfo"))
 
-        // Next explicit start picks up the new snapshot values.
+        // Next explicit start sends the same direct-play request (no server transcode ever).
         repository.fetchPlan("item-2", null, PlayerEngineType.MEDIA3)
         val nextBody = dispatcher.lastRequestBody("/PlaybackInfo").orEmpty()
-        assertTrue(nextBody.contains("\"MaxStreamingBitrate\":40000000"))
+        assertTrue(nextBody.contains("\"MaxStreamingBitrate\":1000000000"))
         assertTrue(nextBody.contains("\"DirectPlayProfiles\":[{"))
+        assertTrue(nextBody.contains("\"EnableTranscoding\":false"))
     }
 
     private suspend fun awaitHome(

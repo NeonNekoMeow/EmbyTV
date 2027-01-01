@@ -220,91 +220,82 @@ class PlaybackEnhancementsTest {
     }
 
     @Test
-    fun transcodeAudioSwitch_fiveRapidClicks_cancelsPrevious_andLimitsPlaybackInfo() = runTest {
+    fun audioSwitch_fiveRapidClicks_alwaysLocal_zeroPlaybackInfo_neverTranscodeReload() = runTest {
         controller = createController(scope = this, directPlayRepository = false)
         controller.start("item-1", null, "电影", "user-1")
-        waitFor("initial plan") { controller.state.value.plan?.isDirectPlay == false }
+        waitFor("initial plan") { controller.state.value.plan != null }
         runCurrent()
         assertEquals(1, repository.playbackInfoRequests.size)
+        val engine = factory.latest()
         val audio1 = controller.state.value.audioTracks.first { it.embyIndex == 0 }
         val audio2 = controller.state.value.audioTracks.first { it.embyIndex == 2 }
 
-        // Gate every switch PlaybackInfo so clicks 2..5 arrive while the first request is pending.
-        val releaseGate = kotlinx.coroutines.CompletableDeferred<Unit>()
-        repository.fetchPlanGate = { releaseGate.await() }
         repeat(5) { index ->
             controller.selectAudioTrack(if (index % 2 == 0) audio2 else audio1)
             runCurrent()
         }
-        // Only the very last selection remains in flight; the 4 pending ones were cancelled.
-        assertTrue(controller.state.value.isTrackSwitching)
-        releaseGate.complete(Unit)
-        waitFor("track switch finished") { !controller.state.value.isTrackSwitching }
-        runCurrent()
 
-        // One accepted PlaybackInfo for the last requested target; no unbounded retries.
-        assertEquals(2, repository.playbackInfoRequests.size)
-        assertEquals(2, repository.requestedAudioIndexes.last())
+        // Every audio switch is a local engine track override: 0 extra PlaybackInfo, no reload.
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(5, engine.selectedAudioCalls.size)
+        assertFalse(controller.state.value.isTrackSwitching)
         assertEquals(1, factory.created.size)
-        // Playing was sent only once for the whole session.
+        assertEquals(1, engine.prepareCalls.size)
         assertEquals(1, repository.playingRequests.size)
+        assertEquals(true, controller.state.value.plan?.isDirectPlay)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
     }
 
     @Test
-    fun embeddedSubtitleSwitch_staysLocal_zeroPlaybackInfo_andExternalInTranscodeReloadsOnce() =
-        runTest {
-            controller = createController(scope = this, directPlayRepository = false)
-            controller.start("item-1", null, "电影", "user-1")
-            waitFor("initial transcode plan") { controller.state.value.plan?.isDirectPlay == false }
-            runCurrent()
-            val initialCount = repository.playbackInfoRequests.size
-            val embedded = controller.state.value.subtitleTracks.first { !it.isExternal }
-            val external = controller.state.value.subtitleTracks.first { it.isExternal }
-
-            repeat(3) { controller.selectSubtitleTrack(embedded) }
-            runCurrent()
-            assertEquals(initialCount, repository.playbackInfoRequests.size)
-
-            controller.selectSubtitleTrack(null)
-            runCurrent()
-            assertEquals(initialCount, repository.playbackInfoRequests.size)
-            assertNull(controller.state.value.selectedSubtitleTrack)
-
-            // External subtitle in Transcode mode may reload once with SubtitleStreamIndex.
-            controller.selectSubtitleTrack(external)
-            waitFor("external subtitle reload") {
-                !controller.state.value.isTrackSwitching &&
-                    controller.state.value.plan != null
-            }
-            runCurrent()
-            assertTrue(repository.playbackInfoRequests.size <= initialCount + 1)
-            assertEquals(external.embyIndex, repository.requestedSubtitleIndexes.last())
-            controller.stopAndRelease()
-            waitFor("Stopped") { repository.stoppedRequests.size == 1 }
-        }
-
-    @Test
-    fun transcodeAudioSwitch_explicitDifferentTargetAfterGate_reloadsFromSavedPosition() = runTest {
+    fun subtitleSwitch_embeddedOffAndExternal_allLocal_zeroPlaybackInfo() = runTest {
         controller = createController(scope = this, directPlayRepository = false)
         controller.start("item-1", null, "电影", "user-1")
-        waitFor("initial transcode plan") { controller.state.value.plan?.isDirectPlay == false }
+        waitFor("initial plan") { controller.state.value.plan != null }
+        runCurrent()
+        assertEquals(1, repository.playbackInfoRequests.size)
+        val engine = factory.latest()
+        val embedded = controller.state.value.subtitleTracks.first { !it.isExternal }
+        val external = controller.state.value.subtitleTracks.first { it.isExternal }
+
+        repeat(3) { controller.selectSubtitleTrack(embedded) }
+        runCurrent()
+        assertEquals(1, repository.playbackInfoRequests.size)
+
+        controller.selectSubtitleTrack(null)
+        runCurrent()
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertNull(controller.state.value.selectedSubtitleTrack)
+
+        controller.selectSubtitleTrack(external)
+        runCurrent()
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(external.embyIndex, controller.state.value.selectedSubtitleTrack?.embyIndex)
+        assertEquals(external.embyIndex, engine.selectedSubtitleCalls.last())
+        assertFalse(controller.state.value.isTrackSwitching)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun audioSwitch_differentTarget_isLocalAndPreservesPositionWithoutReload() = runTest {
+        controller = createController(scope = this, directPlayRepository = false)
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
         val engine = factory.latest()
         engine.setPosition(45_000L)
         runCurrent()
 
         val audio2 = controller.state.value.audioTracks.first { it.embyIndex == 2 }
         controller.selectAudioTrack(audio2)
-        waitFor("track switch finished") { !controller.state.value.isTrackSwitching }
         runCurrent()
 
-        assertEquals(2, repository.playbackInfoRequests.size)
-        assertEquals(listOf(2), repository.requestedAudioIndexes.drop(1))
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertTrue(repository.requestedAudioIndexes.all { it == null })
         assertEquals(audio2.embyIndex, controller.state.value.selectedAudioTrack?.embyIndex)
-        // Reloaded stream starts from the current position, not 0.
-        assertEquals(45_000L, engine.prepareCalls.last().second)
-        // Same play session: no duplicate Playing.
+        // No stream reload: the engine keeps playing from its current position.
+        assertEquals(1, engine.prepareCalls.size)
+        assertEquals(45_000L, engine.state.value.positionMs)
         assertEquals(1, repository.playingRequests.size)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
@@ -646,6 +637,51 @@ class PlaybackEnhancementsTest {
         assertEquals(2, repository.playbackInfoRequests.size)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.isNotEmpty() }
+    }
+
+    @Test
+    fun mpvAudioOutputFailure_fallsBackLocallyOnceToStereoPcm_withoutNetwork() = runTest {
+        controller = createController(
+            scope = this,
+            defaultEngine = PlayerEngineType.MPV,
+            settings = AppSettings(
+                kernel = com.neko.tv.core.settings.KernelPreference.MPV,
+                audioOutputChannels = com.neko.tv.core.settings.AudioOutputChannels.AUTO,
+                mpvAudioPassthrough = true,
+            ),
+        )
+        controller.start("item-1", null, "Movie", "user-1")
+        waitFor("initial mpv plan") { controller.state.value.plan?.isDirectPlay == true }
+        runCurrent()
+        val first = factory.latest()
+        first.setPosition(30_000L)
+        runCurrent()
+
+        first.emitError(PlayerEngineErrorReason.AUDIO_OUTPUT)
+        waitFor("local stereo rebuild") {
+            factory.created.size == 2 && !controller.state.value.isSwitchingEngine
+        }
+        runCurrent()
+
+        // Same plan, same position, local only: no extra PlaybackInfo / Playing / Stopped.
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+        assertEquals(0, repository.stoppedRequests.size)
+        val secondConfig = factory.configs.last()
+        assertEquals(2, secondConfig.audioOutputChannels)
+        assertFalse(secondConfig.passthroughEnabled)
+        assertEquals(30_000L, factory.latest().prepareCalls.last().second)
+        assertNull(controller.state.value.error)
+
+        // A second audio-output failure does not loop.
+        factory.latest().emitError(PlayerEngineErrorReason.AUDIO_OUTPUT)
+        waitFor("terminal audio error") {
+            controller.state.value.error == PlayerErrorKind.MPV_AUDIO_OUTPUT
+        }
+        assertEquals(2, factory.created.size)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
     }
 
     @Test

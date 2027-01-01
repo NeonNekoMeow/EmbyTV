@@ -18,7 +18,7 @@ import org.junit.Test
 class PlaybackStreamResolverErrorCodeTest {
 
     @Test
-    fun errorCodeWithNoSources_fallsBackToStaticStreamUrl_andKeepsSession() {
+    fun errorCodeWithNoSources_throwsNoMediaSource_neverUsesHlsTranscode() {
         val response = PlaybackInfoResponseDto(
             playSessionId = "ps-1",
             playMethod = "Transcode",
@@ -26,24 +26,17 @@ class PlaybackStreamResolverErrorCodeTest {
             mediaSources = emptyList(),
         )
 
-        val plan = PlaybackStreamResolver.resolve(
-            serverUrl = "https://v1.example.com",
-            userId = "user-1",
-            itemId = "item-1",
-            response = response,
-        )
+        val thrown = runCatching {
+            PlaybackStreamResolver.resolve(
+                serverUrl = "https://v1.example.com",
+                userId = "user-1",
+                itemId = "item-1",
+                response = response,
+            )
+        }.exceptionOrNull()
 
-        assertEquals("ps-1", plan.playSessionId)
-        assertEquals("item-1", plan.mediaSourceId)
-        assertFalse(plan.isDirectPlay)
-        assertEquals(
-            "https://v1.example.com/Videos/item-1/master.m3u8?MediaSourceId=item-1&PlaySessionId=ps-1",
-            plan.streamUrl,
-        )
-        assertEquals("item-1", plan.transcodingUrlFallbackId)
-        assertEquals(0, plan.audioStreams.size)
-        assertEquals(0, plan.subtitleStreams.size)
-        assertFalse(PlaybackStreamResolver.hasSensitiveQuery(plan.streamUrl))
+        assertTrue(thrown is IllegalArgumentException)
+        assertTrue(thrown?.message.orEmpty().contains("no media sources"))
     }
 
     @Test
@@ -100,7 +93,7 @@ class PlaybackStreamResolverErrorCodeTest {
     }
 
     @Test
-    fun transcodeUrlWithApiKeyCredential_isStripped_notThrownAway() {
+    fun transcodeUrlWithApiKey_isIgnored_localDirectStreamUrlHasNoCredential() {
         val response = PlaybackInfoResponseDto(
             playSessionId = "ps-4",
             playMethod = "Transcode",
@@ -121,11 +114,15 @@ class PlaybackStreamResolverErrorCodeTest {
             response = response,
         )
 
-        assertFalse(plan.isDirectPlay)
-        assertTrue(plan.streamUrl.startsWith("https://v1.example.com/Videos/item-4/master.m3u8"))
-        assertFalse(PlaybackStreamResolver.hasSensitiveQuery(plan.streamUrl))
-        assertFalse(plan.streamUrl.orEmpty().contains("secret-token"))
-        assertTrue(plan.streamUrl.contains("MediaSourceId=source-4"))
+        assertTrue(plan.isDirectPlay)
+        assertEquals("DirectPlay", plan.playMethod)
+        assertEquals(
+            "https://v1.example.com/Videos/item-4/stream.mkv?Static=true" +
+                "&MediaSourceId=source-4&PlaySessionId=ps-4",
+            plan.streamUrl,
+        )
+        assertFalse(plan.streamUrl.contains("master.m3u8"))
+        assertFalse(plan.streamUrl.contains("secret-token"))
     }
 
     @Test

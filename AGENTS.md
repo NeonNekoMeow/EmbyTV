@@ -261,6 +261,17 @@ com.neko.tv
 - **设置页网络状态**：连接测试延迟从取得许可后开始计时；在线状态需同时具备 `NET_CAPABILITY_INTERNET` 与 `NET_CAPABILITY_VALIDATED`，区分“已连接（无互联网）”，仅展示不阻断请求。
 - **竞态/取消细节**：`EmbyAuthInterceptor` origin 缓存使用单一不可变快照；`clearWatchHistory` 的 DELETE 循环不得吞掉 `CancellationException`。
 
+### 6.6 禁止服务器转码与本地杜比/兼容播放（Stage 6 收尾，强制，覆盖旧表述）
+
+- **从不请求服务器转码**：`PlaybackInfo` 请求恒定 `EnableDirectPlay=true`、`EnableDirectStream=true`、`EnableTranscoding=false`、`MaxStreamingBitrate=1000000000`；`DeviceProfiles.forEngine` 对 Media3/mpv 统一输出最大化 DirectPlay 列表（容器含 `avi` 等，视频含 `hevc/av1/mpeg4/mpeg2video` 等，音频含 `ac3/eac3/dts/truehd/pcm` 等，字幕 `srt,vtt,sub,ass,ssa,txt` 全部 External），`TranscodingProfiles` 恒为空；`enableDirectPlay=false` 参数与 `preferDirectPlay / playbackQuality / wifiOnlyHighDef` 不再影响请求（设置页已移除对应行，保留存储字段仅兼容旧数据）。
+- **响应永不使用转码**：`PlaybackStreamResolver.resolve` 忽略 `PlayMethod=Transcode` 与 `TranscodingUrl`，始终用 `DirectStreamUrl` 或本地拼 `/Videos/{itemId}/stream.{container}?Static=true&MediaSourceId=…&PlaySessionId=…`；`PlaybackSessionPlan.isDirectPlay` 恒为 `true`、`transcodingUrl` 恒为 `null`、`playMethod` 恒为 `DirectPlay`；`ErrorCode`/无 `MediaSources` 直接抛 `PlaybackInfo returned no media sources` 进入 `NO_MEDIA_SOURCE` 错误页。删除 `resolveTranscodeUrl`/HLS `master.m3u8` 路径。
+- **控制器无转码分支**：删除 `startTranscodeTrackReload` 与 `selectAudioTrack/selectSubtitleTrack` 的转码重载分支；音轨/字幕切换（含 Media3 外挂字幕）永远是本地引擎选轨，0 新增 `PlaybackInfo`。进度上报 `PlayMethod` 恒为 `DirectPlay`。
+- **本地兼容播放阶梯（允许本地解码/色调映射/降混，不做本地视频重编码）**：
+  - mpv 开启直通时 `audio-spdif=ac3,eac3,dts,dts-hd,truehd`（`EngineConfigMappers.mpvAudioSpdif`）；直通失败由 mpv 本地退回 PCM；`AUDIO_OUTPUT` 错误时控制器以同 plan/位置本地重建 mpv 一次为立体声 PCM（`audioOutputChannels=STEREO`、`mpvAudioPassthrough=false`，仅内存 settingsCache，不落盘、不额外 `PlaybackInfo/Playing/Stopped`），再次失败进入 `MPV_AUDIO_OUTPUT` 错误页。
+  - Media3 失败沿用 AUTO 内核一次本地切 mpv 兜底；显式内核失败进入错误页（重试/切换内核），绝不回退服务器转码。
+  - mpv 固定 `gpu-next` 承担 HDR/HLG 本地色调映射；杜比视界直放不保证所有设备可正确显示，不做服务端转码/本地视频重编码。
+- **真实杜比/动态范围展示**：`DolbyFormats` 纯函数从 Emby `VideoRangeType/VideoRange/ColorTransfer` 识别 `DOLBY_VISION/HDR10/HDR10_PLUS/HLG/SDR`，仅当 `Profile/ChannelLayout` 明确含 Atmos 时标记 Atmos（不从 codec 猜测）；`PlaybackSessionPlan` 末尾携带 `videoRangeType/videoRange/colorTransfer/videoProfile/videoBitDepth/audioProfile/audioChannels/audioChannelLayout`；`PlayerEngineState/PlayerSessionState/PlayerUiState` 末尾追加 `videoDynamicRange/audioChannels` 及 `source*` 字段（仅真实值，未知为 null）；播放信息浮层追加真实字段行 `动态范围`（引擎真实值优先，否则片源元数据标注“（片源）”）、`音频规格`、`音频声道`、`音频直通`，不新增顶部 Atmos/DV 徽章。`shouldShowDolbyVisionHint` 仅在 Media3 + 片源为 DV + 引擎未上报 DV 时显示顶部小字提示“可切换为 mpv 本地处理（不会请求服务器转码）”。
+
 ## 7. 图片 URL 与 Coil 缓存
 
 - `EmbyImageUrlBuilder` 是唯一构造 Emby 图片 URL 的入口，**禁止不带宽度加载原图**（`maxWidth` 必须 > 0）：

@@ -94,20 +94,54 @@ class PlaybackStreamResolverTest {
     }
 
     @Test
-    fun transcodeRequest_usesServerTranscodingUrlAndPreservesBasePath() {
+    fun serverTranscodeSuggestion_isIgnored_andLocalDirectStreamUrlIsUsed() {
+        val transcodeSuggestion = response.copy(playMethod = "Transcode")
         val plan = PlaybackStreamResolver.resolve(
             serverUrl = "https://emby.example.com/emby",
             userId = "user-1",
             itemId = "item-1",
-            response = response,
-            allowDirectPlay = false,
+            response = transcodeSuggestion,
         )
-        assertFalse(plan.isDirectPlay)
-        assertEquals("Transcode", plan.playMethod)
+        assertTrue(plan.isDirectPlay)
+        assertEquals("DirectPlay", plan.playMethod)
+        assertNull(plan.transcodingUrl)
         assertEquals(
-            "https://emby.example.com/emby/Videos/item-1/master.m3u8?MediaSourceId=source-1",
+            "https://emby.example.com/emby/Videos/item-1/stream.mkv?Static=true",
             plan.streamUrl,
         )
+        assertFalse(plan.streamUrl.contains("master.m3u8"))
+    }
+
+    @Test
+    fun dolbyVisionAndAtmosSourceMetadata_areCarriedIntoPlan() {
+        val source = response.mediaSources.single().copy(
+            mediaStreams = listOf(
+                com.neko.tv.core.network.MediaStreamDto(
+                    index = 0, type = "Video", codec = "hevc", videoRange = "HDR",
+                    videoRangeType = "DOVIWithHDR10", colorTransfer = "SMPTE 2084",
+                    bitDepth = 10, profile = "Main 10",
+                ),
+                com.neko.tv.core.network.MediaStreamDto(
+                    index = 1, type = "Audio", codec = "eac3",
+                    profile = "Dolby Digital Plus with Dolby Atmos", channels = 6,
+                    channelLayout = "5.1(side)", isDefault = true,
+                ),
+            ),
+        )
+        val plan = PlaybackStreamResolver.resolve(
+            serverUrl = "https://emby.example.com",
+            userId = "user-1",
+            itemId = "item-1",
+            response = response.copy(mediaSources = listOf(source)),
+        )
+        assertEquals("DOVIWithHDR10", plan.videoRangeType)
+        assertEquals("SMPTE 2084", plan.colorTransfer)
+        assertEquals(10, plan.videoBitDepth)
+        assertEquals("Dolby Digital Plus with Dolby Atmos", plan.audioProfile)
+        assertEquals(6, plan.audioChannels)
+        assertTrue(plan.sourceIsDolbyVision)
+        assertTrue(plan.sourceIsDolbyAtmos)
+        assertEquals(VideoDynamicRange.DOLBY_VISION, plan.sourceDynamicRange)
     }
 
     @Test
@@ -160,7 +194,7 @@ class PlaybackStreamResolverTest {
     }
 
     @Test
-    fun availableSources_includeOnlyLocallyDirectPlayableVersions() {
+    fun availableSources_includeEverySourceWithLocallyBuiltDirectUrl() {
         val base = response.mediaSources.single()
         val second = base.copy(
             id = "source-2",
@@ -181,10 +215,12 @@ class PlaybackStreamResolverTest {
             itemId = "item-1",
             response = response.copy(mediaSources = listOf(base, second, transcodeOnly)),
         )
-        assertEquals(listOf("source-1", "source-2"), plan.availableSources.map { it.mediaSourceId })
+        assertEquals(listOf("source-1", "source-2", "source-3"), plan.availableSources.map { it.mediaSourceId })
         assertEquals("1080p HEVC", plan.availableSources[1].name)
         assertEquals("mkv", plan.availableSources[1].container)
-        assertTrue(plan.availableSources.none { it.mediaSourceId == "source-3" })
+        assertTrue(plan.availableSources[2].streamUrl.contains("/Videos/item-1/stream.mkv?Static=true"))
+        assertTrue(plan.availableSources[2].streamUrl.contains("MediaSourceId=source-3"))
+        assertFalse(plan.availableSources[2].streamUrl.contains("master.m3u8"))
         assertFalse(PlaybackStreamResolver.hasSensitiveQuery(plan.availableSources[1].streamUrl))
         assertEquals(0, plan.availableSources[1].defaultAudioStream?.embyIndex)
     }

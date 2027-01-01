@@ -76,20 +76,20 @@ class DefaultPlaybackRepository @Inject constructor(
         val session = checkNotNull(sessionProvider.currentSnapshot().session) {
             "No authenticated Emby session available for playback"
         }
-        // Settings are read as one snapshot at each real playback start / explicit reload;
-        // playback never observes the Flow mid-session.
-        val settings = settingsStore.snapshot()
-        val effectiveDirectPlay = enableDirectPlay && settings.preferDirectPlay
-        val maxBitrate = effectiveBitrate(settings) { networkTypeProvider.isCellular() }
+        // Playback never requests server transcoding: the request always advertises DirectPlay /
+        // DirectStream, disables transcoding, and uses a fixed effectively-uncapped bitrate
+        // (settings like preferDirectPlay/playbackQuality/wifiOnlyHighDef no longer cap it).
+        val maxBitrate = DeviceProfiles.DEFAULT_MAX_STREAMING_BITRATE
         val request = PlaybackInfoRequestDto(
             userId = session.userId,
             maxStreamingBitrate = maxBitrate,
             deviceProfile = DeviceProfiles.forEngine(
                 type = engineType,
-                enableDirectPlay = effectiveDirectPlay,
                 maxStreamingBitrate = maxBitrate,
             ),
-            enableDirectPlay = if (effectiveDirectPlay) null else false,
+            enableDirectPlay = true,
+            enableDirectStream = true,
+            enableTranscoding = false,
             audioStreamIndex = audioStreamIndex,
             subtitleStreamIndex = subtitleStreamIndex,
         )
@@ -103,7 +103,6 @@ class DefaultPlaybackRepository @Inject constructor(
             itemTitle = itemTitle,
             response = response,
             preferredMediaSourceId = mediaSourceId,
-            allowDirectPlay = effectiveDirectPlay,
             requestedAudioStreamIndex = audioStreamIndex,
             requestedSubtitleStreamIndex = subtitleStreamIndex,
         )

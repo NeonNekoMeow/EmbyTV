@@ -49,16 +49,18 @@ class PlaybackApiContractTest {
 
         val body = request.body.readUtf8()
         assertTrue(body.contains("\"UserId\":\"user-1\""))
-        assertTrue(body.contains("\"MaxStreamingBitrate\":120000000"))
-        assertTrue(body.contains("\"DirectPlayProfiles\""))
-        assertTrue(body.contains("\"TranscodingProfiles\""))
-        assertTrue(body.contains("\"Protocol\":\"hls\""))
-        assertTrue(body.contains("\"Container\":\"ts\""))
+        assertTrue(body.contains("\"MaxStreamingBitrate\":1000000000"))
+        assertTrue(body.contains("\"EnableDirectPlay\":true"))
+        assertTrue(body.contains("\"EnableDirectStream\":true"))
+        assertTrue(body.contains("\"EnableTranscoding\":false"))
+        assertTrue(body.contains("\"DirectPlayProfiles\":[{"))
+        assertTrue(body.contains("\"TranscodingProfiles\":[]"))
+        assertFalse(body.contains("\"Protocol\":\"hls\""))
         assertTrue(body.contains("\"Method\":\"External\""))
     }
 
     @Test
-    fun transcodeFallbackRequest_omitsDirectPlayProfilesAndSendsEnableDirectPlayFalse() = runBlocking {
+    fun legacyEnableDirectPlayFalse_isIgnored_requestAlwaysDirectPlay() = runBlocking {
         repository.fetchPlan(
             itemId = "item-1",
             mediaSourceId = null,
@@ -70,15 +72,19 @@ class PlaybackApiContractTest {
         assertTrue(mpvBody.contains("\"Format\":\"ass\""))
         assertTrue(mpvBody.contains("\"Format\":\"ssa\""))
 
-        repository.fetchPlan(
+        val plan = repository.fetchPlan(
             itemId = "item-1",
             mediaSourceId = null,
             engineType = PlayerEngineType.MPV,
             enableDirectPlay = false,
         )
         val fallbackBody = server.takeRequest().body.readUtf8()
-        assertTrue(fallbackBody.contains("\"DirectPlayProfiles\":[]"))
-        assertTrue(fallbackBody.contains("\"EnableDirectPlay\":false"))
+        assertTrue(fallbackBody.contains("\"DirectPlayProfiles\":[{"))
+        assertTrue(fallbackBody.contains("\"EnableDirectPlay\":true"))
+        assertTrue(fallbackBody.contains("\"EnableTranscoding\":false"))
+        assertFalse(fallbackBody.contains("\"DirectPlayProfiles\":[]"))
+        assertTrue(plan.isDirectPlay)
+        assertTrue(plan.streamUrl.contains("/Videos/item-1/stream.mkv"))
     }
 
     @Test
@@ -100,7 +106,10 @@ class PlaybackApiContractTest {
         repository.reportProgress(plan, 5_000L, 0, 1, "timeupdate")
         val progress = server.takeRequest()
         assertEquals("/emby/Sessions/Playing/Progress", progress.path)
-        assertTrue(progress.body.readUtf8().contains("\"EventName\":\"timeupdate\""))
+        val progressBody = progress.body.readUtf8()
+        assertTrue(progressBody.contains("\"EventName\":\"timeupdate\""))
+        assertFalse(progressBody.contains("Transcode"))
+        assertTrue(progressBody.contains("\"PlayMethod\":\"DirectPlay\""))
 
         repository.reportStopped(plan, 8_000L)
         val stopped = server.takeRequest()

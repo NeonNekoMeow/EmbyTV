@@ -41,26 +41,17 @@ internal fun rememberSettingsGroups(
 
 @Composable
 private fun rememberPlaybackGroups(settings: AppSettings): List<SettingsGroup> {
-    val qualityDisplay = stringResource(qualityLabelRes(settings.playbackQuality))
     val kernelDisplay = when (settings.kernel) {
         KernelPreference.AUTO -> stringResource(R.string.settings_kernel_auto)
         KernelPreference.MEDIA3 -> stringResource(R.string.settings_kernel_media3_value)
         KernelPreference.MPV -> stringResource(R.string.settings_kernel_mpv_value)
     }
-    val directPlayDisplay = stringResource(
-        if (settings.preferDirectPlay) R.string.settings_on else R.string.settings_off,
-    )
     val autoNextDisplay = stringResource(
         if (settings.autoPlayNext) R.string.settings_on else R.string.settings_off,
     )
-    val wifiOnlyDisplay = stringResource(
-        if (settings.wifiOnlyHighDef) R.string.settings_on else R.string.settings_off,
-    )
     val seekStepDisplay = stringResource(R.string.settings_value_seconds_int, settings.seekStepSeconds)
-    return remember(settings.playbackQuality, settings.kernel, settings.preferDirectPlay,
-        settings.autoPlayNext, settings.wifiOnlyHighDef, settings.seekStepSeconds,
-        qualityDisplay, kernelDisplay, directPlayDisplay, autoNextDisplay, wifiOnlyDisplay,
-        seekStepDisplay,
+    return remember(settings.kernel, settings.autoPlayNext, settings.seekStepSeconds,
+        kernelDisplay, autoNextDisplay, seekStepDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -76,29 +67,6 @@ private fun rememberPlaybackGroups(settings: AppSettings): List<SettingsGroup> {
                         ),
                         selectedValue = settings.kernel.preferenceValue,
                         displayValue = kernelDisplay,
-                    ),
-                    SettingsRow.Select(
-                        key = "playback/quality",
-                        titleRes = R.string.settings_quality_title,
-                        options = listOf(
-                            SettingsOption("auto_120", R.string.settings_quality_auto),
-                            SettingsOption("40", R.string.settings_quality_40),
-                            SettingsOption("20", R.string.settings_quality_20),
-                            SettingsOption("10", R.string.settings_quality_10),
-                            SettingsOption("8", R.string.settings_quality_8),
-                        ),
-                        selectedValue = settings.playbackQuality.preferenceValue,
-                        displayValue = qualityDisplay,
-                    ),
-                    SettingsRow.Toggle(
-                        key = "playback/direct",
-                        titleRes = R.string.settings_direct_play_title,
-                        checked = settings.preferDirectPlay,
-                    ),
-                    SettingsRow.Info(
-                        key = "playback/direct_value",
-                        titleRes = R.string.settings_direct_play_title,
-                        displayValue = directPlayDisplay,
                     ),
                 ),
             ),
@@ -121,11 +89,6 @@ private fun rememberPlaybackGroups(settings: AppSettings): List<SettingsGroup> {
                         ),
                         selectedValue = settings.seekStepSeconds.toString(),
                         displayValue = seekStepDisplay,
-                    ),
-                    SettingsRow.Toggle(
-                        key = "playback/wifi_only",
-                        titleRes = R.string.settings_wifi_only_title,
-                        checked = settings.wifiOnlyHighDef,
                     ),
                 ),
             ),

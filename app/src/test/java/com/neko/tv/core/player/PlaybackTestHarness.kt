@@ -190,8 +190,8 @@ class FakePlayerEngine(
         playing = false
     }
 
-    fun emitError() {
-        _errors.tryEmit(PlayerEngineError.Playback("fake playback error"))
+    fun emitError(reason: PlayerEngineErrorReason = PlayerEngineErrorReason.GENERIC) {
+        _errors.tryEmit(PlayerEngineError.Playback("fake playback error", reason = reason))
     }
 
     fun setPosition(positionMs: Long) {
@@ -369,13 +369,16 @@ class RecordingPlaybackRepository(
         requestedSubtitleIndexes += subtitleStreamIndex
         playbackInfoRequests += PlaybackInfoRequestDto(
             userId = "user-1",
-            deviceProfile = DeviceProfiles.forEngine(engineType, enableDirectPlay),
-            enableDirectPlay = if (enableDirectPlay) null else false,
+            deviceProfile = DeviceProfiles.forEngine(engineType),
+            enableDirectPlay = true,
+            enableDirectStream = true,
+            enableTranscoding = false,
             audioStreamIndex = audioStreamIndex,
             subtitleStreamIndex = subtitleStreamIndex,
         )
-        directPlayFlags += enableDirectPlay
-        val isDirect = enableDirectPlay && directPlay
+        directPlayFlags += true
+        // The app never requests server transcoding; every fake plan is direct play.
+        val isDirect = true
         val audio = PlaybackStream(0, "Audio", "ac3", "Audio 1")
         val audio2 = PlaybackStream(2, "Audio", "aac", "Audio 2")
         val subtitles = listOf(
@@ -433,12 +436,8 @@ class RecordingPlaybackRepository(
             userId = "user-1",
             serverUrl = "http://emby.invalid",
             itemTitle = itemTitle,
-            streamUrl = if (isDirect) {
-                "http://emby.invalid/Videos/$itemId/stream.mkv?Static=true"
-            } else {
-                "http://emby.invalid/Videos/$itemId/master.m3u8"
-            },
-            isDirectPlay = isDirect,
+            streamUrl = "http://emby.invalid/Videos/$itemId/stream.mkv?Static=true",
+            isDirectPlay = true,
             playSessionId = "ps-${requestedItems.size}",
             mediaSourceId = "source-1",
             audioStreams = listOf(audio, audio2),

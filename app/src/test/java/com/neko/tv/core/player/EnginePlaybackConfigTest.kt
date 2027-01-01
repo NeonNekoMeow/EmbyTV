@@ -98,6 +98,8 @@ class EnginePlaybackConfigTest {
         assertEquals("auto-safe", EngineConfigMappers.mpvHwdec(HwDecMode.AUTO))
         assertEquals("mediacodec", EngineConfigMappers.mpvHwdec(HwDecMode.FORCE_HW))
         assertEquals("no", EngineConfigMappers.mpvHwdec(HwDecMode.SOFTWARE))
+        assertEquals("", EngineConfigMappers.mpvAudioSpdif(false))
+        assertEquals("ac3,eac3,dts,dts-hd,truehd", EngineConfigMappers.mpvAudioSpdif(true))
         assertEquals("stereo", EngineConfigMappers.mpvAudioChannels(2))
         assertEquals("5.1", EngineConfigMappers.mpvAudioChannels(6))
         assertEquals("7.1", EngineConfigMappers.mpvAudioChannels(8))

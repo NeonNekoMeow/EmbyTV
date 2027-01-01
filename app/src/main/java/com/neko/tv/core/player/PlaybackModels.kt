@@ -50,8 +50,25 @@ data class PlaybackSessionPlan(
     val defaultSubtitleStream: PlaybackStream? = null,
     /** Directly playable server versions from the same PlaybackInfo response (no transcode). */
     val availableSources: List<PlaybackMediaVersion> = emptyList(),
+    // Source metadata from the selected MediaSource (real Emby fields; null when absent).
+    val videoRangeType: String? = null,
+    val videoRange: String? = null,
+    val colorTransfer: String? = null,
+    val videoProfile: String? = null,
+    val videoBitDepth: Int? = null,
+    val audioProfile: String? = null,
+    val audioChannels: Int? = null,
+    val audioChannelLayout: String? = null,
 ) {
     val playMethod: String get() = if (isDirectPlay) "DirectPlay" else "Transcode"
+
+    val sourceDynamicRange: VideoDynamicRange?
+        get() = DolbyFormats.classifyVideoDynamicRange(videoRangeType, videoRange, colorTransfer)
+
+    val sourceIsDolbyVision: Boolean get() = sourceDynamicRange == VideoDynamicRange.DOLBY_VISION
+
+    val sourceIsDolbyAtmos: Boolean
+        get() = DolbyFormats.isDolbyAtmos(audioProfile, audioChannelLayout)
 
     /** External subtitle URLs already resolved against the server base path. */
     val externalSubtitles: List<PlaybackStream>

@@ -114,6 +114,14 @@ object EngineConfigMappers {
         HwDecMode.SOFTWARE -> "no"
     }
 
+    /**
+     * mpv `audio-spdif` list used when passthrough is enabled. An empty string disables
+     * passthrough (mpv decodes locally to PCM). Includes TrueHD/DTS-HD; mpv falls back to
+     * local PCM decoding if the Android audio output cannot take a codec.
+     */
+    fun mpvAudioSpdif(passthroughEnabled: Boolean): String =
+        if (passthroughEnabled) "ac3,eac3,dts,dts-hd,truehd" else ""
+
     /** mpv `audio-channels` property; AUTO uses mpv's own safe negotiation. */
     fun mpvAudioChannels(channels: Int): String = when (channels) {
         2 -> "stereo"

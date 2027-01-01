@@ -231,9 +231,11 @@ data class DeviceProfileDto(
 @Serializable
 data class PlaybackInfoRequestDto(
     @SerialName("UserId") val userId: String,
-    @SerialName("MaxStreamingBitrate") val maxStreamingBitrate: Long = 120_000_000L,
+    @SerialName("MaxStreamingBitrate") val maxStreamingBitrate: Long = 1_000_000_000L,
     @SerialName("DeviceProfile") val deviceProfile: DeviceProfileDto,
     @SerialName("EnableDirectPlay") val enableDirectPlay: Boolean? = null,
+    @SerialName("EnableDirectStream") val enableDirectStream: Boolean? = null,
+    @SerialName("EnableTranscoding") val enableTranscoding: Boolean? = null,
     @SerialName("AudioStreamIndex") val audioStreamIndex: Int? = null,
     @SerialName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
 )

@@ -136,6 +136,8 @@ data class PlayerSessionState(
     val videoHeight: Int = 0,
     val videoCodec: String? = null,
     val audioCodec: String? = null,
+    val videoDynamicRange: String? = null,
+    val audioChannels: Int = 0,
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
 }
@@ -216,6 +218,7 @@ class PlaybackController(
     private var isForeground: Boolean = true
     private var resumePlayAfterSurfaceAttach: Boolean = false
     private var autoMpvFallbackUsed: Boolean = false
+    private var localAudioDownmixFallbackUsed: Boolean = false
 
     // Pending local selection applied as soon as the engine publishes its track list.
     private var pendingAudioEmbyIndex: Int? = null
@@ -361,6 +364,7 @@ class PlaybackController(
             _state.update { it.copy(autoPlayNextEnabled = autoPlayNext) }
         }
         prepareJob?.cancel()
+        if (newSession) localAudioDownmixFallbackUsed = false
         val seq = prepareSeq.incrementAndGet()
         val isReload = !newSession && _state.value.plan != null
         // Reloads (transcode track reload, local config rebuild) preserve the paused state;
@@ -739,6 +743,8 @@ class PlaybackController(
                         videoHeight = snapshot.videoHeight,
                         videoCodec = snapshot.videoCodec,
                         audioCodec = snapshot.audioCodec,
+                        videoDynamicRange = snapshot.videoDynamicRange,
+                        audioChannels = snapshot.audioChannels,
                     )
                 }
                 if (stoppedPlaying) freezeNextEpisodeCountdown()
@@ -1020,6 +1026,26 @@ class PlaybackController(
         if (state.isEpisodeSwitching || state.isPreparing ||
             state.isReloadingStream || state.isTrackSwitching
         ) {
+            return
+        }
+        val errorReason = (error as? PlayerEngineError.Playback)?.reason
+        // Local compatibility fallback (zero network): if mpv's audio output fails (for example
+        // a passthrough/multichannel route is unavailable), retry once with stereo PCM decoding
+        // on the same plan/position. Never persisted and never triggers server transcoding.
+        if (state.engineType == PlayerEngineType.MPV &&
+            errorReason == PlayerEngineErrorReason.AUDIO_OUTPUT &&
+            !localAudioDownmixFallbackUsed &&
+            !state.isSwitchingEngine
+        ) {
+            localAudioDownmixFallbackUsed = true
+            settingsCache = settingsCache.copy(
+                audioOutputChannels = com.neko.tv.core.settings.AudioOutputChannels.STEREO,
+                mpvAudioPassthrough = false,
+            )
+            applyStateFieldsFromSettings()
+            val resumeFrom = state.positionMs.coerceAtLeast(0L)
+            DiagnosticLog.w(TAG, "mpv audio output failed: local stereo PCM fallback at ${resumeFrom}ms")
+            switchToEngineType(PlayerEngineType.MPV, resumeFrom)
             return
         }
         // One-shot AUTO kernel fallback: Media3 exhausted its recoverable fallbacks and the user
@@ -1676,125 +1702,27 @@ class PlaybackController(
     }
 
     // ---------------------------------------------------------------------------------------
-    // Audio / subtitle switching (local for DirectPlay, at most one PlaybackInfo for transcode)
+    // Audio / subtitle switching: always local (zero PlaybackInfo / zero server transcoding)
     // ---------------------------------------------------------------------------------------
 
     fun selectAudioTrack(track: PlayerTrack) {
         val state = _state.value
         if (state.isSwitchingEngine || state.isEpisodeSwitching) return
-        if (state.plan?.isDirectPlay == true) {
-            // DirectPlay: local ExoPlayer/mpv TrackSelectionOverride, zero network, no restart.
-            DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (local)")
-            engine?.selectAudioTrack(track)
-            _state.update { it.copy(selectedAudioTrack = track) }
-            schedulePreferenceSave()
-            return
-        }
-        // Transcode: container must be remuxed with new AudioStreamIndex. Ignore a repeat click
-        // for the same in-flight target; a different choice cancels the previous pending job.
-        if (state.isTrackSwitching && pendingAudioSwitchTarget == track.embyIndex) return
-        DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (transcode reload)")
-        pendingAudioSwitchTarget = track.embyIndex
-        preferenceSavePending = true
-        startTranscodeTrackReload(
-            audioIndex = track.embyIndex,
-            subtitleIndex = selectedSubtitleEmbyIndex(state),
-        )
+        DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (local)")
+        engine?.selectAudioTrack(track)
+        _state.update { it.copy(selectedAudioTrack = track) }
+        schedulePreferenceSave()
     }
-
-    private var pendingAudioSwitchTarget: Int? = null
 
     fun selectSubtitleTrack(track: PlayerTrack?) {
         val state = _state.value
         if (state.isSwitchingEngine || state.isEpisodeSwitching) return
         hasPreferredSubtitleSelection = true
         preferredSubtitleEmbyIndex = track?.embyIndex
-        // mpv adds every external subtitle via sub-add up front, so sid switches are local for
-        // mpv as well. Only Media3 in Transcode mode needs a PlaybackInfo reload for external subs.
-        val needsReload = track != null &&
-            track.isExternal &&
-            state.plan?.isDirectPlay != true &&
-            state.engineType == PlayerEngineType.MEDIA3
-        if (!needsReload) {
-            // Off or embedded subtitles (and any DirectPlay/native mpv track): local selection.
-            DiagnosticLog.i(TAG, "Select subtitle index=${track?.embyIndex ?: "off"} (local)")
-            engine?.selectSubtitleTrack(track)
-            _state.update { it.copy(selectedSubtitleTrack = track) }
-            schedulePreferenceSave()
-            return
-        }
-        if (state.isTrackSwitching && pendingSubtitleSwitchTarget == track.embyIndex) return
-        DiagnosticLog.i(TAG, "Select subtitle index=${track.embyIndex} (transcode reload)")
-        pendingSubtitleSwitchTarget = track.embyIndex
-        preferenceSavePending = true
-        startTranscodeTrackReload(
-            audioIndex = state.selectedAudioTrack?.embyIndex,
-            subtitleIndex = track.embyIndex,
-        )
-    }
-
-    private var pendingSubtitleSwitchTarget: Int? = null
-
-    private fun startTranscodeTrackReload(
-        audioIndex: Int?,
-        subtitleIndex: Int?,
-    ) {
-        trackSwitchJob?.cancel()
-        val seq = trackSwitchSeq.incrementAndGet()
-        val request = currentRequest ?: return
-        val resumeFrom = currentPositionMs().coerceAtLeast(0L)
-        DiagnosticLog.i(
-            TAG,
-            "Reload transcode plan audio=${audioIndex ?: "-"} subtitle=${subtitleIndex ?: "off"} at ${resumeFrom}ms",
-        )
-        _state.update { it.copy(isTrackSwitching = true, isReloadingStream = true) }
-        trackSwitchJob = scope.launch {
-            try {
-                val plan = repository.fetchPlan(
-                    itemId = request.itemId,
-                    mediaSourceId = request.mediaSourceId,
-                    engineType = _state.value.engineType,
-                    enableDirectPlay = false,
-                    itemTitle = request.title,
-                    audioStreamIndex = audioIndex,
-                    subtitleStreamIndex = subtitleIndex,
-                )
-                if (seq != trackSwitchSeq.get() || destroyed) return@launch
-                progressReporter.replacePlan(plan)
-                progressReporter.updateSources(
-                    positionSupplier = { currentPositionMs() },
-                    tracksSupplier = { currentTrackIndexes() },
-                )
-                pendingAudioEmbyIndex = audioIndex
-                pendingSubtitleApply = true
-                pendingSubtitleEmbyIndex = subtitleIndex
-                _state.update { it.copy(plan = plan) }
-                val targetEngine = engine
-                val shouldPlayAfterReload = _state.value.isPlaying || playingRequested
-                targetEngine?.prepare(plan, resumeFrom)
-                if (shouldPlayAfterReload) {
-                    targetEngine?.play()
-                    playingRequested = true
-                } else {
-                    targetEngine?.pause()
-                    playingRequested = false
-                }
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                if (seq == trackSwitchSeq.get()) {
-                    DiagnosticLog.w(TAG, "Track reload failed: ${error.javaClass.simpleName}")
-                    // Keep the previous stream; simply clear loading state.
-                    _state.update { it.copy(isReloadingStream = false) }
-                }
-            } finally {
-                if (seq == trackSwitchSeq.get()) {
-                    pendingAudioSwitchTarget = null
-                    pendingSubtitleSwitchTarget = null
-                    _state.update { it.copy(isTrackSwitching = false) }
-                }
-            }
-        }
+        DiagnosticLog.i(TAG, "Select subtitle index=${track?.embyIndex ?: "off"} (local)")
+        engine?.selectSubtitleTrack(track)
+        _state.update { it.copy(selectedSubtitleTrack = track) }
+        schedulePreferenceSave()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1871,11 +1799,14 @@ class PlaybackController(
                         videoHeight = 0,
                         videoCodec = null,
                         audioCodec = null,
+                        videoDynamicRange = null,
+                        audioChannels = 0,
                     )
                 }
 
                 val settings = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
                 autoMpvFallbackUsed = false
+                localAudioDownmixFallbackUsed = false
                 val request = PlaybackRequest(episodeId, null, episodeName)
                 currentRequest = request
 

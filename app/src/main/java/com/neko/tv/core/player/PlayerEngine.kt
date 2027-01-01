@@ -25,6 +25,10 @@ data class PlayerEngineState(
     val videoHeight: Int = 0,
     val videoCodec: String? = null,
     val audioCodec: String? = null,
+    /** Engine-reported real dynamic range (VideoDynamicRange name) or null when unknown. */
+    val videoDynamicRange: String? = null,
+    /** Real decoded/output channel count reported by the engine (0 when unavailable). */
+    val audioChannels: Int = 0,
 )
 
 /** Local picture scaling mode; never triggers network traffic. */

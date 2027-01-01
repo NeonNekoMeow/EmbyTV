@@ -581,6 +581,9 @@ private fun PlayerTopBar(
             if (uiState.unsupportedSubtitleHint) {
                 PlayerTitleHint(metrics, context.getString(R.string.player_unsupported_ass_hint))
             }
+            if (shouldShowDolbyVisionHint(uiState)) {
+                PlayerTitleHint(metrics, context.getString(R.string.player_dolby_vision_hint))
+            }
             if (shouldShowAssOverrideHint(uiState)) {
                 PlayerTitleHint(metrics, context.getString(R.string.player_subtitle_ass_override_hint))
             }
@@ -2053,6 +2056,10 @@ internal fun PlayerInfoOverlay(
                     PlayerInfoField.PROGRESS -> R.string.player_info_progress
                     PlayerInfoField.SURFACE -> R.string.player_info_surface
                     PlayerInfoField.REFRESH -> R.string.player_info_refresh
+                    PlayerInfoField.DYNAMIC_RANGE -> R.string.player_info_dynamic_range
+                    PlayerInfoField.AUDIO_PROFILE -> R.string.player_info_audio_profile
+                    PlayerInfoField.AUDIO_CHANNELS -> R.string.player_info_audio_channels
+                    PlayerInfoField.PASSTHROUGH -> R.string.player_info_passthrough
                 }
                 val valueText = when (val value = entry.value) {
                     is PlayerInfoValue.Kernel -> context.getString(playerKernelLabelRes(value.engine))
@@ -2077,6 +2084,37 @@ internal fun PlayerInfoOverlay(
                         "${formatPlaybackClock(value.positionMs)} / ${formatPlaybackClock(value.durationMs)}"
                     is PlayerInfoValue.Surface -> context.getString(playerSurfaceLabelRes(value.preferenceValue))
                     is PlayerInfoValue.Refresh -> context.getString(playerRefreshLabelRes(value.preferenceValue))
+                    is PlayerInfoValue.DynamicRange -> {
+                        val rangeLabel = context.getString(
+                            when (value.range) {
+                                com.neko.tv.core.player.VideoDynamicRange.SDR -> R.string.player_info_range_sdr
+                                com.neko.tv.core.player.VideoDynamicRange.HDR10 -> R.string.player_info_range_hdr10
+                                com.neko.tv.core.player.VideoDynamicRange.HDR10_PLUS -> R.string.player_info_range_hdr10_plus
+                                com.neko.tv.core.player.VideoDynamicRange.HLG -> R.string.player_info_range_hlg
+                                com.neko.tv.core.player.VideoDynamicRange.DOLBY_VISION ->
+                                    R.string.player_info_range_dolby_vision
+                            },
+                        )
+                        if (value.fromSource) {
+                            context.getString(R.string.player_info_from_source, rangeLabel)
+                        } else {
+                            rangeLabel
+                        }
+                    }
+                    is PlayerInfoValue.AudioProfile -> {
+                        val base = value.profile.orEmpty()
+                        val atmos = context.getString(R.string.player_info_dolby_atmos)
+                        if (value.isAtmos && !base.contains("atmos", ignoreCase = true)) {
+                            if (base.isBlank()) atmos else "$base · $atmos"
+                        } else {
+                            base
+                        }
+                    }
+                    is PlayerInfoValue.Channels ->
+                        context.getString(R.string.player_info_audio_channels_value, value.count)
+                    is PlayerInfoValue.Passthrough -> context.getString(
+                        if (value.enabled) R.string.settings_on else R.string.settings_off,
+                    )
                 }
                 Row(
                     modifier = Modifier

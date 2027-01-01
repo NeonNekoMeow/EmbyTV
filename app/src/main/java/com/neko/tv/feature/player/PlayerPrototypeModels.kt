@@ -608,6 +608,10 @@ enum class PlayerInfoField {
     PROGRESS,
     SURFACE,
     REFRESH,
+    DYNAMIC_RANGE,
+    AUDIO_PROFILE,
+    AUDIO_CHANNELS,
+    PASSTHROUGH,
 }
 
 sealed interface PlayerInfoValue {
@@ -623,6 +627,10 @@ sealed interface PlayerInfoValue {
     data class Progress(val positionMs: Long, val durationMs: Long) : PlayerInfoValue
     data class Surface(val preferenceValue: String) : PlayerInfoValue
     data class Refresh(val preferenceValue: String) : PlayerInfoValue
+    data class DynamicRange(val range: com.neko.tv.core.player.VideoDynamicRange, val fromSource: Boolean) : PlayerInfoValue
+    data class AudioProfile(val profile: String?, val isAtmos: Boolean) : PlayerInfoValue
+    data class Channels(val count: Int) : PlayerInfoValue
+    data class Passthrough(val enabled: Boolean) : PlayerInfoValue
 }
 
 data class PlayerInfoEntry(
@@ -675,6 +683,51 @@ fun buildPlayerInfoEntries(
     }
     add(PlayerInfoEntry(PlayerInfoField.SURFACE, PlayerInfoValue.Surface(uiState.videoSurfaceType)))
     add(PlayerInfoEntry(PlayerInfoField.REFRESH, PlayerInfoValue.Refresh(uiState.refreshRateMode)))
+    val engineRange = com.neko.tv.core.player.DolbyFormats.parseDynamicRange(uiState.videoDynamicRange)
+    val sourceRange = com.neko.tv.core.player.DolbyFormats.classifyVideoDynamicRange(
+        uiState.sourceVideoRangeType,
+        uiState.sourceVideoRange,
+        uiState.sourceColorTransfer,
+    )
+    when {
+        engineRange != null -> add(
+            PlayerInfoEntry(
+                PlayerInfoField.DYNAMIC_RANGE,
+                PlayerInfoValue.DynamicRange(engineRange, fromSource = false),
+            ),
+        )
+        sourceRange != null -> add(
+            PlayerInfoEntry(
+                PlayerInfoField.DYNAMIC_RANGE,
+                PlayerInfoValue.DynamicRange(sourceRange, fromSource = true),
+            ),
+        )
+    }
+    val profile = uiState.sourceAudioProfile?.takeIf { it.isNotBlank() }
+    if (profile != null || uiState.sourceIsDolbyAtmos) {
+        add(
+            PlayerInfoEntry(
+                PlayerInfoField.AUDIO_PROFILE,
+                PlayerInfoValue.AudioProfile(profile = profile, isAtmos = uiState.sourceIsDolbyAtmos),
+            ),
+        )
+    }
+    val channels = if (uiState.audioChannels > 0) uiState.audioChannels else uiState.sourceAudioChannels
+    if (channels > 0) {
+        add(PlayerInfoEntry(PlayerInfoField.AUDIO_CHANNELS, PlayerInfoValue.Channels(channels)))
+    }
+    add(PlayerInfoEntry(PlayerInfoField.PASSTHROUGH, PlayerInfoValue.Passthrough(uiState.passthroughEnabled)))
+}
+
+/**
+ * Media3 relies on the platform decoder/display; when the plan is Dolby Vision but the engine
+ * has not reported real Dolby Vision output, show an honest hint suggesting the mpv kernel
+ * (which attempts local GPU tone mapping) instead of claiming support. Never triggers transcode.
+ */
+fun shouldShowDolbyVisionHint(uiState: PlayerUiState): Boolean {
+    if (uiState.engineType != com.neko.tv.core.player.PlayerEngineType.MEDIA3) return false
+    if (!uiState.sourceIsDolbyVision) return false
+    return uiState.videoDynamicRange != com.neko.tv.core.player.VideoDynamicRange.DOLBY_VISION.name
 }
 
 /** Title/subtitle derivation for the top HUD title block. */

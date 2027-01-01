@@ -24,76 +24,66 @@ object PlaybackStreamResolver {
         itemTitle: String = "",
         response: PlaybackInfoResponseDto,
         preferredMediaSourceId: String? = null,
-        allowDirectPlay: Boolean = true,
         requestedAudioStreamIndex: Int? = null,
         requestedSubtitleStreamIndex: Int? = null,
     ): PlaybackSessionPlan {
         val sources = response.mediaSources
-        val errorResponse = !response.errorCode.isNullOrBlank()
-        require(sources.isNotEmpty() || errorResponse) { "PlaybackInfo returned no media sources" }
-        val source = if (errorResponse && sources.isEmpty()) {
-            null
-        } else {
-            selectSource(sources, preferredMediaSourceId) ?: sources.first()
-        }
-        val fallbackSourceId = source?.id ?: itemId
+        require(sources.isNotEmpty()) { "PlaybackInfo returned no media sources" }
+        val source = selectSource(sources, preferredMediaSourceId) ?: sources.first()
+        val fallbackSourceId = source.id.takeIf(String::isNotBlank) ?: itemId
 
-        val serverRequestsTranscode = response.playMethod.equals("Transcode", ignoreCase = true)
-        val isDirectPlay = source != null &&
-            allowDirectPlay &&
-            !serverRequestsTranscode &&
-            (source.supportsDirectPlay || !source.directStreamUrl.isNullOrBlank()) &&
-            !errorResponse
+        // Server-side transcode is never used: ignore PlayMethod=Transcode / TranscodingUrl and
+        // always build a static direct stream URL locally (DirectStreamUrl or /Videos/{id}/stream).
+        val streamUrl = stripSensitiveQuery(
+            resolveDirectStreamUrl(serverUrl, itemId, source, response.playSessionId),
+        )
 
-        val rawStreamUrl = if (isDirectPlay) {
-            resolveDirectStreamUrl(serverUrl, itemId, source!!, response.playSessionId)
-        } else {
-            resolveTranscodeUrl(serverUrl, itemId, source, response, response.playSessionId)
-        }
-        // Defense in depth: credentials never survive into the plan (never played, never logged).
-        val streamUrl = stripSensitiveQuery(rawStreamUrl)
-
-        val audioStreams = source?.mediaStreams
-            .orEmpty()
+        val audioStreams = source.mediaStreams
             .filter { it.type.equals("Audio", ignoreCase = true) }
             .map { it.toPlaybackStream(serverUrl) }
-        val subtitleStreams = source?.mediaStreams
-            .orEmpty()
+        val subtitleStreams = source.mediaStreams
             .filter { it.type.equals("Subtitle", ignoreCase = true) }
             .map { it.toPlaybackStream(serverUrl) }
 
-        // Other server-provided versions from the same PlaybackInfo response whose direct stream
-        // can be constructed locally. Transcode-only entries are intentionally excluded so
-        // switching versions never asks the server to start a transcoding job.
-        val availableVersions = if (errorResponse) {
-            emptyList()
+        val selectedAudio = requestedAudioStreamIndex?.let { index ->
+            audioStreams.firstOrNull { it.embyIndex == index }
+        } ?: pickDefaultAudio(audioStreams, source)
+        val selectedSubtitle = if (requestedSubtitleStreamIndex != null) {
+            subtitleStreams.firstOrNull { it.embyIndex == requestedSubtitleStreamIndex }
         } else {
-            sources.mapIndexedNotNull { index, candidate ->
-                val directCandidate = !candidate.directStreamUrl.isNullOrBlank() || candidate.supportsDirectPlay
-                if (!directCandidate) return@mapIndexedNotNull null
-                val candidateUrl = runCatching {
-                    stripSensitiveQuery(
-                        resolveDirectStreamUrl(serverUrl, itemId, candidate, response.playSessionId),
-                    )
-                }.getOrNull() ?: return@mapIndexedNotNull null
-                val candidateAudio = candidate.mediaStreams
-                    .filter { it.type.equals("Audio", ignoreCase = true) }
-                    .map { it.toPlaybackStream(serverUrl) }
-                val candidateSubtitles = candidate.mediaStreams
-                    .filter { it.type.equals("Subtitle", ignoreCase = true) }
-                    .map { it.toPlaybackStream(serverUrl) }
-                PlaybackMediaVersion(
-                    mediaSourceId = candidate.id.takeIf(String::isNotBlank) ?: itemId,
-                    name = candidate.name?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: sourceVersionFallbackName(candidate, index),
-                    container = candidate.container,
-                    streamUrl = candidateUrl,
-                    audioStreams = candidateAudio,
-                    subtitleStreams = candidateSubtitles,
-                    defaultAudioStream = pickDefaultAudio(candidateAudio, candidate),
-                    defaultSubtitleStream = pickDefaultSubtitle(candidateSubtitles, candidate),
+            pickDefaultSubtitle(subtitleStreams, source)
+        }
+
+        val videoStream = source.mediaStreams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
+        val audioStream = selectedAudio?.let { picked ->
+            source.mediaStreams.firstOrNull { it.index == picked.embyIndex }
+        }
+
+        // Every server-provided source can be turned into a local direct stream URL; versions
+        // never trigger a transcoding job.
+        val availableVersions = sources.mapIndexedNotNull { index, candidate ->
+            val candidateUrl = runCatching {
+                stripSensitiveQuery(
+                    resolveDirectStreamUrl(serverUrl, itemId, candidate, response.playSessionId),
                 )
-            }
+            }.getOrNull() ?: return@mapIndexedNotNull null
+            val candidateAudio = candidate.mediaStreams
+                .filter { it.type.equals("Audio", ignoreCase = true) }
+                .map { it.toPlaybackStream(serverUrl) }
+            val candidateSubtitles = candidate.mediaStreams
+                .filter { it.type.equals("Subtitle", ignoreCase = true) }
+                .map { it.toPlaybackStream(serverUrl) }
+            PlaybackMediaVersion(
+                mediaSourceId = candidate.id.takeIf(String::isNotBlank) ?: itemId,
+                name = candidate.name?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: sourceVersionFallbackName(candidate, index),
+                container = candidate.container,
+                streamUrl = candidateUrl,
+                audioStreams = candidateAudio,
+                subtitleStreams = candidateSubtitles,
+                defaultAudioStream = pickDefaultAudio(candidateAudio, candidate),
+                defaultSubtitleStream = pickDefaultSubtitle(candidateSubtitles, candidate),
+            )
         }
 
         return PlaybackSessionPlan(
@@ -102,25 +92,24 @@ object PlaybackStreamResolver {
             serverUrl = serverUrl.trim().trimEnd('/'),
             itemTitle = itemTitle,
             streamUrl = streamUrl,
-            isDirectPlay = isDirectPlay,
+            isDirectPlay = true,
             playSessionId = response.playSessionId,
             mediaSourceId = fallbackSourceId,
-            container = source?.container.orEmpty(),
-            transcodingUrl = source?.transcodingUrl
-                ?.takeIf(String::isNotBlank)
-                ?.let { resolveUrl(serverUrl, it) }
-                ?: if (isDirectPlay) null else streamUrl,
+            container = source.container.orEmpty(),
+            transcodingUrl = null,
             audioStreams = audioStreams,
             subtitleStreams = subtitleStreams,
-            defaultAudioStream = requestedAudioStreamIndex?.let { index ->
-                audioStreams.firstOrNull { it.embyIndex == index }
-            } ?: source?.let { pickDefaultAudio(audioStreams, it) },
-            defaultSubtitleStream = if (requestedSubtitleStreamIndex != null) {
-                subtitleStreams.firstOrNull { it.embyIndex == requestedSubtitleStreamIndex }
-            } else {
-                source?.let { pickDefaultSubtitle(subtitleStreams, it) }
-            },
+            defaultAudioStream = selectedAudio,
+            defaultSubtitleStream = selectedSubtitle,
             availableSources = availableVersions,
+            videoRangeType = videoStream?.videoRangeType,
+            videoRange = videoStream?.videoRange,
+            colorTransfer = videoStream?.colorTransfer,
+            videoProfile = videoStream?.profile,
+            videoBitDepth = videoStream?.bitDepth,
+            audioProfile = audioStream?.profile,
+            audioChannels = audioStream?.channels,
+            audioChannelLayout = audioStream?.channelLayout,
         )
     }
 
@@ -186,34 +175,6 @@ object PlaybackStreamResolver {
         return builder.build().toString()
     }
 
-    /**
-     * Emby for Android is allowed to play without a resolved source: some servers (Jellyfin-based
-     * proxies, broken plugins, transient auth failures) answer PlaybackInfo with 200 OK but an
-     * `ErrorCode` and no `MediaSources`. For those cases we fall back to the server's generic
-     * `/Videos/{itemId}/{segment}` endpoint (HLS master.m3u8 with MediaSourceId/PlaySessionId,
-     * or static `stream` when no session exists), which the players load with their normal
-     * request headers. A plain empty-source response without an error code still throws, so the
-     * UI can show "no playable media sources" instead of a misleading network error.
-     */
-    private fun resolveUrlWithStaticFallback(
-        serverUrl: String,
-        itemId: String,
-        sourceId: String,
-        playSessionId: String,
-        pathSegment: String,
-    ): String {
-        val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid Emby server URL: $serverUrl")
-        return base.newBuilder()
-            .addPathSegment("Videos")
-            .addPathSegment(itemId)
-            .addPathSegment(pathSegment)
-            .addQueryParameter("MediaSourceId", sourceId)
-            .addQueryParameter("PlaySessionId", playSessionId)
-            .build()
-            .toString()
-    }
-
     private fun selectSource(
         sources: List<MediaSourceDto>,
         preferredMediaSourceId: String?,
@@ -221,15 +182,12 @@ object PlaybackStreamResolver {
         if (!preferredMediaSourceId.isNullOrBlank()) {
             sources.firstOrNull { it.id == preferredMediaSourceId }?.let { return it }
         }
-        return sources.firstOrNull { source -> hasPlayableStream(source) }
+        return sources.firstOrNull { source -> hasVideoStream(source) } ?: sources.firstOrNull()
     }
 
-    private fun hasPlayableStream(source: MediaSourceDto): Boolean {
-        val hasVideo = source.mediaStreams.isEmpty() ||
+    private fun hasVideoStream(source: MediaSourceDto): Boolean =
+        source.mediaStreams.isEmpty() ||
             source.mediaStreams.any { it.type.equals("Video", ignoreCase = true) }
-        return hasVideo && (source.supportsDirectPlay || source.supportsTranscoding ||
-            !source.directStreamUrl.isNullOrBlank() || !source.transcodingUrl.isNullOrBlank())
-    }
 
     private fun resolveDirectStreamUrl(
         serverUrl: String,
@@ -254,35 +212,6 @@ object PlaybackStreamResolver {
             .addQueryParameter("PlaySessionId", playSessionId)
             .build()
             .toString()
-    }
-
-    private fun resolveTranscodeUrl(
-        serverUrl: String,
-        itemId: String,
-        source: MediaSourceDto?,
-        response: PlaybackInfoResponseDto,
-        playSessionId: String,
-    ): String {
-        val transcodingUrl = source?.transcodingUrl
-        if (!transcodingUrl.isNullOrBlank()) {
-            return resolveUrl(serverUrl, transcodingUrl)
-        }
-        // A plain empty-source response without an error code never reaches this path (the caller
-        // throws earlier). Normal transcodes and ErrorCode-only responses both use the generic
-        // HLS endpoint under /Videos/{itemId}/master.m3u8 with MediaSourceId/PlaySessionId; only
-        // an unexpected empty-source/no-error response falls back to the static stream endpoint.
-        val segment = if (source != null || !response.errorCode.isNullOrBlank()) {
-            "master.m3u8"
-        } else {
-            "stream"
-        }
-        return resolveUrlWithStaticFallback(
-            serverUrl = serverUrl,
-            itemId = itemId,
-            sourceId = source?.id ?: itemId,
-            playSessionId = playSessionId,
-            pathSegment = segment,
-        )
     }
 
     private fun MediaStreamDto.toPlaybackStream(serverUrl: String): PlaybackStream = PlaybackStream(

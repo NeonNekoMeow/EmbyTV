@@ -3,40 +3,34 @@ package com.neko.tv.core.player
 import com.neko.tv.core.network.DeviceProfileDto
 import com.neko.tv.core.network.DirectPlayProfileDto
 import com.neko.tv.core.network.SubtitleProfileDto
-import com.neko.tv.core.network.TranscodingProfileDto
 
 /**
- * Builds the Emby DeviceProfile for each playback engine.
+ * Builds the Emby DeviceProfile for playback.
  *
- * Media3 exposes a conservative Android codec set; DTS / TrueHD / PCM are intentionally omitted
- * from Media3 DirectPlay so the server transcodes them to a codec the platform decoder supports.
- * mpv ships its own decoders, so those lossless/surround codecs can be DirectPlayed there.
- * Transcoding is identical for both engines: HLS / TS / H.264 with AAC or AC3 stereo.
+ * The app never requests server-side transcoding: every engine advertises the same maximal
+ * DirectPlay set and no transcoding profiles. Unsupported codecs/containers are handled locally
+ * (mpv local decoders / GPU tone mapping / audio downmix, or an explicit local error) rather
+ * than by asking Emby to transcode.
  */
 object DeviceProfiles {
 
-    const val DEFAULT_MAX_STREAMING_BITRATE: Long = 120_000_000L
+    /** Effectively uncapped bitrate so the server never chooses transcode because of a cap. */
+    const val DEFAULT_MAX_STREAMING_BITRATE: Long = 1_000_000_000L
 
-    private const val COMMON_CONTAINERS = "mp4,mkv,mov,ts,m2ts,webm"
-    private const val COMMON_VIDEO_CODECS = "h264,hevc,vp9"
-    private const val COMMON_AUDIO_CODECS = "aac,mp3,ac3,eac3,flac,opus,vorbis"
+    private const val DIRECT_CONTAINERS =
+        "mp4,mkv,mov,ts,m2ts,webm,avi,wmv,flv,mpg,mpeg,m4v,3gp,ogm,asf"
+    private const val DIRECT_VIDEO_CODECS =
+        "h264,hevc,vp8,vp9,av1,mpeg4,mpeg2video,vc1,wmv3,msmpeg4v3,flv1"
+    private const val DIRECT_AUDIO_CODECS =
+        "aac,mp3,ac3,eac3,flac,opus,vorbis,dts,truehd,pcm,pcm_s16le,pcm_s24le,alac,wma,wmapro"
 
-    private const val MPV_EXTRA_CONTAINERS = ",avi"
-    private const val MPV_EXTRA_VIDEO_CODECS = ",av1,mpeg4,mpeg2video"
-    // mpv decodes DTS / TrueHD / PCM locally; Media3 relies on platform decoders and transcodes them.
-    private const val MPV_EXTRA_AUDIO_CODECS = ",dts,truehd,pcm"
+    private val SUBTITLE_FORMATS = listOf("srt", "vtt", "sub", "ass", "ssa", "txt")
 
-    private val transcodingProfiles = listOf(
-        TranscodingProfileDto(
-            type = "Video",
-            container = "ts",
-            protocol = "hls",
-            videoCodec = "h264",
-            audioCodec = "aac,ac3",
-            maxAudioChannels = 2,
-        ),
-    )
-
+    /**
+     * [enableDirectPlay] is kept for source compatibility with older callers and tests, but is
+     * intentionally ignored: requests always advertise DirectPlay and never transcode.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun forEngine(
         type: PlayerEngineType,
         enableDirectPlay: Boolean = true,
@@ -44,31 +38,14 @@ object DeviceProfiles {
     ): DeviceProfileDto = DeviceProfileDto(
         name = "EmbyTV-${type.displayName}",
         maxStreamingBitrate = maxStreamingBitrate,
-        directPlayProfiles = if (enableDirectPlay) {
-            listOf(
-                DirectPlayProfileDto(
-                    container = when (type) {
-                        PlayerEngineType.MEDIA3 -> COMMON_CONTAINERS
-                        PlayerEngineType.MPV -> COMMON_CONTAINERS + MPV_EXTRA_CONTAINERS
-                    },
-                    videoCodec = when (type) {
-                        PlayerEngineType.MEDIA3 -> COMMON_VIDEO_CODECS
-                        PlayerEngineType.MPV -> COMMON_VIDEO_CODECS + MPV_EXTRA_VIDEO_CODECS
-                    },
-                    audioCodec = when (type) {
-                        PlayerEngineType.MEDIA3 -> COMMON_AUDIO_CODECS
-                        PlayerEngineType.MPV -> COMMON_AUDIO_CODECS + MPV_EXTRA_AUDIO_CODECS
-                    },
-                ),
-            )
-        } else {
-            emptyList()
-        },
-        transcodingProfiles = transcodingProfiles,
-        subtitleProfiles = when (type) {
-            PlayerEngineType.MEDIA3 -> listOf("srt", "vtt")
-            // ass/ssa are rendered by mpv/libass; Media3 does not support them in this stage.
-            PlayerEngineType.MPV -> listOf("srt", "vtt", "ass", "ssa")
-        }.map { SubtitleProfileDto(format = it, method = "External") },
+        directPlayProfiles = listOf(
+            DirectPlayProfileDto(
+                container = DIRECT_CONTAINERS,
+                videoCodec = DIRECT_VIDEO_CODECS,
+                audioCodec = DIRECT_AUDIO_CODECS,
+            ),
+        ),
+        transcodingProfiles = emptyList(),
+        subtitleProfiles = SUBTITLE_FORMATS.map { SubtitleProfileDto(format = it, method = "External") },
     )
 }
