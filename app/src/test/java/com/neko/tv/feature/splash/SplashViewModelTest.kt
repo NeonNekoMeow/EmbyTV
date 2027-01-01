@@ -227,14 +227,15 @@ class SplashViewModelTest {
 
     @Test
     fun coldStart_timeout_becomesFailTimeout_andRetrySucceeds() {
-        dispatcher.delayFirstMillis = 1_000L
+        dispatcher.delayFirstMillis = 800L
         dispatcher.enqueue(200, 200)
         val vm = launch(
             session = savedSession(),
-            timeouts = LaunchTimeouts(connectMillis = 120L, overallMillis = 1_000L),
+            timeouts = LaunchTimeouts(connectMillis = 200L, overallMillis = 3_000L),
         )
         awaitState(vm) { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.Timeout, vm.uiState.value.error)
+        dispatcher.delayFirstMillis = 0L
         Thread.sleep(150L)
         assertEquals(SplashMode.FAIL, vm.uiState.value.mode)
         assertEquals(AuthError.Timeout, vm.uiState.value.error)
@@ -309,6 +310,7 @@ class SplashViewModelTest {
 
     private fun awaitState(
         vm: SplashViewModel,
+        label: String = "state",
         timeoutMs: Long = 4_000L,
         predicate: (SplashUiState) -> Boolean,
     ) {
@@ -319,12 +321,15 @@ class SplashViewModelTest {
             if (predicate(last)) return
             Thread.sleep(10L)
         }
-        throw AssertionError("Timed out waiting for splash state; last=$last")
+        throw AssertionError(
+            "Timed out waiting for splash state ($label); last=$last requests=${dispatcher.searchRequests()}",
+        )
     }
 
     private class SplashDispatcher : Dispatcher() {
         private val codes = ConcurrentLinkedQueue<Int>()
         private val searchCount = AtomicInteger(0)
+        private val firstDelayed = java.util.concurrent.atomic.AtomicBoolean(false)
 
         @Volatile
         var delayFirstMillis: Long = 0L
@@ -338,15 +343,16 @@ class SplashViewModelTest {
         override fun dispatch(request: RecordedRequest): MockResponse {
             val path = request.path ?: ""
             if (request.method == "GET" && path.startsWith("/Users/")) {
-                val index = searchCount.incrementAndGet()
+                searchCount.incrementAndGet()
                 val code = codes.poll() ?: 200
                 val response = if (code == 200) {
                     jsonResponse("""{"Id":"$USER_ID","Name":"Alice"}""")
                 } else {
                     MockResponse().setResponseCode(code).setBody("{}")
                 }
-                if (index == 1 && delayFirstMillis > 0L) {
-                    response.setHeadersDelay(delayFirstMillis, TimeUnit.MILLISECONDS)
+                val delay = delayFirstMillis
+                if (delay > 0L && firstDelayed.compareAndSet(false, true)) {
+                    response.setHeadersDelay(delay, TimeUnit.MILLISECONDS)
                 }
                 return response
             }
