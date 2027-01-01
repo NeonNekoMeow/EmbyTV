@@ -234,7 +234,7 @@ class SearchPrototypeModelsTest {
         assertEquals("", outcome.query)
 
         // Page toggle keeps the clamped row/col.
-        outcome = pressKbKey(KbSheet(KbPage.ABC, row = 0, col = 9, page = KbPage.ABC), "x")
+        outcome = pressKbKey(KbSheet(page = KbPage.ABC, row = 0, col = 9), "x")
         assertEquals(KbPage.NUMBER, outcome.sheet?.page)
         assertEquals(0, outcome.sheet?.row)
         assertEquals(4, outcome.sheet?.col)
