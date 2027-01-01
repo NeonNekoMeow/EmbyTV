@@ -226,7 +226,7 @@ class SplashViewModelTest {
     }
 
     @Test
-    fun coldStart_timeout_becomesFailTimeout_andRetrySucceeds() {
+    fun coldStart_timeout_becomesFailTimeout_withoutLateOverwrite() {
         dispatcher.delayFirstMillis = 800L
         dispatcher.enqueue(200, 200)
         val vm = launch(
@@ -235,12 +235,24 @@ class SplashViewModelTest {
         )
         awaitState(vm) { it.mode == SplashMode.FAIL }
         assertEquals(AuthError.Timeout, vm.uiState.value.error)
-        dispatcher.delayFirstMillis = 0L
-        Thread.sleep(150L)
+        assertFalse(vm.uiState.value.launchFinished)
+
+        // The abandoned delayed response must never flip the fail panel to ready later.
+        Thread.sleep(900L)
         assertEquals(SplashMode.FAIL, vm.uiState.value.mode)
         assertEquals(AuthError.Timeout, vm.uiState.value.error)
+        assertFalse(vm.uiState.value.launchFinished)
+        assertEquals(1, dispatcher.searchRequests())
+    }
 
+    @Test
+    fun retryFromFail_showsRetryingToast_andRecovers() {
+        dispatcher.enqueue(500, 200)
+        val vm = launch(session = savedSession())
+        awaitState(vm) { it.mode == SplashMode.FAIL }
+        assertEquals(AuthError.ServerError, vm.uiState.value.error)
         vm.onConfirm() // 重试
+        assertEquals(R.string.splash_toast_retrying, vm.uiState.value.toast?.messageRes)
         awaitState(vm) { it.launchFinished }
         assertEquals(SplashMode.READY, vm.uiState.value.mode)
         assertEquals(2, dispatcher.searchRequests())

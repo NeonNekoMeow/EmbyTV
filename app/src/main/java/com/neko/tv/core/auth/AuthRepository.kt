@@ -17,6 +17,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
 
@@ -118,6 +120,9 @@ class AuthRepository @Inject constructor(
                 SessionVerificationResult.Failure(AuthError.ServerError)
             }
         } catch (throwable: Throwable) {
+            // A timeout/cancellation can surface as IOException("Canceled") from OkHttp; never
+            // misreport a caller timeout as a network failure.
+            currentCoroutineContext().ensureActive()
             SessionVerificationResult.Failure(mapVerificationError(throwable))
         }
     }
