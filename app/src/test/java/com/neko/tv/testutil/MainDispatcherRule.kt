@@ -19,6 +19,9 @@ class MainDispatcherRule(
     val testDispatcher: TestDispatcher = StandardTestDispatcher(),
 ) : TestWatcher() {
 
+    /** Scheduler shared by [testDispatcher] and `runTest(rule.testDispatcher)`. */
+    val scheduler get() = testDispatcher.scheduler
+
     override fun starting(description: Description) {
         Dispatchers.setMain(testDispatcher)
     }
