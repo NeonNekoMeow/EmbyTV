@@ -178,7 +178,7 @@ class TmdbRepository @Inject constructor(
         val deferred = CompletableDeferred<TmdbImagePaths?>()
         val existing = imagePathsInFlight.putIfAbsent(key, deferred)
         if (existing != null) return existing.await()
-        try {
+        return try {
             val cached = cache.getImagePaths(key)
             if (cached != null) {
                 rememberImagePaths(key, cached)

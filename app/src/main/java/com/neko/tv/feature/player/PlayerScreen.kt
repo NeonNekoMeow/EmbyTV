@@ -1005,11 +1005,12 @@ fun PlayerScreen(
                 danmakuState = danmakuState,
             )
 
-            if (uiState.skipPrompt != null) {
+            val skipPrompt = uiState.skipPrompt
+            if (skipPrompt != null) {
                 TvOverscan {
                     Box(modifier = Modifier.fillMaxSize()) {
                         SkipSegmentCard(
-                            prompt = uiState.skipPrompt,
+                            prompt = skipPrompt,
                             viewModel = viewModel,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
