@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.key.Key
@@ -984,7 +985,7 @@ private fun AboutSpinner(metrics: AboutMetrics, color: Color) {
             radius = (size.minDimension - stroke) / 2f,
             style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
         )
-        androidx.compose.ui.graphics.drawscope.rotate(rotation) {
+        rotate(rotation) {
             drawArc(
                 color = color,
                 startAngle = -90f,
