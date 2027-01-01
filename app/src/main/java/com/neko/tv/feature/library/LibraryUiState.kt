@@ -3,11 +3,15 @@ package com.neko.tv.feature.library
 import androidx.annotation.StringRes
 import com.neko.tv.R
 import com.neko.tv.core.library.GridItem
+import com.neko.tv.core.library.LibraryKind
 import com.neko.tv.core.library.LibraryLoadError
+import com.neko.tv.core.library.LibraryQuery
+import com.neko.tv.core.library.LibrarySort
 
 data class LibraryUiState(
     val libraryId: String = "",
     val libraryName: String = "",
+    val serverName: String = "",
     val userId: String = "",
     val serverUrl: String = "",
     val items: List<GridItem> = emptyList(),
@@ -18,7 +22,18 @@ data class LibraryUiState(
     val loadMoreError: LibraryLoadError? = null,
     val focusedItemId: String? = null,
     val focusRestoreToken: Int = 0,
-)
+    val kind: LibraryKind = LibraryKind.ALL,
+    val kindGenre: String? = null,
+    val genre: String? = null,
+    val sort: LibrarySort = LibrarySort.ADDED,
+    val genres: List<String> = emptyList(),
+    /** Bumped on every filter/sort switch so the stage can reset grid focus to the first card. */
+    val queryVersion: Int = 0,
+) {
+    /** Active server-side query; every dimension is part of the page cache scope. */
+    val query: LibraryQuery
+        get() = LibraryQuery(kind = kind, kindGenre = kindGenre, genre = genre, sort = sort)
+}
 
 @StringRes
 internal fun libraryErrorTextRes(error: LibraryLoadError): Int = when (error) {

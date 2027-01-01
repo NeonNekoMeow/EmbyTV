@@ -71,6 +71,7 @@
 - 登录页 `LoginIcons.kt`：`EmbyLogo`、`Server`、`User`、`Lock`、`Check`、`Warning`，以及登录页 HTML 原型中的全部手写图标/品牌渐变头像。
 - 设置页 HTML 原型专用的本地 `ImageVector` 与头像品牌渐变。
 - 首页 `HomePrototypeIcons`（`feature/home/HomePrototypeIcons.kt`）：按 `emby-home.html` 内联 SVG（24 viewport）本地手写 `Emby`、`Play`、`Info`、`Star`、`Refresh`、`Gear`、`ChevronLeft`、`ChevronRight`、`ChevronDown`；错误/空态/占位继续使用既有 Lucide `errorIconFor(...)`、`Film`、`RotateCcw`（首页顶栏旧图标表已由这些原型图标替代）。
+- 媒体库 `LibraryPrototypeIcons`（`feature/library/LibraryPrototypeIcons.kt`）：按 `emby-library.html` 内联 SVG（24 viewport）本地手写 `Emby`、`ChevronDown`、`Refresh`、`Gear`、`Filter`、`Sort`、`Grid`、`List`、`Star`、`Check`；错误/空态继续使用既有 Lucide `errorIconFor(...)`、`Film`、`RotateCcw`。不跨 feature 复用首页图标对象。
 - 启动图标 `ic_launcher_foreground.xml` 与 TV banner `tv_banner.png`。
 
 ## 删除/清理

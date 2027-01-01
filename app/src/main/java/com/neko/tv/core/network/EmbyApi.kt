@@ -141,8 +141,19 @@ interface EmbyApi {
         @Query("SortOrder") sortOrder: String = "Ascending",
         @Query("StartIndex") startIndex: Int,
         @Query("Limit") limit: Int = 50,
-        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+        @Query("Genres") genres: String? = null,
+        @Query("Fields") fields: String = LIBRARY_ITEM_FIELDS,
+        @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
+        @Query("EnableImageTypes") enableImageTypes: String = LIBRARY_IMAGE_TYPES,
     ): ItemsResultDto
+
+    /** Genres/tags/years aggregation for one library; only `Genres` is consumed. */
+    @GET("Users/{userId}/Items/Filters")
+    suspend fun getLibraryFilters(
+        @Path("userId") userId: String,
+        @Query("ParentId") parentId: String,
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
+    ): QueryFiltersDto
 
     /** Search with a mandatory non-blank [searchTerm]. */
     @GET("Users/{userId}/Items")
@@ -224,5 +235,13 @@ interface EmbyApi {
         const val HOME_ITEM_FIELDS: String =
             "PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,OriginalTitle"
         const val HOME_IMAGE_TYPES: String = "Primary,Thumb,Backdrop,Logo"
+
+        /** Library grid: poster cards + list thumbnails need both image tags. */
+        const val LIBRARY_IMAGE_TYPES: String = "Primary,Thumb"
+
+        /** Library grid: watch state, rating, year/genres, runtime and 4K/HDR from MediaSources. */
+        const val LIBRARY_ITEM_FIELDS: String =
+            "PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear," +
+                "CommunityRating,MediaSources"
     }
 }

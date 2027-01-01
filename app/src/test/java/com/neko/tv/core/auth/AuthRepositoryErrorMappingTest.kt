@@ -12,6 +12,7 @@ import com.neko.tv.core.network.PlayingSessionRequestDto
 import com.neko.tv.core.network.PlayingStoppedRequestDto
 import com.neko.tv.core.network.PublicSystemInfoDto
 import com.neko.tv.core.network.PublicUserDto
+import com.neko.tv.core.network.QueryFiltersDto
 import com.neko.tv.core.network.SystemInfoDto
 import com.neko.tv.core.network.UserDto
 import com.neko.tv.core.network.cache.TtlCache
@@ -285,8 +286,17 @@ class AuthRepositoryErrorMappingTest {
             sortOrder: String,
             startIndex: Int,
             limit: Int,
+            genres: String?,
             fields: String,
+            imageTypeLimit: Int,
+            enableImageTypes: String,
         ): ItemsResultDto = error("getLibraryItems not configured")
+
+        override suspend fun getLibraryFilters(
+            userId: String,
+            parentId: String,
+            includeItemTypes: String,
+        ): QueryFiltersDto = error("getLibraryFilters not configured")
 
         override suspend fun searchItems(
             userId: String,

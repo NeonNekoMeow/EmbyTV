@@ -925,4 +925,43 @@
     <string name="home_card_episode">第 %1$d 季 · 第 %2$d 集</string>
     <string name="home_card_genre_year">%1$s · %2$d</string>
     <string name="home_row_count">%1$d 项</string>
+
+    <!-- 媒体库（emby-library.html 原型） -->
+    <string name="library_tab_home">首页</string>
+    <string name="library_tab_library">媒体库</string>
+    <string name="library_tab_search">搜索</string>
+    <string name="library_tab_recent">最近播放</string>
+    <string name="library_chip_all">全部</string>
+    <string name="library_chip_movie">电影</string>
+    <string name="library_chip_series">电视剧</string>
+    <string name="library_chip_animation">动画</string>
+    <string name="library_chip_variety">综艺</string>
+    <string name="library_chip_documentary">纪录片</string>
+    <string name="library_tool_genre_value">类型：%1$s</string>
+    <string name="library_tool_sort_value">排序：%1$s</string>
+    <string name="library_sort_added">添加日期</string>
+    <string name="library_sort_title">片名</string>
+    <string name="library_sort_rating">评分</string>
+    <string name="library_sort_year">年份</string>
+    <string name="library_sheet_genre_title">类型</string>
+    <string name="library_sheet_sort_title">排序</string>
+    <string name="library_sheet_sub">%1$d 个选项</string>
+    <string name="library_status_watched">已看完</string>
+    <string name="library_status_continue">继续</string>
+    <string name="library_status_continue_percent">继续 · %1$d%%</string>
+    <string name="library_status_unwatched">未观看</string>
+    <string name="library_badge_4k">4K</string>
+    <string name="library_badge_hdr">HDR</string>
+    <string name="library_minutes">%1$d 分钟</string>
+    <string name="library_view_grid">网格视图</string>
+    <string name="library_view_list">列表视图</string>
+    <string name="library_action_refresh">刷新媒体库</string>
+    <string name="library_action_settings">打开设置</string>
+    <string name="library_toast_already_library">已在媒体库</string>
+    <string name="library_toast_refresh">刷新媒体库</string>
+    <string name="library_toast_recent">最近播放</string>
+    <string name="library_toast_current_kind">当前类型：%1$s</string>
+    <string name="library_toast_kind">类型：%1$s</string>
+    <string name="library_toast_genre">类型：%1$s</string>
+    <string name="library_toast_sort">排序：%1$s</string>
 </resources>

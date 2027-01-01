@@ -11,6 +11,7 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLException
@@ -32,14 +33,29 @@ class LibraryRepository @Inject constructor(
     private val limiter: NetworkRequestLimiter,
 ) {
 
+    private val libraryInvalidationEpoch = AtomicLong(0L)
+
+    /**
+     * Exact invalidation for one library: its paged results across every query scope plus the
+     * genre aggregation. The epoch stops an in-flight request started before the refresh from
+     * re-populating the cache with pre-refresh data afterwards.
+     */
+    fun invalidateLibraryCache(userId: String, libraryId: String) {
+        libraryInvalidationEpoch.incrementAndGet()
+        cache.invalidateByPrefix(LibraryCacheKeys.pagePrefix(userId, libraryId))
+        cache.invalidate(LibraryCacheKeys.genres(userId, libraryId))
+    }
+
     suspend fun getPage(
         userId: String,
         libraryId: String,
         startIndex: Int,
+        query: LibraryQuery = LibraryQuery(),
         limit: Int = LIBRARY_PAGE_SIZE,
     ): LibraryResult<LibraryPage> {
-        val key = LibraryCacheKeys.page(userId, libraryId, startIndex)
+        val key = LibraryCacheKeys.page(userId, libraryId, startIndex, query.scopeKey())
         (cache.get(key) as? LibraryPage)?.let { return LibraryResult.Success(it) }
+        val epoch = libraryInvalidationEpoch.get()
         return try {
             val response = limiter.withPermit {
                 api.getLibraryItems(
@@ -47,14 +63,53 @@ class LibraryRepository @Inject constructor(
                     parentId = libraryId,
                     startIndex = startIndex,
                     limit = limit,
+                    includeItemTypes = query.kind.includeItemTypes,
+                    sortBy = query.sort.sortBy,
+                    sortOrder = query.sort.sortOrder,
+                    genres = query.genresParam,
                 )
             }
             val page = LibraryPage(
                 items = response.items.mapNotNull { it.toGridItem() }.distinctBy { it.id },
                 totalRecordCount = response.totalRecordCount,
             )
-            cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+            if (epoch == libraryInvalidationEpoch.get()) {
+                cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+            }
             LibraryResult.Success(page)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            LibraryResult.Failure(mapError(throwable))
+        }
+    }
+
+    /**
+     * Fetches the library's genre aggregation (`Items/Filters`). Cached for 120s; failures are
+     * never cached and never auto-retried, callers degrade to an empty genre list.
+     */
+    suspend fun getGenres(
+        userId: String,
+        libraryId: String,
+    ): LibraryResult<List<String>> {
+        val key = LibraryCacheKeys.genres(userId, libraryId)
+        (cache.get(key) as? List<*>)?.let { cached ->
+            @Suppress("UNCHECKED_CAST")
+            return LibraryResult.Success(cached as List<String>)
+        }
+        val epoch = libraryInvalidationEpoch.get()
+        return try {
+            val response = limiter.withPermit {
+                api.getLibraryFilters(userId = userId, parentId = libraryId)
+            }
+            val genres = response.genres
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (epoch == libraryInvalidationEpoch.get()) {
+                cache.put(key, genres, EmbyCacheTtls.LIBRARY_FILTERS_MILLIS)
+            }
+            LibraryResult.Success(genres)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (throwable: Throwable) {
@@ -93,12 +148,17 @@ class LibraryRepository @Inject constructor(
         }
     }
 
-    fun hasCachedPage(userId: String, libraryId: String, startIndex: Int): Boolean =
-        cache.get(LibraryCacheKeys.page(userId, libraryId, startIndex)) != null
+    fun hasCachedPage(
+        userId: String,
+        libraryId: String,
+        startIndex: Int,
+        scope: String = "",
+    ): Boolean = cache.get(LibraryCacheKeys.page(userId, libraryId, startIndex, scope)) != null
 
     private fun MediaItemDto.toGridItem(): GridItem? {
         if (id.isBlank()) return null
         val data = userData
+        val badges = mediaSourceBadges(mediaSources)
         return GridItem(
             id = id,
             name = name,
@@ -113,6 +173,10 @@ class LibraryRepository @Inject constructor(
             productionYear = productionYear,
             genres = genres.filter { it.isNotBlank() },
             thumbTag = imageTags?.thumb?.takeIf { it.isNotBlank() },
+            played = data?.played == true,
+            communityRating = communityRating?.takeIf { it > 0.0 },
+            is4k = badges.is4k,
+            isHdr = badges.isHdr,
         )
     }
 

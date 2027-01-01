@@ -86,6 +86,9 @@ fun EmbyTvNavHost(
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
                 },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
+                onOpenHome = { navController.popBackStack(AppRoutes.HOME, inclusive = false) },
+                onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
+                onOpenAbout = { navController.navigateTo(AppRoutes.ABOUT) },
             )
         }
         composable(AppRoutes.DETAIL) { entry ->

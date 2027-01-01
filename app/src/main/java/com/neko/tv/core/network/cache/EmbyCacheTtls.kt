@@ -22,9 +22,13 @@ object EmbyCacheTtls {
     /** Server information (`/System/Info`). */
     const val SYSTEM_INFO_SECONDS: Long = 120L
 
+    /** Library genre aggregation (`Items/Filters`). */
+    const val LIBRARY_FILTERS_SECONDS: Long = 120L
+
     const val HOME_ROWS_MILLIS: Long = HOME_ROWS_SECONDS * 1_000L
     const val LIBRARY_VIEWS_MILLIS: Long = LIBRARY_VIEWS_SECONDS * 1_000L
     const val DETAIL_MILLIS: Long = DETAIL_SECONDS * 1_000L
     const val FIRST_PAGE_MILLIS: Long = FIRST_PAGE_SECONDS * 1_000L
     const val SYSTEM_INFO_MILLIS: Long = SYSTEM_INFO_SECONDS * 1_000L
+    const val LIBRARY_FILTERS_MILLIS: Long = LIBRARY_FILTERS_SECONDS * 1_000L
 }

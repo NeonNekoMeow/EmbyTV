@@ -68,6 +68,12 @@ data class ItemsResultDto(
     @SerialName("TotalRecordCount") val totalRecordCount: Int = 0,
 )
 
+/** `Users/{userId}/Items/Filters` response subset; only the genre aggregation is parsed. */
+@Serializable
+data class QueryFiltersDto(
+    @SerialName("Genres") val genres: List<String> = emptyList(),
+)
+
 /**
  * Subset of an Emby item needed by home rows, detail, library paging and search. Unknown fields
  * are ignored by the shared Json configuration; nullable/default fields tolerate sparse responses.
