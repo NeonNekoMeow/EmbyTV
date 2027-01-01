@@ -497,8 +497,6 @@ private fun DetailStage(
         label = "detailHeroOffset",
     )
     val settingsText = stringResource(R.string.detail_top_settings)
-    val moreText = stringResource(R.string.detail_action_more)
-    val moreToastText = stringResource(R.string.detail_toast_more)
     val copiedText = stringResource(R.string.detail_toast_copied)
     val errorToastFallback = stringResource(R.string.detail_action_failed)
     val seasonSwitchedFmt = stringResource(R.string.detail_season_switched)
@@ -608,7 +606,6 @@ private fun DetailStage(
                         onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
                     }
                 }
-                1 -> showToast(moreToastText)
             }
             DetailFocusArea.SEASON -> openSeasonSheet()
             DetailFocusArea.EPISODES -> {
@@ -985,7 +982,6 @@ private fun DetailStage(
                             onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
                         }
                     },
-                    onMoreClick = { showToast(moreToastText) },
                 )
 
                 DetailCredits(
@@ -1290,7 +1286,6 @@ private fun DetailHero(
     deep: Boolean,
     focusRequesters: MutableMap<String, FocusRequester>,
     onPlayClick: () -> Unit,
-    onMoreClick: () -> Unit,
 ) {
     val metaParts = buildList {
         hero.year?.let { add(it.toString()) }
@@ -1412,8 +1407,6 @@ private fun DetailHero(
             ) {
                 val playFocused = !sheetOpen && focus.area == DetailFocusArea.ACTIONS &&
                     focus.index == 0 && !deep
-                val moreFocused = !sheetOpen && focus.area == DetailFocusArea.ACTIONS &&
-                    focus.index == 1 && !deep
                 DetailPlayButton(
                     metrics = metrics,
                     context = context,
@@ -1423,15 +1416,6 @@ private fun DetailHero(
                     focusRequesters = focusRequesters,
                     enabled = !sheetOpen && !deep,
                     onClickRequesterUnused = onPlayClick,
-                )
-                DetailMoreButton(
-                    metrics = metrics,
-                    focused = moreFocused,
-                    key = "ACTIONS:1",
-                    focusRequesters = focusRequesters,
-                    enabled = !sheetOpen && !deep,
-                    context = context,
-                    onClickRequesterUnused = onMoreClick,
                 )
             }
         }
@@ -1607,55 +1591,6 @@ private fun DetailPlayButton(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun DetailMoreButton(
-    metrics: DetailMetrics,
-    focused: Boolean,
-    key: String,
-    focusRequesters: MutableMap<String, FocusRequester>,
-    enabled: Boolean,
-    context: Context,
-    onClickRequesterUnused: () -> Unit,
-) {
-    @Suppress("UNUSED_VARIABLE")
-    val ignored = onClickRequesterUnused
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
-        label = "detailMoreScale",
-    )
-    val elevation by animateDpAsState(
-        targetValue = if (focused) metrics.d(24f) else 0.dp,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
-        label = "detailMoreElevation",
-    )
-    val bg = detailAnimatedColor(Color(0x29FFFFFF), DetailFocusBg, focused)
-    val tint = detailAnimatedColor(Color.White, DetailFocusText, focused)
-    Box(
-        modifier = Modifier
-            .size(metrics.d(80f))
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin.Center
-            }
-            .zIndex(if (focused) 3f else 0f)
-            .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(40f), color = Color(0x66FFFFFF))
-            .background(bg, CircleShape)
-            .border(1.dp, Color(0x24FFFFFF), CircleShape)
-            .detailFocusTarget(key, focusRequesters, enabled),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = LucideIcons.MoreHorizontal,
-            contentDescription = context.getString(R.string.detail_action_more),
-            tint = tint,
-            modifier = Modifier.size(metrics.d(34f)),
-        )
     }
 }
 

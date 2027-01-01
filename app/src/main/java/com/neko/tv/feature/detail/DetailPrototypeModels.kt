@@ -180,7 +180,7 @@ fun detailFocusAreas(
 
 fun detailAreaItemCount(area: DetailFocusArea, counts: Map<DetailFocusArea, Int>): Int = when (area) {
     DetailFocusArea.TOP -> 2
-    DetailFocusArea.ACTIONS -> 2
+    DetailFocusArea.ACTIONS -> 1
     DetailFocusArea.SEASON -> 1
     DetailFocusArea.INFO -> 1
     else -> (counts[area] ?: 0).coerceAtLeast(0)

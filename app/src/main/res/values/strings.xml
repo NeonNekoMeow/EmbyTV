@@ -703,7 +703,6 @@
     <string name="detail_kind_series">电视剧</string>
     <string name="detail_kind_movie">电影</string>
     <string name="detail_top_settings">设置</string>
-    <string name="detail_action_more">更多</string>
     <string name="detail_action_replay">重新播放</string>
     <string name="detail_action_continue_plain">继续播放</string>
     <string name="detail_play_continue_progress">继续播放 · %1$s</string>
@@ -765,7 +764,6 @@
     <string name="detail_season_option_meta_no_year">%1$d 集</string>
     <string name="detail_season_current">当前</string>
     <string name="detail_season_switched">已切换到：%1$s</string>
-    <string name="detail_toast_more">更多操作</string>
     <string name="detail_toast_copied">已复制详情信息</string>
     <string name="detail_toast_back">返回上一页</string>
     <string name="detail_date_year">%1$d 年</string>
