@@ -124,6 +124,9 @@ fun PlayerScreen(
     var lastMenu by remember { mutableStateOf(PlayerMenu.NONE) }
     var panelFocusKey by remember { mutableStateOf<String?>(null) }
     val panelFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var selectOpenKey by remember { mutableStateOf<String?>(null) }
+    var selectFocusIndex by remember { mutableIntStateOf(0) }
+    val selectFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var seekDeltaSeconds by remember { mutableStateOf<Int?>(null) }
     var seekDeltaVisible by remember { mutableStateOf(false) }
     var seekDeltaToken by remember { mutableIntStateOf(0) }
@@ -230,15 +233,41 @@ fun PlayerScreen(
     LaunchedEffect(uiState.openMenu, panelKeys, uiState.episodes, uiState.chapters) {
         if (uiState.openMenu == PlayerMenu.NONE) {
             panelFocusKey = null
-        } else if (panelFocusKey == null || panelFocusKey !in panelKeys) {
-            panelFocusKey = initialPlayerPanelKey(uiState.openMenu, uiState) ?: panelKeys.firstOrNull()
+            selectOpenKey = null
+        } else {
+            if (selectOpenKey != null) {
+                val validSelectKey = when (uiState.openMenu) {
+                    PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
+                    PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
+                    else -> null
+                }
+                if (selectOpenKey != validSelectKey) selectOpenKey = null
+            }
+            if (panelFocusKey == null || panelFocusKey !in panelKeys) {
+                panelFocusKey = initialPlayerPanelKey(uiState.openMenu, uiState) ?: panelKeys.firstOrNull()
+            }
         }
+    }
+    val panelOpen = uiState.openMenu != PlayerMenu.NONE
+    // Dropdown is only valid while the trigger row is the active panel row of the matching menu.
+    val activeSelectKey: String? = selectOpenKey?.takeIf { key ->
+        panelOpen && panelFocusKey == key && when (key) {
+            PLAYER_SUBTITLE_SELECT_KEY -> uiState.openMenu == PlayerMenu.SUBTITLES
+            PLAYER_AUDIO_SELECT_KEY -> uiState.openMenu == PlayerMenu.AUDIO
+            else -> false
+        }
+    }
+    val selectOptions: List<PlayerTrackChoice> = when (activeSelectKey) {
+        PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
+        PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
+        else -> emptyList()
     }
 
     // Single BACK dispatcher covering every overlay priority and final HUD/exit semantics.
     BackHandler(enabled = true) {
         when {
             uiState.error != null -> onBack()
+            activeSelectKey != null -> selectOpenKey = null
             infoOpen -> infoOpen = false
             uiState.openMenu != PlayerMenu.NONE -> viewModel.closeMenu()
             uiState.nextEpisodePrompt != null -> viewModel.cancelNextEpisodePrompt()
@@ -256,7 +285,6 @@ fun PlayerScreen(
     val hudVisible = uiState.controlsVisible &&
         uiState.nextEpisodePrompt == null &&
         uiState.error == null
-    val panelOpen = uiState.openMenu != PlayerMenu.NONE
     val hudInteractive = hudVisible && !panelOpen
 
     fun showToast(text: String) {
@@ -308,51 +336,86 @@ fun PlayerScreen(
         }
     }
 
-    fun activatePanelItem(menu: PlayerMenu, key: String) {
-        when (menu) {
-            PlayerMenu.SUBTITLES -> {
-                if (key.startsWith("sub:")) {
-                    when (key) {
-                        "sub:delay:minus" -> viewModel.adjustSubtitleDelay(-1)
-                        "sub:delay:plus" -> viewModel.adjustSubtitleDelay(1)
-                        "sub:size:minus" -> viewModel.adjustSubtitleSize(-10)
-                        "sub:size:plus" -> viewModel.adjustSubtitleSize(10)
-                        "sub:position" -> viewModel.toggleSubtitlePosition()
-                        "sub:style" -> viewModel.cycleSubtitleStyle()
-                        "sub:ass" -> viewModel.cycleAssOverride()
-                        "sub:online" -> viewModel.openSubtitleSearch()
-                    }
-                    return
-                }
-                val choice = buildSubtitleChoices(uiState).firstOrNull { it.key == key } ?: return
-                val track = choice.track
-                viewModel.selectSubtitleTrack(track)
-                viewModel.closeMenu()
-                val name = track?.let { playerTrackDisplayName(context, it) }
+    fun openSelect(key: String) {
+        val options = when (key) {
+            PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
+            PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
+            else -> return
+        }
+        panelFocusKey = key
+        selectFocusIndex = initialSelectOptionIndex(options, null)
+        selectOpenKey = key
+    }
+
+    fun activateSelectOption(choice: PlayerTrackChoice) {
+        when (selectOpenKey) {
+            PLAYER_SUBTITLE_SELECT_KEY -> {
+                viewModel.selectSubtitleTrack(choice.track)
+                selectOpenKey = null
+                val name = choice.track?.let { playerTrackDisplayName(context, it) }
                     ?: context.getString(R.string.player_subtitle_off)
                 showToast(context.getString(R.string.player_toast_subtitle, name))
             }
-            PlayerMenu.AUDIO -> {
-                if (key.startsWith("audio:")) {
-                    when (key) {
-                        "audio:volume:down" -> viewModel.adjustVolume(-5)
-                        "audio:volume:up" -> viewModel.adjustVolume(5)
-                        "audio:mute" -> viewModel.toggleMute()
-                        "audio:delay:minus" -> viewModel.adjustAudioDelay(-50)
-                        "audio:delay:plus" -> viewModel.adjustAudioDelay(50)
-                    }
-                    return
-                }
-                val choice = buildAudioChoices(uiState).firstOrNull { it.key == key } ?: return
+            PLAYER_AUDIO_SELECT_KEY -> {
                 val track = choice.track ?: return
                 viewModel.selectAudioTrack(track)
-                viewModel.closeMenu()
+                selectOpenKey = null
                 showToast(
                     context.getString(
                         R.string.player_toast_audio,
                         playerTrackDisplayName(context, track),
                     ),
                 )
+            }
+        }
+    }
+
+    fun activatePanelItem(menu: PlayerMenu, key: String) {
+        when (menu) {
+            PlayerMenu.SUBTITLES -> {
+                when (key) {
+                    PLAYER_SUBTITLE_SELECT_KEY -> {
+                        if (selectOpenKey == PLAYER_SUBTITLE_SELECT_KEY) {
+                            selectOpenKey = null
+                        } else {
+                            openSelect(key)
+                        }
+                    }
+                    "subtitle:off" -> {
+                        viewModel.selectSubtitleTrack(null)
+                        selectOpenKey = null
+                        showToast(
+                            context.getString(
+                                R.string.player_toast_subtitle,
+                                context.getString(R.string.player_subtitle_off),
+                            ),
+                        )
+                    }
+                    "sub:delay:minus" -> viewModel.adjustSubtitleDelay(-1)
+                    "sub:delay:plus" -> viewModel.adjustSubtitleDelay(1)
+                    "sub:size:minus" -> viewModel.adjustSubtitleSize(-10)
+                    "sub:size:plus" -> viewModel.adjustSubtitleSize(10)
+                    "sub:position" -> viewModel.toggleSubtitlePosition()
+                    "sub:style" -> viewModel.cycleSubtitleStyle()
+                    "sub:ass" -> viewModel.cycleAssOverride()
+                    "sub:online" -> viewModel.openSubtitleSearch()
+                }
+            }
+            PlayerMenu.AUDIO -> {
+                when (key) {
+                    PLAYER_AUDIO_SELECT_KEY -> {
+                        if (selectOpenKey == PLAYER_AUDIO_SELECT_KEY) {
+                            selectOpenKey = null
+                        } else {
+                            openSelect(key)
+                        }
+                    }
+                    "audio:volume:down" -> viewModel.adjustVolume(-5)
+                    "audio:volume:up" -> viewModel.adjustVolume(5)
+                    "audio:mute" -> viewModel.toggleMute()
+                    "audio:delay:minus" -> viewModel.adjustAudioDelay(-50)
+                    "audio:delay:plus" -> viewModel.adjustAudioDelay(50)
+                }
             }
             PlayerMenu.AV -> {
                 if (key.startsWith("av:")) {
@@ -596,6 +659,35 @@ fun PlayerScreen(
                         true
                     }
                     panelOpen -> when {
+                        activeSelectKey != null -> when {
+                            code == android.view.KeyEvent.KEYCODE_DPAD_UP ||
+                                code == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (down && selectOptions.isNotEmpty()) {
+                                    val direction = if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                                        PlayerDirection.UP
+                                    } else {
+                                        PlayerDirection.DOWN
+                                    }
+                                    selectFocusIndex = moveSelectIndexByDirection(
+                                        currentIndex = selectFocusIndex,
+                                        direction = direction,
+                                        count = selectOptions.size,
+                                    )
+                                }
+                                true
+                            }
+                            confirm -> {
+                                if (down) {
+                                    selectOptions.getOrNull(selectFocusIndex)?.let { choice ->
+                                        activateSelectOption(choice)
+                                    }
+                                }
+                                true
+                            }
+                            code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                                code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                            else -> false
+                        }
                         code == android.view.KeyEvent.KEYCODE_DPAD_UP ||
                             code == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                             if (down && panelKeys.isNotEmpty()) {
@@ -702,13 +794,29 @@ fun PlayerScreen(
             }
         }
 
-        // Request the focused side-panel row; retries until the row is composed.
-        LaunchedEffect(panelFocusKey, uiState.openMenu, panelKeys) {
+        // Request the focused side-panel row; retries until the row is composed. Skipped while the
+        // track dropdown is open (focus lives inside the dropdown until it closes).
+        LaunchedEffect(panelFocusKey, uiState.openMenu, panelKeys, activeSelectKey) {
             val key = panelFocusKey
-            if (uiState.openMenu == PlayerMenu.NONE || key == null) return@LaunchedEffect
+            if (uiState.openMenu == PlayerMenu.NONE || key == null || activeSelectKey != null) {
+                return@LaunchedEffect
+            }
             var attempts = 0
             while (attempts < 10) {
                 val requester = panelFocusRequesters[key]
+                if (requester != null && tryRequestFocus(requester)) break
+                withFrameNanos { }
+                attempts++
+            }
+        }
+
+        // Request the focused option row inside the open track dropdown.
+        LaunchedEffect(activeSelectKey, selectFocusIndex, selectOptions.map { it.key }) {
+            if (activeSelectKey == null) return@LaunchedEffect
+            val optionKey = selectOptions.getOrNull(selectFocusIndex)?.key ?: return@LaunchedEffect
+            var attempts = 0
+            while (attempts < 10) {
+                val requester = selectFocusRequesters[optionKey]
                 if (requester != null && tryRequestFocus(requester)) break
                 withFrameNanos { }
                 attempts++
@@ -797,6 +905,15 @@ fun PlayerScreen(
                 )
             }
 
+            val selectUi = activeSelectKey?.let { openKey ->
+                PlayerSelectUiState(
+                    openKey = openKey,
+                    options = selectOptions,
+                    focusIndex = selectFocusIndex,
+                    focusRequesters = selectFocusRequesters,
+                    onOptionActivate = { choice -> activateSelectOption(choice) },
+                )
+            }
             PlayerSidePanelOverlay(
                 metrics = metrics,
                 uiState = uiState,
@@ -808,6 +925,7 @@ fun PlayerScreen(
                 onActivate = { key ->
                     if (panelOpen) activatePanelItem(uiState.openMenu, key)
                 },
+                selectState = selectUi,
             )
 
             if (uiState.nextEpisodePrompt != null) {

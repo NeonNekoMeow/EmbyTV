@@ -55,6 +55,7 @@
 | 播放器菜单 : 选集 / 章节 | 纯文本 | Phosphor Bold `FilmStrip` / `Bookmarks` |
 | 播放器菜单面板 : 标题 / 关闭 | 纯文本 | Phosphor Bold 对应标题图标 / `X` |
 | 播放器轨道面板 : 音轨分组 / 字幕分组 | 纯文本 | Phosphor Bold `MusicNotes` / `Subtitles` |
+| 播放器轨道面板 : 轨道下拉触发器箭头 | 纯文本 | Phosphor Bold `CaretDown`（256 viewport 本地离线路径） |
 | 播放器倍速画面面板 : 倍速分组 / 画面分组 | 纯文本 | Phosphor Bold `Gauge` / `FrameCorners` |
 | 播放器轨道/选集/章节列表 : 当前选中标记 | 文本符 `●` | Phosphor Bold `Check` |
 | 播放器下一集提示 : 立即播放 / 取消 | 纯文本 | Phosphor Bold `SkipForward` / `X` |

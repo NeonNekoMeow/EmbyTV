@@ -654,6 +654,8 @@
     <string name="player_panel_episodes_title">选集</string>
     <string name="player_panel_chapters_title">章节</string>
     <string name="player_panel_track_count">%1$d 个轨道</string>
+    <string name="player_audio_select_placeholder">未选择音轨</string>
+    <string name="player_track_select_empty">暂无可选轨道</string>
     <string name="player_panel_episode_count">%1$d 集</string>
     <string name="player_panel_chapter_count">%1$d 个章节</string>
     <string name="player_tag_forced">强制</string>

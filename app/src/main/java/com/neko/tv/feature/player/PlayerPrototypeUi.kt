@@ -59,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -74,7 +76,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -139,7 +144,12 @@ internal object PlayerProtoColors {
     val FocusTagBg = Color(0x1A101014)
     val FocusTagText = Color(0xB8101014)
     val CheckIdle = Color(0x00FFFFFF)
+    val SelectBg = Color(0xFF26262B)        // opaque dropdown surface (emby-dialog.html)
+    val SelectBorder = Color(0x1AFFFFFF)   // white 10% hairline
+    val SelectSelectedBg = Color(0x14FFFFFF) // white 8% subtle row highlight for the current option
 }
+
+private const val PLAYER_SIDE_PANEL_WIDTH: Float = 800f
 
 internal val PlayerProtoEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
 
@@ -943,7 +953,7 @@ private fun PlayerProgressBar(
     }
 }
 
-/** Full-screen mask + right-side sliding panel shell. */
+/** Full-screen mask + right-side sliding panel shell (+ anchored track dropdown). */
 @Composable
 internal fun PlayerSidePanelOverlay(
     metrics: PlayerMetrics,
@@ -955,8 +965,13 @@ internal fun PlayerSidePanelOverlay(
     focusRequesters: MutableMap<String, FocusRequester>,
     onActivate: (String) -> Unit,
     modifier: Modifier = Modifier,
+    selectState: PlayerSelectUiState? = null,
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val canvasWidth = maxWidth.value / metrics.scale
+        val canvasHeight = maxHeight.value / metrics.scale
+        // Trigger row anchor relative to the panel (left inside the panel width, top from panel top).
+        var triggerAnchor by remember { mutableStateOf<SelectAnchor?>(null) }
         AnimatedVisibility(
             visible = panelOpen,
             enter = fadeIn(tween(playerMotionMillis(300), easing = PlayerProtoEase)),
@@ -989,6 +1004,25 @@ internal fun PlayerSidePanelOverlay(
                 focusKey = focusKey,
                 focusRequesters = focusRequesters,
                 onActivate = onActivate,
+                selectState = selectState,
+                onTriggerAnchor = { triggerAnchor = it },
+            )
+        }
+        val active = selectState
+        val anchor = triggerAnchor
+        if (panelOpen && active != null && anchor != null) {
+            // The panel is right-aligned and fills the height: its left edge in canvas units is
+            // canvasWidth - panel width, and its top equals the stage top.
+            val stageAnchor = anchor.copy(left = anchor.left + (canvasWidth - PLAYER_SIDE_PANEL_WIDTH))
+            PlayerSelectDropdown(
+                metrics = metrics,
+                anchor = stageAnchor,
+                canvasHeight = canvasHeight,
+                openKey = active.openKey,
+                options = active.options,
+                focusIndex = active.focusIndex,
+                focusRequesters = active.focusRequesters,
+                onOptionActivate = active.onOptionActivate,
             )
         }
     }
@@ -1004,13 +1038,35 @@ private fun PlayerSidePanelContent(
     focusKey: String?,
     focusRequesters: MutableMap<String, FocusRequester>,
     onActivate: (String) -> Unit,
+    selectState: PlayerSelectUiState?,
+    onTriggerAnchor: (SelectAnchor) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val density = LocalDensity.current
     val (titleRes, subtitleText) = panelHeader(context, menu, uiState)
+    var panelCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val reportTriggerAnchor: (LayoutCoordinates) -> Unit = { coords ->
+        val panel = panelCoords
+        if (panel != null && panel.isAttached && coords.isAttached) {
+            val local = panel.localPositionOf(coords, Offset.Zero)
+            val unit = metrics.scale * density.density
+            if (unit > 0f) {
+                onTriggerAnchor(
+                    SelectAnchor(
+                        left = local.x / unit,
+                        top = local.y / unit,
+                        width = coords.size.width / unit,
+                        height = coords.size.height / unit,
+                    ),
+                )
+            }
+        }
+    }
     Column(
         modifier = Modifier
-            .width(metrics.d(800f))
+            .width(metrics.d(PLAYER_SIDE_PANEL_WIDTH))
             .fillMaxHeight()
+            .onGloballyPositioned { panelCoords = it }
             .shadow(
                 elevation = metrics.d(30f),
                 shape = RoundedCornerShape(0.dp),
@@ -1059,25 +1115,43 @@ private fun PlayerSidePanelContent(
         ) {
             when (menu) {
                 PlayerMenu.SUBTITLES -> {
-                    val choices = buildSubtitleChoices(uiState)
-                    choices.forEach { choice ->
-                        val label = choice.track?.let { playerTrackDisplayName(context, it) }
-                            ?: context.getString(R.string.player_subtitle_off)
-                        PanelOptionRow(
-                            metrics = metrics,
-                            key = choice.key,
-                            title = label,
-                            tags = choice.tags.map { context.getString(playerTagLabelRes(it)) },
-                            desc = null,
-                            rightValue = null,
-                            selected = choice.selected,
-                            danger = false,
-                            enabled = panelOpen,
-                            focusKey = focusKey,
-                            focusRequesters = focusRequesters,
-                            onClick = { onActivate(choice.key) },
-                        )
-                    }
+                    val options = subtitleSelectOptions(uiState)
+                    val selectedChoice = options.firstOrNull { it.selected }
+                    val triggerTitle = selectedChoice?.track?.let { playerTrackDisplayName(context, it) }
+                        ?: context.getString(R.string.player_subtitle_off)
+                    PanelOptionRow(
+                        metrics = metrics,
+                        key = PLAYER_SUBTITLE_SELECT_KEY,
+                        title = triggerTitle,
+                        tags = selectedChoice?.tags
+                            ?.map { context.getString(playerTagLabelRes(it)) }
+                            .orEmpty(),
+                        desc = null,
+                        rightValue = null,
+                        selected = false,
+                        danger = false,
+                        enabled = panelOpen,
+                        focusKey = focusKey,
+                        focusRequesters = focusRequesters,
+                        onClick = { onActivate(PLAYER_SUBTITLE_SELECT_KEY) },
+                        trailingIcon = PhosphorBoldIcons.CaretDown,
+                        forceActive = selectState?.openKey == PLAYER_SUBTITLE_SELECT_KEY,
+                        onPositioned = reportTriggerAnchor,
+                    )
+                    PanelOptionRow(
+                        metrics = metrics,
+                        key = "subtitle:off",
+                        title = context.getString(R.string.player_subtitle_off),
+                        tags = emptyList(),
+                        desc = null,
+                        rightValue = null,
+                        selected = uiState.selectedSubtitleTrack == null,
+                        danger = false,
+                        enabled = panelOpen,
+                        focusKey = focusKey,
+                        focusRequesters = focusRequesters,
+                        onClick = { onActivate("subtitle:off") },
+                    )
                     subtitleAdjustmentKeys(uiState).forEach { key ->
                         val (labelRes, rightValue) = when (key) {
                             "sub:delay:minus" -> R.string.player_sub_delay_minus to
@@ -1116,23 +1190,29 @@ private fun PlayerSidePanelContent(
                     }
                 }
                 PlayerMenu.AUDIO -> {
-                    buildAudioChoices(uiState).forEach { choice ->
-                        val label = choice.track?.let { playerTrackDisplayName(context, it) }.orEmpty()
-                        PanelOptionRow(
-                            metrics = metrics,
-                            key = choice.key,
-                            title = label,
-                            tags = choice.tags.map { context.getString(playerTagLabelRes(it)) },
-                            desc = null,
-                            rightValue = null,
-                            selected = choice.selected,
-                            danger = false,
-                            enabled = panelOpen,
-                            focusKey = focusKey,
-                            focusRequesters = focusRequesters,
-                            onClick = { onActivate(choice.key) },
-                        )
-                    }
+                    val options = audioSelectOptions(uiState)
+                    val selectedChoice = options.firstOrNull { it.selected }
+                    val triggerTitle = selectedChoice?.track?.let { playerTrackDisplayName(context, it) }
+                        ?: context.getString(R.string.player_audio_select_placeholder)
+                    PanelOptionRow(
+                        metrics = metrics,
+                        key = PLAYER_AUDIO_SELECT_KEY,
+                        title = triggerTitle,
+                        tags = selectedChoice?.tags
+                            ?.map { context.getString(playerTagLabelRes(it)) }
+                            .orEmpty(),
+                        desc = null,
+                        rightValue = null,
+                        selected = false,
+                        danger = false,
+                        enabled = panelOpen,
+                        focusKey = focusKey,
+                        focusRequesters = focusRequesters,
+                        onClick = { onActivate(PLAYER_AUDIO_SELECT_KEY) },
+                        trailingIcon = PhosphorBoldIcons.CaretDown,
+                        forceActive = selectState?.openKey == PLAYER_AUDIO_SELECT_KEY,
+                        onPositioned = reportTriggerAnchor,
+                    )
                     audioAdjustmentKeys(uiState).forEach { key ->
                         val volumeRight = if (uiState.muted) {
                             context.getString(R.string.player_value_muted)
@@ -1441,14 +1521,20 @@ private fun PanelOptionRow(
     focusRequesters: MutableMap<String, FocusRequester>,
     onClick: () -> Unit,
     disabled: Boolean = false,
+    trailingIcon: ImageVector? = null,
+    forceActive: Boolean = false,
+    onPositioned: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val interaction = remember(key) { MutableInteractionSource() }
     val focusedRaw by interaction.collectIsFocusedAsState()
-    val focused = focusedRaw && enabled
+    val focused = if (forceActive) true else focusedRaw && enabled
+    val interactive = enabled && !forceActive
     val motion = LocalTvMotionEnabled.current
     val requester = remember(key) { FocusRequester() }
-    DisposableEffect(key, requester) {
-        focusRequesters[key] = requester
+    DisposableEffect(key, requester, forceActive) {
+        if (!forceActive) {
+            focusRequesters[key] = requester
+        }
         onDispose {
             if (focusRequesters[key] === requester) focusRequesters.remove(key)
         }
@@ -1470,6 +1556,7 @@ private fun PanelOptionRow(
         if (disabled) Color(0x4D101014) else PlayerProtoColors.FocusDesc,
         focused,
     )
+    val trailingTint = playerAnimatedColor(PlayerProtoColors.Text2, PlayerProtoColors.FocusText, focused)
     val tagBg = playerAnimatedColor(PlayerProtoColors.TagBg, PlayerProtoColors.FocusTagBg, focused)
     val tagText = playerAnimatedColor(
         if (disabled) Color(0x52FFFFFF) else PlayerProtoColors.TagText,
@@ -1478,7 +1565,7 @@ private fun PanelOptionRow(
     )
     val checkColor = playerAnimatedColor(PlayerProtoColors.Green, PlayerProtoColors.GreenFocus, focused)
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
+        targetValue = if (focused && !forceActive) 1.015f else 1f,
         animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
         label = "panelOptScale",
     )
@@ -1501,6 +1588,13 @@ private fun PanelOptionRow(
                 scaleX = scale
                 scaleY = scale
             }
+            .then(
+                if (onPositioned != null) {
+                    Modifier.onGloballyPositioned(onPositioned)
+                } else {
+                    Modifier
+                },
+            )
             .shadow(
                 elevation = elevation,
                 shape = RoundedCornerShape(metrics.d(24f)),
@@ -1513,7 +1607,7 @@ private fun PanelOptionRow(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                enabled = enabled,
+                enabled = interactive,
                 role = Role.Button,
                 onClick = if (disabled) ({}) else onClick,
             )
@@ -1574,15 +1668,279 @@ private fun PanelOptionRow(
                     modifier = Modifier.wrapContentWidth(align = Alignment.End),
                 )
             }
-            Icon(
-                imageVector = PhosphorBoldIcons.Check,
-                contentDescription = null,
-                tint = checkColor,
-                modifier = Modifier
-                    .size(metrics.d(30f))
-                    .alpha(if (selected) 1f else 0f),
-            )
+            if (trailingIcon != null) {
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = trailingTint,
+                    modifier = Modifier.size(metrics.d(28f)),
+                )
+            } else {
+                Icon(
+                    imageVector = PhosphorBoldIcons.Check,
+                    contentDescription = null,
+                    tint = checkColor,
+                    modifier = Modifier
+                        .size(metrics.d(30f))
+                        .alpha(if (selected) 1f else 0f),
+                )
+            }
         }
+    }
+}
+
+/** State handed to the side panel for the currently open track dropdown. */
+internal data class PlayerSelectUiState(
+    /** Trigger panel key that opened the dropdown ("subtitle:select" / "audio:select"). */
+    val openKey: String,
+    val options: List<PlayerTrackChoice>,
+    val focusIndex: Int,
+    val focusRequesters: MutableMap<String, FocusRequester>,
+    val onOptionActivate: (PlayerTrackChoice) -> Unit,
+)
+
+/**
+ * Anchored track dropdown rendered above the side panel (emby-dialog.html). The sheet is as wide
+ * as the trigger row, opens 12px below it (or flips above when the space below is too small),
+ * clips at 560px and scrolls to keep the focused option visible with 24px padding.
+ */
+@Composable
+private fun PlayerSelectDropdown(
+    metrics: PlayerMetrics,
+    anchor: SelectAnchor,
+    canvasHeight: Float,
+    openKey: String,
+    options: List<PlayerTrackChoice>,
+    focusIndex: Int,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onOptionActivate: (PlayerTrackChoice) -> Unit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val safeIndex = if (options.isEmpty()) 0 else focusIndex.coerceIn(0, options.lastIndex)
+    val contentHeight = selectDropdownContentHeight(options)
+    val geometry = computeSelectDropdownGeometry(
+        anchor = anchor,
+        contentHeight = contentHeight,
+        canvasHeight = canvasHeight,
+    )
+    var shift by remember(openKey) { mutableStateOf(0f) }
+    val scroll = if (options.isEmpty()) {
+        SelectScrollState(0f, 0f, fadeTop = false, fadeBottom = false)
+    } else {
+        computeSelectScroll(
+            focusTop = selectOptionTop(options, safeIndex),
+            focusHeight = selectOptionHeightAt(options, safeIndex),
+            currentShift = shift,
+            viewportHeight = geometry.viewportHeight,
+            contentHeight = contentHeight,
+        )
+    }
+    LaunchedEffect(scroll.shift, geometry.viewportHeight, contentHeight) {
+        if (shift != scroll.shift) shift = scroll.shift
+    }
+    val shiftPx = with(density) { metrics.d(scroll.shift).toPx() }
+    val shape = RoundedCornerShape(metrics.d(24f))
+    Box(
+        modifier = Modifier
+            .offset(x = metrics.d(geometry.left), y = metrics.d(geometry.top))
+            .width(metrics.d(geometry.width))
+            .height(metrics.d(geometry.height))
+            .shadow(
+                elevation = metrics.d(36f),
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(PlayerProtoColors.SelectBg, shape)
+            .border(1.dp, PlayerProtoColors.SelectBorder, shape)
+            .clip(shape),
+    ) {
+        if (options.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                PanelMessage(metrics, context.getString(R.string.player_track_select_empty))
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = metrics.d(PlayerSelectLayout.VIEW_PAD_H),
+                        vertical = metrics.d(PlayerSelectLayout.VIEW_PAD_V),
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { translationY = -shiftPx },
+                    ) {
+                        options.forEachIndexed { index, choice ->
+                            val label = choice.track?.let { playerTrackDisplayName(context, it) }
+                                .orEmpty()
+                            SelectOptionRow(
+                                metrics = metrics,
+                                key = choice.key,
+                                title = label,
+                                tags = choice.tags.map { context.getString(playerTagLabelRes(it)) },
+                                selected = choice.selected,
+                                highlighted = index == safeIndex,
+                                enabled = true,
+                                focusRequesters = focusRequesters,
+                                onClick = { onOptionActivate(choice) },
+                            )
+                        }
+                    }
+                }
+                if (scroll.fadeTop) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(metrics.d(PlayerSelectLayout.FADE_HEIGHT))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(PlayerProtoColors.SelectBg, Color.Transparent),
+                                ),
+                            ),
+                    )
+                }
+                if (scroll.fadeBottom) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(metrics.d(PlayerSelectLayout.FADE_HEIGHT))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, PlayerProtoColors.SelectBg),
+                                ),
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectOptionRow(
+    metrics: PlayerMetrics,
+    key: String,
+    title: String,
+    tags: List<String>,
+    selected: Boolean,
+    highlighted: Boolean,
+    enabled: Boolean,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    onClick: () -> Unit,
+) {
+    val interaction = remember(key) { MutableInteractionSource() }
+    val focusedRaw by interaction.collectIsFocusedAsState()
+    val focused = enabled && (focusedRaw || highlighted)
+    val motion = LocalTvMotionEnabled.current
+    val requester = remember(key) { FocusRequester() }
+    DisposableEffect(key, requester) {
+        focusRequesters[key] = requester
+        onDispose {
+            if (focusRequesters[key] === requester) focusRequesters.remove(key)
+        }
+    }
+    // Selected rows sit on a subtle 8% white plate; only the focused row turns into the white card.
+    val bg = playerAnimatedColor(
+        if (selected) PlayerProtoColors.SelectSelectedBg else Color.Transparent,
+        PlayerProtoColors.FocusBg,
+        focused,
+    )
+    val textColor = playerAnimatedColor(Color(0xE0FFFFFF), PlayerProtoColors.FocusText, focused)
+    val tagBg = playerAnimatedColor(PlayerProtoColors.TagBg, PlayerProtoColors.FocusTagBg, focused)
+    val tagText = playerAnimatedColor(PlayerProtoColors.TagText, PlayerProtoColors.FocusTagText, focused)
+    val checkColor = playerAnimatedColor(PlayerProtoColors.Green, PlayerProtoColors.GreenFocus, focused)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.015f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        label = "selectOptScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(28f) else 0.dp,
+        // Same rule as PanelOptionRow: unfocused elevation snaps to 0 so the fading plate never
+        // reveals the shadow fill.
+        animationSpec = if (focused && motion) {
+            tween(240, easing = PlayerProtoEase)
+        } else {
+            snap()
+        },
+        label = "selectOptElev",
+    )
+    val shape = RoundedCornerShape(metrics.d(20f))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(metrics.d(selectOptionHeight(tags.isNotEmpty())))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .background(bg, shape)
+            .focusRequester(requester)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = metrics.d(28f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(16f)),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+        ) {
+            Text(
+                text = title,
+                color = textColor,
+                fontSize = metrics.s(32f),
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            tags.forEach { tag ->
+                Text(
+                    text = tag,
+                    color = tagText,
+                    fontSize = metrics.s(19f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(tagBg, RoundedCornerShape(metrics.d(8f)))
+                        .padding(horizontal = metrics.d(12f), vertical = metrics.d(4f)),
+                )
+            }
+        }
+        Icon(
+            imageVector = PhosphorBoldIcons.Check,
+            contentDescription = null,
+            tint = checkColor,
+            modifier = Modifier
+                .size(metrics.d(30f))
+                .alpha(if (selected) 1f else 0f),
+        )
     }
 }
 

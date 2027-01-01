@@ -140,15 +140,226 @@ fun buildSubtitleTrackChoices(
     )
 }
 
-fun buildAudioChoices(uiState: PlayerUiState): List<PlayerTrackChoice> =
-    uiState.audioTracks.map { track ->
+fun buildAudioChoices(uiState: PlayerUiState): List<PlayerTrackChoice> {
+    val tracks = uiState.audioTracks
+    val selected = uiState.selectedAudioTrack
+    val selectedIndex = when {
+        selected == null -> -1
+        else -> {
+            val exact = tracks.indexOfFirst { track ->
+                track.engineId == selected.engineId && track.embyIndex == selected.embyIndex
+            }
+            if (exact >= 0) exact else tracks.indexOfFirst { it.embyIndex == selected.embyIndex }
+        }
+    }
+    return tracks.mapIndexed { index, track ->
         PlayerTrackChoice(
             key = "audio:${track.engineId}:${track.embyIndex}",
             track = track,
-            selected = uiState.selectedAudioTrack?.embyIndex == track.embyIndex,
+            selected = index == selectedIndex,
             tags = trackTags(track),
         )
     }
+}
+
+// ── Track select trigger + anchored dropdown (emby-dialog.html) ─────────────
+
+const val PLAYER_SUBTITLE_SELECT_KEY: String = "subtitle:select"
+const val PLAYER_AUDIO_SELECT_KEY: String = "audio:select"
+
+/** Currently selected track shown on the trigger row (null = off / unknown). */
+fun subtitleSelectValue(uiState: PlayerUiState): PlayerTrack? = uiState.selectedSubtitleTrack
+
+fun audioSelectValue(uiState: PlayerUiState): PlayerTrack? = uiState.selectedAudioTrack
+
+/** Dropdown options for subtitles: real tracks only (the "off" row stays in the panel). */
+fun subtitleSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
+    buildSubtitleTrackChoices(uiState.subtitleTracks, uiState.selectedSubtitleTrack)
+        .filter { it.track != null }
+
+fun audioSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
+    buildAudioChoices(uiState)
+
+/** Focused option when opening: the selected option if present, otherwise the first one. */
+fun initialSelectOptionIndex(options: List<PlayerTrackChoice>, selectedKey: String?): Int {
+    if (options.isEmpty()) return 0
+    if (selectedKey != null) {
+        val byKey = options.indexOfFirst { it.key == selectedKey }
+        if (byKey >= 0) return byKey
+    }
+    val bySelected = options.indexOfFirst { it.selected }
+    return if (bySelected >= 0) bySelected else 0
+}
+
+/** Clamped dropdown option navigation (no wrap; same semantics as the side panel list). */
+fun moveSelectIndex(currentIndex: Int, delta: Int, count: Int): Int =
+    movePanelFocusIndex(currentIndex, delta, count)
+
+/** UP/DOWN move; LEFT/RIGHT are not handled by the single-column dropdown. */
+fun moveSelectIndexByDirection(
+    currentIndex: Int,
+    direction: PlayerDirection,
+    count: Int,
+): Int {
+    if (count <= 0) return 0
+    val safe = currentIndex.coerceIn(0, count - 1)
+    return when (direction) {
+        PlayerDirection.UP -> moveSelectIndex(safe, -1, count)
+        PlayerDirection.DOWN -> moveSelectIndex(safe, 1, count)
+        PlayerDirection.LEFT, PlayerDirection.RIGHT -> safe
+    }
+}
+
+object PlayerSelectLayout {
+    const val CANVAS_WIDTH: Float = 1920f
+    const val CANVAS_HEIGHT: Float = 1080f
+    const val GAP: Float = 12f
+    const val SAFE: Float = 56f
+    const val MAX_HEIGHT: Float = 560f
+    const val VIEW_PAD_V: Float = 12f
+    const val VIEW_PAD_H: Float = 14f
+    const val OPTION_HEIGHT: Float = 88f
+    const val OPTION_HEIGHT_WITH_TAG: Float = 112f
+    const val FOCUS_PAD: Float = 24f
+    const val FADE_HEIGHT: Float = 22f
+    const val TRIGGER_HEIGHT: Float = 96f
+    /** Content height used for the empty-state message ("no selectable tracks"). */
+    const val EMPTY_CONTENT_HEIGHT: Float = 96f
+}
+
+/** Trigger row rectangle in 1920x1080 design px (relative to the player stage). */
+data class SelectAnchor(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+)
+
+data class SelectDropdownGeometry(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val opensUp: Boolean,
+    /** Scrollable inner height (sheet height minus top/bottom view padding). */
+    val viewportHeight: Float,
+)
+
+fun selectOptionHeight(hasDescription: Boolean): Float =
+    if (hasDescription) {
+        PlayerSelectLayout.OPTION_HEIGHT_WITH_TAG
+    } else {
+        PlayerSelectLayout.OPTION_HEIGHT
+    }
+
+fun selectOptionHeight(choice: PlayerTrackChoice): Float = selectOptionHeight(choice.tags.isNotEmpty())
+
+fun selectContentHeight(options: List<PlayerTrackChoice>): Float =
+    options.fold(0f) { total, choice -> total + selectOptionHeight(choice) }
+
+/** Top offset (within the option track) of the option at [index]. */
+fun selectOptionTop(options: List<PlayerTrackChoice>, index: Int): Float {
+    if (index <= 0) return 0f
+    var top = 0f
+    options.forEachIndexed { i, choice ->
+        if (i < index) top += selectOptionHeight(choice)
+    }
+    return top
+}
+
+fun selectOptionHeightAt(options: List<PlayerTrackChoice>, index: Int): Float =
+    options.getOrNull(index)?.let { selectOptionHeight(it) } ?: 0f
+
+/** Content height fed to the dropdown geometry/layout (empty options keep a readable box). */
+fun selectDropdownContentHeight(options: List<PlayerTrackChoice>): Float =
+    if (options.isEmpty()) {
+        PlayerSelectLayout.EMPTY_CONTENT_HEIGHT
+    } else {
+        selectContentHeight(options)
+    }
+
+/**
+ * Anchored dropdown placement: opens 12px below the trigger row, aligned left and as wide as
+ * the row; flips above when the space below (to the 56px bottom safe area) is not enough;
+ * when neither side fits, uses the larger side and scrolls internally (max 560px tall).
+ */
+fun computeSelectDropdownGeometry(
+    anchor: SelectAnchor,
+    contentHeight: Float,
+    canvasHeight: Float = PlayerSelectLayout.CANVAS_HEIGHT,
+    safe: Float = PlayerSelectLayout.SAFE,
+    gap: Float = PlayerSelectLayout.GAP,
+    maxHeight: Float = PlayerSelectLayout.MAX_HEIGHT,
+    padV: Float = PlayerSelectLayout.VIEW_PAD_V,
+): SelectDropdownGeometry {
+    val desired = (contentHeight + padV * 2f).coerceIn(0f, maxHeight)
+    val down = (canvasHeight - safe - (anchor.top + anchor.height + gap)).coerceAtLeast(0f)
+    val up = (anchor.top - gap - safe).coerceAtLeast(0f)
+    val opensUp: Boolean
+    val height: Float
+    if (desired > down) {
+        if (desired <= up || up > down) {
+            opensUp = true
+            height = minOf(desired, up)
+        } else {
+            opensUp = false
+            height = minOf(desired, down)
+        }
+    } else {
+        opensUp = false
+        height = desired
+    }
+    val top = if (opensUp) {
+        anchor.top - gap - height
+    } else {
+        anchor.top + anchor.height + gap
+    }
+    return SelectDropdownGeometry(
+        left = anchor.left,
+        top = top,
+        width = anchor.width,
+        height = height,
+        opensUp = opensUp,
+        viewportHeight = (height - padV * 2f).coerceAtLeast(0f),
+    )
+}
+
+data class SelectScrollState(
+    val shift: Float,
+    val maxShift: Float,
+    val fadeTop: Boolean,
+    val fadeBottom: Boolean,
+)
+
+/**
+ * Keeps the focused option fully visible with 24px breathing room top and bottom; stops at the
+ * first/last option. Fades only the edge that still hides content (never the reached edge).
+ */
+fun computeSelectScroll(
+    focusTop: Float,
+    focusHeight: Float,
+    currentShift: Float,
+    viewportHeight: Float,
+    contentHeight: Float,
+    focusPad: Float = PlayerSelectLayout.FOCUS_PAD,
+): SelectScrollState {
+    if (viewportHeight <= 0f || contentHeight <= 0f) {
+        return SelectScrollState(0f, 0f, fadeTop = false, fadeBottom = false)
+    }
+    val maxShift = (contentHeight - viewportHeight).coerceAtLeast(0f)
+    var shift = currentShift.coerceIn(0f, maxShift)
+    if (focusTop - focusPad < shift) shift = focusTop - focusPad
+    if (focusTop + focusHeight + focusPad > shift + viewportHeight) {
+        shift = focusTop + focusHeight + focusPad - viewportHeight
+    }
+    shift = shift.coerceIn(0f, maxShift)
+    return SelectScrollState(
+        shift = shift,
+        maxShift = maxShift,
+        fadeTop = shift > 0f,
+        fadeBottom = shift < maxShift,
+    )
+}
 
 data class PlayerAvChoice(
     val key: String,
@@ -520,9 +731,9 @@ fun computeSeekDeltaSeconds(baseMs: Long, targetMs: Long): Int? {
 fun playerPanelKeys(menu: com.neko.tv.core.player.PlayerMenu, uiState: PlayerUiState): List<String> =
     when (menu) {
         com.neko.tv.core.player.PlayerMenu.SUBTITLES ->
-            buildSubtitleChoices(uiState).map { it.key } + subtitleAdjustmentKeys(uiState)
+            listOf(PLAYER_SUBTITLE_SELECT_KEY, "subtitle:off") + subtitleAdjustmentKeys(uiState)
         com.neko.tv.core.player.PlayerMenu.AUDIO ->
-            buildAudioChoices(uiState).map { it.key } + audioAdjustmentKeys(uiState)
+            listOf(PLAYER_AUDIO_SELECT_KEY) + audioAdjustmentKeys(uiState)
         com.neko.tv.core.player.PlayerMenu.AV -> buildAvChoices(uiState).map { it.key } + avAdjustmentKeys()
         com.neko.tv.core.player.PlayerMenu.MORE -> buildMoreChoices(uiState).map { it.key }
         com.neko.tv.core.player.PlayerMenu.EPISODES -> uiState.episodes.map { "episode:${it.id}" }
@@ -537,10 +748,8 @@ fun playerPanelKeys(menu: com.neko.tv.core.player.PlayerMenu, uiState: PlayerUiS
 /** Initial focused row key for a panel: current item, else first item. */
 fun initialPlayerPanelKey(menu: com.neko.tv.core.player.PlayerMenu, uiState: PlayerUiState): String? =
     when (menu) {
-        com.neko.tv.core.player.PlayerMenu.SUBTITLES ->
-            buildSubtitleChoices(uiState).firstOrNull { it.selected }?.key
-        com.neko.tv.core.player.PlayerMenu.AUDIO ->
-            buildAudioChoices(uiState).firstOrNull { it.selected }?.key
+        com.neko.tv.core.player.PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
+        com.neko.tv.core.player.PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
         com.neko.tv.core.player.PlayerMenu.AV ->
             buildAvChoices(uiState).firstOrNull { it.selected }?.key
         com.neko.tv.core.player.PlayerMenu.MORE ->

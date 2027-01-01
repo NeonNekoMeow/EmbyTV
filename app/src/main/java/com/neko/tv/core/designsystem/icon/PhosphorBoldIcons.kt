@@ -109,6 +109,11 @@ object PhosphorBoldIcons {
         stroke("M160,48,80,128l80,80", width = 28f)
     }.build()
 
+    /** Caret-down chevron (track select trigger row in the player side panel). */
+    val CaretDown: ImageVector = builder("PhosphorBoldCaretDown").apply {
+        fill("M216.49,104.49l-82,80a12,12,0,0,1-17,0l-82-80a12,12,0,1,1,17-17L128,159l76.49-71.51a12,12,0,1,1,17,17Z")
+    }.build()
+
     /** Information glyph (playback info button). */
     val Info: ImageVector = builder("PhosphorBoldInfo").apply {
         stroke("M128,128m-96,0a96,96 0 1,0 192,0a96,96 0 1,0 -192,0", width = 24f)

@@ -366,7 +366,7 @@ class PlayerPrototypeModelsTest {
         )
         assertEquals(
             listOf(
-                "subtitle:3:2",
+                PLAYER_SUBTITLE_SELECT_KEY,
                 "subtitle:off",
                 "sub:delay:minus",
                 "sub:delay:plus",
@@ -378,11 +378,12 @@ class PlayerPrototypeModelsTest {
             ),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state),
         )
-        assertEquals("subtitle:3:2", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state))
+        assertEquals(PLAYER_SUBTITLE_SELECT_KEY, initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state))
         assertEquals(
-            listOf("audio:1:0", "audio:volume:down", "audio:volume:up", "audio:mute"),
+            listOf(PLAYER_AUDIO_SELECT_KEY, "audio:volume:down", "audio:volume:up", "audio:mute"),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, state),
         )
+        assertEquals(PLAYER_AUDIO_SELECT_KEY, initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AUDIO, state))
         assertEquals("speed:0.75", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AV, state))
         assertEquals(
             listOf("av:zoom:minus", "av:zoom:plus"),
@@ -492,5 +493,233 @@ class PlayerPrototypeModelsTest {
         )
         assertEquals("S2 E7 · 雾中渡口", currentEpisodeRightLabel(state))
         assertEquals("单集标题", currentEpisodeRightLabel(PlayerUiState(title = "单集标题")))
+    }
+
+    @Test
+    fun subtitleAndAudioSelectOptions_feedTheDropdownOnly() {
+        val s1 = PlayerTrack(1, 3, "简体中文", "zh", isExternal = true)
+        val s2 = PlayerTrack(2, 3, "English", "eng", isForced = true)
+        val a1 = PlayerTrack(0, 1, "普通话", "zh")
+        val a2 = PlayerTrack(1, 1, "English", "eng")
+        val state = PlayerUiState(
+            subtitleTracks = listOf(s1, s2),
+            selectedSubtitleTrack = s2,
+            audioTracks = listOf(a1, a2),
+            selectedAudioTrack = a2,
+        )
+
+        val subtitleOptions = subtitleSelectOptions(state)
+        assertEquals(listOf("subtitle:3:1", "subtitle:3:2"), subtitleOptions.map { it.key })
+        assertFalse(subtitleOptions.any { it.track == null })
+        assertTrue(subtitleOptions[1].selected)
+        assertEquals(listOf(PlayerTrackTag.EXTERNAL), subtitleOptions[0].tags)
+        assertEquals(listOf(PlayerTrackTag.FORCED), subtitleOptions[1].tags)
+        // The panel list keeps the trailing "off" row for the non-dropdown panel row.
+        assertEquals(3, buildSubtitleChoices(state).size)
+        assertEquals("subtitle:off", buildSubtitleChoices(state).last().key)
+        assertEquals(s2, subtitleSelectValue(state))
+        assertNull(subtitleSelectValue(state.copy(selectedSubtitleTrack = null)))
+
+        val audioOptions = audioSelectOptions(state)
+        assertEquals(buildAudioChoices(state), audioOptions)
+        assertEquals(a2, audioSelectValue(state))
+    }
+
+    @Test
+    fun audioChoices_matchExactEngineAndEmbyIndex() {
+        val a1 = PlayerTrack(1, 0, "普通话", "zh")
+        val a2 = PlayerTrack(1, 1, "English", "eng")
+        val state = PlayerUiState(
+            audioTracks = listOf(a1, a2),
+            selectedAudioTrack = PlayerTrack(1, 1, "English", "eng"),
+        )
+        val choices = buildAudioChoices(state)
+        assertEquals(listOf("audio:0:1", "audio:1:1"), choices.map { it.key })
+        assertFalse(choices[0].selected)
+        assertTrue(choices[1].selected)
+    }
+
+    @Test
+    fun initialSelectOptionIndex_prefersSelectedKeyThenSelectedThenFirst() {
+        val track = PlayerTrack(2, 3, "English", "eng")
+        val options = subtitleSelectOptions(
+            PlayerUiState(subtitleTracks = listOf(track), selectedSubtitleTrack = track),
+        )
+        assertEquals(0, initialSelectOptionIndex(options, "subtitle:3:2"))
+        assertEquals(0, initialSelectOptionIndex(options, "missing"))
+        assertEquals(0, initialSelectOptionIndex(emptyList(), "subtitle:3:2"))
+        val second = PlayerTrack(4, 3, "日本語", "jpn")
+        val multi = subtitleSelectOptions(
+            PlayerUiState(subtitleTracks = listOf(track, second), selectedSubtitleTrack = second),
+        )
+        assertEquals(1, initialSelectOptionIndex(multi, null))
+        assertEquals(1, initialSelectOptionIndex(multi, "subtitle:3:4"))
+        assertEquals(0, initialSelectOptionIndex(multi, "subtitle:3:2"))
+        assertEquals(1, initialSelectOptionIndex(multi, "missing"))
+    }
+
+    @Test
+    fun moveSelectIndexByDirection_clampsAndIgnoresHorizontal() {
+        assertEquals(0, moveSelectIndexByDirection(0, PlayerDirection.UP, 3))
+        assertEquals(2, moveSelectIndexByDirection(2, PlayerDirection.DOWN, 3))
+        assertEquals(2, moveSelectIndexByDirection(1, PlayerDirection.DOWN, 3))
+        assertEquals(0, moveSelectIndexByDirection(1, PlayerDirection.UP, 3))
+        assertEquals(1, moveSelectIndexByDirection(1, PlayerDirection.LEFT, 3))
+        assertEquals(1, moveSelectIndexByDirection(1, PlayerDirection.RIGHT, 3))
+        assertEquals(0, moveSelectIndexByDirection(2, PlayerDirection.DOWN, 0))
+        assertEquals(1, moveSelectIndexByDirection(9, PlayerDirection.UP, 3))
+    }
+
+    @Test
+    fun selectOptionMetrics_followTagHeight() {
+        assertEquals(88f, selectOptionHeight(hasDescription = false), 0.0001f)
+        assertEquals(112f, selectOptionHeight(hasDescription = true), 0.0001f)
+        val plain = PlayerTrackChoice("subtitle:0:1", PlayerTrack(1, 0, "A"), selected = true, tags = emptyList())
+        val tagged = PlayerTrackChoice("subtitle:0:2", PlayerTrack(2, 0, "B"), selected = false, tags = listOf(PlayerTrackTag.EXTERNAL))
+        assertEquals(88f, selectOptionHeight(plain), 0.0001f)
+        assertEquals(112f, selectOptionHeight(tagged), 0.0001f)
+        val options = listOf(plain, tagged, tagged)
+        assertEquals(312f, selectContentHeight(options), 0.0001f)
+        assertEquals(0f, selectOptionTop(options, 0), 0.0001f)
+        assertEquals(88f, selectOptionTop(options, 1), 0.0001f)
+        assertEquals(200f, selectOptionTop(options, 2), 0.0001f)
+        assertEquals(0f, selectOptionTop(options, -1), 0.0001f)
+        assertEquals(112f, selectOptionHeightAt(options, 1), 0.0001f)
+        assertEquals(0f, selectOptionHeightAt(options, 3), 0.0001f)
+        assertEquals(PlayerSelectLayout.EMPTY_CONTENT_HEIGHT, selectDropdownContentHeight(emptyList()), 0.0001f)
+        assertEquals(312f, selectDropdownContentHeight(options), 0.0001f)
+    }
+
+    @Test
+    fun dropdownGeometry_opensBelowAlignedToTriggerAndHonoursMaxHeight() {
+        val anchor = SelectAnchor(left = 1180f, top = 200f, width = 680f, height = 96f)
+        val fits = computeSelectDropdownGeometry(anchor, contentHeight = 312f)
+        assertFalse(fits.opensUp)
+        assertEquals(1180f, fits.left, 0.0001f)
+        assertEquals(308f, fits.top, 0.0001f)
+        assertEquals(680f, fits.width, 0.0001f)
+        assertEquals(336f, fits.height, 0.0001f)
+        assertEquals(312f, fits.viewportHeight, 0.0001f)
+
+        val tall = computeSelectDropdownGeometry(anchor, contentHeight = 800f)
+        assertFalse(tall.opensUp)
+        assertEquals(PlayerSelectLayout.MAX_HEIGHT, tall.height, 0.0001f)
+        assertEquals(PlayerSelectLayout.MAX_HEIGHT - 24f, tall.viewportHeight, 0.0001f)
+        assertEquals(308f, tall.top, 0.0001f)
+
+        val tiny = computeSelectDropdownGeometry(anchor, contentHeight = 0f)
+        assertEquals(PlayerSelectLayout.EMPTY_CONTENT_HEIGHT, selectDropdownContentHeight(emptyList()), 0.0001f)
+        assertEquals(24f, tiny.height, 0.0001f)
+        assertEquals(0f, tiny.viewportHeight, 0.0001f)
+    }
+
+    @Test
+    fun dropdownGeometry_flipsAboveAndFallsBackToTheLargerSide() {
+        val low = SelectAnchor(left = 1180f, top = 700f, width = 680f, height = 96f)
+        val flipped = computeSelectDropdownGeometry(low, contentHeight = 312f)
+        assertTrue(flipped.opensUp)
+        assertEquals(352f, flipped.top, 0.0001f)
+        assertEquals(336f, flipped.height, 0.0001f)
+        assertEquals(312f, flipped.viewportHeight, 0.0001f)
+
+        val hugeUp = computeSelectDropdownGeometry(low, contentHeight = 800f)
+        assertTrue(hugeUp.opensUp)
+        assertEquals(PlayerSelectLayout.MAX_HEIGHT, hugeUp.height, 0.0001f)
+        assertEquals(700f - 12f - 560f, hugeUp.top, 0.0001f)
+
+        // Neither side fits: pick the larger side (below: 556, above: 292) and scroll inside.
+        val middle = SelectAnchor(left = 1180f, top = 360f, width = 680f, height = 96f)
+        val downSide = computeSelectDropdownGeometry(middle, contentHeight = 800f)
+        assertFalse(downSide.opensUp)
+        assertEquals(556f, downSide.height, 0.0001f)
+        assertEquals(556f - 24f, downSide.viewportHeight, 0.0001f)
+        assertEquals(468f, downSide.top, 0.0001f)
+
+        // Neither side fits: pick the larger side (above: 532, below: 316) and scroll inside.
+        val upper = SelectAnchor(left = 1180f, top = 600f, width = 680f, height = 96f)
+        val upSide = computeSelectDropdownGeometry(upper, contentHeight = 800f)
+        assertTrue(upSide.opensUp)
+        assertEquals(532f, upSide.height, 0.0001f)
+        assertEquals(532f - 24f, upSide.viewportHeight, 0.0001f)
+        assertEquals(56f, upSide.top, 0.0001f)
+    }
+
+    @Test
+    fun selectScroll_keepsFocusVisibleWithPaddingAndFadesOnlyHiddenEdges() {
+        val top = computeSelectScroll(
+            focusTop = 0f,
+            focusHeight = 88f,
+            currentShift = 0f,
+            viewportHeight = 400f,
+            contentHeight = 1000f,
+        )
+        assertEquals(0f, top.shift, 0.0001f)
+        assertEquals(600f, top.maxShift, 0.0001f)
+        assertFalse(top.fadeTop)
+        assertTrue(top.fadeBottom)
+
+        val middle = computeSelectScroll(
+            focusTop = 400f,
+            focusHeight = 112f,
+            currentShift = 0f,
+            viewportHeight = 400f,
+            contentHeight = 1000f,
+        )
+        // 400 + 112 + 24 - 400 = 136
+        assertEquals(136f, middle.shift, 0.0001f)
+        assertTrue(middle.fadeTop)
+        assertTrue(middle.fadeBottom)
+
+        val second = computeSelectScroll(
+            focusTop = 500f,
+            focusHeight = 88f,
+            currentShift = 136f,
+            viewportHeight = 400f,
+            contentHeight = 1000f,
+        )
+        assertEquals(212f, second.shift, 0.0001f)
+
+        val movedUp = computeSelectScroll(
+            focusTop = 100f,
+            focusHeight = 88f,
+            currentShift = 212f,
+            viewportHeight = 400f,
+            contentHeight = 1000f,
+        )
+        assertEquals(76f, movedUp.shift, 0.0001f)
+
+        val bottom = computeSelectScroll(
+            focusTop = 900f,
+            focusHeight = 88f,
+            currentShift = 0f,
+            viewportHeight = 400f,
+            contentHeight = 1000f,
+        )
+        assertEquals(600f, bottom.shift, 0.0001f)
+        assertTrue(bottom.fadeTop)
+        assertFalse(bottom.fadeBottom)
+
+        val noScroll = computeSelectScroll(
+            focusTop = 80f,
+            focusHeight = 88f,
+            currentShift = 0f,
+            viewportHeight = 312f,
+            contentHeight = 312f,
+        )
+        assertEquals(0f, noScroll.shift, 0.0001f)
+        assertEquals(0f, noScroll.maxShift, 0.0001f)
+        assertFalse(noScroll.fadeTop)
+        assertFalse(noScroll.fadeBottom)
+
+        val zero = computeSelectScroll(
+            focusTop = 100f,
+            focusHeight = 88f,
+            currentShift = 40f,
+            viewportHeight = 0f,
+            contentHeight = 312f,
+        )
+        assertEquals(0f, zero.shift, 0.0001f)
+        assertFalse(zero.fadeTop)
+        assertFalse(zero.fadeBottom)
     }
 }

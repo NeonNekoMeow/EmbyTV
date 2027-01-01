@@ -21,6 +21,7 @@
 - Toast：顶部居中，`#F0F0F5` 胶囊 + `#101014` 文字，1600ms；播放/暂停、字幕/音轨/倍速/画面比例/缩放、播放版本、内核、选集切换均提示；实时滑块/开关行直接在面板右侧值刷新。
 - 缓冲圈：居中 96px/8px 白色 20% 底环 + 110° 旋转弧（1s linear），淡入 0.2s，无文字，仅 `contentDescription`；显示条件 `isBuffering || isPreparing || isReloadingStream || isTrackSwitching`。
 - 右侧面板：全屏 `rgba(0,0,0,.38)` 遮罩 + 贴右 800px 全高面板（padding 70/60/60、`rgba(26,26,31,.8)`、左侧 1px 白 10% 线、阴影），translateX 104%→0 0.38s。选项行 min-height 92px / radius 24px / 名称 32px / tag 19px / 右侧值 26px + 绿色对勾；当前项对勾常驻，danger 行 `#FF5A52`（聚焦 `#D92A22`）；焦点背景/文字/标签/对勾均使用同一 200ms `PlayerProtoEase` 动画同步过渡。
+- **轨道下拉选择（emby-dialog.html）**：仅字幕 / 音轨面板把原平铺轨道列表收进锚定下拉弹层。面板首行为触发器行（key `subtitle:select` / `audio:select`）：标题为当前选中轨道名（字幕无选中显示“关闭字幕”，音轨无选中显示“未选择音轨”），标签沿用所选轨道（强制/外挂），右侧 `PhosphorBoldIcons.CaretDown` 箭头；打开时触发器原位替换为白卡激活态副本（不缩放、不抢焦点），再次确认触发器或选完/返回后关闭并回焦触发器。字幕面板在触发器后保留“关闭字幕”普通行（`selectedSubtitleTrack == null` 选中），再排实时调节行；音轨面板触发器后直接排调节行。弹层与触发器同宽（680px）、圆角 24px、表面 `#26262B` + 1px 白 10% 描边，几何由纯函数 `computeSelectDropdownGeometry` 计算：距触发器 12px、默认向下、下方不足时向上翻转，两侧都不足取较大一侧并限高 560px；内边距 12/14。选项行固定高 88px（带标签 112px，`selectOptionHeight`）、圆角 20px、标题 32px、右侧绿色对勾常显于当前项；选中项仅白 8% 微亮底，焦点行沿用白卡 `#F5F5F7`/`#101014` + scale 1.015 与阴影快落规则；焦点上下夹紧不循环，弹层内按 `computeSelectScroll` 保持焦点项上下 24px 可见（内容 `translationY` 平移 + 视口 `clipToBounds`），上/下 22px 渐隐仅在仍有隐藏内容的一侧显示。`subtitleSelectOptions` 不含“关闭字幕”，`audioSelectOptions` 与 `buildAudioChoices` 一致；`buildAudioChoices` 按 `engineId + embyIndex` 精确匹配选中项。选择轨道不再关闭侧面板，只关闭弹层并回焦触发器 + Toast（`player_toast_subtitle` / `player_toast_audio`）。空轨道时弹层显示“暂无可选轨道”（`player_track_select_empty`，`PlayerSelectLayout.EMPTY_CONTENT_HEIGHT`）。Compose 无 backdrop-filter，弹层用不透明深色 + 阴影近似原型模糊。
 - 播放信息浮层：右上 640px 卡片（top 152px/right 88px），显隐 opacity 0.26s + translateY -12px→0 0.3s，头部“播放信息”+ 内核胶囊（Media3/mpv），键值行仅展示真实字段（新增真实分辨率/视频编码/音频编码，来源为引擎状态 `videoWidth/videoHeight/videoCodec/audioCodec`）。
 - 已移除跳过片头玻璃胶囊与 `PlayerSkipIntroButton`、`player_skip_intro` 文案；`MediaSegments`/Intro 请求彻底删除。下一集提示卡逻辑不变；错误页仍使用 `TvScreen` + `PlayerErrorState`；Media3 字幕覆盖层 `PlayerSubtitleOverlay` 保持兼容并读取实时字幕样式。
 
@@ -29,8 +30,8 @@
 - `PlayerPrototypeModels.kt` 提供纯函数 `movePlayerFocus` / `movePanelFocusIndex` / `initialPanelFocusIndex`：三区域 `TOP`（返回、信息）、`BAR`（进度条）、`CONTROLS`（5 个圆形按钮）。
 - HUD 显示后/唤醒后初始焦点 `BAR`；`UP`：CONTROLS→BAR、BAR→TOP(0)、TOP 夹紧；`DOWN`：TOP→BAR、BAR→CONTROLS(0)、CONTROLS 夹紧；`LEFT/RIGHT`：TOP/CONTROLS 夹紧移动，BAR 仅 KeyDown 触发 seek 预览（沿用 500ms 防抖，零 PlaybackInfo）。
 - `OK/Enter`：TOP 返回=退出、信息=切换浮层；BAR=播放/暂停；CONTROLS=对应按钮。
-- `BACK` 优先级：错误页退出 → 播放信息浮层关闭 → 面板关闭并恢复焦点到触发按钮 → 下一集提示取消 → 焦点回 BAR → 隐藏 HUD → 退出播放。`PlayerActivity.onKeyDown` 在 HUD 隐藏时对方向键/OK 只唤醒并消费按键（不穿透 seek/播放），BACK 直接交给 BackHandler。
-- 面板打开时 HUD 的 `clickable/focusable` 全部禁用（清除底层焦点），焦点仅由面板行持有；UP/DOWN 夹紧移动，OK 执行并关闭（更多里的选集/章节进入子面板，其返回焦点仍指向“更多”按钮）。
+- `BACK` 优先级：错误页退出 → 轨道下拉弹层关闭（回焦触发器） → 播放信息浮层关闭 → 面板关闭并恢复焦点到触发按钮 → 下一集提示取消 → 焦点回 BAR → 隐藏 HUD → 退出播放。`PlayerActivity.onKeyDown` 在 HUD 隐藏时对方向键/OK 只唤醒并消费按键（不穿透 seek/播放），BACK 直接交给 BackHandler。
+- 面板打开时 HUD 的 `clickable/focusable` 全部禁用（清除底层焦点），焦点仅由面板行持有；UP/DOWN 夹紧移动，OK 执行并关闭（更多里的选集/章节进入子面板，其返回焦点仍指向“更多”按钮）。**轨道下拉打开时**：`activeSelectKey` 命中后根 `onPreviewKeyEvent` 优先转入弹层分支——UP/DOWN 按 `moveSelectIndexByDirection` 夹紧移动选项，OK 选择当前选项（`selectSubtitleTrack` / `selectAudioTrack` + Toast，弹层关闭、面板保持打开、`panelFocusKey` 回触发器），LEFT/RIGHT 吞掉不移动，其余键不拦截；弹层选项行焦点经独立的 `selectFocusRequesters`（key 为 `subtitle:{engineId}:{embyIndex}` / `audio:{engineId}:{embyIndex}`）申请，不复用面板行映射；面板 `panelKeys` 改变或关闭面板时自动清理弹层状态。
 - 自动隐藏保持 `PlayerViewModel.CONTROLS_AUTO_HIDE_MILLIS = 5_000L`：播放开始/用户唤醒重置，位置更新不重置；暂停、缓冲/准备/重载/切轨、面板、下一集提示期间取消计时，缓冲结束后若仍播放且 HUD 可见则重新计时。新增 `hideControls()` 供 BACK 手动隐藏。
 
 ## 4. 真实能力映射（不伪造）
@@ -38,8 +39,8 @@
 | 控件 | 映射 |
 |---|---|
 | 主按钮 | `PlayerViewModel.togglePlayPause()` + Toast 继续播放/已暂停 |
-| 字幕按钮 | `PlayerMenu.SUBTITLES`：`subtitleTracks` + 末尾“关闭字幕”，选中 `selectSubtitleTrack(track/null)` + Toast“字幕：{name}”；下方实时调节行：延迟 ±0.1s、字号 ±10%、位置上/下、样式四档、mpv ASS 覆盖，全部本地零网络，保留 ASS 提示 |
-| 音轨按钮 | `PlayerMenu.AUDIO`：`audioTracks`，选中 `selectAudioTrack(track)` + Toast“音轨：{name}”；下方实时调节行：音量 ±5%、静音、mpv 音频延迟 ±50ms，全部本地零网络 |
+| 字幕按钮 | `PlayerMenu.SUBTITLES`：首行轨道下拉触发器（标题=当前字幕，弹层列出真实 `subtitleTracks`、选中 `selectSubtitleTrack(track)` + Toast“字幕：{name}”，选择后面板保持打开）→ 普通“关闭字幕”行（`selectSubtitleTrack(null)` + Toast）→ 实时调节行：延迟 ±0.1s、字号 ±10%、位置上/下、样式四档、mpv ASS 覆盖、在线搜索字幕，全部本地零网络，保留 ASS 提示 |
+| 音轨按钮 | `PlayerMenu.AUDIO`：首行轨道下拉触发器（标题=当前音轨，弹层列出真实 `audioTracks`，选中 `selectAudioTrack(track)` + Toast“音轨：{name}”，选择后面板保持打开）→ 实时调节行：音量 ±5%、静音、mpv 音频延迟 ±50ms，全部本地零网络 |
 | 画面与倍速 | `PlayerMenu.AV`：10 档真实 `PLAYBACK_SPEEDS`（0.25–4.0）+ 画面比例 `AUTO/16:9/4:3/ORIGINAL` + FIT/ZOOM + 缩放 ±5%，`setPlaybackSpeed` / `setAspect` / `setResizeMode` / `adjustZoomPercent` + Toast；无虚假码率/分辨率档位 |
 | 更多 | `PlayerMenu.MORE`：播放信息（已显示/已隐藏开关浮层）、播放内核（`switchEngine()` + Toast“已切换到 {内核}，正在重新加载”）、播放版本（`availableVersions.size > 1`，当前版本名，进入 `PlayerMenu.VERSIONS`）、画质与解码（进入 `PlayerMenu.QUALITY`）、上一集/下一集（仅 `isEpisode` 且相邻集存在，`selectEpisode` + Toast）、选集（仅 `isEpisode`，当前集右侧值，进入 `PlayerMenu.EPISODES`）、章节（`chapters` 非空，章节数，进入 `PlayerMenu.CHAPTERS`）、退出播放（danger → `onBack`）；不实现睡眠定时 |
 | 播放版本 | `PlayerMenu.VERSIONS`：仅列出同一次 `PlaybackInfo` 响应中可本地直放的 `availableSources`（排除纯转码源），选中调用 `selectMediaSource`，当前引擎本地 prepare 新版本（保留位置/播放暂停/音轨字幕选择），0 新增 `PlaybackInfo`/`Playing`/`Stopped`，Toast“已切换到：{name}”或当前版本提示 |
@@ -59,3 +60,4 @@
 - 进度气泡按 `emby-player.html` 的 `.bubble { top: 76px }` 放在进度条与按钮行之间（空隙 100px 内），不遮挡元信息行。
 - 原型 4s 自动隐藏不采用，继续使用既有 5s 契约以通过既有测试。
 - 跳过片头玻璃胶囊与 `MediaSegments`/Intro 逻辑已彻底移除；下一集提示卡沿用既有布局与逻辑，错误页继续使用全局 `TvScreen`/`TvButton`（非原型覆盖范围）。
+- 轨道下拉弹层（`emby-dialog.html`）：原型 `backdrop-filter` 模糊以不透明 `#26262B` + 1px 白 10% 描边 + 阴影近似；弹层不跨越触发器行之外对齐，内部滚动为手算平移（无惯性/回弹），选中项仅对勾 + 8% 白微亮底，焦点白卡与面板行同规则。`subtitle:off` 选择后保持面板打开（与下拉选择一致，仅 Toast）。
