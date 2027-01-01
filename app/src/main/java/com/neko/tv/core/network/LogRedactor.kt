@@ -54,7 +54,8 @@ internal object LogRedactor {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
         val parsed = trimmed.toHttpUrlOrNull() ?: return "<redacted>"
-        val portSuffix = if (parsed.port != parsed.defaultPort()) ":${parsed.port}" else ""
+        val defaultPort = if (parsed.scheme == "https") 443 else 80
+        val portSuffix = if (parsed.port != defaultPort) ":${parsed.port}" else ""
         return "${parsed.scheme}://<redacted-host>$portSuffix"
     }
 
