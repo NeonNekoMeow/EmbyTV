@@ -54,6 +54,47 @@ class ApiKeyDialogModelsTest {
     }
 
     @Test
+    fun nonTmdbKeys_acceptAlphanumericTokens_whileTmdbStaysHex() {
+        val mdblistAlpha = "1nrzlqty6yq2w3aygqezmj9xsABCDEFG"
+        assertEquals(32, mdblistAlpha.length)
+        assertNull(validateApiKeyDraft(ApiKeyKind.MDBLIST, mdblistAlpha))
+        val subtitlesAlpha = "Ab3d-Ef9_Gh12-Jk"
+        assertEquals(16, subtitlesAlpha.length)
+        assertNull(validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, subtitlesAlpha))
+        // Whitespace / non-ASCII / punctuation stay invalid for non-TMDB keys.
+        assertEquals(
+            ApiKeyValidationError.INVALID_CHARS,
+            validateApiKeyDraft(ApiKeyKind.MDBLIST, "abcd efgh"),
+        )
+        assertEquals(
+            ApiKeyValidationError.INVALID_CHARS,
+            validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, "abcd!efgh1234567"),
+        )
+        // TMDB still enforces the strict hex charset.
+        assertEquals(
+            ApiKeyValidationError.INVALID_CHARS,
+            validateApiKeyDraft(ApiKeyKind.TMDB, mdblistAlpha),
+        )
+        assertFalse(apiKeyUsesHexCharset(ApiKeyKind.MDBLIST))
+        assertFalse(apiKeyUsesHexCharset(ApiKeyKind.OPENSUBTITLES))
+        assertTrue(apiKeyUsesHexCharset(ApiKeyKind.TMDB))
+    }
+
+    @Test
+    fun normalizeApiKeyInput_trimsSurroundingWhitespaceBeforeCap() {
+        val tmdb = "a".repeat(32)
+        assertEquals(tmdb, normalizeApiKeyInput(ApiKeyKind.TMDB, "  $tmdb  "))
+        // Leading/trailing whitespace no longer eats the 8 extra slots and truncates the key.
+        val spaced = "  " + "b".repeat(32) + "\n"
+        assertEquals("b".repeat(32), normalizeApiKeyInput(ApiKeyKind.TMDB, spaced))
+        // Interior whitespace is preserved for validation to reject.
+        assertEquals("abcd efgh", normalizeApiKeyInput(ApiKeyKind.TMDB, "  abcd efgh  "))
+        // Cap is applied after trimming: expected length + 8.
+        assertEquals("a".repeat(40), normalizeApiKeyInput(ApiKeyKind.TMDB, "a".repeat(50)))
+        assertEquals(24, normalizeApiKeyInput(ApiKeyKind.OPENSUBTITLES, "a".repeat(50)).length)
+    }
+
+    @Test
     fun dialogActions_appendClearOnlyWhenAKeyIsStored() {
         assertEquals(
             listOf(ApiKeyAction.CANCEL, ApiKeyAction.SAVE),

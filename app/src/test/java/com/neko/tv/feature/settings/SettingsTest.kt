@@ -292,14 +292,17 @@ class SettingsTest {
         assertFalse(viewModel.uiState.value.mdblistKeyConfigured)
         assertTrue(viewModel.uiState.value.toast!!.text.contains("MDBList"))
 
-        // OpenSubtitles uses the 16-hex rule; both 32-hex and 16-hex drafts validate per kind.
+        // OpenSubtitles expects 16 alphanumeric characters; wrong length stays an error and
+        // non-hex letters (allowed for opaque provider tokens) save successfully.
         viewModel.openApiKeyEditor(ApiKeyKind.OPENSUBTITLES)
         viewModel.updateApiKeyDraft(validTmdb)
         viewModel.saveApiKeyEditor()
         assertEquals(ApiKeyValidationError.LENGTH, viewModel.uiState.value.apiKeyEditor!!.error)
-        viewModel.updateApiKeyDraft(validSubtitles)
+        val alphaSubtitleKey = "Ab3d-Ef9_Gh12-Jk"
+        viewModel.updateApiKeyDraft("  $alphaSubtitleKey  ")
+        assertEquals(alphaSubtitleKey, viewModel.uiState.value.apiKeyEditor!!.value)
         viewModel.saveApiKeyEditor()
-        assertEquals(validSubtitles, subtitleKeys.stored)
+        assertEquals(alphaSubtitleKey, subtitleKeys.stored)
         assertTrue(viewModel.uiState.value.subtitleKeyConfigured)
         assertNull(viewModel.uiState.value.dialog)
 

@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -80,6 +79,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -262,11 +262,17 @@ fun SettingsScreen(
     val sidebarFocus = remember { FocusRequester() }
 
     val groups = rememberSettingsGroups(uiState, settings, selectedSection)
+    val focusManager = LocalFocusManager.current
 
-    // Restore focus to the row that opened a local dialog once it closes.
+    // Restore focus to the row that opened a local dialog once it closes. While a dialog window
+    // is open, drop focus from the settings page so the underlying row does not keep its white
+    // focused-card highlight (or accessibility focus) behind the scrim.
     var lastOpenDialog by remember { mutableStateOf<SettingsDialog?>(null) }
     LaunchedEffect(uiState.dialog) {
         val previous = lastOpenDialog
+        if (uiState.dialog != null) {
+            focusManager.clearFocus(force = true)
+        }
         if (previous != null && uiState.dialog == null) {
             val returnKey = dialogReturnRowKey(previous)
             if (returnKey != null) {
@@ -306,39 +312,13 @@ fun SettingsScreen(
     }
 
     // The settings page always renders on the fixed HTML dark stage, even with the light theme.
-    val apiKeyDialogOpen = uiState.dialog is SettingsDialog.ApiKeyEditor
-    val apiKeyBackdropProgress by animateFloatAsState(
-        targetValue = if (apiKeyDialogOpen) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (LocalTvMotionEnabled.current) 220 else 0,
-            easing = SettingsHtmlEase,
-        ),
-        label = "apiKeyBackdrop",
-    )
+    // API key dialog dimming/scrim is drawn inside the dialog window itself (see
+    // ApiKeyEditorDialog) so it does not depend on Modifier.blur / Android 12+ RenderEffect.
     Box(modifier = modifier.fillMaxSize().background(SettingsHtmlColors.STAGE_BG)) {
         SettingsAmbientBackground(section = selectedSection)
-        // API key dialog keeps the HTML layering: the .5 mask sits between the ambient stage and
-        // the main area, while the main area itself blurs (5px) and dims to ~90% behind the sheet.
-        if (apiKeyBackdropProgress > 0f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer { alpha = apiKeyBackdropProgress }
-                    .background(Color.Black.copy(alpha = 0.5f)),
-            )
-        }
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (apiKeyBackdropProgress > 0f) {
-                        Modifier
-                            .graphicsLayer { alpha = 1f - 0.1f * apiKeyBackdropProgress }
-                            .blur(radius = 2.5.dp * apiKeyBackdropProgress)
-                    } else {
-                        Modifier
-                    },
-                )
                 .padding(start = 48.dp, top = 38.dp, end = 48.dp),
         ) {
             val networkOnline = uiState.networkLabel == "wifi" ||
@@ -1662,7 +1642,7 @@ private fun ApiKeyEditorDialog(
     val kind = state.kind
     val motion = LocalTvMotionEnabled.current
     val expectedLength = expectedApiKeyLength(kind)
-    val inputLimit = apiKeyInputLimit(kind)
+    val usesHexCharset = apiKeyUsesHexCharset(kind)
     val actions = remember(state.hasStoredKey) { apiKeyDialogActions(state.hasStoredKey) }
     val title = stringResource(
         R.string.settings_api_key_dialog_title,
@@ -1672,9 +1652,19 @@ private fun ApiKeyEditorDialog(
     val placeholder = stringResource(R.string.settings_api_key_placeholder, expectedLength)
     val errorText = when (state.error) {
         ApiKeyValidationError.EMPTY -> stringResource(R.string.settings_api_key_error_empty)
-        ApiKeyValidationError.INVALID_CHARS -> stringResource(R.string.settings_api_key_error_invalid_chars)
+        ApiKeyValidationError.INVALID_CHARS -> stringResource(
+            if (usesHexCharset) {
+                R.string.settings_api_key_error_invalid_chars
+            } else {
+                R.string.settings_api_key_error_invalid_chars_alnum
+            },
+        )
         ApiKeyValidationError.LENGTH -> stringResource(
-            R.string.settings_api_key_error_length,
+            if (usesHexCharset) {
+                R.string.settings_api_key_error_length
+            } else {
+                R.string.settings_api_key_error_length_alnum
+            },
             expectedLength,
             apiKeyDraftCount(state.value),
         )
@@ -1685,11 +1675,11 @@ private fun ApiKeyEditorDialog(
     val actionFocusRequesters = remember(actions) { List(actions.size) { FocusRequester() } }
     var focus by remember(kind) { mutableStateOf(ApiKeyDialogFocus.FIELD) }
     var textFieldValue by remember(kind) {
-        val initial = state.value.take(inputLimit)
+        val initial = normalizeApiKeyInput(kind, state.value)
         mutableStateOf(TextFieldValue(text = initial, selection = TextRange(initial.length)))
     }
-    LaunchedEffect(state.value, inputLimit) {
-        val sync = state.value.take(inputLimit)
+    LaunchedEffect(state.value, kind) {
+        val sync = normalizeApiKeyInput(kind, state.value)
         if (sync != textFieldValue.text) {
             textFieldValue = TextFieldValue(text = sync, selection = TextRange(sync.length))
         }
@@ -1738,6 +1728,7 @@ private fun ApiKeyEditorDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.5f * enterProgress))
                 .onPreviewKeyEvent { event ->
                     val key = event.key
                     val down = event.type == KeyEventType.KeyDown
@@ -1893,7 +1884,7 @@ private fun ApiKeyEditorDialog(
                         scaleY = scale
                     }
                     .shadow(elevation = 30.dp, shape = RoundedCornerShape(22.dp), clip = false)
-                    .background(Color(0xDB26262B), RoundedCornerShape(22.dp))
+                    .background(Color(0xFF26262B), RoundedCornerShape(22.dp))
                     .border(0.5.dp, SettingsHtmlColors.SHEET_LINE, RoundedCornerShape(22.dp))
                     .padding(horizontal = 28.dp, vertical = 26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1927,14 +1918,12 @@ private fun ApiKeyEditorDialog(
                     ApiKeyInputField(
                         value = textFieldValue,
                         onValueChange = { raw ->
-                            val limited = raw.copy(text = raw.text.take(inputLimit))
-                            val text = limited.text
-                            val next = limited.copy(
-                                selection = TextRange(
-                                    limited.selection.start.coerceIn(0, text.length),
-                                    limited.selection.end.coerceIn(0, text.length),
-                                ),
-                            )
+                            val rawText = raw.text
+                            val text = normalizeApiKeyInput(kind, rawText)
+                            val leadingTrim = rawText.length - rawText.trimStart().length
+                            val start = (raw.selection.start - leadingTrim).coerceIn(0, text.length)
+                            val end = (raw.selection.end - leadingTrim).coerceIn(start, text.length)
+                            val next = TextFieldValue(text = text, selection = TextRange(start, end))
                             val oldText = textFieldValue.text
                             textFieldValue = next
                             if (next.text != oldText) onValueChange(next.text)

@@ -30,16 +30,34 @@ enum class ApiKeyValidationError {
 }
 
 private val API_KEY_HEX_PATTERN = Regex("^[0-9a-fA-F]+$")
+private val API_KEY_ALNUM_PATTERN = Regex("^[A-Za-z0-9_-]+$")
+
+/**
+ * TMDB v3 keys are 32-char hex; MDBList and OpenSubtitles issue opaque alphanumeric tokens
+ * (which may contain letters past a-f), so only TMDB gets the strict hex charset rule.
+ */
+fun apiKeyUsesHexCharset(kind: ApiKeyKind): Boolean = kind == ApiKeyKind.TMDB
+
+private fun apiKeyPattern(kind: ApiKeyKind): Regex =
+    if (apiKeyUsesHexCharset(kind)) API_KEY_HEX_PATTERN else API_KEY_ALNUM_PATTERN
+
+/**
+ * Normalizes raw field input before it enters the draft: trims surrounding whitespace first
+ * (so pasted padding cannot consume the input cap and truncate the key) then caps the length.
+ * Interior whitespace is preserved so validation can still reject it as invalid.
+ */
+fun normalizeApiKeyInput(kind: ApiKeyKind, raw: String): String =
+    raw.trim().take(apiKeyInputLimit(kind))
 
 /**
  * Validates the draft exactly once on Save / OK-in-field (never while typing):
- * empty -> invalid characters (0-9 / a-f only; middle spaces are invalid) -> exact length.
- * Surrounding whitespace is trimmed before validation; valid input keeps its case.
+ * empty -> invalid characters (TMDB hex; other keys letters/digits/_/-; middle spaces invalid)
+ * -> exact length. Surrounding whitespace is trimmed before validation; case is preserved.
  */
 fun validateApiKeyDraft(kind: ApiKeyKind, raw: String): ApiKeyValidationError? {
     val value = raw.trim()
     if (value.isEmpty()) return ApiKeyValidationError.EMPTY
-    if (!API_KEY_HEX_PATTERN.matches(value)) return ApiKeyValidationError.INVALID_CHARS
+    if (!apiKeyPattern(kind).matches(value)) return ApiKeyValidationError.INVALID_CHARS
     if (value.length != expectedApiKeyLength(kind)) return ApiKeyValidationError.LENGTH
     return null
 }

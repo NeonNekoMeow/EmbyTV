@@ -786,7 +786,9 @@
     <string name="settings_api_key_count">%1$d / %2$d</string>
     <string name="settings_api_key_error_empty">请输入 API Key</string>
     <string name="settings_api_key_error_invalid_chars">只能包含 0-9 与 a-f</string>
+    <string name="settings_api_key_error_invalid_chars_alnum">只能包含字母、数字、下划线与连字符</string>
     <string name="settings_api_key_error_length">应为 %1$d 位十六进制字符，当前 %2$d 位</string>
+    <string name="settings_api_key_error_length_alnum">应为 %1$d 位字符，当前 %2$d 位</string>
     <string name="settings_api_key_reveal">显示明文</string>
     <string name="settings_api_key_mask">遮蔽明文</string>
     <string name="settings_toast_api_key_saved">已保存</string>

@@ -222,7 +222,7 @@ class SettingsViewModel @Inject constructor(
             val editor = state.apiKeyEditor ?: return@update state
             state.copy(
                 apiKeyEditor = editor.copy(
-                    value = value.take(apiKeyInputLimit(editor.kind)),
+                    value = normalizeApiKeyInput(editor.kind, value),
                     error = null,
                 ),
             )
