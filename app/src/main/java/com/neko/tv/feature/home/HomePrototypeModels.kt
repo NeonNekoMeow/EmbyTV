@@ -1,6 +1,7 @@
 package com.neko.tv.feature.home
 
 import com.neko.tv.core.home.HomeItem
+import com.neko.tv.core.network.EmbyImageUrlBuilder
 import java.util.Locale
 import kotlin.math.max
 
@@ -535,6 +536,70 @@ fun logoGlyphWidthEm(ch: Char): Float = when {
     ch in 'a'..'z' -> 0.54f
     ch in ",.;:'!|" -> 0.3f
     else -> 0.6f
+}
+
+/**
+ * Ordered image URL candidates for a home card, most specific artwork first. The primary image is
+ * always appended as a fallback so a missing Thumb (HTTP 404) can degrade to Primary instead of
+ * leaving the card blank. Duplicate URLs are removed.
+ */
+fun homeCardImageCandidates(
+    serverUrl: String,
+    item: HomeItem,
+    maxWidth: Int = 720,
+): List<String> {
+    if (serverUrl.isBlank()) return emptyList()
+    val candidates = mutableListOf<String>()
+    fun add(url: String) {
+        if (url !in candidates) candidates += url
+    }
+    runCatching {
+        when {
+            !item.thumbTag.isNullOrBlank() -> add(
+                EmbyImageUrlBuilder.thumb(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.thumbTag,
+                    maxWidth = maxWidth,
+                ),
+            )
+            !item.backdropTag.isNullOrBlank() -> add(
+                EmbyImageUrlBuilder.backdrop(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.backdropTag,
+                    maxWidth = maxWidth,
+                ),
+            )
+            else -> add(
+                EmbyImageUrlBuilder.thumb(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = null,
+                    maxWidth = maxWidth,
+                ),
+            )
+        }
+        add(
+            EmbyImageUrlBuilder.primary(
+                serverUrl = serverUrl,
+                itemId = item.id,
+                imageTag = item.imageTag,
+                maxWidth = maxWidth,
+            ),
+        )
+        if (!item.imageTag.isNullOrBlank()) {
+            add(
+                EmbyImageUrlBuilder.primary(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = null,
+                    maxWidth = maxWidth,
+                ),
+            )
+        }
+    }
+    return candidates
 }
 
 fun fittedLogoFontSize(
