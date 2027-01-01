@@ -273,6 +273,7 @@ class AuthRepositoryErrorMappingTest {
             searchTerm: String,
             recursive: Boolean,
             includeItemTypes: String,
+            startIndex: Int,
             limit: Int,
             fields: String,
         ): ItemsResultDto = error("searchItems not configured")

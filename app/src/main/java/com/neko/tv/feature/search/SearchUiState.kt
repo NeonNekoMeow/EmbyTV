@@ -10,13 +10,19 @@ data class SearchUiState(
     val query: String = "",
     val filter: SearchFilter = SearchFilter.ALL,
     val results: List<GridItem> = emptyList(),
+    val totalRecordCount: Int = 0,
     val isSearching: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val error: LibraryLoadError? = null,
     val serverUrl: String = "",
     val hasSearched: Boolean = false,
     /** Local per-user MRU history; recorded on result clicks only. */
     val recentSearches: List<String> = emptyList(),
-)
+) {
+    /** True while the server reports more matches than currently loaded. */
+    val hasMore: Boolean
+        get() = results.isNotEmpty() && results.size < totalRecordCount
+}
 
 @StringRes
 internal fun searchErrorTextRes(error: LibraryLoadError): Int = when (error) {

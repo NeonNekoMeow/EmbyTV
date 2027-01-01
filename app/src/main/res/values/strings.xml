@@ -172,13 +172,13 @@
     <string name="library_error_unknown">加载媒体库失败，请稍后重试。</string>
 
     <string name="search_title">搜索</string>
-    <string name="search_placeholder">输入关键词搜索电影或剧集</string>
+    <string name="search_placeholder">搜索片名、演员或类型</string>
     <string name="search_hint">请输入关键词开始搜索</string>
     <string name="search_loading">正在搜索…</string>
     <string name="search_empty">没有找到相关内容</string>
     <string name="search_filter_all">全部</string>
     <string name="search_filter_movie">电影</string>
-    <string name="search_filter_series">剧集</string>
+    <string name="search_filter_series">电视剧</string>
     <string name="search_retry">重试</string>
     <string name="search_action_clear">清空</string>
     <string name="search_error_title">搜索失败</string>
@@ -188,6 +188,21 @@
     <string name="search_error_server">服务器返回错误，请稍后重试。</string>
     <string name="search_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
     <string name="search_error_unknown">搜索失败，请稍后重试。</string>
+    <string name="search_best_match_title">最佳匹配</string>
+    <string name="search_count_items">%1$d 项</string>
+    <string name="search_count_titles">%1$d 部</string>
+    <string name="search_count_recent">%1$d 条</string>
+    <string name="search_empty_title">没有找到与「%1$s」相关的内容</string>
+    <string name="search_empty_hint">检查拼写，或换更短的关键词；也可以直接搜索电影或电视剧名称</string>
+    <string name="search_action_clear_query">清空搜索</string>
+    <string name="search_action_clear_history">清空历史</string>
+    <string name="search_toast_voice_unavailable">语音搜索暂不可用，请使用搜索框输入</string>
+    <string name="search_toast_search_term">搜索：%1$s</string>
+    <string name="search_kb_space">空格</string>
+    <string name="search_kb_delete">删除</string>
+    <string name="search_kb_clear">清空</string>
+    <string name="search_kb_done">完成</string>
+    <string name="search_kb_placeholder">输入片名、演员或类型</string>
 
     <string name="player_title">正在播放</string>
     <string name="player_unsupported_ass_hint">当前内核暂不支持 ass/ssa 字幕，可切换为 mpv 播放</string>

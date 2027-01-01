@@ -19,6 +19,9 @@ data class GridItem(
     val playbackPositionTicks: Long = 0L,
     val imageTag: String? = null,
     val overview: String? = null,
+    val productionYear: Int? = null,
+    val genres: List<String> = emptyList(),
+    val thumbTag: String? = null,
 ) {
     val hasProgress: Boolean get() = playbackPositionTicks > 0L
 
@@ -31,6 +34,12 @@ data class GridItem(
             0f
         }
 }
+
+/** One page of search results plus the server total used for prefetch. */
+data class SearchPage(
+    val items: List<GridItem>,
+    val totalRecordCount: Int,
+)
 
 data class LibraryPage(
     val items: List<GridItem>,

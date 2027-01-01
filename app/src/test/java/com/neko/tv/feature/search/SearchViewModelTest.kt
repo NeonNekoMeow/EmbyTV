@@ -117,7 +117,8 @@ class SearchViewModelTest {
 
         assertEquals(1, dispatcher.totalSearchRequests())
         assertEquals(
-            "/Users/$USER_ID/Items?SearchTerm=batman&Recursive=true&IncludeItemTypes=Movie%2CSeries&Limit=40&Fields=PrimaryImageAspectRatio",
+            "/Users/$USER_ID/Items?SearchTerm=batman&Recursive=true&IncludeItemTypes=Movie%2CSeries" +
+                "&StartIndex=0&Limit=40&Fields=PrimaryImageAspectRatio%2CGenres%2CProductionYear",
             dispatcher.requests.single(),
         )
         assertEquals(1, viewModel.uiState.value.results.size)
@@ -198,6 +199,103 @@ class SearchViewModelTest {
         assertEquals(2, dispatcher.totalSearchRequests())
     }
 
+    @Test
+    fun loadMore_requestsNextStartIndex_andAppendsDedupedItems() {
+        dispatcher.pageIds = listOf("p1", "p2", "p3", "p4")
+        dispatcher.pageSize = 2
+        startViewModel()
+        viewModel.onQueryChange("bat")
+        awaitState { it.hasSearched && it.results.size == 2 && it.totalRecordCount == 4 }
+        assertTrue(viewModel.uiState.value.hasMore)
+
+        viewModel.loadMore()
+        awaitState { it.results.size == 4 && !it.isLoadingMore }
+        assertEquals(listOf("p1", "p2", "p3", "p4"), viewModel.uiState.value.results.map { it.id })
+        assertTrue(
+            dispatcher.requests.last().contains("StartIndex=2") &&
+                dispatcher.requests.last().contains("Limit=40"),
+        )
+        assertFalse(viewModel.uiState.value.hasMore)
+
+        // No further requests once the server total is fully loaded.
+        viewModel.loadMore()
+        Thread.sleep(300L)
+        assertEquals(2, dispatcher.totalSearchRequests())
+    }
+
+    @Test
+    fun loadMore_withDuplicateIdsAcrossPages_keepsResultsDistinct() {
+        dispatcher.pageIds = listOf("p1", "p2", "p2", "p3")
+        dispatcher.pageSize = 2
+        startViewModel()
+        viewModel.onQueryChange("bat")
+        awaitState { it.results.size == 2 }
+        viewModel.loadMore()
+        awaitState { it.results.size == 3 && !it.isLoadingMore }
+        assertEquals(listOf("p1", "p2", "p3"), viewModel.uiState.value.results.map { it.id })
+    }
+
+    @Test
+    fun loadMore_repeatedCallsWhilePageInFlight_sendSingleRequest() {
+        dispatcher.pageIds = listOf("p1", "p2", "p3", "p4")
+        dispatcher.pageSize = 2
+        dispatcher.delayNextPagesMs = 300L
+        startViewModel()
+        viewModel.onQueryChange("bat")
+        awaitState { it.results.size == 2 }
+        assertEquals(1, dispatcher.totalSearchRequests())
+
+        viewModel.loadMore()
+        Thread.sleep(50L)
+        viewModel.loadMore()
+        viewModel.loadMore()
+        awaitState { it.results.size == 4 && !it.isLoadingMore }
+        Thread.sleep(200L)
+        assertEquals(2, dispatcher.totalSearchRequests())
+    }
+
+    @Test
+    fun loadMore_stalePageAfterQueryChange_isDiscarded() {
+        dispatcher.pageIds = listOf("p1", "p2", "p3", "p4")
+        dispatcher.pageSize = 2
+        dispatcher.delayNextPagesMs = 400L
+        startViewModel()
+        viewModel.onQueryChange("bat")
+        awaitState { it.results.size == 2 }
+
+        viewModel.loadMore()
+        Thread.sleep(50L)
+        viewModel.onQueryChange("superman")
+        awaitState { it.results.map { item -> item.id } == listOf("s1") && !it.isSearching }
+        Thread.sleep(500L)
+        assertEquals(listOf("s1"), viewModel.uiState.value.results.map { it.id })
+        assertEquals("superman", viewModel.uiState.value.query)
+    }
+
+    @Test
+    fun loadMore_shortNextPage_stopsPrefetch() {
+        dispatcher.pageIds = listOf("p1", "p2", "p3")
+        dispatcher.pageSize = 2
+        startViewModel()
+        viewModel.onQueryChange("bat")
+        awaitState { it.results.size == 2 && it.totalRecordCount == 3 }
+        viewModel.loadMore()
+        awaitState { it.results.size == 3 && !it.isLoadingMore }
+        assertFalse(viewModel.uiState.value.hasMore)
+        val requestsAfterLastPage = dispatcher.totalSearchRequests()
+        viewModel.loadMore()
+        Thread.sleep(300L)
+        assertEquals(requestsAfterLastPage, dispatcher.totalSearchRequests())
+    }
+
+    @Test
+    fun loadMore_withBlankQuery_neverSendsRequest() {
+        startViewModel()
+        viewModel.loadMore()
+        Thread.sleep(300L)
+        assertEquals(0, dispatcher.totalSearchRequests())
+    }
+
     private fun startViewModel() {
         manager.start()
         runBlocking {
@@ -241,6 +339,16 @@ class SearchViewModelTest {
         @Volatile
         var failSearches: Boolean = false
 
+        /** When non-empty, search results are generated from these ids using [pageSize]. */
+        @Volatile
+        var pageIds: List<String> = emptyList()
+
+        @Volatile
+        var pageSize: Int = 2
+
+        @Volatile
+        var delayNextPagesMs: Long = 0L
+
         fun totalSearchRequests(): Int = counts.values.sumOf { it.get() }
 
         override fun dispatch(request: RecordedRequest): MockResponse {
@@ -251,6 +359,28 @@ class SearchViewModelTest {
             if (!path.startsWith("/Users/$USER_ID/Items?")) return MockResponse().setResponseCode(404)
             requests += path
             val count = counts.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
+            if (path.contains("SearchTerm=superman")) {
+                return jsonResponse(
+                    """{"Items":[{"Id":"s1","Name":"超人","Type":"Movie","ImageTags":{"Primary":"tag-superman"}}],"TotalRecordCount":1}""",
+                )
+            }
+            val startIndex = Regex("StartIndex=(\\d+)").find(path)
+                ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            if (pageIds.isNotEmpty()) {
+                if (count == 1 && startIndex > 0 && delayNextPagesMs > 0L) {
+                    Thread.sleep(delayNextPagesMs)
+                }
+                if (failSearches) {
+                    return MockResponse().setResponseCode(500).setBody("{}")
+                }
+                val slice = pageIds.drop(startIndex).take(pageSize)
+                val items = slice.joinToString(",") { id ->
+                    """{"Id":"$id","Name":"Title $id","Type":"Movie","ImageTags":{"Primary":"tag-$id","Thumb":"thumb-$id"},"ProductionYear":2024,"Genres":["科幻"]}"""
+                }
+                return jsonResponse(
+                    """{"Items":[$items],"TotalRecordCount":${pageIds.size}}""",
+                )
+            }
             if (count == 1 && delayFirstRequestMs > 0L) {
                 Thread.sleep(delayFirstRequestMs)
             }

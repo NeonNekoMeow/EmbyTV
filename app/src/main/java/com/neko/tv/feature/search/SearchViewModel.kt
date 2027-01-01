@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
-import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.SearchFilter
+import com.neko.tv.core.library.SearchPage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -54,6 +54,8 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var nextStartIndex: Int = 0
     private val searchSeq = AtomicInteger(0)
 
     fun start() {
@@ -77,10 +79,14 @@ class SearchViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .flatMapLatest { key ->
                     if (key.query.isBlank()) {
+                        loadMoreJob?.cancel()
+                        nextStartIndex = 0
                         _uiState.update {
                             it.copy(
                                 results = emptyList(),
+                                totalRecordCount = 0,
                                 isSearching = false,
+                                isLoadingMore = false,
                                 error = null,
                                 hasSearched = false,
                             )
@@ -98,6 +104,8 @@ class SearchViewModel @Inject constructor(
                                             userId = userId,
                                             query = valid.query,
                                             filter = valid.filter,
+                                            startIndex = 0,
+                                            limit = LibraryRepository.SEARCH_LIMIT,
                                         )
                                     ) {
                                         is LibraryResult.Success -> emit(
@@ -115,28 +123,104 @@ class SearchViewModel @Inject constructor(
                     val state = _uiState.value
                     if (outcome.seq != searchSeq.get()) return@collect
                     if (outcome is SearchOutcome.Loading && state.query.isBlank()) return@collect
+                    if (outcome is SearchOutcome.Loading) {
+                        loadMoreJob?.cancel()
+                        nextStartIndex = 0
+                    }
+                    if (outcome is SearchOutcome.Loaded) {
+                        nextStartIndex = outcome.page.items.size
+                    }
                     _uiState.update {
                         when (outcome) {
                             is SearchOutcome.Loading -> it.copy(
                                 isSearching = true,
+                                isLoadingMore = false,
                                 error = null,
                                 results = emptyList(),
+                                totalRecordCount = 0,
                             )
                             is SearchOutcome.Loaded -> it.copy(
                                 isSearching = false,
+                                isLoadingMore = false,
                                 error = null,
-                                results = outcome.results,
+                                results = outcome.page.items,
+                                totalRecordCount = outcome.page.totalRecordCount,
                                 hasSearched = true,
                             )
                             is SearchOutcome.Failed -> it.copy(
                                 isSearching = false,
+                                isLoadingMore = false,
                                 error = outcome.error,
                                 results = emptyList(),
+                                totalRecordCount = 0,
                                 hasSearched = true,
                             )
                         }
                     }
                 }
+        }
+    }
+
+    /**
+     * Loads the next server page for the current query/filter when the result rows still have
+     * more matches (`results.size < totalRecordCount`). Single in-flight lock: repeated calls
+     * while a page request is active are ignored. Pages belonging to a superseded query/filter
+     * are discarded without touching the current rows.
+     */
+    fun loadMore() {
+        val state = _uiState.value
+        if (!state.hasMore || state.isSearching || state.isLoadingMore) return
+        if (loadMoreJob?.isActive == true) return
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        val query = state.query.trim()
+        if (query.isEmpty()) return
+        val filter = filterInput.value
+        val startIndex = nextStartIndex
+        val seqAtRequest = searchSeq.get()
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            val result = libraryRepository.search(
+                userId = session.userId,
+                query = query,
+                filter = filter,
+                startIndex = startIndex,
+                limit = LibraryRepository.SEARCH_LIMIT,
+            )
+            if (seqAtRequest != searchSeq.get()) return@launch
+            when (result) {
+                is LibraryResult.Success -> {
+                    val page = result.value
+                    val current = _uiState.value
+                    if (current.query.trim() != query || current.filter != filter) return@launch
+                    nextStartIndex = startIndex + page.items.size
+                    _uiState.update { latest ->
+                        if (latest.query.trim() != query || latest.filter != filter) {
+                            latest.copy(isLoadingMore = false)
+                        } else {
+                            val merged = (latest.results + page.items).distinctBy { it.id }
+                            latest.copy(
+                                results = merged,
+                                // An empty page proves there is nothing more to prefetch.
+                                totalRecordCount = if (page.items.isEmpty()) {
+                                    merged.size
+                                } else {
+                                    maxOf(page.totalRecordCount, merged.size)
+                                },
+                                isLoadingMore = false,
+                            )
+                        }
+                    }
+                }
+                is LibraryResult.Failure -> {
+                    _uiState.update { latest ->
+                        if (latest.query.trim() != query || latest.filter != filter) {
+                            latest
+                        } else {
+                            latest.copy(isLoadingMore = false)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -198,7 +282,7 @@ class SearchViewModel @Inject constructor(
         val seq: Int
 
         data class Loading(override val seq: Int) : SearchOutcome
-        data class Loaded(override val seq: Int, val results: List<GridItem>) : SearchOutcome
+        data class Loaded(override val seq: Int, val page: SearchPage) : SearchOutcome
         data class Failed(override val seq: Int, val error: LibraryLoadError) : SearchOutcome
     }
 

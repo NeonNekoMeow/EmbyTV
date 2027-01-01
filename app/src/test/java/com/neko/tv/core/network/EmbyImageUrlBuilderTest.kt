@@ -132,6 +132,41 @@ class EmbyImageUrlBuilderTest {
     }
 
     @Test
+    fun thumb_usesDefaultWidth480_andThumbPath() {
+        val url = EmbyImageUrlBuilder.thumb(
+            serverUrl = "https://emby.example.com/emby",
+            itemId = "555",
+            imageTag = "thumb-tag",
+        )
+
+        assertEquals(
+            "https://emby.example.com/emby/Items/555/Images/Thumb?tag=thumb-tag&maxWidth=480",
+            url,
+        )
+        assertEquals(480, EmbyImageUrlBuilder.DEFAULT_THUMB_MAX_WIDTH)
+    }
+
+    @Test
+    fun thumb_omitsTagParameter_andRejectsInvalidWidth() {
+        val withoutTag = EmbyImageUrlBuilder.thumb(
+            serverUrl = "https://emby.example.com",
+            itemId = "555",
+            imageTag = null,
+        )
+        assertEquals(
+            "https://emby.example.com/Items/555/Images/Thumb?maxWidth=480",
+            withoutTag,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.thumb(
+                serverUrl = "https://emby.example.com",
+                itemId = "555",
+                maxWidth = 0,
+            )
+        }
+    }
+
+    @Test
     fun userAvatar_usesDefaultWidth300_andTag() {
         val url = EmbyImageUrlBuilder.userAvatar(
             serverUrl = "https://emby.example.com",

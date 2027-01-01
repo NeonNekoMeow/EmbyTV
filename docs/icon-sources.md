@@ -34,12 +34,15 @@
 | 媒体库 : 返回 | 纯文本 | Lucide `ArrowLeft` |
 | 媒体库 : 搜索 | 纯文本 | Lucide `Search` |
 | 媒体库空状态 / 错误 | 纯文本 / 无 | Lucide `Film` / `errorIconFor(...)` + `RotateCcw` |
-| 搜索页 : 返回 | 纯文本 | Lucide `ArrowLeft` |
+| 搜索页 : 返回胶囊 | 纯文本 | Lucide `ArrowLeft` |
+| 搜索页 : 设置圆钮 | 纯文本 | Lucide `Settings`（`settings`） |
 | 搜索页 : 搜索输入框前导图标 | 无 | Lucide `Search` |
-| 搜索页 : 清空按钮（新增，D-pad 可聚焦） | 无 | Lucide `X`（`x`） |
-| 搜索页 : 最近搜索标题 | 纯文本 | Lucide `History`（`history`） |
-| 搜索页 : 空结果 / 输入提示 | 纯文本 | Lucide `SearchX`（`search-x`） / `Search` |
-| 搜索页错误 : 重试 / 状态图标 | 纯文本 / 无 | Lucide `RotateCcw` / `errorIconFor(...)` |
+| 搜索页 : 语音搜索圆钮 | 无 | Lucide `Mic`（`mic`，v0.468.0） |
+| 搜索页 : 清空输入图标 / 清空历史胶囊 | 无 | Lucide `X`（`x`） |
+| 搜索页 : 最近搜索胶囊图标 | 无 | Lucide `History`（`history`） |
+| 搜索页 : 空结果状态图标 | 无 | Lucide `SearchX`（`search-x`） |
+| 搜索页错误 : 状态图标 | 无 | Lucide `errorIconFor(...)` |
+| 搜索页 : 软键盘 | 无 | 纯文本（无图标） |
 | 会话恢复错误 : 状态图标 / 重试 | 无 / 纯文本 | Lucide `errorIconFor(...)` / `RotateCcw` |
 | 播放器 : 快退 15s / 快进 15s | 纯文本 | Phosphor Bold `Rewind` / `FastForward` |
 | 播放器 : 播放 / 暂停 | 纯文本 | Phosphor Bold `Play` / `Pause` |

@@ -147,8 +147,9 @@ interface EmbyApi {
         @Query("SearchTerm") searchTerm: String,
         @Query("Recursive") recursive: Boolean = true,
         @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
+        @Query("StartIndex") startIndex: Int = 0,
         @Query("Limit") limit: Int = 40,
-        @Query("Fields") fields: String = "PrimaryImageAspectRatio",
+        @Query("Fields") fields: String = SEARCH_FIELDS,
     ): ItemsResultDto
 
     /** Marks an item played. Never retried. */
@@ -211,5 +212,8 @@ interface EmbyApi {
         const val DETAIL_FIELDS: String =
             "Overview,Genres,People,CommunityRating,OfficialRating,RunTimeTicks,MediaSources," +
                 "ChildCount,SeriesName,SeasonName,ProductionYear,Studios"
+
+        /** Search rows need 16:9 art fallback ratios plus the result subtitle fields. */
+        const val SEARCH_FIELDS: String = "PrimaryImageAspectRatio,Genres,ProductionYear"
     }
 }

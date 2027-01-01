@@ -115,6 +115,7 @@ data class ChapterDto(
 @Serializable
 data class ImageTagsDto(
     @SerialName("Primary") val primary: String = "",
+    @SerialName("Thumb") val thumb: String = "",
 )
 
 @Serializable

@@ -66,17 +66,25 @@ class LibraryRepository @Inject constructor(
         userId: String,
         query: String,
         filter: SearchFilter,
-    ): LibraryResult<List<GridItem>> {
+        startIndex: Int = 0,
+        limit: Int = SEARCH_LIMIT,
+    ): LibraryResult<SearchPage> {
         return try {
             val response = limiter.withPermit {
                 api.searchItems(
                     userId = userId,
                     searchTerm = query,
                     includeItemTypes = filter.includeItemTypes,
+                    startIndex = startIndex,
+                    limit = limit,
                 )
             }
+            val items = response.items.mapNotNull { it.toGridItem() }.distinctBy { it.id }
             LibraryResult.Success(
-                response.items.mapNotNull { it.toGridItem() }.distinctBy { it.id },
+                SearchPage(
+                    items = items,
+                    totalRecordCount = maxOf(response.totalRecordCount, items.size),
+                ),
             )
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -102,6 +110,9 @@ class LibraryRepository @Inject constructor(
             playbackPositionTicks = data?.playbackPositionTicks?.coerceAtLeast(0L) ?: 0L,
             imageTag = imageTags?.primary?.takeIf { it.isNotBlank() },
             overview = overview,
+            productionYear = productionYear,
+            genres = genres.filter { it.isNotBlank() },
+            thumbTag = imageTags?.thumb?.takeIf { it.isNotBlank() },
         )
     }
 

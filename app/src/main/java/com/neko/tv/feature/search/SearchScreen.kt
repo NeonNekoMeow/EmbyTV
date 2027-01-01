@@ -2,62 +2,155 @@
 
 package com.neko.tv.feature.search
 
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.foundation.lazy.grid.TvGridCells
-import androidx.tv.foundation.lazy.grid.TvLazyVerticalGrid
-import androidx.tv.foundation.lazy.grid.items
-import androidx.tv.foundation.lazy.grid.rememberTvLazyGridState
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import com.neko.tv.R
-import com.neko.tv.core.designsystem.component.TvButton
-import com.neko.tv.core.designsystem.component.TvPosterCard
-import com.neko.tv.core.designsystem.component.TvScreen
-import com.neko.tv.core.designsystem.component.TvTextField
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.icon.errorIconFor
-import com.neko.tv.core.designsystem.modifier.tvFocusable
-import com.neko.tv.core.designsystem.theme.LocalTvPalette
+import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
+import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.SearchFilter
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import kotlinx.coroutines.delay
+
+private val SearchEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+private const val LONG_PRESS_MILLIS = 500L
+private const val RESULT_ROW_TOP_GAP = 56f
+
+private object SearchColors {
+    val BG = Color(0xFF0A0A0D)
+    val TEXT_1 = Color.White
+    val TEXT_2 = Color(0x9EFFFFFF)
+    val TEXT_3 = Color(0x61FFFFFF)
+    val PLACEHOLDER = Color(0x57FFFFFF)
+    val FOCUS_BG = Color(0xFFF5F5F7)
+    val FOCUS_TEXT = Color(0xFF101014)
+    val FOCUS_RING = Color(0x6BFFFFFF)
+    val CURRENT_FOCUS_BG = Color(0x75F5F5F7)
+    val GLASS = Color(0x1AFFFFFF)
+    val GLASS_LINE = Color(0x1AFFFFFF)
+    val FIXED_BG = Color(0xE00C0E12)
+    val SHEET_BG = Color(0xD126262B)
+    val SHEET_LINE = Color(0x1AFFFFFF)
+    val MASK = Color(0x8C000000)
+    val TOAST_BG = Color(0xF0F0F0F5)
+    val TOAST_TEXT = Color(0xFF101014)
+    val CLEAR_BG = Color(0x29FFFFFF)
+}
+
+private data class SearchMetrics(val scale: Float) {
+    fun d(px: Float): Dp = (px * scale).dp
+    fun s(px: Float): TextUnit = (px * scale).sp
+    val safeX: Dp get() = maxOf(48.dp, d(SEARCH_SAFE_X))
+    val topInset: Dp get() = maxOf(32.dp, d(56f))
+    val viewWidthPx: Float get() = SEARCH_CANVAS_WIDTH - SEARCH_SAFE_X
+}
 
 /** Stateful search entry point. */
 @Composable
 fun SearchRoute(
     onBack: () -> Unit,
     onOpenItem: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
@@ -70,202 +163,830 @@ fun SearchRoute(
     SearchScreen(
         uiState = uiState,
         onBack = onBack,
+        onOpenSettings = onOpenSettings,
         onQueryChange = viewModel::onQueryChange,
         onFilterChange = viewModel::onFilterChange,
         onOpenItem = { itemId -> viewModel.onResultItemClick(itemId, onOpenItem) },
         onRecentSearchClick = viewModel::onRecentSearchClick,
+        onClearHistory = { onCleared -> viewModel.clearHistory(onCleared) },
+        onLoadMore = viewModel::loadMore,
         onRetry = viewModel::retry,
         modifier = modifier,
     )
 }
 
-/** Search page with a D-pad input, type filter chips and poster results grid. */
+/**
+ * Search page restored from `emby-search.html` (1920x1080 stage): fixed top bar + search box +
+ * filter chips, row-based results (best match / movies / series), recent-search chips, an
+ * on-screen keyboard overlay for D-pad input, long-press OK for the system IME, and a bottom
+ * right toast. People search is intentionally omitted (movies/series only).
+ */
 @Composable
 fun SearchScreen(
     uiState: SearchUiState,
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
     onQueryChange: (String) -> Unit,
     onFilterChange: (SearchFilter) -> Unit,
     onOpenItem: (String) -> Unit,
-    onRecentSearchClick: (String) -> Unit = {},
+    onRecentSearchClick: (String) -> Unit,
+    onClearHistory: (onCleared: (Int) -> Unit) -> Unit,
+    onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val motion = LocalTvMotionEnabled.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+
+    val trimmedQuery = uiState.query.trim()
+    val queryActive = trimmedQuery.isNotEmpty()
+    val recent = remember(uiState.recentSearches) { displayRecentSearches(uiState.recentSearches) }
+    val groups = remember(uiState.results, uiState.filter, trimmedQuery) {
+        groupSearchResults(uiState.results, uiState.filter, trimmedQuery)
+    }
+    val showErrorState = queryActive && uiState.error != null
+    val showEmptyState = queryActive && uiState.error == null && uiState.hasSearched &&
+        !uiState.isSearching && groups.isEmpty
+    val showMessage = showErrorState || showEmptyState
+    val showLoading = queryActive && uiState.error == null && groups.isEmpty &&
+        (uiState.isSearching || !uiState.hasSearched)
+    val showHint = !queryActive && recent.isEmpty()
+
+    val order = buildList {
+        add(SearchArea.TOP)
+        add(SearchArea.SEARCH)
+        add(SearchArea.FILTER)
+        if (queryActive) {
+            if (showMessage) {
+                add(SearchArea.MESSAGE)
+            } else {
+                if (groups.best != null) add(SearchArea.BEST)
+                if (groups.movies.isNotEmpty()) add(SearchArea.MOVIE)
+                if (groups.shows.isNotEmpty()) add(SearchArea.SHOW)
+            }
+        } else if (recent.isNotEmpty()) {
+            add(SearchArea.RECENT)
+        }
+    }
+    val counts = mapOf(
+        SearchArea.TOP to 2,
+        SearchArea.SEARCH to 2,
+        SearchArea.FILTER to SearchFilter.entries.size,
+        SearchArea.RECENT to (recent.size + 1),
+        SearchArea.BEST to if (groups.best != null) 1 else 0,
+        SearchArea.MOVIE to groups.movies.size,
+        SearchArea.SHOW to groups.shows.size,
+        SearchArea.MESSAGE to 1,
+    )
+
+    var focus by remember { mutableStateOf(initialSearchFocusState()) }
+    var kb by remember { mutableStateOf<KbSheet?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var centerDownAt by remember { mutableLongStateOf(0L) }
+    val rootFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        try {
-            inputFocus.requestFocus()
-        } catch (_: IllegalStateException) {
-            // Input attached in the same composition.
+
+    val contentAreas = listOf(
+        SearchArea.RECENT,
+        SearchArea.BEST,
+        SearchArea.MOVIE,
+        SearchArea.SHOW,
+    )
+
+    fun normalize(state: SearchFocusState): SearchFocusState {
+        val area = state.position.area
+        if (area !in order) return focusSearchArea(state, SearchArea.SEARCH, 0, counts)
+        val count = (counts[area] ?: 1).coerceAtLeast(1)
+        val index = state.position.index.coerceIn(0, count - 1)
+        return if (index == state.position.index) {
+            state
+        } else {
+            state.copy(position = state.position.copy(index = index))
         }
     }
 
-    TvScreen(modifier = modifier) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TvButton(
-                        text = stringResource(R.string.detail_action_back),
-                        icon = LucideIcons.ArrowLeft,
-                        onClick = onBack,
-                        modifier = Modifier.width(200.dp),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = stringResource(R.string.search_title),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
+    val activeFocus = normalize(focus)
+    val focusPosition = activeFocus.position
+    val focusedArea = if (kb == null) focusPosition.area else null
+    val focusedIndex = focusPosition.index
 
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TvTextField(
-                    value = uiState.query,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(inputFocus),
-                    placeholder = stringResource(R.string.search_placeholder),
-                    leadingIcon = LucideIcons.Search,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-                        imeAction = ImeAction.Done,
-                    ),
-                )
-                Spacer(Modifier.width(12.dp))
-                TvButton(
-                    text = stringResource(R.string.search_action_clear),
-                    icon = LucideIcons.X,
-                    onClick = { onQueryChange("") },
-                    enabled = uiState.query.isNotEmpty(),
-                    minWidth = 140.dp,
-                    minHeight = 56.dp,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.width(150.dp),
-                )
-            }
+    fun postToast(message: String) {
+        toast = message
+    }
 
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SearchFilter.entries.forEach { filter ->
-                    SearchFilterChip(
-                        label = stringResource(filterLabelRes(filter)),
-                        selected = uiState.filter == filter,
-                        onClick = { onFilterChange(filter) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
+    fun openKeyboard() {
+        keyboardController?.hide()
+        kb = KbSheet(page = KbPage.ABC, row = 0, col = 0)
+    }
 
-            when {
-                uiState.error != null -> SearchErrorBody(
-                    error = uiState.error,
-                    onRetry = onRetry,
-                )
-                uiState.isSearching -> SearchMessageBody(stringResource(R.string.search_loading))
-                uiState.query.trim().isEmpty() -> {
-                    if (uiState.recentSearches.isEmpty()) {
-                        SearchMessageBody(
-                            message = stringResource(R.string.search_hint),
-                            icon = LucideIcons.Search,
+    fun closeKeyboard() {
+        kb = null
+        keyboardController?.hide()
+        focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
+    }
+
+    fun rowItems(area: SearchArea): List<GridItem>? = when (area) {
+        SearchArea.BEST -> groups.best?.let { listOf(it) }
+        SearchArea.MOVIE -> groups.movies
+        SearchArea.SHOW -> groups.shows
+        else -> null
+    }
+
+    fun activateCurrent() {
+        when (focusPosition.area) {
+            SearchArea.TOP -> if (focusPosition.index == 0) onBack() else onOpenSettings()
+            SearchArea.SEARCH -> if (focusPosition.index == 1) {
+                postToast(context.getString(R.string.search_toast_voice_unavailable))
+            }
+            SearchArea.FILTER -> {
+                val filter = SearchFilter.entries.getOrNull(focusPosition.index) ?: return
+                if (filter != uiState.filter) onFilterChange(filter)
+            }
+            SearchArea.RECENT -> {
+                if (focusPosition.index >= recent.size) {
+                    onClearHistory { cleared ->
+                        postToast(
+                            context.getString(R.string.settings_toast_clear_search_history, cleared),
                         )
-                    } else {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = LucideIcons.History,
-                                    contentDescription = null,
-                                    tint = LocalTvPalette.current.onSurfaceMuted,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.search_recent_title),
-                                    color = LocalTvPalette.current.onSurfaceMuted,
-                                    fontSize = 13.sp,
+                    }
+                } else {
+                    val term = recent.getOrNull(focusPosition.index) ?: return
+                    onRecentSearchClick(term)
+                    focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
+                    postToast(context.getString(R.string.search_toast_search_term, term))
+                }
+            }
+            SearchArea.BEST, SearchArea.MOVIE, SearchArea.SHOW -> {
+                val item = rowItems(focusPosition.area)?.getOrNull(focusPosition.index) ?: return
+                onOpenItem(item.id)
+            }
+            SearchArea.MESSAGE -> {
+                if (showErrorState) {
+                    onRetry()
+                } else {
+                    onQueryChange("")
+                    focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
+                }
+            }
+        }
+    }
+
+    fun stepBackArea() {
+        val position = order.indexOf(focusPosition.area)
+        if (position > 0) {
+            focus = moveSearchFocus(activeFocus, SearchDirection.UP, order, counts)
+        }
+    }
+
+    BackHandler(enabled = true) {
+        if (kb != null) closeKeyboard() else onBack()
+    }
+
+    LaunchedEffect(activeFocus.position.area, activeFocus.position.index, kb != null) {
+        val target = if (
+            kb == null &&
+            activeFocus.position.area == SearchArea.SEARCH &&
+            activeFocus.position.index == 0
+        ) {
+            inputFocus
+        } else {
+            rootFocus
+        }
+        var attempts = 0
+        while (!tryRequestSearchFocus(target) && attempts < 10) {
+            withFrameNanos { }
+            attempts++
+        }
+    }
+
+    LaunchedEffect(toast) {
+        val pending = toast ?: return@LaunchedEffect
+        delay(1600L)
+        if (toast == pending) toast = null
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val scale = minOf(
+                maxWidth.value / SEARCH_CANVAS_WIDTH,
+                maxHeight.value / SEARCH_CANVAS_HEIGHT,
+            ).coerceAtLeast(0.1f)
+            val metrics = remember(scale) { SearchMetrics(scale) }
+            val unit = density.density * scale
+            val viewWidth = metrics.viewWidthPx
+
+            val rowTops = remember { mutableStateMapOf<SearchArea, Float>() }
+            val rowTotals = remember { mutableStateMapOf<SearchArea, Float>() }
+            val itemBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+            val rowShifts = remember { mutableStateMapOf<SearchArea, Float>() }
+            var boundsTick by remember { mutableIntStateOf(0) }
+            var contentHeightPx by remember { mutableFloatStateOf(0f) }
+
+            val focusedRowTop = if (focusPosition.area in contentAreas) {
+                rowTops[focusPosition.area]
+            } else {
+                null
+            }
+            val targetScroll = contentScrollOffset(focusedRowTop, contentHeightPx)
+            val animatedScroll by animateFloatAsState(
+                targetValue = targetScroll,
+                animationSpec = tween(durationMillis = if (motion) 500 else 0, easing = SearchEase),
+                label = "searchScroll",
+            )
+
+            LaunchedEffect(
+                focusPosition.area,
+                focusPosition.index,
+                boundsTick,
+                kb != null,
+            ) {
+                if (kb != null) return@LaunchedEffect
+                val area = focusPosition.area
+                if (area !in contentAreas) return@LaunchedEffect
+                val bounds = itemBounds["${area.name}:${focusPosition.index}"] ?: return@LaunchedEffect
+                rowShifts[area] = rowShift(
+                    itemLeft = bounds.first,
+                    itemWidth = bounds.second,
+                    currentShift = rowShifts[area] ?: 0f,
+                    viewWidth = viewWidth,
+                    totalWidth = rowTotals[area] ?: 0f,
+                )
+            }
+
+            val focusedRowSize = when (focusPosition.area) {
+                SearchArea.BEST -> if (groups.best != null) 1 else 0
+                SearchArea.MOVIE -> groups.movies.size
+                SearchArea.SHOW -> groups.shows.size
+                else -> 0
+            }
+            LaunchedEffect(
+                trimmedQuery,
+                uiState.filter,
+                focusPosition.area,
+                focusPosition.index,
+                focusedRowSize,
+                uiState.hasMore,
+                uiState.isLoadingMore,
+                uiState.isSearching,
+                kb != null,
+            ) {
+                if (kb != null) return@LaunchedEffect
+                if (shouldPrefetchSearchPage(
+                        focusIndex = focusPosition.index,
+                        rowSize = focusedRowSize,
+                        hasMore = uiState.hasMore,
+                        isLoading = uiState.isSearching || uiState.isLoadingMore,
+                    )
+                ) {
+                    onLoadMore()
+                }
+            }
+
+            fun recordItem(area: SearchArea, index: Int, leftPx: Float, widthPx: Float) {
+                val key = "${area.name}:$index"
+                val value = (leftPx / unit) to (widthPx / unit)
+                if (itemBounds[key] != value) {
+                    itemBounds[key] = value
+                    boundsTick++
+                }
+            }
+
+            fun recordRowTotal(area: SearchArea, width: Float) {
+                if (rowTotals[area] != width) rowTotals[area] = width
+            }
+
+            fun recordRowTop(area: SearchArea, topPx: Float) {
+                val design = topPx / unit
+                if (rowTops[area] != design) rowTops[area] = design
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(metrics.d(SEARCH_CANVAS_WIDTH), metrics.d(SEARCH_CANVAS_HEIGHT))
+                    .clipToBounds()
+                    .focusRequester(rootFocus)
+                    .onPreviewKeyEvent { event ->
+                        val key = event.key
+                        val down = event.type == KeyEventType.KeyDown
+                        if (key == Key.Escape) {
+                            if (!down) return@onPreviewKeyEvent true
+                            if (kb != null) closeKeyboard() else stepBackArea()
+                            return@onPreviewKeyEvent true
+                        }
+                        val direction = when (key) {
+                            Key.DirectionUp -> SearchDirection.UP
+                            Key.DirectionDown -> SearchDirection.DOWN
+                            Key.DirectionLeft -> SearchDirection.LEFT
+                            Key.DirectionRight -> SearchDirection.RIGHT
+                            else -> null
+                        }
+                        val isCenter = key == Key.DirectionCenter ||
+                            key == Key.Enter ||
+                            key == Key.NumPadEnter
+                        if (direction == null && !isCenter) return@onPreviewKeyEvent false
+
+                        val sheet = kb
+                        if (sheet != null) {
+                            if (direction != null) {
+                                if (down) kb = moveKbFocus(sheet, direction)
+                            } else if (down) {
+                                val outcome = pressKbKey(sheet, uiState.query)
+                                if (outcome.query != uiState.query) onQueryChange(outcome.query)
+                                if (outcome.sheet == null) {
+                                    closeKeyboard()
+                                } else {
+                                    kb = outcome.sheet
+                                }
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if (direction != null) {
+                            if (down) {
+                                focus = moveSearchFocus(activeFocus, direction, order, counts)
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        val onSearchBox = focusPosition.area == SearchArea.SEARCH &&
+                            focusPosition.index == 0
+                        if (onSearchBox) {
+                            if (down) {
+                                if (event.nativeKeyEvent.repeatCount == 0) {
+                                    centerDownAt = SystemClock.uptimeMillis()
+                                }
+                            } else {
+                                val elapsed = SystemClock.uptimeMillis() - centerDownAt
+                                centerDownAt = 0L
+                                if (elapsed >= LONG_PRESS_MILLIS) {
+                                    keyboardController?.show()
+                                } else {
+                                    openKeyboard()
+                                }
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if (down) activateCurrent()
+                        return@onPreviewKeyEvent true
+                    }
+                    .focusable(),
+            ) {
+                SearchBackdrop(modifier = Modifier.matchParentSize())
+
+                // Content: results / recent searches / messages.
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(y = metrics.d(SEARCH_CONTENT_TOP))
+                        .fillMaxWidth()
+                        .graphicsLayer { translationY = -animatedScroll * unit }
+                        .onGloballyPositioned { coordinates ->
+                            val height = coordinates.size.height / unit
+                            if (contentHeightPx != height) contentHeightPx = height
+                        },
+                ) {
+                    var firstBlock = true
+                    if (!queryActive && recent.isNotEmpty()) {
+                        SearchRowBlock(
+                            metrics = metrics,
+                            title = stringResource(R.string.search_recent_title),
+                            countText = stringResource(R.string.search_count_recent, recent.size),
+                            active = focusedArea == SearchArea.RECENT,
+                            shiftPx = rowShifts[SearchArea.RECENT] ?: 0f,
+                            unit = unit,
+                            isFirst = firstBlock,
+                            onTopMeasured = { top -> recordRowTop(SearchArea.RECENT, top) },
+                            onTotalMeasured = { width -> recordRowTotal(SearchArea.RECENT, width) },
+                        ) {
+                            recent.forEachIndexed { index, term ->
+                                SearchRecentChip(
+                                    metrics = metrics,
+                                    label = term,
+                                    icon = LucideIcons.History,
+                                    focused = focusedArea == SearchArea.RECENT &&
+                                        focusedIndex == index,
+                                    motion = motion,
+                                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                                        recordItem(
+                                            SearchArea.RECENT,
+                                            index,
+                                            coordinates.positionInParent().x,
+                                            coordinates.size.width.toFloat(),
+                                        )
+                                    },
                                 )
                             }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(bottom = 10.dp),
+                            SearchRecentChip(
+                                metrics = metrics,
+                                label = stringResource(R.string.search_action_clear_history),
+                                icon = LucideIcons.X,
+                                focused = focusedArea == SearchArea.RECENT &&
+                                    focusedIndex == recent.size,
+                                motion = motion,
+                                modifier = Modifier.onGloballyPositioned { coordinates ->
+                                    recordItem(
+                                        SearchArea.RECENT,
+                                        recent.size,
+                                        coordinates.positionInParent().x,
+                                        coordinates.size.width.toFloat(),
+                                    )
+                                },
+                            )
+                        }
+                        firstBlock = false
+                    }
+
+                    if (queryActive && !showMessage) {
+                        groups.best?.let { best ->
+                            SearchRowBlock(
+                                metrics = metrics,
+                                title = stringResource(R.string.search_best_match_title),
+                                countText = stringResource(R.string.search_count_items, 1),
+                                active = focusedArea == SearchArea.BEST,
+                                shiftPx = rowShifts[SearchArea.BEST] ?: 0f,
+                                unit = unit,
+                                isFirst = firstBlock,
+                                onTopMeasured = { top -> recordRowTop(SearchArea.BEST, top) },
+                                onTotalMeasured = { width -> recordRowTotal(SearchArea.BEST, width) },
                             ) {
-                                uiState.recentSearches.take(6).forEach { term ->
-                                    Box(
-                                        modifier = Modifier
-                                            .heightIn(min = 44.dp)
-                                            .tvFocusable(
-                                                shape = RoundedCornerShape(10.dp),
-                                                onClick = { onRecentSearchClick(term) },
-                                                containerColor = LocalTvPalette.current.surfaceElevated,
-                                                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
-                                            )
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = term,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
+                                SearchResultCard(
+                                    metrics = metrics,
+                                    item = best,
+                                    serverUrl = uiState.serverUrl,
+                                    cardWidthPx = 560f,
+                                    thumbHeightPx = 315f,
+                                    radiusPx = 20f,
+                                    titlePx = 30f,
+                                    subtitlePx = 22f,
+                                    focused = focusedArea == SearchArea.BEST && focusedIndex == 0,
+                                    motion = motion,
+                                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                                        recordItem(
+                                            SearchArea.BEST,
+                                            0,
+                                            coordinates.positionInParent().x,
+                                            coordinates.size.width.toFloat(),
                                         )
+                                    },
+                                )
+                            }
+                            firstBlock = false
+                        }
+
+                        if (groups.movies.isNotEmpty()) {
+                            SearchRowBlock(
+                                metrics = metrics,
+                                title = stringResource(R.string.search_filter_movie),
+                                countText = stringResource(
+                                    R.string.search_count_titles,
+                                    groups.movies.size,
+                                ),
+                                active = focusedArea == SearchArea.MOVIE,
+                                shiftPx = rowShifts[SearchArea.MOVIE] ?: 0f,
+                                unit = unit,
+                                isFirst = firstBlock,
+                                onTopMeasured = { top -> recordRowTop(SearchArea.MOVIE, top) },
+                                onTotalMeasured = { width -> recordRowTotal(SearchArea.MOVIE, width) },
+                            ) {
+                                groups.movies.forEachIndexed { index, item ->
+                                    SearchResultCard(
+                                        metrics = metrics,
+                                        item = item,
+                                        serverUrl = uiState.serverUrl,
+                                        cardWidthPx = 380f,
+                                        thumbHeightPx = 214f,
+                                        radiusPx = 16f,
+                                        titlePx = 26f,
+                                        subtitlePx = 21f,
+                                        focused = focusedArea == SearchArea.MOVIE &&
+                                            focusedIndex == index,
+                                        motion = motion,
+                                        modifier = Modifier.onGloballyPositioned { coordinates ->
+                                            recordItem(
+                                                SearchArea.MOVIE,
+                                                index,
+                                                coordinates.positionInParent().x,
+                                                coordinates.size.width.toFloat(),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                            firstBlock = false
+                        }
+
+                        if (groups.shows.isNotEmpty()) {
+                            SearchRowBlock(
+                                metrics = metrics,
+                                title = stringResource(R.string.search_filter_series),
+                                countText = stringResource(
+                                    R.string.search_count_titles,
+                                    groups.shows.size,
+                                ),
+                                active = focusedArea == SearchArea.SHOW,
+                                shiftPx = rowShifts[SearchArea.SHOW] ?: 0f,
+                                unit = unit,
+                                isFirst = firstBlock,
+                                onTopMeasured = { top -> recordRowTop(SearchArea.SHOW, top) },
+                                onTotalMeasured = { width -> recordRowTotal(SearchArea.SHOW, width) },
+                            ) {
+                                groups.shows.forEachIndexed { index, item ->
+                                    SearchResultCard(
+                                        metrics = metrics,
+                                        item = item,
+                                        serverUrl = uiState.serverUrl,
+                                        cardWidthPx = 380f,
+                                        thumbHeightPx = 214f,
+                                        radiusPx = 16f,
+                                        titlePx = 26f,
+                                        subtitlePx = 21f,
+                                        focused = focusedArea == SearchArea.SHOW &&
+                                            focusedIndex == index,
+                                        motion = motion,
+                                        modifier = Modifier.onGloballyPositioned { coordinates ->
+                                            recordItem(
+                                                SearchArea.SHOW,
+                                                index,
+                                                coordinates.positionInParent().x,
+                                                coordinates.size.width.toFloat(),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                            firstBlock = false
+                        }
+                    }
+
+                    if (showErrorState) {
+                        val error = uiState.error ?: com.neko.tv.core.library.LibraryLoadError.Unknown
+                        SearchMessageBlock(
+                            metrics = metrics,
+                            icon = errorIconFor(error.name),
+                            title = stringResource(R.string.search_error_title),
+                            subtitle = stringResource(searchErrorTextRes(error)),
+                            actionLabel = stringResource(R.string.search_retry),
+                            actionFocused = focusedArea == SearchArea.MESSAGE,
+                            motion = motion,
+                        )
+                    } else if (showEmptyState) {
+                        SearchMessageBlock(
+                            metrics = metrics,
+                            icon = LucideIcons.SearchX,
+                            title = stringResource(R.string.search_empty_title, trimmedQuery),
+                            subtitle = stringResource(R.string.search_empty_hint),
+                            actionLabel = stringResource(R.string.search_action_clear_query),
+                            actionFocused = focusedArea == SearchArea.MESSAGE,
+                            motion = motion,
+                        )
+                    } else if (showLoading) {
+                        Text(
+                            text = stringResource(R.string.search_loading),
+                            color = SearchColors.TEXT_2,
+                            fontSize = metrics.s(26f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = metrics.d(120f)),
+                        )
+                    } else if (showHint) {
+                        Text(
+                            text = stringResource(R.string.search_hint),
+                            color = SearchColors.TEXT_2,
+                            fontSize = metrics.s(26f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = metrics.d(120f)),
+                        )
+                    }
+                }
+
+                // Top fade mask, visible only when the content actually scrolled up.
+                val maskAlpha by animateFloatAsState(
+                    targetValue = if (animatedScroll > 0f) 1f else 0f,
+                    animationSpec = tween(
+                        durationMillis = if (motion) 400 else 0,
+                        easing = SearchEase,
+                    ),
+                    label = "searchMaskAlpha",
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(top = metrics.d(326f))
+                        .height(metrics.d(90f))
+                        .graphicsLayer { alpha = maskAlpha }
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    SearchColors.BG,
+                                    Color(0xEB0A0A0D),
+                                    Color(0x000A0A0D),
+                                ),
+                            ),
+                        ),
+                )
+
+                // Fixed layer: top bar, search bar, filter chips.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(metrics.d(330f))
+                        .background(SearchColors.FIXED_BG),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(y = metrics.topInset)
+                            .padding(start = metrics.safeX, end = metrics.safeX)
+                            .fillMaxWidth()
+                            .height(metrics.d(64f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        SearchPillButton(
+                            metrics = metrics,
+                            icon = LucideIcons.ArrowLeft,
+                            label = stringResource(R.string.detail_action_back),
+                            focused = focusedArea == SearchArea.TOP && focusedIndex == 0,
+                            motion = motion,
+                            onClick = onBack,
+                        )
+                        SearchRoundButton(
+                            metrics = metrics,
+                            icon = LucideIcons.Settings,
+                            contentDescription = stringResource(R.string.home_action_settings),
+                            focused = focusedArea == SearchArea.TOP && focusedIndex == 1,
+                            motion = motion,
+                            onClick = onOpenSettings,
+                            diameterPx = 64f,
+                            iconPx = 30f,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = metrics.safeX, y = metrics.d(152f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+                    ) {
+                        SearchInputBox(
+                            metrics = metrics,
+                            query = uiState.query,
+                            focused = focusedArea == SearchArea.SEARCH && focusedIndex == 0,
+                            placeholder = stringResource(R.string.search_placeholder),
+                            inputFocus = inputFocus,
+                            motion = motion,
+                            keyboardController = keyboardController,
+                            onValueChange = onQueryChange,
+                            onTap = {
+                                focus = focusSearchArea(
+                                    activeFocus,
+                                    SearchArea.SEARCH,
+                                    0,
+                                    counts,
+                                )
+                            },
+                        )
+                        SearchRoundButton(
+                            metrics = metrics,
+                            icon = LucideIcons.Mic,
+                            contentDescription = stringResource(R.string.search_toast_voice_unavailable),
+                            focused = focusedArea == SearchArea.SEARCH && focusedIndex == 1,
+                            motion = motion,
+                            onClick = {
+                                postToast(
+                                    context.getString(R.string.search_toast_voice_unavailable),
+                                )
+                            },
+                            diameterPx = 88f,
+                            iconPx = 40f,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = metrics.safeX, y = metrics.d(268f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
+                    ) {
+                        SearchFilter.entries.forEachIndexed { index, filter ->
+                            val label = when (filter) {
+                                SearchFilter.ALL -> stringResource(R.string.search_filter_all)
+                                SearchFilter.MOVIE -> stringResource(R.string.search_filter_movie)
+                                SearchFilter.SERIES -> stringResource(R.string.search_filter_series)
+                            }
+                            SearchFilterChip(
+                                metrics = metrics,
+                                label = label,
+                                current = uiState.filter == filter,
+                                focused = focusedArea == SearchArea.FILTER && focusedIndex == index,
+                                motion = motion,
+                            )
+                        }
+                    }
+                }
+
+                // On-screen keyboard overlay.
+                val sheet = kb
+                if (sheet != null) {
+                    val sheetShape = RoundedCornerShape(metrics.d(40f))
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(SearchColors.MASK),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(metrics.d(1150f))
+                                .clip(sheetShape)
+                                .background(SearchColors.SHEET_BG)
+                                .border(metrics.d(1f), SearchColors.SHEET_LINE, sheetShape)
+                                .padding(
+                                    start = metrics.d(36f),
+                                    end = metrics.d(36f),
+                                    top = metrics.d(36f),
+                                    bottom = metrics.d(40f),
+                                ),
+                        ) {
+                            SearchKeyboardPreview(metrics = metrics, query = uiState.query)
+                            Spacer(Modifier.height(metrics.d(22f)))
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                val rows = kbRows(sheet.page)
+                                rows.forEachIndexed { rowIndex, row ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+                                    ) {
+                                        row.forEachIndexed { colIndex, key ->
+                                            val label = when (key.action) {
+                                                KbAction.SPACE -> stringResource(R.string.search_kb_space)
+                                                KbAction.DELETE -> stringResource(R.string.search_kb_delete)
+                                                KbAction.CLEAR -> stringResource(R.string.search_kb_clear)
+                                                KbAction.DONE -> stringResource(R.string.search_kb_done)
+                                                else -> key.label
+                                            }
+                                            SearchKeyboardKey(
+                                                metrics = metrics,
+                                                label = label,
+                                                functionKey = key.action != KbAction.INPUT,
+                                                doneKey = key.action == KbAction.DONE,
+                                                focused = sheet.row == rowIndex &&
+                                                    sheet.col == colIndex,
+                                                motion = motion,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                uiState.hasSearched && uiState.results.isEmpty() -> {
-                    SearchMessageBody(
-                        message = stringResource(R.string.search_empty),
-                        icon = LucideIcons.SearchX,
-                    )
-                }
-                uiState.results.isEmpty() -> SearchMessageBody(stringResource(R.string.search_loading))
-                else -> TvLazyVerticalGrid(
-                    columns = TvGridCells.Fixed(GRID_COLUMNS),
-                    state = rememberTvLazyGridState(),
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+
+                // Toast (bottom right).
+                AnimatedVisibility(
+                    visible = toast != null,
+                    enter = fadeIn(tween(if (motion) 250 else 0)) +
+                        slideInVertically(tween(if (motion) 300 else 0)) { it / 4 },
+                    exit = fadeOut(tween(if (motion) 200 else 0)) +
+                        slideOutVertically(tween(if (motion) 200 else 0)) { it / 4 },
+                    modifier = Modifier.align(Alignment.BottomEnd),
                 ) {
-                    items(items = uiState.results, key = { it.id }) { item ->
-                        val posterUrl = remember(uiState.serverUrl, item.id, item.imageTag) {
-                            runCatching {
-                                EmbyImageUrlBuilder.primary(
-                                    serverUrl = uiState.serverUrl,
-                                    itemId = item.id,
-                                    imageTag = item.imageTag,
-                                )
-                            }.getOrNull()
-                        }
-                        TvPosterCard(
-                            imageUrl = posterUrl,
-                            title = item.name,
-                            subtitle = stringResource(
-                                if (item.type.equals("Series", ignoreCase = true)) {
-                                    R.string.home_type_series
-                                } else {
-                                    R.string.home_type_movie
-                                },
-                            ),
-                            progressFraction = item.progressFraction,
-                            onClick = { onOpenItem(item.id) },
-                            modifier = Modifier.fillMaxWidth(),
+                    val message = toast.orEmpty()
+                    Box(
+                        modifier = Modifier
+                            .padding(end = metrics.safeX, bottom = metrics.d(64f))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(SearchColors.TOAST_BG)
+                            .padding(horizontal = metrics.d(34f), vertical = metrics.d(18f)),
+                    ) {
+                        Text(
+                            text = message,
+                            color = SearchColors.TOAST_TEXT,
+                            fontSize = metrics.s(26f),
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = HarmonyOsFontFamily,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -274,106 +995,841 @@ fun SearchScreen(
     }
 }
 
-@Composable
-private fun filterLabelRes(filter: SearchFilter): Int = when (filter) {
-    SearchFilter.ALL -> R.string.search_filter_all
-    SearchFilter.MOVIE -> R.string.search_filter_movie
-    SearchFilter.SERIES -> R.string.search_filter_series
-}
+private fun tryRequestSearchFocus(requester: FocusRequester): Boolean =
+    runCatching { requester.requestFocus() }.isSuccess
 
-@Composable
-private fun SearchFilterChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .width(180.dp)
-            .height(56.dp)
-            .tvFocusable(
-                shape = RoundedCornerShape(10.dp),
-                onClick = onClick,
-                containerColor = if (selected) {
-                    LocalTvPalette.current.buttonContainerFocused
-                } else {
-                    LocalTvPalette.current.buttonContainer
-                },
-                focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
-                onClickLabel = label,
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = LocalTvPalette.current.onSurface,
-            fontSize = 16.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+private fun Modifier.searchRing(
+    visible: Boolean,
+    cornerRadius: Dp,
+    ringWidth: Dp,
+    color: Color = SearchColors.FOCUS_RING,
+): Modifier = if (!visible) {
+    this
+} else {
+    drawBehind {
+        val width = ringWidth.toPx()
+        val radius = cornerRadius.toPx() + width / 2f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(-width / 2f, -width / 2f),
+            size = Size(size.width + width, size.height + width),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = width),
         )
     }
 }
 
 @Composable
-private fun SearchMessageBody(message: String, icon: ImageVector? = null) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = LocalTvPalette.current.onSurfaceMuted,
-                    modifier = Modifier.size(44.dp),
+private fun SearchBackdrop(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.drawBehind {
+            drawRect(SearchColors.BG)
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF171A22), Color(0xFF0D0F14), SearchColors.BG),
+                    center = Offset(size.width * 0.5f, 0f),
+                    radius = maxOf(size.width * 0.9f, 1f),
+                ),
+            )
+        },
+    )
+}
+
+@Composable
+private fun SearchPillButton(
+    metrics: SearchMetrics,
+    icon: ImageVector,
+    label: String,
+    focused: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val duration = if (motion) 200 else 0
+    val bg by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "pillBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "pillContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "pillScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        label = "pillShadow",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .height(metrics.d(64f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(32f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
+            .padding(start = metrics.d(18f), end = metrics.d(26f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(metrics.d(28f)),
+        )
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SearchRoundButton(
+    metrics: SearchMetrics,
+    icon: ImageVector,
+    contentDescription: String,
+    focused: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+    diameterPx: Float,
+    iconPx: Float,
+) {
+    val duration = if (motion) 200 else 0
+    val bg by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "roundBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "roundContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "roundScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        label = "roundShadow",
+    )
+    Box(
+        modifier = Modifier
+            .size(metrics.d(diameterPx))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(diameterPx / 2f), metrics.d(4f))
+            .shadow(shadow, CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(bg)
+            .border(metrics.d(1f), SearchColors.GLASS_LINE, CircleShape)
+            .semantics { this.contentDescription = contentDescription }
+            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(metrics.d(iconPx)),
+        )
+    }
+}
+
+@Composable
+private fun SearchFilterChip(
+    metrics: SearchMetrics,
+    label: String,
+    current: Boolean,
+    focused: Boolean,
+    motion: Boolean,
+) {
+    val duration = if (motion) 200 else 0
+    val targetBg = when {
+        focused && current -> SearchColors.CURRENT_FOCUS_BG
+        focused || current -> SearchColors.FOCUS_BG
+        else -> SearchColors.GLASS
+    }
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "chipBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if ((focused || current) && !(focused && current)) {
+            SearchColors.FOCUS_TEXT
+        } else {
+            Color.White
+        },
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "chipContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "chipScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        label = "chipShadow",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .height(metrics.d(60f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(30f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+            .padding(horizontal = metrics.d(26f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SearchInputBox(
+    metrics: SearchMetrics,
+    query: String,
+    focused: Boolean,
+    placeholder: String,
+    inputFocus: FocusRequester,
+    motion: Boolean,
+    keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
+    onValueChange: (String) -> Unit,
+    onTap: () -> Unit,
+) {
+    val duration = if (motion) 200 else 0
+    val bg by animateColorAsState(
+        targetValue = if (focused) Color(0x29FFFFFF) else SearchColors.GLASS,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "inputBg",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.015f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "inputScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        label = "inputShadow",
+    )
+    val shape = RoundedCornerShape(metrics.d(24f))
+    val caretAlpha by rememberInfiniteTransition(label = "caret")
+        .animateFloat(
+            initialValue = 1f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 550, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "caretAlpha",
+        )
+    Box(
+        modifier = Modifier
+            .size(metrics.d(1200f), metrics.d(88f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(24f), metrics.d(4f), color = Color.White)
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(
+                width = metrics.d(1f),
+                color = if (focused) Color.Transparent else SearchColors.GLASS_LINE,
+                shape = shape,
+            )
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = metrics.d(28f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = LucideIcons.Search,
+                contentDescription = null,
+                tint = if (focused) Color.White else Color(0x99FFFFFF),
+                modifier = Modifier.size(metrics.d(34f)),
+            )
+            Spacer(Modifier.width(metrics.d(18f)))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocus),
+                    textStyle = TextStyle(
+                        color = Color.Transparent,
+                        fontSize = metrics.s(30f),
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = HarmonyOsFontFamily,
+                    ),
+                    singleLine = true,
+                    cursorBrush = SolidColor(Color.Transparent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
                 )
-                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            color = SearchColors.PLACEHOLDER,
+                            fontSize = metrics.s(30f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            maxLines = 1,
+                        )
+                    } else {
+                        Text(
+                            text = query,
+                            color = Color.White,
+                            fontSize = metrics.s(30f),
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = HarmonyOsFontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (focused) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = metrics.d(4f))
+                                .width(metrics.d(3f))
+                                .height(metrics.d(36f))
+                                .graphicsLayer { alpha = caretAlpha }
+                                .background(Color.White),
+                        )
+                    }
+                }
             }
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(metrics.d(48f))
+                        .clip(CircleShape)
+                        .background(SearchColors.CLEAR_BG)
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = {
+                                onValueChange("")
+                                onTap()
+                            })
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = LucideIcons.X,
+                        contentDescription = null,
+                        tint = Color(0xCCFFFFFF),
+                        modifier = Modifier.size(metrics.d(24f)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRowBlock(
+    metrics: SearchMetrics,
+    title: String,
+    countText: String,
+    active: Boolean,
+    shiftPx: Float,
+    unit: Float,
+    isFirst: Boolean,
+    onTopMeasured: (Float) -> Unit,
+    onTotalMeasured: (Float) -> Unit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirst) 0.dp else metrics.d(RESULT_ROW_TOP_GAP))
+            .onGloballyPositioned { coordinates ->
+                onTopMeasured(coordinates.positionInParent().y)
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(start = metrics.safeX, end = metrics.safeX)
+                .height(metrics.d(56f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                text = message,
-                color = LocalTvPalette.current.onSurfaceMuted,
-                fontSize = 20.sp,
+                text = title,
+                color = SearchColors.TEXT_1,
+                fontSize = metrics.s(38f),
+                fontWeight = FontWeight.Bold,
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
+            )
+            if (active) {
+                Spacer(Modifier.width(metrics.d(20f)))
+                Text(
+                    text = countText,
+                    color = SearchColors.TEXT_3,
+                    fontSize = metrics.s(24f),
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.d(14f)))
+        val safeXPx = with(LocalDensity.current) { metrics.safeX.toPx() }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .padding(top = metrics.d(16f), bottom = metrics.d(48f))
+                    .graphicsLayer { translationX = safeXPx - shiftPx * unit }
+                    .onGloballyPositioned { coordinates ->
+                        onTotalMeasured(coordinates.size.width / unit)
+                    },
+                horizontalArrangement = Arrangement.spacedBy(metrics.d(24f)),
+                verticalAlignment = Alignment.Top,
+                content = content,
+            )
+            // Right edge fade (40px) and left edge fade (96px once scrolled).
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(metrics.d(40f))
+                    .background(
+                        Brush.horizontalGradient(listOf(Color(0x000A0A0D), SearchColors.BG)),
+                    ),
+            )
+            if (shiftPx > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(metrics.d(96f))
+                        .background(
+                            Brush.horizontalGradient(listOf(SearchColors.BG, Color(0x000A0A0D))),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRecentChip(
+    metrics: SearchMetrics,
+    label: String,
+    icon: ImageVector,
+    focused: Boolean,
+    motion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val duration = if (motion) 200 else 0
+    val bg by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "recentBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "recentContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "recentScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        label = "recentShadow",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = modifier
+            .height(metrics.d(64f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(32f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+            .padding(horizontal = metrics.d(28f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor.copy(alpha = 0.65f),
+            modifier = Modifier.size(metrics.d(24f)),
+        )
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.Medium,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SearchResultCard(
+    metrics: SearchMetrics,
+    item: GridItem,
+    serverUrl: String,
+    cardWidthPx: Float,
+    thumbHeightPx: Float,
+    radiusPx: Float,
+    titlePx: Float,
+    subtitlePx: Float,
+    focused: Boolean,
+    motion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 260 else 0, easing = SearchEase),
+        label = "cardScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 260 else 0, easing = SearchEase),
+        label = "cardShadow",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (focused) Color.White else Color(0xDBFFFFFF),
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "cardTitle",
+    )
+    val subtitleColor by animateColorAsState(
+        targetValue = if (focused) Color(0xDBFFFFFF) else SearchColors.TEXT_2,
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "cardSubtitle",
+    )
+    val shape = RoundedCornerShape(metrics.d(radiusPx))
+    Column(
+        modifier = modifier
+            .width(metrics.d(cardWidthPx))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.d(thumbHeightPx))
+                .searchRing(focused, metrics.d(radiusPx), metrics.d(4f), color = Color.White)
+                .shadow(shadow, shape, clip = false)
+                .clip(shape)
+                .background(placeholderBrush(item.id))
+                .border(metrics.d(1f), Color(0x14FFFFFF), shape),
+        ) {
+            val imageUrl = remember(serverUrl, item.id, item.thumbTag, item.imageTag) {
+                runCatching {
+                    val thumbTag = item.thumbTag
+                    if (thumbTag != null) {
+                        EmbyImageUrlBuilder.thumb(serverUrl, item.id, thumbTag, maxWidth = 640)
+                    } else {
+                        item.imageTag?.let {
+                            EmbyImageUrlBuilder.primary(serverUrl, item.id, it, maxWidth = 640)
+                        }
+                    }
+                }.getOrNull()
+            }
+            if (imageUrl != null) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+        }
+        Text(
+            text = item.name,
+            color = titleColor,
+            fontSize = metrics.s(titlePx),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = metrics.d(14f)),
+        )
+        val subtitle = searchItemSubtitle(item)
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                color = subtitleColor,
+                fontSize = metrics.s(subtitlePx),
+                fontWeight = FontWeight.Medium,
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = metrics.d(4f)),
+            )
+        }
+    }
+}
+
+private fun placeholderBrush(itemId: String): Brush {
+    val hue = ((itemId.hashCode() and 0x7FFFFFFF) % 360).toFloat()
+    val top = Color.hsv(hue, 0.38f, 0.42f)
+    val bottom = Color.hsv((hue + 24f) % 360f, 0.36f, 0.18f)
+    return Brush.linearGradient(listOf(top, bottom))
+}
+
+@Composable
+private fun SearchMessageBlock(
+    metrics: SearchMetrics,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    actionFocused: Boolean,
+    motion: Boolean,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = metrics.d(96f)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(metrics.d(96f))
+                .clip(CircleShape)
+                .background(Color(0x14FFFFFF))
+                .border(metrics.d(1f), SearchColors.GLASS_LINE, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color(0x80FFFFFF),
+                modifier = Modifier.size(metrics.d(46f)),
+            )
+        }
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = metrics.s(40f),
+            fontWeight = FontWeight.Bold,
+            fontFamily = HarmonyOsFontFamily,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = metrics.d(28f)),
+        )
+        Text(
+            text = subtitle,
+            color = SearchColors.TEXT_2,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.Medium,
+            fontFamily = HarmonyOsFontFamily,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = metrics.d(12f)),
+        )
+        Spacer(Modifier.height(metrics.d(34f)))
+        val duration = if (motion) 200 else 0
+        val bg by animateColorAsState(
+            targetValue = if (actionFocused) SearchColors.FOCUS_BG else SearchColors.GLASS,
+            animationSpec = tween(duration, easing = SearchEase),
+            label = "messageActionBg",
+        )
+        val contentColor by animateColorAsState(
+            targetValue = if (actionFocused) SearchColors.FOCUS_TEXT else Color.White,
+            animationSpec = tween(duration, easing = SearchEase),
+            label = "messageActionContent",
+        )
+        val scale by animateFloatAsState(
+            targetValue = if (actionFocused) 1.06f else 1f,
+            animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+            label = "messageActionScale",
+        )
+        val shadow by animateDpAsState(
+            targetValue = if (actionFocused) metrics.d(20f) else 0.dp,
+            animationSpec = tween(if (motion && actionFocused) 240 else 0, easing = SearchEase),
+            label = "messageActionShadow",
+        )
+        val shape = RoundedCornerShape(999.dp)
+        Box(
+            modifier = Modifier
+                .height(metrics.d(76f))
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .searchRing(actionFocused, metrics.d(38f), metrics.d(4f))
+                .shadow(shadow, shape, clip = false)
+                .clip(shape)
+                .background(bg)
+                .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+                .padding(horizontal = metrics.d(40f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = actionLabel,
+                color = contentColor,
+                fontSize = metrics.s(28f),
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
             )
         }
     }
 }
 
 @Composable
-private fun SearchErrorBody(
-    error: com.neko.tv.core.library.LibraryLoadError,
-    onRetry: () -> Unit,
+private fun SearchKeyboardPreview(
+    metrics: SearchMetrics,
+    query: String,
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.Start,
+    val caretAlpha by rememberInfiniteTransition(label = "kbCaret")
+        .animateFloat(
+            initialValue = 1f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 550, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "kbCaretAlpha",
+        )
+    val shape = RoundedCornerShape(metrics.d(18f))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(metrics.d(64f))
+            .clip(shape)
+            .background(Color(0x14FFFFFF))
+            .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+            .padding(horizontal = metrics.d(22f)),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = errorIconFor(error.name),
-            contentDescription = null,
-            tint = LocalTvPalette.current.onSurfaceMuted,
-            modifier = Modifier.size(40.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.search_error_title),
-            color = LocalTvPalette.current.onSurface,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(searchErrorTextRes(error)),
-            color = LocalTvPalette.current.onSurfaceMuted,
-            fontSize = 18.sp,
-        )
-        Spacer(Modifier.height(20.dp))
-        TvButton(
-            text = stringResource(R.string.search_retry),
-            icon = LucideIcons.RotateCcw,
-            onClick = onRetry,
+        if (query.isEmpty()) {
+            Text(
+                text = stringResource(R.string.search_kb_placeholder),
+                color = Color(0x57FFFFFF),
+                fontSize = metrics.s(26f),
+                fontWeight = FontWeight.Medium,
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
+            )
+        } else {
+            Text(
+                text = query,
+                color = Color.White,
+                fontSize = metrics.s(34f),
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .padding(start = metrics.d(4f))
+                .width(metrics.d(3f))
+                .height(metrics.d(36f))
+                .graphicsLayer { alpha = caretAlpha }
+                .background(Color.White),
         )
     }
 }
 
-private const val GRID_COLUMNS = 4
+@Composable
+private fun SearchKeyboardKey(
+    metrics: SearchMetrics,
+    label: String,
+    functionKey: Boolean,
+    doneKey: Boolean,
+    focused: Boolean,
+    motion: Boolean,
+) {
+    val duration = if (motion) 180 else 0
+    val baseColor = if (doneKey) Color(0x33FFFFFF) else Color(0x1FFFFFFF)
+    val bg by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_BG else baseColor,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "keyBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
+        animationSpec = tween(duration, easing = SearchEase),
+        label = "keyContent",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 220 else 0, easing = SearchEase),
+        label = "keyScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(18f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 220 else 0, easing = SearchEase),
+        label = "keyShadow",
+    )
+    val shape = RoundedCornerShape(metrics.d(18f))
+    Box(
+        modifier = Modifier
+            .then(
+                if (functionKey) {
+                    Modifier.widthIn(min = metrics.d(150f))
+                } else {
+                    Modifier.width(metrics.d(96f))
+                },
+            )
+            .height(metrics.d(76f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(18f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .border(metrics.d(1f), Color(0x14FFFFFF), shape)
+            .padding(horizontal = if (functionKey) metrics.d(28f) else 0.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = if (functionKey) metrics.s(26f) else metrics.s(30f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+        )
+    }
+}

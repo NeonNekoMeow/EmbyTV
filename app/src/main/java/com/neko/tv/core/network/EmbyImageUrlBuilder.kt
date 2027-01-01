@@ -55,6 +55,26 @@ object EmbyImageUrlBuilder {
         maxWidth = maxWidth,
     )
 
+    const val DEFAULT_THUMB_MAX_WIDTH: Int = 480
+
+    /**
+     * 16:9 thumbnail URL: `/Items/{id}/Images/Thumb?tag={tag}&maxWidth={maxWidth}`.
+     *
+     * [imageTag] comes from `imageTags.Thumb`; when absent only `maxWidth` is sent.
+     */
+    fun thumb(
+        serverUrl: String,
+        itemId: String,
+        imageTag: String? = null,
+        maxWidth: Int = DEFAULT_THUMB_MAX_WIDTH,
+    ): String = build(
+        serverUrl = serverUrl,
+        itemId = itemId,
+        imagePath = listOf("Thumb"),
+        imageTag = imageTag,
+        maxWidth = maxWidth,
+    )
+
     const val DEFAULT_AVATAR_MAX_WIDTH: Int = 300
 
     /**

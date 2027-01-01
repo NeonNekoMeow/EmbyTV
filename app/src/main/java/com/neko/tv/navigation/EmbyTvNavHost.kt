@@ -85,6 +85,7 @@ fun EmbyTvNavHost(
                 onOpenItem = { itemId ->
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
                 },
+                onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
             )
         }
         composable(AppRoutes.SETTINGS) {
