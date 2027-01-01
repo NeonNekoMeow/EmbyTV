@@ -19,7 +19,7 @@ class TraktScrobblerTest {
 
     @Test
     fun eventsAreDeliveredInOrderWithoutBlockingCaller() = runTest {
-        val source = FakeTraktDataSource(scrobbleDelayMs = 100L)
+        val source = FakeTraktDataSource().apply { scrobbleDelayMs = 100L }
         val scrobbler = TraktScrobbler(source, backgroundScope)
         scrobbler.onScrobble(event(TraktScrobbleAction.START))
         scrobbler.onScrobble(event(TraktScrobbleAction.PAUSE))
@@ -35,7 +35,7 @@ class TraktScrobblerTest {
 
     @Test
     fun slowRequestTimesOutAndLaterEventsStillDeliver() = runTest {
-        val source = FakeTraktDataSource(scrobbleDelayMs = 60_000L)
+        val source = FakeTraktDataSource().apply { scrobbleDelayMs = 60_000L }
         val scrobbler = TraktScrobbler(source, backgroundScope, timeoutMillis = 8_000L)
         scrobbler.onScrobble(event(TraktScrobbleAction.START))
         advanceTimeBy(8_500L)
