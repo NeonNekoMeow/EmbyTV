@@ -38,6 +38,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -259,13 +260,21 @@ fun LoginScreen(
     }
     LaunchedEffect(uiState.step, usersBranch) {
         if (uiState.step == LoginStep.SUCCESS) return@LaunchedEffect
-        when (loginInitialFocus(uiState.step, uiState)) {
-            LoginInitialFocus.ADDRESS_FIELD -> addressFocus.requestFocus()
-            LoginInitialFocus.FIRST_USER_CARD -> firstUserFocus.requestFocus()
-            LoginInitialFocus.MANUAL_BUTTON -> manualFocus.requestFocus()
-            LoginInitialFocus.RETRY_USERS_BUTTON -> retryUsersFocus.requestFocus()
-            LoginInitialFocus.USERNAME_FIELD -> usernameFocus.requestFocus()
-            LoginInitialFocus.PASSWORD_FIELD -> passwordFocus.requestFocus()
+        val target = when (loginInitialFocus(uiState.step, uiState)) {
+            LoginInitialFocus.ADDRESS_FIELD -> addressFocus
+            LoginInitialFocus.FIRST_USER_CARD -> firstUserFocus
+            LoginInitialFocus.MANUAL_BUTTON -> manualFocus
+            LoginInitialFocus.RETRY_USERS_BUTTON -> retryUsersFocus
+            LoginInitialFocus.USERNAME_FIELD -> usernameFocus
+            LoginInitialFocus.PASSWORD_FIELD -> passwordFocus
+        }
+        // The step content is keyed and animated in; retry across frames instead of risking an
+        // uncaught IllegalStateException when the target is not attached on the first frame.
+        var attempts = 0
+        while (attempts < 12) {
+            if (runCatching { target.requestFocus() }.isSuccess) break
+            withFrameNanos { }
+            attempts++
         }
     }
 

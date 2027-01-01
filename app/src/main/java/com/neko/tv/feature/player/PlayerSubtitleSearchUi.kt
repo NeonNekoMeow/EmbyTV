@@ -117,11 +117,13 @@ internal fun PlayerSubtitleSearchDialog(
                 Spacer(Modifier.height(14.dp))
                 TvTextField(
                     value = state.query,
-                    onValueChange = onQueryChange,
+                    onValueChange = { if (!busy) onQueryChange(it) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(fieldFocus),
-                    enabled = !busy,
+                    // Keep the field a focus target while searching/downloading (TvTextField
+                    // enabled=false would drop focus from the field); edits are gated above.
+                    enabled = true,
                     placeholder = stringResource(R.string.player_subtitle_search_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
@@ -231,7 +233,12 @@ internal fun PlayerSubtitleSearchDialog(
         }
     }
     LaunchedEffect(Unit) {
-        runCatching { fieldFocus.requestFocus() }
+        var attempts = 0
+        while (attempts < 12) {
+            if (runCatching { fieldFocus.requestFocus() }.isSuccess) break
+            androidx.compose.runtime.withFrameNanos { }
+            attempts++
+        }
     }
 }
 

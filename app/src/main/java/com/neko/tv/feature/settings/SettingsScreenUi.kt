@@ -811,7 +811,7 @@ private fun SettingsTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom,
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -823,6 +823,8 @@ private fun SettingsTopBar(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.48).sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 KernelBadgeChip(kernelBadge = SettingsSectionsKernel.of(settings))
             }
@@ -831,6 +833,7 @@ private fun SettingsTopBar(
                 color = SettingsHtmlColors.TEXT_2,
                 fontSize = 12.5.sp,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 5.dp),
             )
         }
@@ -846,7 +849,10 @@ private fun SettingsTopBar(
                 ),
                 modifier = Modifier.padding(end = 13.dp),
             )
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.widthIn(max = 240.dp),
+            ) {
                 val name = uiState.userName.ifBlank { uiState.serverName }
                 Text(
                     text = name,
@@ -854,6 +860,7 @@ private fun SettingsTopBar(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val devText = when {
                     name.isBlank() -> Build.MODEL + " · Android " + Build.VERSION.RELEASE
@@ -1315,16 +1322,26 @@ private fun SettingsSelectSheet(
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
 ) {
+    val motion = LocalTvMotionEnabled.current
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
+    val listState = rememberTvLazyListState()
+    val initialIndex = state.options.indexOfFirst { it.value == state.selectedValue }
+        .let { if (it >= 0) it else 0 }
+    val initialValue = state.options.getOrNull(initialIndex)?.value
+    LaunchedEffect(Unit) {
+        visible = true
+        // Ensure the initially focused option is composed even when the list is longer than
+        // its 420dp viewport (otherwise its own LaunchedEffect never runs and focus is lost).
+        if (initialIndex > 0) runCatching { listState.scrollToItem(initialIndex) }
+    }
     val maskColor by animateColorAsState(
         targetValue = if (visible) SettingsHtmlColors.MASK_BG else Color.Transparent,
-        animationSpec = tween(durationMillis = 250, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 250 else 0, easing = SettingsHtmlEase),
         label = "settingsSheetMask",
     )
     val panelScale by animateFloatAsState(
         targetValue = if (visible) 1f else 0.9f,
-        animationSpec = tween(durationMillis = 300, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 300 else 0, easing = SettingsHtmlEase),
         label = "settingsSheetPanel",
     )
     Dialog(
@@ -1374,11 +1391,13 @@ private fun SettingsSelectSheet(
                     )
                 }
                 TvLazyColumn(
+                    state = listState,
                     modifier = Modifier.heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     items(state.options, key = { it.value }) { option ->
                         val selected = option.value == state.selectedValue
+                        val isInitialFocus = option.value == initialValue
                         val interaction = remember { MutableInteractionSource() }
                         val focused by interaction.collectIsFocusedAsState()
                         val requester = remember { FocusRequester() }
@@ -1399,7 +1418,7 @@ private fun SettingsSelectSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             LaunchedEffect(Unit) {
-                                if (selected) tryRequestFocus(requester)
+                                if (isInitialFocus) tryRequestFocusWhenAttached(requester)
                             }
                             Text(
                                 text = stringResource(option.labelRes),
@@ -1483,7 +1502,7 @@ internal fun LogExportResultDialog(
             }
         }
     }
-    LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
+    LaunchedEffect(Unit) { tryRequestFocusWhenAttached(closeFocus) }
 }
 
 @Composable
@@ -1530,7 +1549,7 @@ private fun ConfirmDialog(
             }
         }
     }
-    LaunchedEffect(Unit) { tryRequestFocus(cancelFocus) }
+    LaunchedEffect(Unit) { tryRequestFocusWhenAttached(cancelFocus) }
 }
 
 @Composable
@@ -1564,7 +1583,7 @@ private fun UpdateCheckDialog(
             }
         }
     }
-    LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
+    LaunchedEffect(Unit) { tryRequestFocusWhenAttached(closeFocus) }
 }
 
 @Composable
@@ -1595,7 +1614,7 @@ private fun LicenseDialog(onDismiss: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(Unit) { tryRequestFocus(closeFocus) }
+    LaunchedEffect(Unit) { tryRequestFocusWhenAttached(closeFocus) }
 }
 
 private fun apiKeyDialogTitleRes(kind: ApiKeyKind): Int = when (kind) {
@@ -2385,16 +2404,17 @@ private fun SettingsDialogButton(
  */
 @Composable
 internal fun SettingsToastPill(toast: SettingsToast?, modifier: Modifier = Modifier) {
+    val motion = LocalTvMotionEnabled.current
     var lastToastText by remember { mutableStateOf("") }
     LaunchedEffect(toast?.text) {
         if (!toast?.text.isNullOrBlank()) lastToastText = toast!!.text
     }
     AnimatedVisibility(
         visible = toast != null,
-        enter = fadeIn(tween(250, easing = SettingsHtmlEase)) +
-            slideInVertically(tween(300, easing = SettingsHtmlEase)) { (it * 0.3f).toInt() },
-        exit = fadeOut(tween(250, easing = SettingsHtmlEase)) +
-            slideOutVertically(tween(300, easing = SettingsHtmlEase)) { (it * 0.3f).toInt() },
+        enter = fadeIn(tween(if (motion) 250 else 0, easing = SettingsHtmlEase)) +
+            slideInVertically(tween(if (motion) 300 else 0, easing = SettingsHtmlEase)) { (it * 0.3f).toInt() },
+        exit = fadeOut(tween(if (motion) 250 else 0, easing = SettingsHtmlEase)) +
+            slideOutVertically(tween(if (motion) 300 else 0, easing = SettingsHtmlEase)) { (it * 0.3f).toInt() },
         modifier = modifier,
     ) {
         Row(

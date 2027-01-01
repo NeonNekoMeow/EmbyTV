@@ -2055,9 +2055,9 @@ private fun DetailScrollRow(
             .drawWithContent {
                 clipRect(
                     left = 0f,
-                    top = -100_000f,
+                    top = -10_000f,
                     right = size.width,
-                    bottom = size.height + 100_000f,
+                    bottom = size.height + 10_000f,
                 ) {
                     this@drawWithContent.drawContent()
                 }
@@ -2773,11 +2773,20 @@ private fun DetailSeasonSheet(
     val motion = LocalTvMotionEnabled.current
     val density = LocalDensity.current
     val listScrollState = rememberScrollState()
-    // Auto-scroll the option list so the focused season stays visible for long-running shows.
+    // Auto-scroll the option list so the focused season stays visible for long-running shows,
+    // then make sure the newly composed row owns D-pad focus (the dialog is driven by root
+    // preview key events, which only arrive while some child has focus).
     LaunchedEffect(sheetIndex, listScrollState.maxValue) {
         val rowUnit = with(density) { metrics.d(98f).toPx() }
         val target = (sheetIndex * rowUnit).roundToInt().coerceIn(0, listScrollState.maxValue)
         listScrollState.scrollTo(target)
+        var attempts = 0
+        while (attempts < 10) {
+            val requester = focusRequesters["SHEET:$sheetIndex"]
+            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) break
+            withFrameNanos { }
+            attempts++
+        }
     }
     Box(
         modifier = Modifier

@@ -416,7 +416,7 @@ fun SplashScreen(
                             )
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .fillMaxWidth()
                                     .graphicsLayer {
                                         val progress = modeProgressState.value
                                         alpha = progress

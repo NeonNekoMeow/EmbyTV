@@ -916,9 +916,10 @@ private fun AboutRoundButton(
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val motion = LocalTvMotionEnabled.current
     val iconTint by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(200, easing = AboutEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = AboutEase),
         label = "aboutBackIcon",
     )
     Box(
@@ -1114,16 +1115,17 @@ private fun AboutToastPill(
     metrics: AboutMetrics,
     toast: SettingsToast?,
 ) {
+    val motion = LocalTvMotionEnabled.current
     var lastToastText by remember { mutableStateOf("") }
     LaunchedEffect(toast?.text) {
         if (!toast?.text.isNullOrBlank()) lastToastText = toast!!.text
     }
     AnimatedVisibility(
         visible = toast != null,
-        enter = fadeIn(tween(250, easing = AboutEase)) +
-            slideInVertically(tween(300, easing = AboutEase)) { -(it * 0.45f).toInt() },
-        exit = fadeOut(tween(250, easing = AboutEase)) +
-            slideOutVertically(tween(300, easing = AboutEase)) { -(it * 0.45f).toInt() },
+        enter = fadeIn(tween(if (motion) 250 else 0, easing = AboutEase)) +
+            slideInVertically(tween(if (motion) 300 else 0, easing = AboutEase)) { -(it * 0.45f).toInt() },
+        exit = fadeOut(tween(if (motion) 250 else 0, easing = AboutEase)) +
+            slideOutVertically(tween(if (motion) 300 else 0, easing = AboutEase)) { -(it * 0.45f).toInt() },
     ) {
         Row(
             modifier = Modifier

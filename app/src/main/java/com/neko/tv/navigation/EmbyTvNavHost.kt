@@ -1,14 +1,22 @@
 package com.neko.tv.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.feature.detail.DetailRoute
 import com.neko.tv.feature.home.HomeRoute
 import com.neko.tv.feature.library.LibraryRoute
@@ -27,10 +35,22 @@ fun EmbyTvNavHost(
     navController: NavHostController = rememberNavController(),
 ) {
     val context = LocalContext.current
+    val motionEnabled = LocalTvMotionEnabled.current
+    // "减少动态效果" also disables NavHost transitions (spec: NavHost transitions are None).
+    val enterTransition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
+        if (motionEnabled) fadeIn(tween(220)) else EnterTransition.None
+    }
+    val exitTransition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+        if (motionEnabled) fadeOut(tween(180)) else ExitTransition.None
+    }
     NavHost(
         navController = navController,
         startDestination = AppRoutes.HOME,
         modifier = modifier,
+        enterTransition = enterTransition,
+        exitTransition = exitTransition,
+        popEnterTransition = enterTransition,
+        popExitTransition = exitTransition,
     ) {
         composable(AppRoutes.HOME) {
             HomeRoute(

@@ -90,4 +90,33 @@ class IdleSaverControllerTest {
         assertTrue(idle)
         assertEquals(listOf(true), changes)
     }
+
+    @Test
+    fun blockedSuspendsSaver_andUnblockRestartsFullInterval() = runTest {
+        var idle = false
+        val controller = IdleSaverController(
+            clock = MonotonicClock { testScheduler.currentTime },
+            scope = this,
+            onIdleChange = { idle = it },
+        )
+        controller.configure(1)
+        controller.setBlocked(true)
+        advanceTimeBy(5 * 60_000L)
+        runCurrent()
+        assertFalse(idle)
+
+        controller.setBlocked(false)
+        advanceTimeBy(59_999L)
+        runCurrent()
+        assertFalse(idle)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertTrue(idle)
+
+        // A dialog opening while the saver is already showing hides it immediately.
+        controller.setBlocked(true)
+        runCurrent()
+        assertFalse(idle)
+        assertFalse(controller.isIdle)
+    }
 }
