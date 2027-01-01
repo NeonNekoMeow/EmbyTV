@@ -298,6 +298,20 @@ class AuthRepositoryErrorMappingTest {
             includeItemTypes: String,
         ): QueryFiltersDto = error("getLibraryFilters not configured")
 
+        override suspend fun getHistoryItems(
+            userId: String,
+            recursive: Boolean,
+            includeItemTypes: String,
+            filters: String,
+            sortBy: String,
+            sortOrder: String,
+            startIndex: Int,
+            limit: Int,
+            fields: String,
+            imageTypeLimit: Int,
+            enableImageTypes: String,
+        ): ItemsResultDto = error("getHistoryItems not configured")
+
         override suspend fun searchItems(
             userId: String,
             searchTerm: String,
