@@ -187,7 +187,7 @@ object DanmakuParser {
             private var counter = 0L
 
             override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
-                val name = (localName ?: qName ?: "").lowercase()
+                val name = (localName?.takeIf { it.isNotEmpty() } ?: qName ?: "").lowercase()
                 if (name == "d" || name == "comment" || name == "item" || name == "danmaku") {
                     buffer = StringBuilder()
                     attrs = attributes
@@ -200,7 +200,7 @@ object DanmakuParser {
             }
 
             override fun endElement(uri: String?, localName: String?, qName: String?) {
-                val name = (localName ?: qName ?: "").lowercase()
+                val name = (localName?.takeIf { it.isNotEmpty() } ?: qName ?: "").lowercase()
                 if (name != tagName) return
                 val text = sanitizeText(buffer?.toString().orEmpty())
                 val attributes = attrs

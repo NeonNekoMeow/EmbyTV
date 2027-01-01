@@ -1,6 +1,10 @@
 package com.neko.tv.core.danmaku
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -73,7 +77,8 @@ class DanmakuSessionControllerTest {
             searchResults = listOf(DanmakuMatchCandidate("c1", "Show", 1, 2))
             comments = listOf(DanmakuComment(1, 1000, "hello"))
         }
-        val controller = controller(backgroundScope, provider)
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
         advanceUntilIdle()
         controller.onPlaybackItem(item())
         advanceUntilIdle()
@@ -86,6 +91,7 @@ class DanmakuSessionControllerTest {
         controller.onPlaybackItem(item())
         advanceUntilIdle()
         assertEquals(1, provider.searchCalls.size)
+        controllerScope.cancel()
     }
 
     @Test
@@ -97,7 +103,8 @@ class DanmakuSessionControllerTest {
             )
             comments = listOf(DanmakuComment(2, 500, "chosen"))
         }
-        val controller = controller(backgroundScope, provider)
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
         advanceUntilIdle()
         controller.onPlaybackItem(item())
         advanceUntilIdle()
@@ -114,12 +121,14 @@ class DanmakuSessionControllerTest {
         assertEquals("c2", controller.state.value.selectedCandidate?.id)
         assertEquals("chosen", controller.state.value.comments.single().text)
         assertFalse(controller.state.value.manualSearch.open)
+        controllerScope.cancel()
     }
 
     @Test
     fun emptySearch_entersEmpty_andManualSearchCanSucceed() = runTest {
         val provider = FakeProvider()
-        val controller = controller(backgroundScope, provider)
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
         advanceUntilIdle()
         controller.onPlaybackItem(item())
         advanceUntilIdle()
@@ -141,6 +150,7 @@ class DanmakuSessionControllerTest {
         assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
         assertEquals("manual", controller.state.value.comments.single().text)
         assertEquals(Triple("Other Title", 2, 5), provider.searchCalls.last())
+        controllerScope.cancel()
     }
 
     @Test
@@ -150,7 +160,8 @@ class DanmakuSessionControllerTest {
             comments = listOf(DanmakuComment(1, 100, "ok"))
             failCommentsOnce = true
         }
-        val controller = controller(backgroundScope, provider)
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
         advanceUntilIdle()
         controller.onPlaybackItem(item())
         advanceUntilIdle()
@@ -162,6 +173,7 @@ class DanmakuSessionControllerTest {
         advanceUntilIdle()
         assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
         assertEquals(1, controller.state.value.comments.size)
+        controllerScope.cancel()
     }
 
     @Test
@@ -172,7 +184,8 @@ class DanmakuSessionControllerTest {
         }
         val store = InMemoryDanmakuConfigStore(DanmakuConfig(enabled = false, serverUrl = "http://x"))
         val repository = DanmakuRepository(provider, InMemoryDanmakuCacheStore(), store)
-        val controller = DanmakuSessionController(repository, store, backgroundScope)
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = DanmakuSessionController(repository, store, controllerScope)
         advanceUntilIdle()
         controller.onPlaybackItem(item())
         advanceUntilIdle()
@@ -183,5 +196,6 @@ class DanmakuSessionControllerTest {
         advanceUntilIdle()
         assertEquals(1, provider.searchCalls.size)
         assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
+        controllerScope.cancel()
     }
 }
