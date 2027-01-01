@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Process-wide authentication/session state holder.
@@ -36,6 +37,7 @@ class SessionManager @Inject constructor(
     private val sessionStore: SessionPersistence,
     private val cache: TtlCache<String, Any>,
     private val savedServerStore: SavedServerStore? = null,
+    private val launchTimeouts: LaunchTimeouts = LaunchTimeouts(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -44,6 +46,13 @@ class SessionManager @Inject constructor(
 
     private val _restoreState = MutableStateFlow<SessionRestoreState>(SessionRestoreState.Checking)
     val restoreState: StateFlow<SessionRestoreState> = _restoreState.asStateFlow()
+
+    private val _launchSession = MutableStateFlow<LaunchSessionState>(LaunchSessionState.Loading)
+    val launchSession: StateFlow<LaunchSessionState> = _launchSession.asStateFlow()
+
+    /** True when the saved session being verified was rejected with 401 during this launch. */
+    private val _launchExpired = MutableStateFlow(false)
+    val launchExpired: StateFlow<Boolean> = _launchExpired.asStateFlow()
 
     private val _loginEpoch = MutableStateFlow(0)
     val loginEpoch: StateFlow<Int> = _loginEpoch.asStateFlow()
@@ -63,9 +72,15 @@ class SessionManager @Inject constructor(
         DiagnosticLog.i(TAG, "Session restore start")
         scope.launch {
             if (!verifying.compareAndSet(false, true)) return@launch
+            _launchExpired.value = false
             _restoreState.value = SessionRestoreState.Checking
             try {
                 val saved = sessionStore.loadSession()
+                _launchSession.value = if (saved == null) {
+                    LaunchSessionState.None
+                } else {
+                    LaunchSessionState.Saved(saved)
+                }
                 if (saved == null) {
                     DiagnosticLog.i(TAG, "No saved session; showing login")
                     verifying.set(false)
@@ -80,6 +95,9 @@ class SessionManager @Inject constructor(
                 throw cancellation
             } catch (error: Throwable) {
                 verifying.set(false)
+                if (_launchSession.value is LaunchSessionState.Loading) {
+                    _launchSession.value = LaunchSessionState.None
+                }
                 DiagnosticLog.w(TAG, "Session restore crashed: ${error.javaClass.simpleName}")
                 _restoreState.value = SessionRestoreState.Failed(AuthError.Unknown)
             }
@@ -94,6 +112,7 @@ class SessionManager @Inject constructor(
         if (_restoreState.value !is SessionRestoreState.Failed) return
         if (!verifying.compareAndSet(false, true)) return
         DiagnosticLog.i(TAG, "Session restore manual retry")
+        _launchExpired.value = false
         _restoreState.value = SessionRestoreState.Checking
 
         scope.launch {
@@ -296,7 +315,14 @@ class SessionManager @Inject constructor(
     }
 
     private suspend fun performColdStartVerification(saved: AuthSession) {
-        when (val result = repository.verifySession(saved.userId)) {
+        // Prototype launch contract: connect phase 8s, whole launch 12s; cancelling the
+        // coroutine aborts the Retrofit call, so no late result can overwrite this failure.
+        val result = withTimeoutOrNull(launchTimeouts.overallMillis) {
+            withTimeoutOrNull(launchTimeouts.connectMillis) {
+                repository.verifySession(saved.userId)
+            } ?: SessionVerificationResult.Failure(AuthError.Timeout)
+        } ?: SessionVerificationResult.Failure(AuthError.Timeout)
+        when (result) {
             SessionVerificationResult.Valid -> {
                 DiagnosticLog.i(TAG, "Session restore valid")
                 verifying.set(false)
@@ -311,6 +337,7 @@ class SessionManager @Inject constructor(
                 cache.clear()
                 activeServerUrl = null
                 verifying.set(false)
+                _launchExpired.value = true
                 _restoreState.value = SessionRestoreState.Idle
                 _loginEpoch.update { it + 1 }
                 _authState.value = AuthState.Unauthenticated

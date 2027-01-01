@@ -22,6 +22,33 @@ sealed interface SessionRestoreState {
     data class Failed(val error: AuthError) : SessionRestoreState
 }
 
+/**
+ * What the one-shot cold-start restore read from disk before verifying. Published by
+ * [SessionManager] so the launch splash still knows which server/session started the launch
+ * after a 401 clears the persisted session, without any extra disk or network read.
+ */
+sealed interface LaunchSessionState {
+    data object Loading : LaunchSessionState
+    data object None : LaunchSessionState
+    data class Saved(val session: AuthSession) : LaunchSessionState
+}
+
+/** Hard upper bounds for the cold-start token verification (connect 8s, whole launch 12s). */
+data class LaunchTimeouts(
+    val connectMillis: Long = DEFAULT_CONNECT_MILLIS,
+    val overallMillis: Long = DEFAULT_OVERALL_MILLIS,
+) {
+    init {
+        require(connectMillis > 0L) { "connectMillis must be > 0" }
+        require(overallMillis > 0L) { "overallMillis must be > 0" }
+    }
+
+    companion object {
+        const val DEFAULT_CONNECT_MILLIS: Long = 8_000L
+        const val DEFAULT_OVERALL_MILLIS: Long = 12_000L
+    }
+}
+
 /** User-facing failure categories; feature/login maps these to localized strings. */
 sealed interface AuthError {
     data object InvalidServerUrl : AuthError

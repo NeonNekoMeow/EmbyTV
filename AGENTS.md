@@ -157,6 +157,7 @@ com.neko.tv
     ├── detail/                 DetailViewModel + DetailUiState + DetailScreen/DetailRoute（电影/剧集/单集）
     ├── library/                LibraryViewModel + LibraryUiState + LibraryScreen/LibraryRoute（StartIndex 分页网格）
     ├── search/                 SearchViewModel + SearchUiState + SearchScreen/SearchRoute（500ms 防抖 + 类型筛选）
+    ├── splash/                 SplashViewModel + SplashUiState + SplashScreen/SplashRoute（冷启动启动页：六态 + 屏幕状态面板）
     ├── player/                 PlayerActivity + PlayerViewModel + PlayerUiState + PlayerScreen（全屏控制层）
     └── settings/               SettingsScreen 占位
 ```
@@ -415,8 +416,8 @@ com.neko.tv
 - 有保存会话：整个冷启动流程只调用一次 `GET /Users/{userId}` 验证 token（`restoreState = Checking`）。
   - 成功（2xx）：`Authenticated(savedSession)`，进入主页，不再请求。
   - HTTP 401：清除 DataStore 会话字段（保留 deviceId 与已保存服务器列表）、`SavedServerStore.setAutoLogin(false, "")`（被拒 token 下次启动也不得再自动尝试）、清空 `TtlCache`、`loginEpoch+1`、回到 `Unauthenticated` / 登录首页；不得自动登录或循环。
-  - 超时 / 断网 / 其他网络失败：`restoreState = Failed(error)`，展示错误页与“重试”按钮；**绝不自动重连/自动重试**。仅在用户点击“重试”时再验证一次（进行中锁防连点）。
-  - 403/404/5xx 等其他失败同样进入错误页等待手动重试，不静默清空 token，不循环请求。
+  - 超时 / 断网 / 其他网络失败：冷启动校验强制超时 `LaunchTimeouts(connectMillis=8_000, overallMillis=12_000)`，超时取消耗时请求并落 `restoreState = Failed(AuthError.Timeout)`，不产生迟到成功；启动页 `fail` 状态展示错误文案与“重试”“切换服务器”（原 `SessionRestoreErrorScreen` 已删除）；**绝不自动重连/自动重试**，仅用户选择“重试”时再验证一次（进行中锁防连点）。
+  - 403/404/5xx 等其他失败同样进入启动页 `fail` 状态等待手动重试，不静默清空 token，不循环请求。
 
 ### 15.4 登出与跨服务器隔离
 
@@ -643,4 +644,13 @@ com.neko.tv
 - 焦点/按键（`moveSearchFocus`）：`TOP → SEARCH → FILTER → RECENT/BEST/MOVIE/SHOW 或 MESSAGE`，上下跨区域夹紧不循环并记忆各区上次 index，左右夹紧；搜索框聚焦时左右只在「搜索框|语音」切换；OK：返回/设置/语音（Toast「语音搜索暂不可用」，不伪造识别）/筛选/最近搜索（回填并触发原查询）/清空历史（`clearHistory` 真实条数 Toast）/打开条目（`onResultItemClick` 记录历史）/重试/清空搜索；搜索框短按 OK 打开屏幕软键盘，**长按 OK（≥500ms）唤起系统 IME**；透明 `BasicTextField` 接收原生输入/粘贴/退格，500ms 防抖与空查询零请求契约不变；硬件 BACK：软键盘打开先关闭，否则 `onBack()`；物理键盘 Escape 逐级回退区域。
 - 屏幕软键盘：居中面板 1150 宽/圆角 40/`rgba(38,38,43,.82)`，预览行 + QWERTY/ASDF/ZXCV 与数字两页 + 功能行（123/ABC、空格、删除、清空、完成）；`moveKbFocus` 左右夹紧、上下按比例映射列；`pressKbKey` 实时更新查询；焦点锁在键盘内、底层焦点清除；完成/BACK 关闭并回焦搜索框。
 - 数据：`GET Users/{userId}/Items` 追加 `StartIndex` 与 `Fields=PrimaryImageAspectRatio,Genres,ProductionYear`（`EmbyApi.SEARCH_FIELDS`）；`LibraryRepository.search(...)` 返回 `SearchPage(items,totalRecordCount)`；`GridItem` 追加 `productionYear/genres/thumbTag`；`EmbyImageUrlBuilder.thumb(...)` 输出 `/Items/{id}/Images/Thumb`，无 Thumb tag 回退 Primary；`SearchViewModel.loadMore()` 在 `hasMore && !isSearching && !isLoadingMore` 时按 `nextStartIndex` 预取下一页、按 id 去重追加、单请求锁、查询/筛选变化丢弃旧页；焦点进入结果行末尾 4 项内触发预取。错误/空态/加载态沿用既有文案（`searchErrorTextRes` 等），结果卡片与空/错误/重试/清空按钮均 D-pad 可聚焦；`SearchRoute` 增加 `onOpenSettings` 接入 `AppRoutes.SETTINGS`；新增 `LucideIcons.Mic`，所有新文案进 `values/strings.xml`；`SearchViewModelTest` 更新精确 URL 断言并新增分页/去重/锁/陈旧页/空查询用例。
+
+## 23. 启动页 Apple TV 风格原型还原（emby-splash.html，强制）
+
+- 依据 `emby-splash.html`（1920×1080 画布）原生重建冷启动启动页；实现集中在 `feature/splash/`（`SplashScreen.kt`、`SplashViewModel.kt`、`SplashPrototypeModels.kt`），详细说明与差异见 `docs/splash-prototype.md`。视觉例外仅作用于此页（固定深色，不随浅色主题变化，不改全局 `TvFocusable/TvScreen/主题`）；原 `navigation/SessionRestoreScreens.kt` 与 `session_restore_*` 文案移除，`SessionManager.start()` 仍在 `EmbyTvApplication.onCreate` 仅调用一次。
+- **六态（无 update）**：`boot`（固定 1.4s 品牌动画）→ `connect`（仅真实 token 校验 `restoreState=Checking` 时显示服务器名+地址；boot 期间已完成则直接 `ready`）→ `ready`（成功徽章 +「欢迎回来，{userName}」1.2s 自动进首页）/ `fail`（警示徽章 + 服务器名 · 地址 · 短错误 +「重试」「切换服务器」）/ `auth`（401 清会话后 spinner「登录已过期」1.4s 自动进登录）/ `first`（无会话且已保存服务器为空，56/700 标题 +「添加服务器」）；无会话但已保存服务器非空时 boot 后直接交给登录页（不显示 `first`）。**不实现 `update`/「前往更新」**：服务器无最低客户端版本字段且未配置在线更新源，不伪造版本或商店跳转；无演示数字键/`?state=` 参数。
+- 布局/视觉：`BoxWithConstraints` 按 `min(w/1920,h/1080)` 建 `SplashMetrics`；黑底 + `rgba(82,181,75,.10)→rgba(34,44,66,.08)@42%→透明` 居中径向光晕（1.1s 淡入，圆形近似椭圆）；logo 176（本地手写原型双菱形 `#52B54B` + 绿色柔光近似 drop-shadow，150ms 延迟后 opacity/scale .92→1 700ms）、名称「Emby」44/600 `.04em`（+120ms 淡入上移 8→0 500ms）、面板固定 1000×300 距名称 48（900ms 后淡入上移 14→0 340ms，模式切换重放 340ms，其余部分不动）；spinner 56/5px/白 90° 弧 900ms linear；徽章 96（警示 `rgba(255,90,82,.14)` 底 + 2px `rgba(255,90,82,.5)` 环 + `#FF5A52` 图标；成功 `rgba(54,201,90,.16)` 底 + 2px `rgba(54,201,90,.55)` 环 + `#36C95A` 对勾，图标 48）；按钮高 84/最小宽 320/圆角 999/30·600/间距 20，primary 白 24%、secondary 白 14%；焦点白卡 `#F5F5F7`/`#101014`、1.06、4px 白 42% 外环 + 投影；页脚 bottom 56 居中 22/500 30% 白 `Emby for Android TV · {BuildConfig.VERSION_NAME}`；顶部居中 Toast（top 60、奶白胶囊 26/600、1.6s、上移淡入淡出）；`LocalTvMotionEnabled=false` 过渡 0ms（状态停留时序与 spinner 不停）；显式 TextStyle 带 `HarmonyOsFontFamily`。
+- 焦点/按键（`SplashPrototypeModels.kt`）：仅 `first`（添加服务器）与 `fail`（重试、切换服务器）有按钮，左右夹紧、上下不动、初始焦点主按钮；自动状态无焦点且方向/OK 不响应不穿透；返回键 `first` 仅 Toast「已在启动首页」、`fail` 等同「切换服务器」、自动状态忽略，`BackHandler` 全状态消费不退出应用；单一根 `focusable()` + `onPreviewKeyEvent` 手动焦点，无 ripple/无蓝色；指针点击按钮聚焦并触发。
+- 数据与超时：`SessionManager.launchSession: StateFlow<LaunchSessionState>`（`Loading/None/Saved(session)`，校验前发布，401 清会话后仍保留启动来源）与 `launchExpired: StateFlow<Boolean>`（401 标记，避免把校验成功但 auth 尚未发布的瞬态误报为登录过期）；`SessionManager` 构造追加默认参数 `LaunchTimeouts(connectMillis=8_000, overallMillis=12_000)`，冷启动校验用外层 `withTimeoutOrNull(overall)` + 内层 `withTimeoutOrNull(connect)`，超时取消请求并落 `Failed(AuthError.Timeout)`；`retrySessionVerification()` 仍只在 `Failed` 时工作并受同样超时约束。`SplashViewModel` 仅注入 `SessionManager`/`SavedServerStore`（0 网络直连），Activity 级 `hiltViewModel` 配置变化不重播、进程重建重走启动流程；`MainActivity` 在 `launchFinished=false` 时只渲染 `SplashScreen`，完成后按 `authState` 进 `EmbyTvNavHost` 或 `LoginRoute(loginEpoch)`（不再被 `restoreState` 阻塞）。
+- 文案/图标/测试：所有新文案进 `values/strings.xml`（`splash_*`）；`SplashIcons` 本地手写原型 Emby 双菱形/警示/对勾并登记 `docs/icon-sources.md`；`SplashPrototypeModelsTest`、`SplashViewModelTest`（有效会话 connect/跳过 connect→ready、失败不自动重试+重试恢复、401→auth、first/直接登录、超时 fail+重试、焦点/返回/Toast）与 `SessionManagerTest`（connect/overall 超时 Failed(Timeout)、无迟到覆盖、重试、launchSession/launchExpired）覆盖。
 

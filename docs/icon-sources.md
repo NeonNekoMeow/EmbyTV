@@ -43,6 +43,9 @@
 | 搜索页 : 空结果状态图标 | 无 | Lucide `SearchX`（`search-x`） |
 | 搜索页错误 : 状态图标 | 无 | Lucide `errorIconFor(...)` |
 | 搜索页 : 软键盘 | 无 | 纯文本（无图标） |
+| 启动页 : 品牌 logo | 无 | 本地手写 `SplashIcons.Emby`（`emby-splash.html` 双菱形：外层 35% + 内层实心，品牌绿 `#52B54B`） |
+| 启动页 : 失败徽章图标 | 无 | 本地手写 `SplashIcons.Warning`（圆 + 叹号，`#FF5A52`） |
+| 启动页 : 成功徽章图标 | 无 | 本地手写 `SplashIcons.Check`（对勾，`#36C95A`） |
 | 会话恢复错误 : 状态图标 / 重试 | 无 / 纯文本 | Lucide `errorIconFor(...)` / `RotateCcw` |
 | 播放器 : 快退 15s / 快进 15s | 纯文本 | Phosphor Bold `Rewind` / `FastForward` |
 | 播放器 : 播放 / 暂停 | 纯文本 | Phosphor Bold `Play` / `Pause` |

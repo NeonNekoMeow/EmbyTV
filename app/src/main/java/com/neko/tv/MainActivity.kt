@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.MaterialTheme
@@ -29,7 +30,6 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
-import com.neko.tv.core.auth.SessionRestoreState
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.designsystem.theme.EmbyTvTheme
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
@@ -37,9 +37,9 @@ import com.neko.tv.core.settings.IdleSaverController
 import com.neko.tv.core.settings.SettingsStore
 import com.neko.tv.core.settings.UiThemeSetting
 import com.neko.tv.feature.login.LoginRoute
+import com.neko.tv.feature.splash.SplashScreen
+import com.neko.tv.feature.splash.SplashViewModel
 import com.neko.tv.navigation.EmbyTvNavHost
-import com.neko.tv.navigation.SessionRestoreCheckingScreen
-import com.neko.tv.navigation.SessionRestoreErrorScreen
 import dagger.hilt.android.AndroidEntryPoint
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -98,23 +98,28 @@ class MainActivity : ComponentActivity() {
                                 contentColor = MaterialTheme.colorScheme.onBackground,
                             ),
                         ) {
-                            val restoreState by sessionManager.restoreState.collectAsStateWithLifecycle()
                             val authState by sessionManager.authState.collectAsStateWithLifecycle()
                             val loginEpoch by sessionManager.loginEpoch.collectAsStateWithLifecycle()
+                            val splashViewModel: SplashViewModel = hiltViewModel()
+                            val splashState by splashViewModel.uiState.collectAsStateWithLifecycle()
+                            LaunchedEffect(Unit) {
+                                splashViewModel.start()
+                            }
 
-                            when (val restore = restoreState) {
-                                SessionRestoreState.Checking -> SessionRestoreCheckingScreen()
-                                is SessionRestoreState.Failed -> SessionRestoreErrorScreen(
-                                    error = restore.error,
-                                    onRetry = sessionManager::retrySessionVerification,
+                            if (!splashState.launchFinished) {
+                                SplashScreen(
+                                    uiState = splashState,
+                                    onMoveFocus = splashViewModel::onMoveFocus,
+                                    onConfirm = splashViewModel::onConfirm,
+                                    onTapAction = splashViewModel::onTapAction,
+                                    onBack = splashViewModel::onBack,
                                 )
-                                SessionRestoreState.Idle -> {
-                                    when (authState) {
-                                        is AuthState.Authenticated -> EmbyTvNavHost()
-                                        AuthState.Unauthenticated,
-                                        AuthState.Authenticating,
-                                        -> LoginRoute(loginEpoch = loginEpoch)
-                                    }
+                            } else {
+                                when (authState) {
+                                    is AuthState.Authenticated -> EmbyTvNavHost()
+                                    AuthState.Unauthenticated,
+                                    AuthState.Authenticating,
+                                    -> LoginRoute(loginEpoch = loginEpoch)
                                 }
                             }
                         }

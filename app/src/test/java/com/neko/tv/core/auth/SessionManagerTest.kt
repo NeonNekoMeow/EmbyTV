@@ -355,6 +355,101 @@ class SessionManagerTest {
         assertNull(probe.getHeader("X-Emby-Token"))
     }
 
+    @Test
+    fun coldStart_connectTimeout_failsWithTimeout_andRetryRecovers() = runBlocking {
+        val saved = savedSession()
+        store.session = saved
+        server.enqueue(
+            jsonResponse("""{"Id":"user-1","Name":"Alice"}""")
+                .setHeadersDelay(2, TimeUnit.SECONDS),
+        )
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        val timed = SessionManager(
+            repository = repository,
+            sessionStore = store,
+            cache = cache,
+            launchTimeouts = LaunchTimeouts(connectMillis = 150L, overallMillis = 5_000L),
+        )
+
+        timed.start()
+        val failed = withTimeout(5_000L) {
+            timed.restoreState.first { it is SessionRestoreState.Failed }
+        } as SessionRestoreState.Failed
+
+        assertEquals(AuthError.Timeout, failed.error)
+        assertEquals(AuthState.Unauthenticated, timed.authState.value)
+        assertNotNull(store.session) // timeout never clears the saved token
+        assertEquals(1, server.requestCount)
+
+        // No late success may overwrite the timeout failure.
+        Thread.sleep(300L)
+        assertEquals(SessionRestoreState.Failed(AuthError.Timeout), timed.restoreState.value)
+        assertEquals(AuthState.Unauthenticated, timed.authState.value)
+
+        timed.retrySessionVerification()
+        val authenticated = withTimeout(5_000L) {
+            timed.authState.first { it is AuthState.Authenticated }
+        } as AuthState.Authenticated
+        assertEquals(saved, authenticated.session)
+        assertEquals(SessionRestoreState.Idle, timed.restoreState.value)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun coldStart_overallTimeout_failsWithTimeout() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(
+            jsonResponse("""{"Id":"user-1","Name":"Alice"}""")
+                .setHeadersDelay(2, TimeUnit.SECONDS),
+        )
+        val timed = SessionManager(
+            repository = repository,
+            sessionStore = store,
+            cache = cache,
+            launchTimeouts = LaunchTimeouts(connectMillis = 5_000L, overallMillis = 120L),
+        )
+
+        timed.start()
+        val failed = withTimeout(5_000L) {
+            timed.restoreState.first { it is SessionRestoreState.Failed }
+        } as SessionRestoreState.Failed
+
+        assertEquals(AuthError.Timeout, failed.error)
+        assertEquals(AuthState.Unauthenticated, timed.authState.value)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun coldStart_launchSession_publishesSavedSession_andKeepsItAfter401() = runBlocking {
+        val saved = savedSession()
+        store.session = saved
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        manager.start()
+        val launch = withTimeout(5_000L) {
+            manager.launchSession.first { it !is LaunchSessionState.Loading }
+        }
+        assertEquals(LaunchSessionState.Saved(saved), launch)
+        withTimeout(5_000L) {
+            manager.restoreState.first { it == SessionRestoreState.Idle }
+        }
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertEquals(LaunchSessionState.Saved(saved), manager.launchSession.value)
+        assertTrue(manager.launchExpired.value)
+    }
+
+    @Test
+    fun coldStart_launchSession_isNone_whenNoSavedSession() = runBlocking {
+        store.session = null
+        manager.start()
+        val launch = withTimeout(5_000L) {
+            manager.launchSession.first { it !is LaunchSessionState.Loading }
+        }
+        assertEquals(LaunchSessionState.None, launch)
+        assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
+        assertFalse(manager.launchExpired.value)
+    }
+
     private fun savedSession(
         serverUrl: String = this.serverUrl,
         accessToken: String = "saved-token",
