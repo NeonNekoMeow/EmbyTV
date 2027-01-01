@@ -355,7 +355,9 @@ class PlaybackControllerSkipTest {
         pumpUntil("auto next episode") {
             s.controller.state.value.itemId == "ep-2" || s.repository.requestedItems.contains("ep-2")
         }
-        assertEquals(1, s.repository.playingRequests.size)
+        // One Playing per episode session: ep-1 then ep-2 (auto-next plays exactly once).
+        assertEquals(2, s.repository.playingRequests.size)
+        assertEquals("ep-2", s.repository.playingRequests.last().itemId)
         s.controller.stopAndRelease()
     }
 }
