@@ -1426,26 +1426,30 @@ private fun SearchRowBlock(
                 verticalAlignment = Alignment.Top,
                 content = content,
             )
-            // Right edge fade (40px) and left edge fade (96px once scrolled).
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(metrics.d(40f))
-                    .background(
-                        Brush.horizontalGradient(listOf(Color(0x000A0A0D), SearchColors.BG)),
-                    ),
-            )
-            if (shiftPx > 0f) {
+            // Right edge fade (40px) and left edge fade (96px once scrolled). Wrapped in a
+            // matchParentSize layer so the fades never participate in the row height
+            // measurement (previously fillMaxHeight expanded each row to the stage height).
+            Box(modifier = Modifier.matchParentSize()) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
+                        .align(Alignment.CenterEnd)
                         .fillMaxHeight()
-                        .width(metrics.d(96f))
+                        .width(metrics.d(40f))
                         .background(
-                            Brush.horizontalGradient(listOf(SearchColors.BG, Color(0x000A0A0D))),
+                            Brush.horizontalGradient(listOf(Color(0x000A0A0D), SearchColors.BG)),
                         ),
                 )
+                if (shiftPx > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxHeight()
+                            .width(metrics.d(96f))
+                            .background(
+                                Brush.horizontalGradient(listOf(SearchColors.BG, Color(0x000A0A0D))),
+                            ),
+                    )
+                }
             }
         }
     }
