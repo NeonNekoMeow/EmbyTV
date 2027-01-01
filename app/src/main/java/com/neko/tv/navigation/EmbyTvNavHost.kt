@@ -134,10 +134,16 @@ fun EmbyTvNavHost(
         }
         composable(AppRoutes.SEARCH) {
             SearchRoute(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.popBackStack(AppRoutes.HOME, inclusive = false) },
                 onOpenItem = { itemId ->
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
                 },
+                onOpenHome = { navController.popBackStack(AppRoutes.HOME, inclusive = false) },
+                onOpenLibrary = { libraryId, libraryName ->
+                    navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
+                },
+                onOpenRecent = { navController.navigateTo(AppRoutes.RECENT) },
+                onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
             )
         }

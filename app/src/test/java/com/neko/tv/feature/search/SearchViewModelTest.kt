@@ -4,6 +4,7 @@ import com.neko.tv.core.auth.AuthRepository
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.datastore.AuthSession
+import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.SearchFilter
@@ -59,6 +60,7 @@ class SearchViewModelTest {
     private lateinit var api: FakeEmbyApi
     private lateinit var store: FakeSessionPersistence
     private lateinit var libraryRepository: LibraryRepository
+    private lateinit var homeRepository: HomeRepository
     private lateinit var manager: SessionManager
     private lateinit var viewModel: SearchViewModel
 
@@ -82,6 +84,7 @@ class SearchViewModelTest {
         val limiter = NetworkRequestLimiter()
         val authRepository = AuthRepository(api = api, cache = cache, limiter = limiter)
         libraryRepository = LibraryRepository(api = api, cache = cache, limiter = limiter)
+        homeRepository = HomeRepository(api = api, cache = cache, limiter = limiter)
         manager = SessionManager(repository = authRepository, sessionStore = store, cache = cache)
         runBlocking {
             manager.start()
@@ -96,7 +99,7 @@ class SearchViewModelTest {
     }
 
     private fun startTest(block: suspend TestScope.() -> Unit) = runTest(mainRule.testDispatcher) {
-        viewModel = SearchViewModel(manager, libraryRepository)
+        viewModel = SearchViewModel(manager, libraryRepository, homeRepository)
         viewModel.start()
         runCurrent()
         block()
@@ -356,6 +359,35 @@ class SearchViewModelTest {
         advanceTimeBy(300L)
         runCurrent()
         assertEquals(0, api.searchCalls.size)
+    }
+
+    @Test
+    fun start_populatesServerNameAndTopLevelLibraries() = runTest(mainRule.testDispatcher) {
+        api.onLibraryViews = { _ ->
+            ItemsResultDto(
+                items = listOf(MediaItemDto(id = "lib-1", name = "电影库", type = "CollectionFolder")),
+                totalRecordCount = 1,
+            )
+        }
+        viewModel = SearchViewModel(manager, libraryRepository, homeRepository)
+        viewModel.start()
+        runCurrent()
+        assertEquals("Living Room", viewModel.uiState.value.serverName)
+        assertEquals(listOf("lib-1"), viewModel.uiState.value.libraries.map { it.id })
+        assertEquals("电影库", viewModel.uiState.value.libraries.single().name)
+    }
+
+    @Test
+    fun refresh_withActiveQuery_retriggersSameQuery() = startTest {
+        viewModel.onQueryChange("batman")
+        settleDebounce()
+        assertEquals(1, api.searchCalls.size)
+
+        viewModel.refresh()
+        settleDebounce()
+        assertEquals(2, api.searchCalls.size)
+        assertEquals("batman", api.searchCalls.last().searchTerm)
+        assertEquals(1, viewModel.uiState.value.results.size)
     }
 
     @Test

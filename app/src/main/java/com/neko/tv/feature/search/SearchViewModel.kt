@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.home.HomeRepository
+import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
@@ -42,6 +44,7 @@ import kotlinx.coroutines.launch
 class SearchViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val libraryRepository: LibraryRepository,
+    private val homeRepository: HomeRepository,
     private val searchHistoryStore: com.neko.tv.core.library.SearchHistoryStore =
         com.neko.tv.core.library.InMemorySearchHistoryStore(),
 ) : ViewModel() {
@@ -61,8 +64,14 @@ class SearchViewModel @Inject constructor(
     fun start() {
         val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
         if (searchJob?.isActive == true) return
-        _uiState.update { it.copy(serverUrl = session.serverUrl) }
+        _uiState.update {
+            it.copy(
+                serverUrl = session.serverUrl,
+                serverName = session.serverName,
+            )
+        }
         val userId = session.userId
+        loadLibraries(userId)
 
         // Local per-user history collection; only ever updates recentSearches (0 network).
         viewModelScope.launch {
@@ -268,6 +277,28 @@ class SearchViewModel @Inject constructor(
     fun retry() {
         if (_uiState.value.query.trim().isNotBlank()) {
             retryTick.value += 1
+        }
+    }
+
+    /**
+     * Top-bar refresh: re-runs the current query (if any) and refreshes the top-level library
+     * list. Search history is local and updates reactively through the store flow.
+     */
+    fun refresh() {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        if (_uiState.value.query.trim().isNotBlank()) {
+            retryTick.value += 1
+        }
+        loadLibraries(session.userId)
+    }
+
+    /** Top-bar 媒体库 tab opens the first library; failures degrade silently to no libraries. */
+    private fun loadLibraries(userId: String) {
+        viewModelScope.launch {
+            when (val result = homeRepository.getLibraryViews(userId)) {
+                is HomeResult.Success -> _uiState.update { it.copy(libraries = result.value) }
+                is HomeResult.Failure -> Unit
+            }
         }
     }
 

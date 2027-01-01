@@ -222,6 +222,8 @@
     <string name="search_action_clear_history">清空历史</string>
     <string name="search_toast_voice_unavailable">语音搜索暂不可用，请使用搜索框输入</string>
     <string name="search_toast_search_term">搜索：%1$s</string>
+    <string name="search_toast_already">已在搜索</string>
+    <string name="search_toast_refresh">已刷新搜索</string>
     <string name="search_kb_space">空格</string>
     <string name="search_kb_delete">删除</string>
     <string name="search_kb_clear">清空</string>

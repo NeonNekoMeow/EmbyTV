@@ -27,7 +27,7 @@ class SearchPrototypeModelsTest {
     // ── Focus movement ──────────────────────────────────────────────────────
 
     private val counts = mapOf(
-        SearchArea.TOP to 2,
+        SearchArea.TOP to SEARCH_TOP_COUNT,
         SearchArea.SEARCH to 2,
         SearchArea.FILTER to 3,
         SearchArea.RECENT to 5,
@@ -48,15 +48,50 @@ class SearchPrototypeModelsTest {
         assertEquals(0, state.position.index)
 
         state = moveSearchFocus(state, SearchDirection.UP, order, counts)
-        assertEquals(SearchFocusPosition(SearchArea.TOP, 0), state.position)
+        assertEquals(SearchFocusPosition(SearchArea.TOP, SEARCH_TOP_TAB_SEARCH), state.position)
         // Clamp at the top: never wraps to the bottom.
         assertEquals(
-            SearchFocusPosition(SearchArea.TOP, 0),
+            SearchFocusPosition(SearchArea.TOP, SEARCH_TOP_TAB_SEARCH),
             moveSearchFocus(state, SearchDirection.UP, order, counts).position,
         )
 
         state = moveSearchFocus(state, SearchDirection.DOWN, order, counts)
         assertEquals(SearchFocusPosition(SearchArea.SEARCH, 0), state.position)
+    }
+
+    @Test
+    fun topBar_movesAcrossSevenActionsClamped_andMapsEveryAction() {
+        var state = focusSearchArea(initialSearchFocusState(), SearchArea.TOP, 0, counts)
+        state = moveSearchFocus(state, SearchDirection.LEFT, order, counts)
+        assertEquals(0, state.position.index)
+        (1 until SEARCH_TOP_COUNT).forEach { expected ->
+            state = moveSearchFocus(state, SearchDirection.RIGHT, order, counts)
+            assertEquals(expected, state.position.index)
+        }
+        state = moveSearchFocus(state, SearchDirection.RIGHT, order, counts)
+        assertEquals(SEARCH_TOP_COUNT - 1, state.position.index)
+
+        assertEquals(
+            listOf(
+                SearchTopAction.SERVER,
+                SearchTopAction.TAB_HOME,
+                SearchTopAction.TAB_LIBRARY,
+                SearchTopAction.TAB_SEARCH,
+                SearchTopAction.TAB_RECENT,
+                SearchTopAction.REFRESH,
+                SearchTopAction.SETTINGS,
+            ),
+            (0 until SEARCH_TOP_COUNT).map { searchTopAction(it) },
+        )
+        assertEquals(null, searchTopAction(SEARCH_TOP_COUNT))
+    }
+
+    @Test
+    fun backFromNonTopArea_landsOnSearchTab_backFromTop_exits() {
+        val content = focusSearchArea(initialSearchFocusState(), SearchArea.MOVIE, 1, counts)
+        val top = searchBackFocus(content, counts)
+        assertEquals(SearchFocusPosition(SearchArea.TOP, SEARCH_TOP_TAB_SEARCH), top?.position)
+        assertEquals(null, searchBackFocus(top!!, counts))
     }
 
     @Test

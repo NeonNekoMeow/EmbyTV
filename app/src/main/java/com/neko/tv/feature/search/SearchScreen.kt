@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -148,24 +149,25 @@ private val SearchFocusStateSaver = listSaver<SearchFocusState, String>(
 )
 
 private object SearchColors {
-    val BG = Color(0xFF0A0A0D)
+    val BG = Color(0xFF0A0A0E)
+    val STAGE_BG = Color(0xFF060608)
     val TEXT_1 = Color.White
-    val TEXT_2 = Color(0x9EFFFFFF)
+    val TEXT_2 = Color(0xC7FFFFFF)
     val TEXT_3 = Color(0x61FFFFFF)
     val PLACEHOLDER = Color(0x57FFFFFF)
     val FOCUS_BG = Color(0xFFF5F5F7)
     val FOCUS_TEXT = Color(0xFF101014)
     val FOCUS_RING = Color(0x6BFFFFFF)
     val CURRENT_FOCUS_BG = Color(0x75F5F5F7)
-    val GLASS = Color(0x1AFFFFFF)
+    val GLASS = Color(0x61000000)
     val GLASS_LINE = Color(0x1AFFFFFF)
-    val FIXED_BG = Color(0xFF0C0E12)
-    val SHEET_BG = Color(0xD126262B)
+    val SHEET_BG = Color(0xE626262B)
     val SHEET_LINE = Color(0x1AFFFFFF)
     val MASK = Color(0x8C000000)
     val TOAST_BG = Color(0xF0F0F0F5)
     val TOAST_TEXT = Color(0xFF101014)
     val CLEAR_BG = Color(0x29FFFFFF)
+    val SERVER_DOT = Color(0xFF52B54B)
 }
 
 private data class SearchMetrics(val scale: Float) {
@@ -174,6 +176,30 @@ private data class SearchMetrics(val scale: Float) {
     val safeX: Dp get() = maxOf(48.dp, d(SEARCH_SAFE_X))
     val topInset: Dp get() = maxOf(32.dp, d(56f))
     val viewWidthPx: Float get() = SEARCH_CANVAS_WIDTH - SEARCH_SAFE_X
+    val contentWidthPx: Float get() = SEARCH_CANVAS_WIDTH - SEARCH_SAFE_X * 2f
+}
+
+private object SearchTopIcons {
+    private fun builder(name: String): ImageVector.Builder = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    )
+
+    private fun ImageVector.Builder.fill(d: String, alpha: Float = 1f) {
+        addPath(
+            pathData = addPathNodes(d),
+            fill = SolidColor(Color.White),
+            fillAlpha = alpha,
+        )
+    }
+
+    val Emby: ImageVector = builder("SearchEmby").apply {
+        fill("M12 3l8.5 9-8.5 9L3.5 12z", alpha = 0.35f)
+        fill("M12 7.2l5.3 4.8-5.3 4.8L6.7 12z")
+    }.build()
 }
 
 /** Stateful search entry point. */
@@ -181,6 +207,10 @@ private data class SearchMetrics(val scale: Float) {
 fun SearchRoute(
     onBack: () -> Unit,
     onOpenItem: (String) -> Unit,
+    onOpenHome: () -> Unit,
+    onOpenLibrary: (String, String?) -> Unit,
+    onOpenRecent: () -> Unit,
+    onOpenServers: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = hiltViewModel(),
@@ -194,7 +224,12 @@ fun SearchRoute(
     SearchScreen(
         uiState = uiState,
         onBack = onBack,
+        onOpenHome = onOpenHome,
+        onOpenLibrary = onOpenLibrary,
+        onOpenRecent = onOpenRecent,
+        onOpenServers = onOpenServers,
         onOpenSettings = onOpenSettings,
+        onRefreshClick = viewModel::refresh,
         onQueryChange = viewModel::onQueryChange,
         onFilterChange = viewModel::onFilterChange,
         onOpenItem = { itemId -> viewModel.onResultItemClick(itemId, onOpenItem) },
@@ -216,7 +251,12 @@ fun SearchRoute(
 fun SearchScreen(
     uiState: SearchUiState,
     onBack: () -> Unit,
+    onOpenHome: () -> Unit,
+    onOpenLibrary: (String, String?) -> Unit,
+    onOpenRecent: () -> Unit,
+    onOpenServers: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRefreshClick: () -> Unit,
     onQueryChange: (String) -> Unit,
     onFilterChange: (SearchFilter) -> Unit,
     onOpenItem: (String) -> Unit,
@@ -265,7 +305,7 @@ fun SearchScreen(
     val clearIndex = 1
     val voiceIndex = if (clearVisible) 2 else 1
     val counts = mapOf(
-        SearchArea.TOP to 2,
+        SearchArea.TOP to SEARCH_TOP_COUNT,
         SearchArea.SEARCH to if (clearVisible) 3 else 2,
         SearchArea.FILTER to SearchFilter.entries.size,
         SearchArea.RECENT to (recent.size + 1),
@@ -331,9 +371,33 @@ fun SearchScreen(
         else -> null
     }
 
+    fun activateTop(index: Int) {
+        when (searchTopAction(index)) {
+            SearchTopAction.SERVER -> onOpenServers()
+            SearchTopAction.TAB_HOME -> onOpenHome()
+            SearchTopAction.TAB_LIBRARY -> {
+                val first = uiState.libraries.firstOrNull()
+                if (first != null) {
+                    onOpenLibrary(first.id, first.name)
+                } else {
+                    postToast(context.getString(R.string.home_toast_no_library))
+                }
+            }
+            SearchTopAction.TAB_SEARCH ->
+                postToast(context.getString(R.string.search_toast_already))
+            SearchTopAction.TAB_RECENT -> onOpenRecent()
+            SearchTopAction.REFRESH -> {
+                postToast(context.getString(R.string.search_toast_refresh))
+                onRefreshClick()
+            }
+            SearchTopAction.SETTINGS -> onOpenSettings()
+            null -> Unit
+        }
+    }
+
     fun activateCurrent() {
         when (focusPosition.area) {
-            SearchArea.TOP -> if (focusPosition.index == 0) onBack() else onOpenSettings()
+            SearchArea.TOP -> activateTop(focusPosition.index)
             SearchArea.SEARCH -> when {
                 focusPosition.index == voiceIndex ->
                     postToast(context.getString(R.string.search_toast_voice_unavailable))
@@ -383,7 +447,12 @@ fun SearchScreen(
     }
 
     BackHandler(enabled = true) {
-        if (kb != null) closeKeyboard() else onBack()
+        if (kb != null) {
+            closeKeyboard()
+        } else {
+            val target = searchBackFocus(activeFocus, counts)
+            if (target == null) onBack() else focus = target
+        }
     }
 
     LaunchedEffect(activeFocus.position.area, activeFocus.position.index, kb != null) {
@@ -837,59 +906,49 @@ fun SearchScreen(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    SearchColors.BG,
-                                    Color(0xEB0A0A0D),
-                                    Color(0x000A0A0D),
+                                    SearchColors.STAGE_BG,
+                                    Color(0xEB060608),
+                                    Color(0x00060608),
                                 ),
                             ),
                         ),
                 )
 
-                // Fixed layer: top bar, search bar, filter chips.
+                // Top-level fixed scrim: keeps the navigation bar, search box and filter chips
+                // readable while results scroll underneath, without an opaque secondary-page slab.
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .height(metrics.d(330f))
-                        .background(SearchColors.FIXED_BG),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .offset(y = metrics.topInset)
-                            .padding(start = metrics.safeX, end = metrics.safeX)
-                            .fillMaxWidth()
-                            .height(metrics.d(64f)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        SearchPillButton(
-                            metrics = metrics,
-                            icon = LucideIcons.ArrowLeft,
-                            label = stringResource(R.string.detail_action_back),
-                            focused = focusedArea == SearchArea.TOP && focusedIndex == 0,
-                            motion = motion,
-                            onClick = onBack,
-                        )
-                        SearchRoundButton(
-                            metrics = metrics,
-                            icon = LucideIcons.Settings,
-                            contentDescription = stringResource(R.string.home_action_settings),
-                            focused = focusedArea == SearchArea.TOP && focusedIndex == 1,
-                            motion = motion,
-                            onClick = onOpenSettings,
-                            diameterPx = 64f,
-                            iconPx = 30f,
-                        )
-                    }
+                        .height(metrics.d(390f))
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0f to Color(0xF2060608),
+                                    0.62f to Color(0xCC060608),
+                                    0.84f to Color(0x66060608),
+                                    1f to Color(0x00060608),
+                                ),
+                            ),
+                        ),
+                )
 
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .offset(x = metrics.safeX, y = metrics.d(152f)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
-                    ) {
+                SearchTopBar(
+                    metrics = metrics,
+                    serverName = uiState.serverName.ifBlank { uiState.serverUrl },
+                    focusedIndex = if (focusedArea == SearchArea.TOP) focusedIndex else -1,
+                    navFocus = focusedArea != SearchArea.TOP,
+                    motion = motion,
+                    onAction = { index -> activateTop(index) },
+                )
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = metrics.safeX, y = metrics.d(152f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+                ) {
                         SearchInputBox(
                             metrics = metrics,
                             query = uiState.query,
@@ -952,7 +1011,6 @@ fun SearchScreen(
                             )
                         }
                     }
-                }
 
                 // On-screen keyboard overlay.
                 val sheet = kb
@@ -1075,12 +1133,51 @@ private fun Modifier.searchRing(
 private fun SearchBackdrop(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.drawBehind {
-            drawRect(SearchColors.BG)
+            drawRect(SearchColors.STAGE_BG)
+            val w = size.width
+            val h = size.height
+            val maxDim = maxOf(w, h)
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF171A22), Color(0xFF0D0F14), SearchColors.BG),
-                    center = Offset(size.width * 0.5f, 0f),
-                    radius = maxOf(size.width * 0.9f, 1f),
+                    colorStops = arrayOf(
+                        0f to Color(0xFF3B3A4A),
+                        0.52f to Color(0xFF1C1C26),
+                        1f to Color(0xFF0A0A0E),
+                    ),
+                    center = Offset(w * 0.24f, h * 0.18f),
+                    radius = maxDim * 0.9f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to Color(0xFFE9A45C),
+                        0.34f to Color(0xFFB5622A),
+                        0.68f to Color(0xFF4A2414),
+                        1f to Color(0x004A2414),
+                    ),
+                    center = Offset(w * 0.76f, h * 0.26f),
+                    radius = maxDim * 0.66f,
+                ),
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0f to Color(0xE6000000),
+                        0.44f to Color(0xB8000000),
+                        0.78f to Color(0x57000000),
+                        1f to Color(0x33000000),
+                    ),
+                ),
+            )
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color(0x9E000000),
+                        0.26f to Color(0x33000000),
+                        0.62f to Color(0x6B000000),
+                        1f to Color(0xE6000000),
+                    ),
                 ),
             )
         },
@@ -1088,34 +1185,108 @@ private fun SearchBackdrop(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SearchPillButton(
+private fun SearchTopBar(
     metrics: SearchMetrics,
-    icon: ImageVector,
-    label: String,
+    serverName: String,
+    focusedIndex: Int,
+    navFocus: Boolean,
+    motion: Boolean,
+    onAction: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .offset(x = metrics.safeX, y = metrics.topInset)
+            .width(metrics.d(metrics.contentWidthPx))
+            .height(metrics.d(72f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        SearchServerPill(
+            metrics = metrics,
+            serverName = serverName,
+            focused = focusedIndex == SEARCH_TOP_SERVER,
+            motion = motion,
+            onClick = { onAction(SEARCH_TOP_SERVER) },
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+        ) {
+            val tabs = listOf(
+                SEARCH_TOP_TAB_HOME to R.string.library_tab_home,
+                SEARCH_TOP_TAB_LIBRARY to R.string.library_tab_library,
+                SEARCH_TOP_TAB_SEARCH to R.string.library_tab_search,
+                SEARCH_TOP_TAB_RECENT to R.string.library_tab_recent,
+            )
+            tabs.forEach { (elementIndex, labelRes) ->
+                SearchTopTabChip(
+                    metrics = metrics,
+                    label = stringResource(labelRes),
+                    focused = focusedIndex == elementIndex,
+                    current = elementIndex == SEARCH_TOP_TAB_SEARCH,
+                    navFocus = navFocus,
+                    motion = motion,
+                    onClick = { onAction(elementIndex) },
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+        ) {
+            SearchRoundButton(
+                metrics = metrics,
+                icon = LucideIcons.RefreshCw,
+                contentDescription = stringResource(R.string.home_action_refresh),
+                focused = focusedIndex == SEARCH_TOP_REFRESH,
+                motion = motion,
+                onClick = { onAction(SEARCH_TOP_REFRESH) },
+                diameterPx = 64f,
+                iconPx = 30f,
+            )
+            SearchRoundButton(
+                metrics = metrics,
+                icon = LucideIcons.Settings,
+                contentDescription = stringResource(R.string.home_action_settings),
+                focused = focusedIndex == SEARCH_TOP_SETTINGS,
+                motion = motion,
+                onClick = { onAction(SEARCH_TOP_SETTINGS) },
+                diameterPx = 64f,
+                iconPx = 30f,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchServerPill(
+    metrics: SearchMetrics,
+    serverName: String,
     focused: Boolean,
     motion: Boolean,
     onClick: () -> Unit,
 ) {
-    val duration = if (motion) 200 else 0
     val bg by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
-        animationSpec = tween(duration, easing = SearchEase),
-        label = "pillBg",
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "serverPillBg",
     )
-    val contentColor by animateColorAsState(
+    val content by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(duration, easing = SearchEase),
-        label = "pillContent",
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "serverPillContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
         animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
-        label = "pillScale",
+        label = "serverPillScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
-        label = "pillShadow",
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "serverPillShadow",
     )
     val shape = RoundedCornerShape(999.dp)
     Row(
@@ -1128,20 +1299,102 @@ private fun SearchPillButton(
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
             .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
-            .padding(start = metrics.d(18f), end = metrics.d(26f)),
+            .padding(start = metrics.d(14f), end = metrics.d(22f)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(metrics.d(28f)),
+        Box(
+            modifier = Modifier
+                .size(metrics.d(40f))
+                .clip(CircleShape)
+                .background(SearchColors.SERVER_DOT),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = SearchTopIcons.Emby,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(metrics.d(22f)),
+            )
+        }
+        Text(
+            text = serverName,
+            color = content,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = metrics.d(360f)),
         )
+        Icon(
+            imageVector = LucideIcons.ChevronDown,
+            contentDescription = null,
+            tint = if (focused) Color(0x99101014) else Color(0x9EFFFFFF),
+            modifier = Modifier.size(metrics.d(20f)),
+        )
+    }
+}
+
+@Composable
+private fun SearchTopTabChip(
+    metrics: SearchMetrics,
+    label: String,
+    focused: Boolean,
+    current: Boolean,
+    navFocus: Boolean,
+    motion: Boolean,
+    onClick: () -> Unit,
+) {
+    val bgTarget = when {
+        focused -> SearchColors.FOCUS_BG
+        current && !navFocus -> SearchColors.FOCUS_BG
+        current && navFocus -> Color(0x29FFFFFF)
+        else -> Color.Transparent
+    }
+    val fgTarget = when {
+        focused -> SearchColors.FOCUS_TEXT
+        current && !navFocus -> SearchColors.FOCUS_TEXT
+        current -> Color.White
+        else -> SearchColors.TEXT_2
+    }
+    val bg by animateColorAsState(
+        targetValue = bgTarget,
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "topTabBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = fgTarget,
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "topTabFg",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "topTabScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(20f) else 0.dp,
+        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        label = "topTabShadow",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .height(metrics.d(64f))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .searchRing(focused, metrics.d(32f), metrics.d(4f))
+            .shadow(shadow, shape, clip = false)
+            .clip(shape)
+            .background(bg)
+            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
+            .padding(horizontal = metrics.d(30f)),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(
             text = label,
-            color = contentColor,
-            fontSize = metrics.s(26f),
+            color = fg,
+            fontSize = metrics.s(28f),
             fontWeight = FontWeight.SemiBold,
             fontFamily = HarmonyOsFontFamily,
             maxLines = 1,
@@ -1504,7 +1757,7 @@ private fun SearchRowBlock(
                         .fillMaxHeight()
                         .width(metrics.d(40f))
                         .background(
-                            Brush.horizontalGradient(listOf(Color(0x000A0A0D), SearchColors.BG)),
+                            Brush.horizontalGradient(listOf(Color(0x000A0A0E), SearchColors.BG)),
                         ),
                 )
                 if (shiftPx > 0f) {
@@ -1514,7 +1767,7 @@ private fun SearchRowBlock(
                             .fillMaxHeight()
                             .width(metrics.d(96f))
                             .background(
-                                Brush.horizontalGradient(listOf(SearchColors.BG, Color(0x000A0A0D))),
+                                Brush.horizontalGradient(listOf(SearchColors.BG, Color(0x000A0A0E))),
                             ),
                     )
                 }

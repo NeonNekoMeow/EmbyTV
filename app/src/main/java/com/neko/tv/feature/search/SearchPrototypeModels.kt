@@ -33,7 +33,44 @@ data class SearchFocusState(
     val lastByArea: Map<SearchArea, Int> = emptyMap(),
 )
 
-fun initialSearchFocusState(): SearchFocusState = SearchFocusState()
+// ── Top-level navigation bar (shared with Home / Library / Recent) ───────────
+
+const val SEARCH_TOP_COUNT: Int = 7
+const val SEARCH_TOP_SERVER: Int = 0
+const val SEARCH_TOP_TAB_HOME: Int = 1
+const val SEARCH_TOP_TAB_LIBRARY: Int = 2
+const val SEARCH_TOP_TAB_SEARCH: Int = 3
+const val SEARCH_TOP_TAB_RECENT: Int = 4
+const val SEARCH_TOP_REFRESH: Int = 5
+const val SEARCH_TOP_SETTINGS: Int = 6
+
+enum class SearchTopAction {
+    SERVER,
+    TAB_HOME,
+    TAB_LIBRARY,
+    TAB_SEARCH,
+    TAB_RECENT,
+    REFRESH,
+    SETTINGS,
+}
+
+fun searchTopAction(index: Int): SearchTopAction? = when (index) {
+    SEARCH_TOP_SERVER -> SearchTopAction.SERVER
+    SEARCH_TOP_TAB_HOME -> SearchTopAction.TAB_HOME
+    SEARCH_TOP_TAB_LIBRARY -> SearchTopAction.TAB_LIBRARY
+    SEARCH_TOP_TAB_SEARCH -> SearchTopAction.TAB_SEARCH
+    SEARCH_TOP_TAB_RECENT -> SearchTopAction.TAB_RECENT
+    SEARCH_TOP_REFRESH -> SearchTopAction.REFRESH
+    SEARCH_TOP_SETTINGS -> SearchTopAction.SETTINGS
+    else -> null
+}
+
+fun initialSearchFocusState(): SearchFocusState = SearchFocusState(
+    lastByArea = mapOf(SearchArea.TOP to SEARCH_TOP_TAB_SEARCH),
+)
+
+private fun defaultAreaIndex(area: SearchArea): Int =
+    if (area == SearchArea.TOP) SEARCH_TOP_TAB_SEARCH else 0
 
 private fun areaCount(
     area: SearchArea,
@@ -44,7 +81,9 @@ private fun rememberedIndex(
     state: SearchFocusState,
     area: SearchArea,
     counts: Map<SearchArea, Int>,
-): Int = (state.lastByArea[area] ?: 0).coerceIn(0, areaCount(area, counts) - 1)
+): Int =
+    (state.lastByArea[area] ?: defaultAreaIndex(area))
+        .coerceIn(0, areaCount(area, counts) - 1)
 
 /**
  * D-pad transition for the search page:
@@ -95,6 +134,19 @@ fun moveSearchFocus(
         SearchDirection.LEFT -> focus(currentArea, currentIndex - 1)
         SearchDirection.RIGHT -> focus(currentArea, currentIndex + 1)
     }
+}
+
+/**
+ * Hardware BACK transition: returns `null` when the top bar already has focus (leave the page
+ * to Home), otherwise lands on the current 搜索 tab in the top-level navigation bar.
+ */
+fun searchBackFocus(
+    state: SearchFocusState,
+    counts: Map<SearchArea, Int>,
+): SearchFocusState? = if (state.position.area == SearchArea.TOP) {
+    null
+} else {
+    focusSearchArea(state, SearchArea.TOP, SEARCH_TOP_TAB_SEARCH, counts)
 }
 
 /** Force focus onto a known target (filter chip switches, empty-state buttons, etc.). */

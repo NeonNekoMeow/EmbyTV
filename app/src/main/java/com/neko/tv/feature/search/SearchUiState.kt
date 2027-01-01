@@ -2,6 +2,7 @@ package com.neko.tv.feature.search
 
 import androidx.annotation.StringRes
 import com.neko.tv.R
+import com.neko.tv.core.home.LibraryView
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.SearchFilter
@@ -15,9 +16,12 @@ data class SearchUiState(
     val isLoadingMore: Boolean = false,
     val error: LibraryLoadError? = null,
     val serverUrl: String = "",
+    val serverName: String = "",
     val hasSearched: Boolean = false,
     /** Local per-user MRU history; recorded on result clicks only. */
     val recentSearches: List<String> = emptyList(),
+    /** Top-level libraries used by the top-bar 媒体库 tab (mirrors Recent/Home). */
+    val libraries: List<LibraryView> = emptyList(),
 ) {
     /** True while the server reports more matches than currently loaded. */
     val hasMore: Boolean
