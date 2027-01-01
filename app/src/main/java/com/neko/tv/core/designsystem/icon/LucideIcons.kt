@@ -193,6 +193,12 @@ object LucideIcons {
         stroke("M16 7a4 4 0 1 1-8 0a4 4 0 0 1 8 0Z")
     }.build()
 
+    val Info: ImageVector = builder("LucideInfo").apply {
+        stroke("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0")
+        stroke("M12 16v-4")
+        stroke("M12 8h.01")
+    }.build()
+
     val Mic: ImageVector = builder("LucideMic").apply {
         stroke("M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z")
         stroke("M19 10v2a7 7 0 0 1-14 0v-2")

@@ -37,7 +37,6 @@ internal fun rememberSettingsGroups(
     SettingsSectionId.INTERFACE -> rememberInterfaceGroups(settings)
     SettingsSectionId.NETWORK -> rememberNetworkGroups(uiState)
     SettingsSectionId.ACCOUNT -> rememberAccountGroups(uiState)
-    SettingsSectionId.ABOUT -> emptyList()
 }
 
 @Composable
@@ -773,10 +772,6 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                     SettingsRow.Action(
                         key = "account/switch_user",
                         titleRes = R.string.settings_switch_user_title,
-                    ),
-                    SettingsRow.Action(
-                        key = "about/export_logs",
-                        titleRes = R.string.settings_export_logs_title,
                     ),
                     SettingsRow.Action(
                         key = "about/clear_image_cache",

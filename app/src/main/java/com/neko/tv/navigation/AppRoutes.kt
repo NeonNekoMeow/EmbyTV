@@ -9,6 +9,7 @@ object AppRoutes {
     const val DETAIL = "detail/{itemId}"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val ABOUT = "about"
 
     const val ARG_LIBRARY_ID = "libraryId"
     const val ARG_LIBRARY_NAME = "libraryName"

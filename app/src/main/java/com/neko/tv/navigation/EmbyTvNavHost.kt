@@ -14,6 +14,7 @@ import com.neko.tv.feature.home.HomeRoute
 import com.neko.tv.feature.library.LibraryRoute
 import com.neko.tv.feature.player.PlayerActivity
 import com.neko.tv.feature.search.SearchRoute
+import com.neko.tv.feature.settings.AboutRoute
 import com.neko.tv.feature.settings.SettingsRoute
 
 /**
@@ -34,6 +35,7 @@ fun EmbyTvNavHost(
         composable(AppRoutes.HOME) {
             HomeRoute(
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
+                onOpenAbout = { navController.navigateTo(AppRoutes.ABOUT) },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
                 onOpenLibrary = { libraryId, libraryName ->
                     navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
@@ -90,6 +92,9 @@ fun EmbyTvNavHost(
         }
         composable(AppRoutes.SETTINGS) {
             SettingsRoute(onBack = { navController.popBackStack() })
+        }
+        composable(AppRoutes.ABOUT) {
+            AboutRoute(onBack = { navController.popBackStack() })
         }
     }
 }

@@ -90,7 +90,6 @@ enum class SettingsSectionId {
     INTERFACE,
     NETWORK,
     ACCOUNT,
-    ABOUT,
 }
 
 data class SettingsSection(

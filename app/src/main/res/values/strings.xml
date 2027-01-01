@@ -142,6 +142,7 @@
     <string name="placeholder_settings_footnote">com.neko.tv.feature.settings</string>
 
     <string name="home_action_search">搜索</string>
+    <string name="home_action_about">关于</string>
     <string name="home_library_open">查看全部</string>
 
     <string name="detail_title">媒体详情</string>

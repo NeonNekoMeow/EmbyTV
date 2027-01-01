@@ -185,6 +185,12 @@ private object AboutIcons {
         strokePath("M9.2 12.6h5.6")
         strokePath("M9.2 16h5.6")
     }.build()
+
+    val Export: ImageVector = builder("AboutExport").apply {
+        strokePath("M12 3.4v11.2")
+        strokePath("M7.4 10.2 12 14.8l4.6-4.6")
+        strokePath("M4.6 19.4h14.8")
+    }.build()
 }
 
 private data class AboutUiRow(
@@ -211,6 +217,7 @@ internal fun AboutScreen(
     onBack: () -> Unit,
     onRowAction: (String) -> Unit,
     onDismissLicenses: () -> Unit,
+    onDismissLogExport: () -> Unit,
     onStartUpdateCheck: () -> Unit,
     onPostToast: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -219,6 +226,9 @@ internal fun AboutScreen(
     val motion = LocalTvMotionEnabled.current
     val licenseOpen = uiState.dialog == SettingsDialog.Licenses
     val updateBusy = uiState.aboutUpdateChecking
+    val exportBusy = uiState.isExportingLogs
+    val exportDialogOpen = uiState.logExportDialog != null
+    val actionsLocked = updateBusy || licenseOpen || exportDialogOpen
 
     val appName = stringResource(R.string.app_name)
     val pageTitle = stringResource(R.string.settings_section_about)
@@ -383,6 +393,15 @@ internal fun AboutScreen(
             }
         }
     }
+    LaunchedEffect(exportDialogOpen) {
+        if (!exportDialogOpen) {
+            var attempts = 0
+            while (!tryRequestFocus(rootFocus) && attempts < 10) {
+                withFrameNanos { }
+                attempts++
+            }
+        }
+    }
     LaunchedEffect(licenseOpen) {
         if (licenseOpen) licenseIndex = 0
     }
@@ -424,7 +443,7 @@ internal fun AboutScreen(
     }
 
     fun activateRow(row: AboutUiRow) {
-        if (updateBusy || licenseOpen) return
+        if (actionsLocked) return
         when (row.action) {
             AboutRowAction.COPY -> copyRow(row)
             AboutRowAction.RETRY -> onRowAction(row.key)
@@ -432,12 +451,13 @@ internal fun AboutScreen(
     }
 
     fun activateCurrent() {
-        if (updateBusy || licenseOpen) return
+        if (actionsLocked) return
         when (focus.position.area) {
             AboutFocusArea.TOP -> onBack()
             AboutFocusArea.LEFT -> when (focus.position.index) {
                 0 -> onStartUpdateCheck()
                 1 -> onRowAction("about/licenses")
+                2 -> if (!exportBusy) onRowAction("about/export_logs")
             }
             AboutFocusArea.RIGHT -> rightRows.getOrNull(focus.position.index)?.let { activateRow(it) }
         }
@@ -449,7 +469,7 @@ internal fun AboutScreen(
     }
 
     BackHandler(enabled = true) {
-        if (updateBusy || licenseOpen) return@BackHandler
+        if (actionsLocked) return@BackHandler
         onBack()
     }
 
@@ -486,20 +506,20 @@ internal fun AboutScreen(
                             Key.NumPadEnter,
                         )
                         if (!handled) return@onPreviewKeyEvent false
-                        if (updateBusy || licenseOpen) return@onPreviewKeyEvent true
+                        if (actionsLocked) return@onPreviewKeyEvent true
                         if (!isKeyDown) return@onPreviewKeyEvent true
                         when (key) {
                             Key.DirectionUp -> focus = moveAboutFocus(
-                                focus, AboutDirection.UP, rightCount = rightRows.size,
+                                focus, AboutDirection.UP, rightCount = rightRows.size, leftCount = 3,
                             )
                             Key.DirectionDown -> focus = moveAboutFocus(
-                                focus, AboutDirection.DOWN, rightCount = rightRows.size,
+                                focus, AboutDirection.DOWN, rightCount = rightRows.size, leftCount = 3,
                             )
                             Key.DirectionLeft -> focus = moveAboutFocus(
-                                focus, AboutDirection.LEFT, rightCount = rightRows.size,
+                                focus, AboutDirection.LEFT, rightCount = rightRows.size, leftCount = 3,
                             )
                             Key.DirectionRight -> focus = moveAboutFocus(
-                                focus, AboutDirection.RIGHT, rightCount = rightRows.size,
+                                focus, AboutDirection.RIGHT, rightCount = rightRows.size, leftCount = 3,
                             )
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> activateCurrent()
                         }
@@ -520,12 +540,12 @@ internal fun AboutScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.d(30f)),
                 ) {
-                    val backFocused = !licenseOpen &&
+                    val backFocused = !actionsLocked &&
                         focus.position.area == AboutFocusArea.TOP && focus.position.index == 0
                     AboutRoundButton(
                         metrics = metrics,
                         focused = backFocused,
-                        onClick = { if (!updateBusy) onBack() },
+                        onClick = { if (!actionsLocked) onBack() },
                     )
                     Text(
                         text = pageTitle,
@@ -637,7 +657,7 @@ internal fun AboutScreen(
                                 icon = AboutIcons.Update,
                                 primary = true,
                                 busy = updateBusy,
-                                focused = !licenseOpen &&
+                                focused = !actionsLocked &&
                                     focus.position.area == AboutFocusArea.LEFT &&
                                     focus.position.index == 0,
                                 onClick = { activateCurrent() },
@@ -648,11 +668,28 @@ internal fun AboutScreen(
                                 icon = AboutIcons.Doc,
                                 primary = false,
                                 busy = false,
-                                focused = !licenseOpen &&
+                                focused = !actionsLocked &&
                                     focus.position.area == AboutFocusArea.LEFT &&
                                     focus.position.index == 1,
                                 onClick = {
-                                    if (!updateBusy && !licenseOpen) onRowAction("about/licenses")
+                                    if (!actionsLocked) onRowAction("about/licenses")
+                                },
+                            )
+                            AboutActionButton(
+                                metrics = metrics,
+                                text = if (exportBusy) {
+                                    stringResource(R.string.settings_export_logs_busy)
+                                } else {
+                                    stringResource(R.string.settings_export_logs_title)
+                                },
+                                icon = AboutIcons.Export,
+                                primary = false,
+                                busy = exportBusy,
+                                focused = !actionsLocked &&
+                                    focus.position.area == AboutFocusArea.LEFT &&
+                                    focus.position.index == 2,
+                                onClick = {
+                                    if (!actionsLocked && !exportBusy) onRowAction("about/export_logs")
                                 },
                             )
                         }
@@ -710,7 +747,7 @@ internal fun AboutScreen(
                                         Spacer(Modifier.height(metrics.d(8f)))
                                     }
                                     val flatIndex = rowIndexByKey[row.key] ?: 0
-                                    val focused = !licenseOpen &&
+                                    val focused = !actionsLocked &&
                                         focus.position.area == AboutFocusArea.RIGHT &&
                                         focus.position.index == flatIndex
                                     AboutInfoRow(
@@ -805,6 +842,13 @@ internal fun AboutScreen(
                 }
             }
         }
+    }
+
+    uiState.logExportDialog?.let { state ->
+        LogExportResultDialog(
+            state = state,
+            onDismiss = onDismissLogExport,
+        )
     }
 }
 

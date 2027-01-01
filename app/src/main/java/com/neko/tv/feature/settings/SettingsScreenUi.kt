@@ -174,7 +174,6 @@ fun SettingsRoute(
         onClearApiKeyDraft = viewModel::clearApiKeyDraft,
         onDismissApiKeyEditor = viewModel::dismissApiKeyEditor,
         onSaveApiKey = viewModel::saveApiKeyEditor,
-        onStartAboutUpdateCheck = viewModel::startAboutUpdateCheck,
         onPostToast = viewModel::postToast,
         modifier = modifier,
     )
@@ -237,13 +236,10 @@ fun SettingsScreen(
     onClearApiKeyDraft: () -> Unit,
     onDismissApiKeyEditor: () -> Unit,
     onSaveApiKey: () -> Unit,
-    onStartAboutUpdateCheck: () -> Unit,
     onPostToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedSection by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
-    var aboutOpen by remember { mutableStateOf(false) }
-    var sectionBeforeAbout by remember { mutableStateOf(SettingsSectionId.PLAYBACK) }
     var sheet by remember { mutableStateOf<SheetState?>(null) }
     // Remembers the last-focused row per section so RIGHT from the sidebar restores it.
     val lastRowKeyBySection = remember { mutableMapOf<SettingsSectionId, String>() }
@@ -270,24 +266,6 @@ fun SettingsScreen(
             }
         }
         lastOpenDialog = uiState.dialog
-    }
-
-    if (aboutOpen) {
-        AboutScreen(
-            uiState = uiState,
-            settings = settings,
-            onBack = {
-                aboutOpen = false
-                selectedSection = sectionBeforeAbout
-                focusReturnTick++
-            },
-            onRowAction = onRowAction,
-            onDismissLicenses = onDismissLicenses,
-            onStartUpdateCheck = onStartAboutUpdateCheck,
-            onPostToast = onPostToast,
-            modifier = modifier,
-        )
-        return
     }
 
     // BACK priority: close sheet -> right column back to sidebar -> leave page.
@@ -331,17 +309,10 @@ fun SettingsScreen(
                 focusRequester = sidebarFocus,
                 focusReturnTick = focusReturnTick,
                 onSelect = { section ->
-                    if (section == SettingsSectionId.ABOUT) {
-                        if (!aboutOpen) {
-                            sectionBeforeAbout = selectedSection
-                            aboutOpen = true
-                        }
-                    } else {
-                        selectedSection = section
-                        focusReturnTick++
-                        if (section == SettingsSectionId.ACCOUNT) {
-                            onRowAction("account/load_user")
-                        }
+                    selectedSection = section
+                    focusReturnTick++
+                    if (section == SettingsSectionId.ACCOUNT) {
+                        onRowAction("account/load_user")
                     }
                 },
                 onRight = {
@@ -1421,7 +1392,7 @@ private fun SettingsSelectSheet(
 }
 
 @Composable
-private fun LogExportResultDialog(
+internal fun LogExportResultDialog(
     state: LogExportDialogState,
     onDismiss: () -> Unit,
 ) {
@@ -1908,7 +1879,6 @@ private fun sectionLabel(section: SettingsSectionId): String = stringResource(
         SettingsSectionId.INTERFACE -> R.string.settings_section_interface
         SettingsSectionId.NETWORK -> R.string.settings_section_network
         SettingsSectionId.ACCOUNT -> R.string.settings_section_account
-        SettingsSectionId.ABOUT -> R.string.settings_section_about
     },
 )
 
@@ -1921,7 +1891,6 @@ private fun sectionSubtitle(section: SettingsSectionId): Int = when (section) {
     SettingsSectionId.INTERFACE -> R.string.settings_section_interface_subtitle
     SettingsSectionId.NETWORK -> R.string.settings_section_network_subtitle
     SettingsSectionId.ACCOUNT -> R.string.settings_section_account_subtitle
-    SettingsSectionId.ABOUT -> R.string.settings_section_about_subtitle
 }
 
 @Composable
@@ -1955,7 +1924,7 @@ private fun formatByteCount(bytes: Long): String = when {
 private fun indexOfSection(id: SettingsSectionId): Int =
     SettingsSectionsRuntime.SECTIONS.indexOfFirst { it.id == id }
 
-/** Runtime list of the 8 sections (kept out of composables so tests can assert ordering). */
+/** Runtime list of the 7 sections (kept out of composables so tests can assert ordering). */
 internal object SettingsSectionsRuntime {
     val SECTIONS: List<SettingsSection> = listOf(
         SettingsSection(
@@ -1992,11 +1961,6 @@ internal object SettingsSectionsRuntime {
             id = SettingsSectionId.ACCOUNT,
             titleRes = R.string.settings_section_account,
             subtitleRes = R.string.settings_section_account_subtitle,
-        ),
-        SettingsSection(
-            id = SettingsSectionId.ABOUT,
-            titleRes = R.string.settings_section_about,
-            subtitleRes = R.string.settings_section_about_subtitle,
         ),
     )
 }

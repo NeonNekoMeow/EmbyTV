@@ -101,7 +101,6 @@ internal fun settingsSectionTints(section: SettingsSectionId): List<Color> = whe
     SettingsSectionId.INTERFACE -> listOf(Color(0xFF151F6B), Color(0xFF0D5A3F), Color(0xFF5A1446))
     SettingsSectionId.NETWORK -> listOf(Color(0xFF0D4A5A), Color(0xFF1B2A70), Color(0xFF123A6B))
     SettingsSectionId.ACCOUNT -> listOf(Color(0xFF4A1740), Color(0xFF123A6B), Color(0xFF0D5A3F))
-    SettingsSectionId.ABOUT -> listOf(Color(0xFF1C1F6B), Color(0xFF3A1466), Color(0xFF0F4A45))
 }
 
 /** Sidebar icon per section (HTML `ICONS`). */
@@ -113,7 +112,6 @@ internal fun sectionIcon(section: SettingsSectionId): ImageVector = when (sectio
     SettingsSectionId.INTERFACE -> SettingsHtmlIcons.Ui
     SettingsSectionId.NETWORK -> SettingsHtmlIcons.Network
     SettingsSectionId.ACCOUNT -> SettingsHtmlIcons.Account
-    SettingsSectionId.ABOUT -> SettingsHtmlIcons.About
 }
 
 /**

@@ -61,7 +61,9 @@ class AboutPrototypeModelsTest {
         state = moveAboutFocus(state, AboutDirection.DOWN, rightCount = 0)
         assertEquals(AboutFocusPosition(AboutFocusArea.LEFT, 1), state.position)
         state = moveAboutFocus(state, AboutDirection.DOWN, rightCount = 0)
-        assertEquals(AboutFocusPosition(AboutFocusArea.LEFT, 1), state.position)
+        assertEquals(AboutFocusPosition(AboutFocusArea.LEFT, 2), state.position)
+        state = moveAboutFocus(state, AboutDirection.DOWN, rightCount = 0)
+        assertEquals(AboutFocusPosition(AboutFocusArea.LEFT, 2), state.position)
 
         val invalid = AboutFocusState(
             position = AboutFocusPosition(AboutFocusArea.RIGHT, 99),

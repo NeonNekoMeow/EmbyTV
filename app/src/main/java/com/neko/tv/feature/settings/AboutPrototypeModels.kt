@@ -32,7 +32,7 @@ data class AboutFocusState(
 
 fun initialAboutFocusState(): AboutFocusState = AboutFocusState()
 
-fun aboutAreaCount(area: AboutFocusArea, rightCount: Int, leftCount: Int = 2): Int = when (area) {
+fun aboutAreaCount(area: AboutFocusArea, rightCount: Int, leftCount: Int = 3): Int = when (area) {
     AboutFocusArea.TOP -> 1
     AboutFocusArea.LEFT -> leftCount.coerceAtLeast(1)
     AboutFocusArea.RIGHT -> rightCount.coerceAtLeast(0)
@@ -48,7 +48,7 @@ fun moveAboutFocus(
     state: AboutFocusState,
     direction: AboutDirection,
     rightCount: Int,
-    leftCount: Int = 2,
+    leftCount: Int = 3,
 ): AboutFocusState {
     val order = buildList {
         add(AboutFocusArea.TOP)

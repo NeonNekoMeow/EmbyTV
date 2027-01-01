@@ -5,9 +5,10 @@
 
 ## 入口与结构
 
-- 设置中心侧栏保留 8 分区；选中「关于」时在同一 `SettingsViewModel` 作用域内切换为全屏
-  `AboutScreen`（不新建 NavHost 路由 / 不重复 `start()` 与 `/System/Info` 请求）。
-- 关于页自带返回圆钮（TOP 区），BACK/OK 返回设置中心并恢复原选中分区与侧栏焦点。
+- 关于页已移出设置中心：设置侧栏为 7 分区（播放/视频/音频/字幕/界面/网络/账户），不再包含「关于」；
+- 入口位于首页顶部栏「设置」按钮旁的「关于」按钮，点击经独立 `AppRoutes.ABOUT` 路由进入
+  `AboutRoute` → 全屏 `AboutScreen`（使用 `SettingsViewModel`，`/System/Info` 仍走 120s 缓存）。
+- 关于页自带返回圆钮（TOP 区），BACK/OK 返回首页。
 - 布局：`BoxWithConstraints` 按 `min(w/1920, h/1080)` 建立 `AboutMetrics`，固定 1920×1080 舞台：
   - 背景：`#0A0A0E` + 右上暖橙/左侧冷蓝紫双层径向渐变 + 水平/垂直压暗遮罩（无蓝色焦点）。
   - 顶栏：top 56、高 76、左右 96；76px 返回圆钮毛玻璃（聚焦白卡黑字 scale 1.08）+ 64px/700「关于」。
@@ -49,9 +50,11 @@
 - **检查更新不伪造结果**：原型固定 1.2s 后提示「已是最新版本」；本项目无在线更新源，按规范
   1.2s busy 后 Toast「当前版本 {x} · 未配置在线更新源」（`SettingsViewModel.startAboutUpdateCheck`），
   绝不出现「已是最新版本」。
-- 旧「关于」页的「导出日志 / 清除图片缓存 / 退出当前账号」迁入设置中心「账户」分区数据分组，
-  行 key 仍为 `about/export_logs`、`about/clear_image_cache`、`about/logout`，继续复用原有
-  对话框/二次确认/焦点与 ViewModel 逻辑；关于页只保留原型的检查更新/开源许可。
+- 关于页左栏在原型「检查更新 / 开源许可」两按钮之外新增「导出日志」按钮（key `about/export_logs`，
+  busy 显示「正在导出日志…」，事件与结果 Dialog 复用 `SettingsViewModel.exportLogs()` /
+  `LogExportResultDialog`，关闭后焦点回到关于页根）。
+- 「清除图片缓存 / 退出当前账号」仍在设置中心「账户」分区数据分组（`about/clear_image_cache`、
+  `about/logout`），继续复用原有对话框/二次确认/焦点与 ViewModel 逻辑。
 - 缺失字段（构建日期、显示、IP、存储、服务器信息等）隐藏对应行，不展示占位假数据。
 - 文案仅维护 `values/strings.xml`（仓库单语言约定，`ResourceStringsCompletenessTest` 校验）。
 
