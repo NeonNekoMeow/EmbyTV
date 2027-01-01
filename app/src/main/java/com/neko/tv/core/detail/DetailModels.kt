@@ -168,6 +168,7 @@ data class ChapterInfo(
 enum class DetailLoadError {
     Timeout,
     Unreachable,
+    TlsCertificate,
     Unauthorized,
     ServerError,
     InvalidResponse,

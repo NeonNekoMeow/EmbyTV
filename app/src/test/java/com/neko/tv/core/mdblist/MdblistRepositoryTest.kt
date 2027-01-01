@@ -1,8 +1,12 @@
 package com.neko.tv.core.mdblist
 
-import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
 import java.io.IOException
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
+import retrofit2.Response
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,7 +90,7 @@ class MdblistRepositoryTest {
         val api = FakeMdblistApi()
         val key = FixedKeyProvider("mdblist-key")
         val cache = TtlCache<String, Any>()
-        val repo = MdblistRepository(api, NetworkRequestLimiter(), key, cache)
+        val repo = MdblistRepository(api, ExternalRequestLimiter(), key, cache)
         assertTrue(repo.isConfigured())
 
         val first = repo.getRatings("movie", "tt123", 603, "Movie", 2024)
@@ -105,16 +109,17 @@ class MdblistRepositoryTest {
         repo.getRatings("movie", "tt123", 603, "Movie", 2024)
         assertEquals(2, api.imdbCalls)
 
-        // IMDb endpoint failure falls back to the TMDB endpoint for the same item.
-        api.failImdb = true
+        // An explicit IMDb 404 falls back to the TMDB identifier endpoint.
+        api.notFoundImdb = true
         val show = repo.getRatings("show", "tt999", 700, "Show", 2025)
         assertEquals(8.6, show?.imdb!!, 0.0001)
         assertEquals(1, api.tmdbCalls)
         assertEquals("show", api.lastType)
+        api.notFoundImdb = false
 
         // Unconfigured key -> zero calls and null result.
         val noKeyApi = FakeMdblistApi()
-        val noKeyRepo = MdblistRepository(noKeyApi, NetworkRequestLimiter(), FixedKeyProvider(""), TtlCache())
+        val noKeyRepo = MdblistRepository(noKeyApi, ExternalRequestLimiter(), FixedKeyProvider(""), TtlCache())
         assertFalse(noKeyRepo.isConfigured())
         assertNull(noKeyRepo.getRatings("movie", "tt1", 1, "x", 2024))
         assertEquals(0, noKeyApi.imdbCalls + noKeyApi.tmdbCalls)
@@ -126,14 +131,22 @@ class MdblistRepositoryTest {
     @Test
     fun repository_failureReturnsNullAndIsNotCached() = runBlocking {
         val api = FakeMdblistApi().apply { failImdb = true; failTmdb = true }
-        val repo = MdblistRepository(api, NetworkRequestLimiter(), FixedKeyProvider("k"), TtlCache())
+        val repo = MdblistRepository(api, ExternalRequestLimiter(), FixedKeyProvider("k"), TtlCache())
         assertNull(repo.getRatings("movie", "tt1", 10, "x", 2024))
         assertEquals(1, api.imdbCalls)
-        assertEquals(1, api.tmdbCalls)
-        // Failure was not cached: next call retries both endpoints.
+        // Network/IO failures are not an explicit "not found": no second fallback request.
+        assertEquals(0, api.tmdbCalls)
+        // Failure was not cached: the next call tries the IMDb endpoint again.
         assertNull(repo.getRatings("movie", "tt1", 10, "x", 2024))
         assertEquals(2, api.imdbCalls)
-        assertEquals(2, api.tmdbCalls)
+        assertEquals(0, api.tmdbCalls)
+
+        // An explicit 404 on both endpoints is also not cached.
+        val notFoundApi = FakeMdblistApi().apply { notFoundImdb = true; notFoundTmdb = true }
+        val notFoundRepo = MdblistRepository(notFoundApi, ExternalRequestLimiter(), FixedKeyProvider("k"), TtlCache())
+        assertNull(notFoundRepo.getRatings("movie", "tt1", 10, "x", 2024))
+        assertEquals(1, notFoundApi.imdbCalls)
+        assertEquals(1, notFoundApi.tmdbCalls)
     }
 
     private class FixedKeyProvider(private val key: String) : MdblistApiKeyProvider {
@@ -145,6 +158,8 @@ class MdblistRepositoryTest {
         var tmdbCalls = 0
         var failImdb = false
         var failTmdb = false
+        var notFoundImdb = false
+        var notFoundTmdb = false
         var lastKey: String? = null
         var lastType: String? = null
         var lastLanguage: String? = null
@@ -168,6 +183,7 @@ class MdblistRepositoryTest {
             lastKey = apiKey
             lastType = type
             lastLanguage = language
+            if (notFoundImdb) throw httpNotFound()
             if (failImdb) throw IOException("imdb failed")
             return dto
         }
@@ -182,8 +198,13 @@ class MdblistRepositoryTest {
             lastKey = apiKey
             lastType = type
             lastLanguage = language
+            if (notFoundTmdb) throw httpNotFound()
             if (failTmdb) throw IOException("tmdb failed")
             return dto
         }
+
+        private fun httpNotFound(): HttpException = HttpException(
+            Response.error<Any>(404, "not found".toResponseBody("text/plain".toMediaType())),
+        )
     }
 }

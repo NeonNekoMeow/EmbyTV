@@ -2,7 +2,9 @@ package com.neko.tv.core.subtitles
 
 import android.content.Context
 import com.neko.tv.BuildConfig
+import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.NetworkTimeouts
+import com.neko.tv.core.network.SanitizedExternalLoggingInterceptor
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -15,13 +17,17 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -29,6 +35,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 /** Request for an online subtitle search (OpenSubtitles REST v1). */
 data class SubtitleSearchRequest(
@@ -111,6 +118,7 @@ class OpenSubtitlesRepository(
     private val userAgent: String = "NekoTV/${BuildConfig.VERSION_NAME}",
     private val downloadClient: OkHttpClient = client,
     private val maxSubtitleBytes: Long = DEFAULT_MAX_SUBTITLE_BYTES,
+    private val limiter: ExternalRequestLimiter = ExternalRequestLimiter(),
 ) : SubtitleRepository {
 
     private val guardedDownloadClient: OkHttpClient by lazy {
@@ -188,32 +196,20 @@ class OpenSubtitlesRepository(
             return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
         }
 
-        return withContext(Dispatchers.IO) {
-            try {
-                performFileDownload(
-                    link = link,
-                    key = key,
-                    result = result,
-                    responseFileName = parsed.fileName,
-                )
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (timeout: SocketTimeoutException) {
-                SubtitleResult.Failure(SubtitleError.TIMEOUT)
-            } catch (_: IOException) {
-                SubtitleResult.Failure(SubtitleError.NETWORK)
-            } catch (_: Throwable) {
-                SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
-            }
-        }
+        return performFileDownload(
+            link = link,
+            key = key,
+            result = result,
+            responseFileName = parsed.fileName,
+        )
     }
 
-    private fun performFileDownload(
+    private suspend fun performFileDownload(
         link: String,
         key: String,
         result: SubtitleSearchResult,
         responseFileName: String?,
-    ): SubtitleResult<DownloadedSubtitle> {
+    ): SubtitleResult<DownloadedSubtitle> = limiter.withPermit {
         val downloadRequest = Request.Builder()
             .url(link)
             .header(API_KEY_HEADER, key)
@@ -221,27 +217,59 @@ class OpenSubtitlesRepository(
             .header("Accept", "*/*")
             .get()
             .build()
-        guardedDownloadClient.newCall(downloadRequest).execute().use { response ->
-            if (!response.isSuccessful) {
-                return SubtitleResult.Failure(
-                    errorForCode(response.code, fallback = SubtitleError.DOWNLOAD_FAILED),
-                )
-            }
-            val responseBody = response.body
-                ?: return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
-            if (responseBody.contentLength() > maxSubtitleBytes) {
-                return SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
-            }
-            cacheDir.mkdirs()
-            val safeName = sanitizeFileName(responseFileName ?: result.fileName, result.format)
-            val targetFile = File(cacheDir, "${result.fileId}-$safeName")
-            val tempFile = File(cacheDir, "${targetFile.name}.part")
-            var total = 0L
-            var tooLarge = false
+        suspendCancellableCoroutine { continuation ->
+            val call = guardedDownloadClient.newCall(downloadRequest)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
+                    continuation.resume(
+                        SubtitleResult.Failure(
+                            if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
+                        ),
+                    )
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = response.use { handleDownloadResponse(it, result, responseFileName, continuation) }
+                    if (outcome != null && continuation.isActive) {
+                        continuation.resume(outcome)
+                    }
+                }
+            })
+        }
+    }
+
+    /**
+     * Streams the downloaded body to a `.part` file while checking [limit] cancellation between
+     * chunks. Returns null when cancelled (the continuation owns the final cancellation result).
+     */
+    private fun handleDownloadResponse(
+        response: Response,
+        result: SubtitleSearchResult,
+        responseFileName: String?,
+        continuation: kotlinx.coroutines.CancellableContinuation<SubtitleResult<DownloadedSubtitle>>,
+    ): SubtitleResult<DownloadedSubtitle>? {
+        if (!response.isSuccessful) {
+            return SubtitleResult.Failure(
+                errorForCode(response.code, fallback = SubtitleError.DOWNLOAD_FAILED),
+            )
+        }
+        val responseBody = response.body ?: return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
+        if (responseBody.contentLength() > maxSubtitleBytes) {
+            return SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
+        }
+        cacheDir.mkdirs()
+        val safeName = sanitizeFileName(responseFileName ?: result.fileName, result.format)
+        val targetFile = File(cacheDir, "${result.fileId}-$safeName")
+        val tempFile = File(cacheDir, "${targetFile.name}.part")
+        var total = 0L
+        var tooLarge = false
+        try {
             tempFile.outputStream().use { output ->
                 responseBody.byteStream().use { input ->
                     val buffer = ByteArray(16 * 1024)
-                    while (true) {
+                    while (continuation.isActive) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         total += read
@@ -251,57 +279,83 @@ class OpenSubtitlesRepository(
                         }
                         output.write(buffer, 0, read)
                     }
-                    output.flush()
+                    if (continuation.isActive) output.flush()
                 }
             }
-            if (tooLarge) {
-                tempFile.delete()
-                return SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
-            }
-            if (total <= 0L) {
-                tempFile.delete()
-                return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
-            }
-            if (targetFile.exists()) targetFile.delete()
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
-                tempFile.delete()
-            }
-            return SubtitleResult.Success(
-                DownloadedSubtitle(
-                    file = targetFile,
-                    fileName = safeName,
-                    format = extensionOrFallback(safeName, result.format),
-                    language = result.language,
-                ),
-            )
+        } catch (timeout: SocketTimeoutException) {
+            tempFile.delete()
+            return SubtitleResult.Failure(SubtitleError.TIMEOUT)
+        } catch (_: IOException) {
+            tempFile.delete()
+            return SubtitleResult.Failure(SubtitleError.NETWORK)
+        } catch (_: Throwable) {
+            tempFile.delete()
+            return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
         }
+        if (!continuation.isActive) {
+            tempFile.delete()
+            return null
+        }
+        if (tooLarge) {
+            tempFile.delete()
+            return SubtitleResult.Failure(SubtitleError.FILE_TOO_LARGE)
+        }
+        if (total <= 0L) {
+            tempFile.delete()
+            return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+        }
+        return SubtitleResult.Success(
+            DownloadedSubtitle(
+                file = targetFile,
+                fileName = safeName,
+                format = extensionOrFallback(safeName, result.format),
+                language = result.language,
+            ),
+        )
     }
 
-    private suspend fun executeText(request: Request): SubtitleResult<String> {
-        return withContext(Dispatchers.IO) {
-            try {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext SubtitleResult.Failure(errorForCode(response.code))
+    private suspend fun executeText(request: Request): SubtitleResult<String> =
+        limiter.withPermit {
+            suspendCancellableCoroutine { continuation ->
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!continuation.isActive) return
+                        continuation.resume(
+                            SubtitleResult.Failure(
+                                when (e) {
+                                    is SocketTimeoutException -> SubtitleError.TIMEOUT
+                                    is IOException -> SubtitleError.NETWORK
+                                    else -> SubtitleError.INVALID_RESPONSE
+                                },
+                            ),
+                        )
                     }
-                    val body = response.body?.string().orEmpty()
-                    if (body.isBlank()) {
-                        return@withContext SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val outcome = response.use { result ->
+                            if (!result.isSuccessful) {
+                                SubtitleResult.Failure(errorForCode(result.code))
+                            } else {
+                                val body = result.body?.string().orEmpty()
+                                if (body.isBlank()) {
+                                    SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
+                                } else {
+                                    SubtitleResult.Success(body)
+                                }
+                            }
+                        }
+                        if (continuation.isActive) continuation.resume(outcome)
                     }
-                    SubtitleResult.Success(body)
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: SocketTimeoutException) {
-                SubtitleResult.Failure(SubtitleError.TIMEOUT)
-            } catch (_: IOException) {
-                SubtitleResult.Failure(SubtitleError.NETWORK)
-            } catch (_: Throwable) {
-                SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
+                })
             }
         }
-    }
 
     private fun errorForCode(code: Int, fallback: SubtitleError = SubtitleError.NETWORK): SubtitleError =
         when (code) {
@@ -463,12 +517,14 @@ object SubtitleModule {
         @ApplicationContext context: Context,
         timeouts: NetworkTimeouts,
         keyProvider: SubtitleApiKeyProvider,
+        limiter: ExternalRequestLimiter,
     ): SubtitleRepository {
         val client = OkHttpClient.Builder()
             .connectTimeout(timeouts.connectSeconds, TimeUnit.SECONDS)
             .readTimeout(timeouts.readSeconds, TimeUnit.SECONDS)
             .writeTimeout(timeouts.writeSeconds, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
+            .addInterceptor(SanitizedExternalLoggingInterceptor("OpenSubtitlesNetwork"))
             .build()
         return OpenSubtitlesRepository(
             client = client,
@@ -476,6 +532,7 @@ object SubtitleModule {
             cacheDir = File(context.cacheDir, "subtitles"),
             json = OpenSubtitlesRepository.DEFAULT_JSON,
             userAgent = "NekoTV/${BuildConfig.VERSION_NAME}",
+            limiter = limiter,
         )
     }
 }

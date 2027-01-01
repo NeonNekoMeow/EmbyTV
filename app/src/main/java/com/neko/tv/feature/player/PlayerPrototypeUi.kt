@@ -600,8 +600,10 @@ private fun PlayerTopBar(
                     letterSpacing = metrics.letter(0.22f),
                     maxLines = 1,
                     modifier = Modifier
+                        .widthIn(max = metrics.d(420f))
                         .background(Color(0x29FFFFFF), RoundedCornerShape(999.dp))
                         .padding(horizontal = metrics.d(17f), vertical = metrics.d(8f)),
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

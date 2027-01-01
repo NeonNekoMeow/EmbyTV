@@ -30,6 +30,7 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.common.ModalDialogTracker
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.designsystem.theme.EmbyTvTheme
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
@@ -102,6 +103,12 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(rootSettings.screenSaverMinutes) {
                 idleSaverController.configure(rootSettings.screenSaverMinutes)
+            }
+            // Dialog windows sit above the Activity content and own key focus while open, so no
+            // idle screen saver may show behind them.
+            val openDialogs by ModalDialogTracker.openCount.collectAsStateWithLifecycle()
+            LaunchedEffect(openDialogs) {
+                idleSaverController.setBlocked(openDialogs > 0)
             }
 
             val darkTheme = when (rootSettings.theme) {

@@ -1,6 +1,7 @@
 package com.neko.tv.core.mdblist
 
-import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.ExternalCache
+import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
 import dagger.Binds
 import dagger.Module
@@ -9,6 +10,7 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import retrofit2.HttpException
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Path
@@ -60,9 +62,9 @@ object NoOpMdblistDataSource : MdblistDataSource {
 @Singleton
 class MdblistRepository @Inject constructor(
     private val api: MdblistApi,
-    private val limiter: NetworkRequestLimiter,
+    private val limiter: ExternalRequestLimiter,
     private val keyProvider: MdblistApiKeyProvider,
-    private val cache: TtlCache<String, Any>,
+    @param:ExternalCache private val cache: TtlCache<String, Any>,
 ) : MdblistDataSource {
 
     override suspend fun isConfigured(): Boolean = keyProvider.apiKey().trim().isNotEmpty()
@@ -88,19 +90,29 @@ class MdblistRepository @Inject constructor(
         (cache.get(cacheKey) as? MdblistCache)?.let { return it.ratings }
 
         if (imdb != null) {
-            val response = fetchSafely { api.getByImdb(type, imdb, apiKey) }
-            if (response != null) {
-                val ratings = mapMdblistRatings(response)
-                cache.put(cacheKey, MdblistCache(ratings), RATINGS_TTL_MILLIS)
-                return ratings
+            when (val outcome = fetchSafely { api.getByImdb(type, imdb, apiKey) }) {
+                is FetchOutcome.Success -> {
+                    val ratings = mapMdblistRatings(outcome.dto)
+                    if (ratings.hasAny) {
+                        cache.put(cacheKey, MdblistCache(ratings), RATINGS_TTL_MILLIS)
+                        return ratings
+                    }
+                    // Empty IMDb payload is an explicit "not found": try the TMDB identifier.
+                }
+                FetchOutcome.NotFound -> Unit
+                FetchOutcome.Failed -> return null
             }
         }
         if (tmdb != null) {
-            val response = fetchSafely { api.getByTmdb(type, tmdb.toString(), apiKey) }
-            if (response != null) {
-                val ratings = mapMdblistRatings(response)
-                cache.put(cacheKey, MdblistCache(ratings), RATINGS_TTL_MILLIS)
-                return ratings
+            when (val outcome = fetchSafely { api.getByTmdb(type, tmdb.toString(), apiKey) }) {
+                is FetchOutcome.Success -> {
+                    val ratings = mapMdblistRatings(outcome.dto)
+                    if (ratings.hasAny) {
+                        cache.put(cacheKey, MdblistCache(ratings), RATINGS_TTL_MILLIS)
+                        return ratings
+                    }
+                }
+                FetchOutcome.NotFound, FetchOutcome.Failed -> Unit
             }
         }
         return null
@@ -110,13 +122,21 @@ class MdblistRepository @Inject constructor(
         cache.invalidateByPrefix(PREFIX)
     }
 
-    private suspend fun fetchSafely(block: suspend () -> MdblistResponseDto): MdblistResponseDto? = try {
-        limiter.withPermit { block() }
+    private sealed interface FetchOutcome {
+        data class Success(val dto: MdblistResponseDto) : FetchOutcome
+        data object NotFound : FetchOutcome
+        data object Failed : FetchOutcome
+    }
+
+    private suspend fun fetchSafely(block: suspend () -> MdblistResponseDto): FetchOutcome = try {
+        FetchOutcome.Success(limiter.withPermit { block() })
     } catch (cancellation: CancellationException) {
         throw cancellation
+    } catch (http: HttpException) {
+        if (http.code() == 404) FetchOutcome.NotFound else FetchOutcome.Failed
     } catch (_: Throwable) {
         // Static-only: never log key, URL, exception message or response body.
-        null
+        FetchOutcome.Failed
     }
 
     private data class MdblistCache(val ratings: MdblistRatings)

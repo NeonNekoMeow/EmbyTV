@@ -49,6 +49,7 @@ data class LibraryPage(
 enum class LibraryLoadError {
     Timeout,
     Unreachable,
+    TlsCertificate,
     Unauthorized,
     ServerError,
     InvalidResponse,

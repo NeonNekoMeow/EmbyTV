@@ -144,6 +144,7 @@ fun splashAfterBoot(
 fun splashErrorTextRes(error: AuthError): Int = when (error) {
     AuthError.Timeout -> R.string.splash_error_timeout
     AuthError.Unreachable -> R.string.splash_error_network
+    AuthError.TlsCertificate -> R.string.splash_error_tls_certificate
     AuthError.NotEmbyServer -> R.string.splash_error_not_emby
     AuthError.ServerError -> R.string.splash_error_server
     AuthError.InvalidResponse -> R.string.splash_error_invalid_response

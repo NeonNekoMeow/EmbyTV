@@ -15,6 +15,8 @@ import com.neko.tv.core.mdblist.MdblistDataSource
 import com.neko.tv.core.mdblist.NoOpMdblistDataSource
 import com.neko.tv.core.mdblist.normalizeApiKeyDraft
 import com.neko.tv.core.network.NetworkTypeProvider
+import com.neko.tv.core.network.TransportErrorCategory
+import com.neko.tv.core.network.TransportErrorClassifier
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.ImageCacheCleaner
 import com.neko.tv.core.settings.PlaybackQuality
@@ -342,8 +344,15 @@ class SettingsViewModel @Inject constructor(
     private fun refreshNetworkInfo() {
         viewModelScope.launch(Dispatchers.IO) {
             val label = runCatching { networkTypeProvider.transportLabel() }.getOrDefault("none")
+            val connected = runCatching { networkTypeProvider.isConnected() }.getOrDefault(false)
+            val validated = runCatching { networkTypeProvider.hasValidatedInternet() }.getOrDefault(false)
+            val displayLabel = when {
+                label == "none" || !connected -> "none"
+                !validated -> "no_internet"
+                else -> label
+            }
             val ip = runCatching { queryLocalIpv4() }.getOrDefault("")
-            _uiState.update { it.copy(networkLabel = label, localIp = ip) }
+            _uiState.update { it.copy(networkLabel = displayLabel, localIp = ip) }
         }
     }
 
@@ -446,7 +455,11 @@ class SettingsViewModel @Inject constructor(
         }
         lastConnectionTestAcceptedAt = now
         _uiState.update {
-            it.copy(connectionTestInProgress = true, connectionTestFailed = false)
+            it.copy(
+                connectionTestInProgress = true,
+                connectionTestFailed = false,
+                connectionTestError = null,
+            )
         }
         viewModelScope.launch {
             settingsRepository.testConnection()
@@ -456,16 +469,19 @@ class SettingsViewModel @Inject constructor(
                         it.copy(
                             connectionTestInProgress = false,
                             connectionTestFailed = false,
+                            connectionTestError = null,
                             connectionTestResult = latencyMs.toString(),
                         )
                     }
                 }
                 .onFailure { error ->
                     DiagnosticLog.w(TAG, "Connection test failed: ${error.javaClass.simpleName}")
+                    val category = TransportErrorClassifier.classify(error)
                     _uiState.update {
                         it.copy(
                             connectionTestInProgress = false,
                             connectionTestFailed = true,
+                            connectionTestError = category,
                             connectionTestResult = "",
                         )
                     }

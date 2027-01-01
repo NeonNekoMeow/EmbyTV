@@ -34,6 +34,7 @@ class ProgressReporter(
     private val eventThrottleMillis: Long = DEFAULT_EVENT_THROTTLE_MILLIS,
     private val stoppedTimeoutMillis: Long = DEFAULT_STOPPED_TIMEOUT_MILLIS,
     private val readySupplier: () -> Boolean = { true },
+    private val reportTimeoutMillis: Long = DEFAULT_REPORT_TIMEOUT_MILLIS,
 ) {
     private var loopJob: Job? = null
     private var currentPlan: PlaybackSessionPlan? = null
@@ -101,8 +102,9 @@ class ProgressReporter(
         if (!playingSent.compareAndSet(false, true)) return
         val plan = currentPlan ?: return
         val (audio, subtitle) = tracksSupplier()
-        repository.reportPlaying(plan, positionSupplier(), audio, subtitle)
-            .logFailure("Playing")
+        reportBounded("Playing") {
+            repository.reportPlaying(plan, positionSupplier(), audio, subtitle)
+        }
         if (loopJob?.isActive != true) startLoop()
     }
 
@@ -177,8 +179,22 @@ class ProgressReporter(
         if (!allowWhenNotReady && !readinessCheck()) return
         val (audio, subtitle) = tracksSupplier()
         // Progress POST failures are silently discarded: no retry, no playback interruption.
-        repository.reportProgress(plan, positionSupplier(), audio, subtitle, eventName)
-            .logFailure("Progress($eventName)")
+        reportBounded("Progress($eventName)") {
+            repository.reportProgress(plan, positionSupplier(), audio, subtitle, eventName)
+        }
+    }
+
+    /**
+     * Bounds one reporting attempt end-to-end (permit wait + connect + read/write) so a slow
+     * network can never stall the serial loop or the next episode switch.
+     */
+    private suspend fun reportBounded(kind: String, block: suspend () -> Result<Unit>) {
+        val result = withTimeoutOrNull(reportTimeoutMillis) { block() }
+        if (result == null) {
+            DiagnosticLog.w("Progress", "$kind report timed out")
+            return
+        }
+        result.logFailure(kind)
     }
 
     private fun Result<Unit>.logFailure(kind: String) {
@@ -190,6 +206,7 @@ class ProgressReporter(
         const val DEFAULT_INTERVAL_MILLIS: Long = 10_000L
         const val DEFAULT_EVENT_THROTTLE_MILLIS: Long = 1_000L
         const val DEFAULT_STOPPED_TIMEOUT_MILLIS: Long = 3_000L
+        const val DEFAULT_REPORT_TIMEOUT_MILLIS: Long = 8_000L
     }
 }
 

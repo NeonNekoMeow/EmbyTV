@@ -7,6 +7,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import okhttp3.OkHttpClient
@@ -19,16 +20,31 @@ class DefaultPlayerEngineFactory @Inject constructor(
     private val sessionProvider: SessionSnapshotProvider,
 ) : PlayerEngineFactory {
 
+    /**
+     * Media3-only client derived from the read client: inherits interceptors, retry policy and the
+     * shared connection pool but uses a long read timeout for streams that do not match Emby's
+     * `/Videos/` path heuristic (for example external strm URLs).
+     */
+    private val playbackClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .readTimeout(PLAYBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
+
     override fun create(type: PlayerEngineType): PlayerEngine = when (type) {
-        PlayerEngineType.MEDIA3 -> Media3PlayerEngine(context, okHttpClient)
+        PlayerEngineType.MEDIA3 -> Media3PlayerEngine(context, playbackClient)
         PlayerEngineType.MPV -> MpvPlayerEngine(context, MpvLibBridge, sessionProvider)
     }
 
     override fun create(type: PlayerEngineType, config: EnginePlaybackConfig): PlayerEngine =
         when (type) {
-            PlayerEngineType.MEDIA3 -> Media3PlayerEngine(context, okHttpClient, config)
+            PlayerEngineType.MEDIA3 -> Media3PlayerEngine(context, playbackClient, config)
             PlayerEngineType.MPV -> MpvPlayerEngine(context, MpvLibBridge, sessionProvider, config)
         }
+
+    companion object {
+        const val PLAYBACK_READ_TIMEOUT_SECONDS: Long = 120L
+    }
 }
 
 @Module

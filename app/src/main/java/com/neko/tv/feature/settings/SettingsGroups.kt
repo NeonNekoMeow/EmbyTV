@@ -601,6 +601,9 @@ private fun rememberInterfaceGroups(settings: AppSettings): List<SettingsGroup> 
 private fun rememberNetworkGroups(uiState: SettingsUiState): List<SettingsGroup> {
     val connectionDisplay = when {
         uiState.connectionTestInProgress -> stringResource(R.string.settings_testing)
+        uiState.connectionTestFailed &&
+            uiState.connectionTestError == com.neko.tv.core.network.TransportErrorCategory.TLS_CERTIFICATE ->
+            stringResource(R.string.settings_test_tls_failed)
         uiState.connectionTestFailed -> stringResource(R.string.settings_test_failed)
         uiState.connectionTestResult.isNotBlank() ->
             stringResource(
@@ -613,12 +616,13 @@ private fun rememberNetworkGroups(uiState: SettingsUiState): List<SettingsGroup>
         "wifi" -> stringResource(R.string.settings_network_wifi)
         "ethernet" -> stringResource(R.string.settings_network_ethernet)
         "cellular" -> stringResource(R.string.settings_network_cellular)
+        "no_internet" -> stringResource(R.string.settings_network_no_internet)
         else -> stringResource(R.string.settings_network_none)
     }
     val loadingText = stringResource(R.string.settings_about_server_loading)
     val retryText = stringResource(R.string.settings_about_retry)
     return remember(uiState.connectionTestInProgress, uiState.connectionTestFailed,
-        uiState.connectionTestResult, uiState.networkLabel, uiState.localIp,
+        uiState.connectionTestError, uiState.connectionTestResult, uiState.networkLabel, uiState.localIp,
         uiState.isLoadingSystemInfo, uiState.systemInfoFailed,
         connectionDisplay, networkDisplay, loadingText, retryText,
     ) {

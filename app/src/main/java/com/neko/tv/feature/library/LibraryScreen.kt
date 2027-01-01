@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -19,9 +20,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,7 +131,10 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     TvButton(
                         text = stringResource(R.string.detail_action_back),
                         icon = LucideIcons.ArrowLeft,
@@ -143,6 +149,7 @@ fun LibraryScreen(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 16.dp),
                     )
                 }
                 TvButton(
@@ -163,64 +170,70 @@ fun LibraryScreen(
                 uiState.isLoading -> LibraryLoadingBody()
                 uiState.items.isEmpty() -> LibraryEmptyBody()
                 else -> {
-                    if (uiState.loadMoreError != null) {
-                        Text(
-                            text = stringResource(R.string.library_load_more_error),
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 15.sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    TvLazyVerticalGrid(
-                        columns = TvGridCells.Fixed(GRID_COLUMNS),
-                        state = gridState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                    ) {
-                        itemsIndexed(items = uiState.items, key = { _, item -> item.id }) { index, item ->
-                            // Trigger loadMore when the remaining items are within 10 of the end.
-                            if (uiState.canLoadMore && index >= uiState.items.size - PAGINATION_THRESHOLD) {
-                                LaunchedEffect(index, uiState.items.size, uiState.canLoadMore) {
-                                    onLoadMore()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        TvLazyVerticalGrid(
+                            columns = TvGridCells.Fixed(GRID_COLUMNS),
+                            state = gridState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 48.dp),
+                        ) {
+                            itemsIndexed(items = uiState.items, key = { _, item -> item.id }) { index, item ->
+                                // Trigger loadMore when the remaining items are within 10 of the end.
+                                if (uiState.canLoadMore && index >= uiState.items.size - PAGINATION_THRESHOLD) {
+                                    LaunchedEffect(index, uiState.items.size, uiState.canLoadMore) {
+                                        onLoadMore()
+                                    }
                                 }
+                                val posterUrl = remember(uiState.serverUrl, item.id, item.imageTag) {
+                                    runCatching {
+                                        EmbyImageUrlBuilder.primary(
+                                            serverUrl = uiState.serverUrl,
+                                            itemId = item.id,
+                                            imageTag = item.imageTag,
+                                        )
+                                    }.getOrNull()
+                                }
+                                TvPosterCard(
+                                    imageUrl = posterUrl,
+                                    title = item.name,
+                                    subtitle = gridSubtitle(item),
+                                    progressFraction = item.progressFraction,
+                                    focusRequester = cardFocusRequesters.getOrPut(item.id) {
+                                        FocusRequester()
+                                    },
+                                    onClick = { onOpenItem(item.id) },
+                                    onFocused = { onItemFocused(item.id) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
-                            val posterUrl = remember(uiState.serverUrl, item.id, item.imageTag) {
-                                runCatching {
-                                    EmbyImageUrlBuilder.primary(
-                                        serverUrl = uiState.serverUrl,
-                                        itemId = item.id,
-                                        imageTag = item.imageTag,
-                                    )
-                                }.getOrNull()
-                            }
-                            TvPosterCard(
-                                imageUrl = posterUrl,
-                                title = item.name,
-                                subtitle = gridSubtitle(item),
-                                progressFraction = item.progressFraction,
-                                focusRequester = cardFocusRequesters.getOrPut(item.id) {
-                                    FocusRequester()
-                                },
-                                onClick = { onOpenItem(item.id) },
-                                onFocused = { onItemFocused(item.id) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
-                    }
-                    if (uiState.isLoadingMore || uiState.loadMoreError != null) {
-                        Text(
-                            text = stringResource(
-                                if (uiState.loadMoreError != null) {
-                                    R.string.library_load_more_retry
-                                } else {
-                                    R.string.library_loading_more
-                                },
-                            ),
-                            color = LocalTvPalette.current.onSurfaceMuted,
-                            fontSize = 14.sp,
-                        )
+                        // Pagination status/failure hint must sit above the grid viewport; placed
+                        // after a fillMaxSize grid in the old Column it was always off-screen.
+                        if (uiState.isLoadingMore || uiState.loadMoreError != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 14.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (uiState.loadMoreError != null) {
+                                            R.string.library_load_more_retry
+                                        } else {
+                                            R.string.library_loading_more
+                                        },
+                                    ),
+                                    color = if (uiState.loadMoreError != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        LocalTvPalette.current.onSurfaceMuted
+                                    },
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -274,6 +287,15 @@ private fun LibraryEmptyBody() {
 
 @Composable
 private fun LibraryErrorBody(error: com.neko.tv.core.library.LibraryLoadError, onRetry: () -> Unit) {
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(error) {
+        var attempts = 0
+        while (attempts < 10) {
+            if (runCatching { retryFocus.requestFocus() }.isSuccess) break
+            withFrameNanos { }
+            attempts++
+        }
+    }
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.Center,
@@ -303,6 +325,7 @@ private fun LibraryErrorBody(error: com.neko.tv.core.library.LibraryLoadError, o
             text = stringResource(R.string.library_retry),
             icon = LucideIcons.RotateCcw,
             onClick = onRetry,
+            modifier = Modifier.focusRequester(retryFocus),
         )
     }
 }

@@ -583,6 +583,7 @@ class LoginViewModel @Inject constructor(
 internal fun AuthError.toLoginMessageRes(): Int = when (this) {
     AuthError.InvalidServerUrl -> R.string.login_error_invalid_server
     AuthError.Unreachable -> R.string.login_error_unreachable
+    AuthError.TlsCertificate -> R.string.login_error_tls_certificate
     AuthError.NotEmbyServer -> R.string.login_error_not_emby
     AuthError.Timeout -> R.string.login_error_timeout
     AuthError.InvalidCredentials -> R.string.login_error_invalid_credentials

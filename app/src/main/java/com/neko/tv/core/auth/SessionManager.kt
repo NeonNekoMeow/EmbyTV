@@ -3,6 +3,7 @@ package com.neko.tv.core.auth
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.datastore.SessionPersistence
 import com.neko.tv.core.logging.DiagnosticLog
+import com.neko.tv.core.network.SessionExpiryEvents
 import com.neko.tv.core.network.cache.TtlCache
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -15,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,6 +40,8 @@ class SessionManager @Inject constructor(
     private val cache: TtlCache<String, Any>,
     private val savedServerStore: SavedServerStore? = null,
     private val launchTimeouts: LaunchTimeouts = LaunchTimeouts(),
+    private val logoutTimeouts: LogoutTimeouts = LogoutTimeouts(),
+    private val sessionExpiryEvents: SessionExpiryEvents = SessionExpiryEvents(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -62,9 +66,16 @@ class SessionManager @Inject constructor(
     private val connecting = AtomicBoolean(false)
     private val loggingIn = AtomicBoolean(false)
     private val loggingOut = AtomicBoolean(false)
+    private val expiringSession = AtomicBoolean(false)
 
     @Volatile
     private var activeServerUrl: String? = null
+
+    init {
+        scope.launch {
+            sessionExpiryEvents.rejectedTokens.collect { token -> handleRejectedToken(token) }
+        }
+    }
 
     /** Called once from Application.onCreate. Recomposition/config changes never call this. */
     fun start() {
@@ -287,30 +298,79 @@ class SessionManager @Inject constructor(
         if (!loggingOut.compareAndSet(false, true)) return false
         DiagnosticLog.i(TAG, "Logout start")
         return try {
-            repository.logout()
+            val completed = withTimeoutOrNull(logoutTimeouts.timeoutMillis) {
+                repository.logout()
+                true
+            }
+            if (completed == null) {
+                DiagnosticLog.w(TAG, "Logout request timed out; continuing local cleanup")
+            }
             true
         } finally {
-            // Cleanup must finish even if the caller's coroutine (for example viewModelScope)
-            // is cancelled while the logout request is in flight.
+            try {
+                // Cleanup must finish even if the caller's coroutine (for example viewModelScope)
+                // is cancelled while the logout request is in flight.
+                withContext(NonCancellable) {
+                    try {
+                        sessionStore.clearSession()
+                    } catch (_: Throwable) {
+                        // State and cache are still cleared below.
+                    }
+                    // A manual logout must never be followed by an automatic token login on restart;
+                    // the saved server list and device id are intentionally kept.
+                    try {
+                        savedServerStore?.setAutoLogin(enabled = false, userId = "")
+                    } catch (_: Throwable) {
+                        // Session state is still cleared below.
+                    }
+                    cache.clear()
+                    activeServerUrl = null
+                    _restoreState.value = SessionRestoreState.Idle
+                    // Publish the epoch before leaving Authenticated so the login screen's first
+                    // composition after logout already resets to step A.
+                    _loginEpoch.update { it + 1 }
+                    _authState.value = AuthState.Unauthenticated
+                    DiagnosticLog.i(TAG, "Logout completed; local session and cache cleared")
+                }
+            } finally {
+                // Must run even when the caller is cancelled, otherwise every later logout is
+                // rejected as "already in progress" forever.
+                loggingOut.set(false)
+            }
+        }
+    }
+
+    /**
+     * Handles a 401 emitted by the network interceptor. Late responses from an older token must
+     * never clear a session that was already renewed, and concurrent 401s clean up only once.
+     */
+    private suspend fun handleRejectedToken(rejectedToken: String) {
+        val authenticated = _authState.value as? AuthState.Authenticated ?: return
+        if (authenticated.session.accessToken != rejectedToken) return
+        if (!expiringSession.compareAndSet(false, true)) return
+        try {
             withContext(NonCancellable) {
+                val latest = _authState.value as? AuthState.Authenticated ?: return@withContext
+                if (latest.session.accessToken != rejectedToken) return@withContext
+                DiagnosticLog.w(TAG, "Session rejected by server (401); clearing local session")
                 try {
                     sessionStore.clearSession()
                 } catch (_: Throwable) {
                     // State and cache are still cleared below.
                 }
-                // A manual logout must never be followed by an automatic token login on restart;
-                // the saved server list and device id are intentionally kept.
-                savedServerStore?.setAutoLogin(enabled = false, userId = "")
+                try {
+                    savedServerStore?.setAutoLogin(enabled = false, userId = "")
+                } catch (_: Throwable) {
+                    // Session state is still cleared below.
+                }
                 cache.clear()
                 activeServerUrl = null
                 _restoreState.value = SessionRestoreState.Idle
-                // Publish the epoch before leaving Authenticated so the login screen's first
-                // composition after logout already resets to step A.
                 _loginEpoch.update { it + 1 }
                 _authState.value = AuthState.Unauthenticated
-                DiagnosticLog.i(TAG, "Logout completed; local session and cache cleared")
             }
-            loggingOut.set(false)
+        } finally {
+            expiringSession.set(false)
         }
     }
 

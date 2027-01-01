@@ -1,6 +1,7 @@
 package com.neko.tv.core.tmdb
 
-import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.ExternalCache
+import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
 import dagger.Binds
 import dagger.Module
@@ -82,9 +83,9 @@ interface TmdbApi {
 @Singleton
 class TmdbRepository @Inject constructor(
     private val api: TmdbApi,
-    private val limiter: NetworkRequestLimiter,
+    private val limiter: ExternalRequestLimiter,
     private val keyProvider: TmdbApiKeyProvider,
-    private val cache: TtlCache<String, Any>,
+    @param:ExternalCache private val cache: TtlCache<String, Any>,
 ) : TmdbDataSource {
 
     override suspend fun isConfigured(): Boolean = tmdbAuthFor(keyProvider.apiKey()) != null

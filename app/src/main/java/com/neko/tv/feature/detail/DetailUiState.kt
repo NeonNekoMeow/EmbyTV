@@ -35,6 +35,7 @@ data class DetailUiState(
 internal fun detailErrorTextRes(error: DetailLoadError): Int = when (error) {
     DetailLoadError.Timeout -> R.string.detail_error_timeout
     DetailLoadError.Unreachable -> R.string.detail_error_unreachable
+    DetailLoadError.TlsCertificate -> R.string.detail_error_tls_certificate
     DetailLoadError.Unauthorized -> R.string.detail_error_unauthorized
     DetailLoadError.ServerError -> R.string.detail_error_server
     DetailLoadError.InvalidResponse -> R.string.detail_error_invalid_response

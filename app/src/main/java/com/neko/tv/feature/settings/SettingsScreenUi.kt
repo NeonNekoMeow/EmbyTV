@@ -108,6 +108,7 @@ import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.neko.tv.R
+import com.neko.tv.core.common.TrackModalDialog
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.settings.AppSettings
@@ -340,7 +341,9 @@ fun SettingsScreen(
                 )
                 .padding(start = 48.dp, top = 38.dp, end = 48.dp),
         ) {
-            val networkOnline = uiState.networkLabel.isNotBlank() && uiState.networkLabel != "none"
+            val networkOnline = uiState.networkLabel == "wifi" ||
+                uiState.networkLabel == "ethernet" ||
+                uiState.networkLabel == "cellular"
             SettingsSidebar(
                 selectedSection = selectedSection,
                 networkOnline = networkOnline,
@@ -1328,6 +1331,7 @@ private fun SettingsSelectSheet(
         onDismissRequest = onDismiss,
         properties = SettingsFullScreenDialogProperties,
     ) {
+        TrackModalDialog()
         // The prototype dims the stage once via `.mask` (rgba(0,0,0,.55)); configure the dialog
         // window as full-screen transparent with no platform dim so the scrim matches HTML.
         ConfigureSettingsDialogWindow()
@@ -1436,6 +1440,7 @@ internal fun LogExportResultDialog(
 ) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
         SettingsDialogScrim {
             Column(
                 modifier = Modifier
@@ -1493,6 +1498,7 @@ private fun ConfirmDialog(
 ) {
     val cancelFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
         SettingsDialogScrim {
             Column(
                 modifier = Modifier
@@ -1534,6 +1540,7 @@ private fun UpdateCheckDialog(
 ) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
         SettingsDialogScrim {
             Column(
                 modifier = Modifier
@@ -1564,6 +1571,7 @@ private fun UpdateCheckDialog(
 private fun LicenseDialog(onDismiss: () -> Unit) {
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
         SettingsDialogScrim {
             Column(
                 modifier = Modifier
@@ -1683,6 +1691,7 @@ private fun ApiKeyEditorDialog(
     }
 
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
+        TrackModalDialog()
         ConfigureSettingsDialogWindow()
         var appeared by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { appeared = true }

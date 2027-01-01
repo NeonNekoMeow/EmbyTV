@@ -96,6 +96,7 @@ import com.neko.tv.BuildConfig
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
+import com.neko.tv.core.common.TrackModalDialog
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.KernelPreference
@@ -1163,6 +1164,7 @@ private fun AboutLicenseSheet(
         onDismissRequest = onDismiss,
         properties = SettingsFullScreenDialogProperties,
     ) {
+        TrackModalDialog()
         ConfigureSettingsDialogWindow()
         Box(
             modifier = Modifier

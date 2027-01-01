@@ -248,6 +248,19 @@ com.neko.tv
   - **POST（登录、上报播放进度等）绝不自动重试**。
   - WebSocket 重连仅在应用处于前台时进行，指数退避 **5s → 10s → 30s → 60s**（封顶 60s）。
 
+### 6.5 网络稳定性修复（Stage 6 收尾，强制，覆盖上文旧表述）
+
+- **传输层按方法分流**：Retrofit 使用按 HTTP 方法分发的 `Call.Factory`。只读客户端 `retryOnConnectionFailure(true)` 服务所有 GET（Emby API、公共探测、Coil 图片、Media3 播放），允许 OkHttp 路由回退（IPv6→IPv4）与陈旧连接恢复；变更客户端 `retryOnConnectionFailure(false)` 只服务 POST/DELETE（登录、登出、PlayedItems、PlaybackInfo、Sessions/Playing* 等）。两客户端共用同一组拦截器与连接池；不做应用层自动重试（GET 失败由用户手动重试），403/404/400 不重试，POST/DELETE 永不重试。
+- **TLS 证书错误独立分类**：`TransportErrorClassifier` 将 `SSLHandshakeException`（cause 为 `CertificateException`）与 `SSLPeerUnverifiedException` 归为 `TlsCertificate`；`AuthError/HomeLoadError/DetailLoadError/LibraryLoadError` 增加该类别，登录/冷启动/首页/详情/媒体库/搜索/设置连接测试显示独立中文“服务器证书不受信任”文案；不默认信任用户 CA、不绕过证书校验。
+- **运行中 401 统一失效**：`EmbyUnauthorizedInterceptor` 仅对实际携带 Emby token 且返回 401 的认证请求发出 `SessionExpiryEvents`（不含日志/URL）。`SessionManager` 仅当当前为 `Authenticated` 且当前快照 token 与事件 token 一致时幂等清理：清会话、`TtlCache.clear()`、`activeServerUrl=null`、`loginEpoch+1`、回 `Unauthenticated`；登录 401 仍映射 `InvalidCredentials`；并发 401 只清理一次；旧 token 的迟到 401 不影响新会话。
+- **登出健壮性**：`SessionManager.loggingOut` 必须在 `finally` 复位；`POST Sessions/Logout` 整体 3 秒超时，超时/取消仍执行 `NonCancellable` 本地清理；再次登出可正常执行。
+- **外部增强请求隔离**：`NetworkRequestLimiter(4)` 仅服务 Emby 核心请求；TMDB/MDBList 使用 `ExternalRequestLimiter`（2 许可）与独立 `TtlCache`；外部 Retrofit connect 5s/read 10s/write 10s；MDBList 仅在明确 404/无结果时回退 TMDB 端点。OpenSubtitles 也经 `ExternalRequestLimiter`，请求改为 `enqueue()` + `suspendCancellableCoroutine`，取消时取消 Call 并删除 `.part`，保留同源/逐跳重定向剥离 `Api-Key` 校验。
+- **媒体流超时**：路径匹配不区分大小写；Media3 使用独立播放 `OkHttpClient`（读超时 120s，继承只读客户端拦截器与连接池），覆盖小写 `/videos/` 与站外 strm。
+- **播放上报总超时**：`reportPlaying`/`reportProgress` 每次尝试整体 8 秒超时（包含取许可、连接、读写），`reportStopped` 仍 3 秒；超时静默丢弃、不重试、不阻塞下一轮。
+- **外部数据源脱敏日志**：TMDB/MDBList/OpenSubtitles 的日志只记录标签、方法、host、状态码/异常类名、耗时；绝不记录完整 URL、查询串、Key、请求头、请求/响应体或异常 message。
+- **设置页网络状态**：连接测试延迟从取得许可后开始计时；在线状态需同时具备 `NET_CAPABILITY_INTERNET` 与 `NET_CAPABILITY_VALIDATED`，区分“已连接（无互联网）”，仅展示不阻断请求。
+- **竞态/取消细节**：`EmbyAuthInterceptor` origin 缓存使用单一不可变快照；`clearWatchHistory` 的 DELETE 循环不得吞掉 `CancellationException`。
+
 ## 7. 图片 URL 与 Coil 缓存
 
 - `EmbyImageUrlBuilder` 是唯一构造 Emby 图片 URL 的入口，**禁止不带宽度加载原图**（`maxWidth` 必须 > 0）：

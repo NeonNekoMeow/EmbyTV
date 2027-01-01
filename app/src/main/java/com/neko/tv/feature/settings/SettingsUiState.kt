@@ -4,6 +4,7 @@ import com.neko.tv.core.library.ClearHistoryOutcome
 import com.neko.tv.core.library.SearchHistoryStore
 import com.neko.tv.core.network.NetworkTypeProvider
 import com.neko.tv.core.network.SystemInfoDto
+import com.neko.tv.core.network.TransportErrorCategory
 import com.neko.tv.core.network.UserDto
 
 /** One-shot UI events (e.g. Toast after clearing image cache). */
@@ -77,6 +78,7 @@ data class SettingsUiState(
     val connectionTestInProgress: Boolean = false,
     val connectionTestResult: String = "",
     val connectionTestFailed: Boolean = false,
+    val connectionTestError: TransportErrorCategory? = null,
     val recentSearches: List<String> = emptyList(),
     val isClearingHistory: Boolean = false,
     val dialog: SettingsDialog? = null,

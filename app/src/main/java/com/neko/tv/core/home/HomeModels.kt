@@ -45,6 +45,7 @@ data class HomeItem(
 enum class HomeLoadError {
     Timeout,
     Unreachable,
+    TlsCertificate,
     Unauthorized,
     ServerError,
     InvalidResponse,

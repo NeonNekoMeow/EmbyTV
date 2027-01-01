@@ -24,6 +24,7 @@ data class LibraryUiState(
 internal fun libraryErrorTextRes(error: LibraryLoadError): Int = when (error) {
     LibraryLoadError.Timeout -> R.string.library_error_timeout
     LibraryLoadError.Unreachable -> R.string.library_error_unreachable
+    LibraryLoadError.TlsCertificate -> R.string.library_error_tls_certificate
     LibraryLoadError.Unauthorized -> R.string.library_error_unauthorized
     LibraryLoadError.ServerError -> R.string.library_error_server
     LibraryLoadError.InvalidResponse -> R.string.library_error_invalid_response

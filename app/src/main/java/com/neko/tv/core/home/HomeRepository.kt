@@ -138,21 +138,13 @@ class HomeRepository @Inject constructor(
             else -> HomeLoadError.InvalidResponse
         }
         is SerializationException -> HomeLoadError.InvalidResponse
-        is SocketTimeoutException -> HomeLoadError.Timeout
-        is InterruptedIOException -> {
-            if (throwable.message?.contains("timeout", ignoreCase = true) == true) {
-                HomeLoadError.Timeout
-            } else {
-                HomeLoadError.Unreachable
-            }
+        else -> when (com.neko.tv.core.network.TransportErrorClassifier.classify(throwable)) {
+            com.neko.tv.core.network.TransportErrorCategory.TLS_CERTIFICATE ->
+                HomeLoadError.TlsCertificate
+            com.neko.tv.core.network.TransportErrorCategory.TIMEOUT -> HomeLoadError.Timeout
+            com.neko.tv.core.network.TransportErrorCategory.UNREACHABLE ->
+                if (throwable is IOException) HomeLoadError.Unreachable else HomeLoadError.Unknown
         }
-        is UnknownHostException,
-        is ConnectException,
-        is NoRouteToHostException,
-        is SSLException,
-        -> HomeLoadError.Unreachable
-        is IOException -> HomeLoadError.Unreachable
-        else -> HomeLoadError.Unknown
     }
 
     private fun MediaItemDto.toLibraryView(): LibraryView? {

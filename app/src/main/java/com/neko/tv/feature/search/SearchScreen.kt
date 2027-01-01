@@ -54,6 +54,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -118,6 +120,33 @@ private val SearchEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
 private const val LONG_PRESS_MILLIS = 500L
 private const val RESULT_ROW_TOP_GAP = 56f
 
+private val SearchFocusStateSaver = listSaver<SearchFocusState, String>(
+    save = { state ->
+        buildList {
+            add(state.position.area.name)
+            add(state.position.index.toString())
+            state.lastByArea.forEach { (area, index) -> add("${area.name}:$index") }
+        }
+    },
+    restore = { values ->
+        val area = values.getOrNull(0)?.let { name ->
+            runCatching { SearchArea.valueOf(name) }.getOrNull()
+        } ?: SearchArea.SEARCH
+        val index = values.getOrNull(1)?.toIntOrNull() ?: 0
+        val remembered = buildMap {
+            values.drop(2).forEach { entry ->
+                val parts = entry.split(':')
+                if (parts.size == 2) {
+                    val key = runCatching { SearchArea.valueOf(parts[0]) }.getOrNull()
+                    val value = parts[1].toIntOrNull()
+                    if (key != null && value != null) put(key, value)
+                }
+            }
+        }
+        SearchFocusState(SearchFocusPosition(area, index), remembered)
+    },
+)
+
 private object SearchColors {
     val BG = Color(0xFF0A0A0D)
     val TEXT_1 = Color.White
@@ -130,7 +159,7 @@ private object SearchColors {
     val CURRENT_FOCUS_BG = Color(0x75F5F5F7)
     val GLASS = Color(0x1AFFFFFF)
     val GLASS_LINE = Color(0x1AFFFFFF)
-    val FIXED_BG = Color(0xE00C0E12)
+    val FIXED_BG = Color(0xFF0C0E12)
     val SHEET_BG = Color(0xD126262B)
     val SHEET_LINE = Color(0x1AFFFFFF)
     val MASK = Color(0x8C000000)
@@ -232,9 +261,12 @@ fun SearchScreen(
             add(SearchArea.RECENT)
         }
     }
+    val clearVisible = uiState.query.isNotEmpty()
+    val clearIndex = 1
+    val voiceIndex = if (clearVisible) 2 else 1
     val counts = mapOf(
         SearchArea.TOP to 2,
-        SearchArea.SEARCH to 2,
+        SearchArea.SEARCH to if (clearVisible) 3 else 2,
         SearchArea.FILTER to SearchFilter.entries.size,
         SearchArea.RECENT to (recent.size + 1),
         SearchArea.BEST to if (groups.best != null) 1 else 0,
@@ -243,9 +275,12 @@ fun SearchScreen(
         SearchArea.MESSAGE to 1,
     )
 
-    var focus by remember { mutableStateOf(initialSearchFocusState()) }
+    var focus by rememberSaveable(stateSaver = SearchFocusStateSaver) {
+        mutableStateOf(initialSearchFocusState())
+    }
     var kb by remember { mutableStateOf<KbSheet?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var lastToastText by remember { mutableStateOf("") }
     var centerDownAt by remember { mutableLongStateOf(0L) }
     val rootFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
@@ -299,8 +334,13 @@ fun SearchScreen(
     fun activateCurrent() {
         when (focusPosition.area) {
             SearchArea.TOP -> if (focusPosition.index == 0) onBack() else onOpenSettings()
-            SearchArea.SEARCH -> if (focusPosition.index == 1) {
-                postToast(context.getString(R.string.search_toast_voice_unavailable))
+            SearchArea.SEARCH -> when {
+                focusPosition.index == voiceIndex ->
+                    postToast(context.getString(R.string.search_toast_voice_unavailable))
+                clearVisible && focusPosition.index == clearIndex -> {
+                    onQueryChange("")
+                    focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
+                }
             }
             SearchArea.FILTER -> {
                 val filter = SearchFilter.entries.getOrNull(focusPosition.index) ?: return
@@ -854,11 +894,17 @@ fun SearchScreen(
                             metrics = metrics,
                             query = uiState.query,
                             focused = focusedArea == SearchArea.SEARCH && focusedIndex == 0,
+                            clearFocused = focusedArea == SearchArea.SEARCH &&
+                                clearVisible && focusedIndex == clearIndex,
                             placeholder = stringResource(R.string.search_placeholder),
                             inputFocus = inputFocus,
                             motion = motion,
                             keyboardController = keyboardController,
                             onValueChange = onQueryChange,
+                            onClear = {
+                                onQueryChange("")
+                                focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
+                            },
                             onTap = {
                                 focus = focusSearchArea(
                                     activeFocus,
@@ -872,7 +918,7 @@ fun SearchScreen(
                             metrics = metrics,
                             icon = LucideIcons.Mic,
                             contentDescription = stringResource(R.string.search_toast_voice_unavailable),
-                            focused = focusedArea == SearchArea.SEARCH && focusedIndex == 1,
+                            focused = focusedArea == SearchArea.SEARCH && focusedIndex == voiceIndex,
                             motion = motion,
                             onClick = {
                                 postToast(
@@ -967,16 +1013,18 @@ fun SearchScreen(
                     }
                 }
 
-                // Toast (bottom right).
+                // Toast (bottom right). Cache the last text so the exit fade never flashes an
+                // empty pill while the message is cleared.
+                val liveToast = toast
+                if (!liveToast.isNullOrBlank()) lastToastText = liveToast
                 AnimatedVisibility(
-                    visible = toast != null,
+                    visible = liveToast != null,
                     enter = fadeIn(tween(if (motion) 250 else 0)) +
                         slideInVertically(tween(if (motion) 300 else 0)) { it / 4 },
                     exit = fadeOut(tween(if (motion) 200 else 0)) +
                         slideOutVertically(tween(if (motion) 200 else 0)) { it / 4 },
                     modifier = Modifier.align(Alignment.BottomEnd),
                 ) {
-                    val message = toast.orEmpty()
                     Box(
                         modifier = Modifier
                             .padding(end = metrics.safeX, bottom = metrics.d(64f))
@@ -985,7 +1033,7 @@ fun SearchScreen(
                             .padding(horizontal = metrics.d(34f), vertical = metrics.d(18f)),
                     ) {
                         Text(
-                            text = message,
+                            text = lastToastText,
                             color = SearchColors.TOAST_TEXT,
                             fontSize = metrics.s(26f),
                             fontWeight = FontWeight.SemiBold,
@@ -1222,11 +1270,13 @@ private fun SearchInputBox(
     metrics: SearchMetrics,
     query: String,
     focused: Boolean,
+    clearFocused: Boolean,
     placeholder: String,
     inputFocus: FocusRequester,
     motion: Boolean,
     keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
     onValueChange: (String) -> Unit,
+    onClear: () -> Unit,
     onTap: () -> Unit,
 ) {
     val duration = if (motion) 200 else 0
@@ -1309,7 +1359,10 @@ private fun SearchInputBox(
                     ),
                     keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (query.isEmpty()) {
                         Text(
                             text = placeholder,
@@ -1318,6 +1371,7 @@ private fun SearchInputBox(
                             fontWeight = FontWeight.Medium,
                             fontFamily = HarmonyOsFontFamily,
                             maxLines = 1,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     } else {
                         Text(
@@ -1328,6 +1382,7 @@ private fun SearchInputBox(
                             fontFamily = HarmonyOsFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                     if (focused) {
@@ -1347,19 +1402,24 @@ private fun SearchInputBox(
                     modifier = Modifier
                         .size(metrics.d(48f))
                         .clip(CircleShape)
-                        .background(SearchColors.CLEAR_BG)
+                        .background(
+                            if (clearFocused) SearchColors.FOCUS_BG else SearchColors.CLEAR_BG,
+                            CircleShape,
+                        )
+                        .border(
+                            width = metrics.d(if (clearFocused) 2f else 0f),
+                            color = if (clearFocused) Color.White else Color.Transparent,
+                            shape = CircleShape,
+                        )
                         .pointerInput(Unit) {
-                            detectTapGestures(onTap = {
-                                onValueChange("")
-                                onTap()
-                            })
+                            detectTapGestures(onTap = { onClear() })
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = LucideIcons.X,
                         contentDescription = null,
-                        tint = Color(0xCCFFFFFF),
+                        tint = if (clearFocused) SearchColors.FOCUS_TEXT else Color(0xCCFFFFFF),
                         modifier = Modifier.size(metrics.d(24f)),
                     )
                 }
@@ -1626,11 +1686,10 @@ private fun SearchResultCard(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 private fun placeholderBrush(itemId: String): Brush {
-    val hue = ((itemId.hashCode() and 0x7FFFFFFF) % 360).toFloat()
-    val top = Color.hsv(hue, 0.38f, 0.42f)
-    val bottom = Color.hsv((hue + 24f) % 360f, 0.36f, 0.18f)
-    return Brush.linearGradient(listOf(top, bottom))
+    // Neutral dark placeholder consistent with the rest of the app (no random colorful gradients).
+    return Brush.linearGradient(listOf(Color(0xFF1B1D22), Color(0xFF101115)))
 }
 
 @Composable

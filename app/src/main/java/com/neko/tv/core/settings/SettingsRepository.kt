@@ -76,14 +76,19 @@ class SettingsRepository @Inject constructor(
      * in milliseconds derived from the injected clock. Never auto-retried.
      */
     suspend fun testConnection(): Result<Long> = try {
-        val startedAt = clock.nowMillis()
-        val response = limiter.withPermit { api.pingServer() }
-        val latency = clock.nowMillis() - startedAt
-        if (response.isSuccessful) {
-            Result.success(latency)
-        } else {
-            Result.failure(IOException("HTTP ${response.code()}"))
+        // Start timing only after the limiter permit is acquired so queue wait never inflates
+        // the measured server latency.
+        val latency = limiter.withPermit {
+            val startedAt = clock.nowMillis()
+            val response = api.pingServer()
+            val elapsed = clock.nowMillis() - startedAt
+            if (response.isSuccessful) {
+                elapsed
+            } else {
+                throw IOException("HTTP ${response.code()}")
+            }
         }
+        Result.success(latency)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (throwable: Throwable) {
@@ -136,9 +141,15 @@ class SettingsRepository @Inject constructor(
         var cleared = 0
         var failed = 0
         for (id in ids) {
-            val ok = runCatching { limiter.withPermit { api.markUnplayed(userId, id) } }
-                .map { it.isSuccessful }
-                .getOrDefault(false)
+            val ok = try {
+                limiter.withPermit { api.markUnplayed(userId, id) }.isSuccessful
+            } catch (cancellation: CancellationException) {
+                // Cancellation (leaving the screen / logout) must stop the serial loop instead of
+                // being counted as a failed DELETE for every remaining id.
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
             if (ok) cleared++ else failed++
         }
         if (cleared > 0) {

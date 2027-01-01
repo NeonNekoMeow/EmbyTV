@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +56,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -2043,7 +2047,22 @@ private fun DetailScrollRow(
         animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
         label = "detailRowShift",
     )
-    Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // Clip only horizontally so shifted cards never paint outside the stage, while the
+            // focused card's 1.04x scale, 4px outer ring and shadow can still overflow vertically.
+            .drawWithContent {
+                clipRect(
+                    left = 0f,
+                    top = -100_000f,
+                    right = size.width,
+                    bottom = size.height + 100_000f,
+                ) {
+                    this@drawWithContent.drawContent()
+                }
+            },
+    ) {
         // Measure the whole row with unbounded width before we shift it manually. A plain Row
         // inside bounded stage constraints measures every non-weighted child with the remaining
         // width, which squeezes the 5th episode / 9th cast card and collapses all later cards to
@@ -2752,6 +2771,14 @@ private fun DetailSeasonSheet(
     onCommit: () -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
+    val density = LocalDensity.current
+    val listScrollState = rememberScrollState()
+    // Auto-scroll the option list so the focused season stays visible for long-running shows.
+    LaunchedEffect(sheetIndex, listScrollState.maxValue) {
+        val rowUnit = with(density) { metrics.d(98f).toPx() }
+        val target = (sheetIndex * rowUnit).roundToInt().coerceIn(0, listScrollState.maxValue)
+        listScrollState.scrollTo(target)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2786,7 +2813,13 @@ private fun DetailSeasonSheet(
                 fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.height(metrics.d(26f)))
-            Column(verticalArrangement = Arrangement.spacedBy(metrics.d(10f))) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = metrics.d(760f))
+                    .verticalScroll(listScrollState),
+                verticalArrangement = Arrangement.spacedBy(metrics.d(10f)),
+            ) {
                 seasons.forEachIndexed { index, season ->
                     val focused = index == sheetIndex
                     val isCurrent = season.id == selectedSeasonId
@@ -2878,13 +2911,15 @@ private fun DetailSeasonSheet(
 @Composable
 private fun DetailToastPill(metrics: DetailMetrics, toast: DetailToast) {
     val motion = LocalTvMotionEnabled.current
+    var appeared by remember(toast.id) { mutableStateOf(false) }
+    LaunchedEffect(toast.id) { appeared = true }
     val alpha by animateFloatAsState(
-        targetValue = 1f,
+        targetValue = if (appeared) 1f else 0f,
         animationSpec = tween(if (motion) 250 else 0, easing = DetailProtoEase),
         label = "detailToastAlpha",
     )
     val offsetY by animateDpAsState(
-        targetValue = 0.dp,
+        targetValue = if (appeared) 0.dp else metrics.d(12f),
         animationSpec = tween(if (motion) 300 else 0, easing = DetailProtoEase),
         label = "detailToastOffset",
     )

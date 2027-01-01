@@ -19,6 +19,9 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import okhttp3.MediaType.Companion.toMediaType
@@ -52,6 +55,16 @@ class AuthRepositoryErrorMappingTest {
 
         api.publicInfo = { throw IOException("unexpected end of stream") }
         assertProbeFailure(AuthError.Unreachable)
+
+        api.publicInfo = {
+            throw SSLHandshakeException("Trust anchor for certification path not found").apply {
+                initCause(CertificateException("untrusted"))
+            }
+        }
+        assertProbeFailure(AuthError.TlsCertificate)
+
+        api.publicInfo = { throw SSLPeerUnverifiedException("Hostname not verified") }
+        assertProbeFailure(AuthError.TlsCertificate)
 
         api.publicInfo = { throw SerializationException("malformed json") }
         assertProbeFailure(AuthError.NotEmbyServer)
@@ -100,6 +113,9 @@ class AuthRepositoryErrorMappingTest {
 
         api.login = { _, _ -> throw UnknownHostException("offline") }
         assertEquals(AuthenticateResult.Failure(AuthError.Unreachable), authenticate())
+
+        api.login = { _, _ -> throw SSLPeerUnverifiedException("untrusted certificate") }
+        assertEquals(AuthenticateResult.Failure(AuthError.TlsCertificate), authenticate())
 
         api.login = { _, _ -> throw SerializationException("bad body") }
         assertEquals(AuthenticateResult.Failure(AuthError.InvalidResponse), authenticate())

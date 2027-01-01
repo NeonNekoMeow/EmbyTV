@@ -2,6 +2,7 @@ package com.neko.tv.core.datastore
 
 import com.neko.tv.core.auth.DataStoreSavedServerStore
 import com.neko.tv.core.auth.LaunchTimeouts
+import com.neko.tv.core.auth.LogoutTimeouts
 import com.neko.tv.core.auth.SavedServerStore
 import dagger.Binds
 import dagger.Module
@@ -32,5 +33,10 @@ abstract class SessionModule {
         @Provides
         @Singleton
         fun provideLaunchTimeouts(): LaunchTimeouts = LaunchTimeouts()
+
+        /** Best-effort logout POST limit; local session cleanup proceeds regardless. */
+        @Provides
+        @Singleton
+        fun provideLogoutTimeouts(): LogoutTimeouts = LogoutTimeouts()
     }
 }

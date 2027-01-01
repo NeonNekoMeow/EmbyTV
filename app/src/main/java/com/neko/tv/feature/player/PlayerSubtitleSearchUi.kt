@@ -48,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
+import com.neko.tv.core.common.TrackModalDialog
 import com.neko.tv.core.designsystem.component.TvTextField
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
@@ -81,6 +82,7 @@ internal fun PlayerSubtitleSearchDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
+        TrackModalDialog()
         Box(
             modifier = Modifier
                 .fillMaxSize()

@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 fun errorIconFor(errorName: String): ImageVector = when (errorName) {
     "Timeout" -> LucideIcons.Timer
     "Unreachable" -> LucideIcons.WifiOff
-    "Unauthorized", "InvalidCredentials" -> LucideIcons.ShieldAlert
+    "TlsCertificate", "Unauthorized", "InvalidCredentials" -> LucideIcons.ShieldAlert
     "ServerError", "NotEmbyServer" -> LucideIcons.ServerCrash
     "InvalidResponse" -> LucideIcons.FileQuestion
     else -> LucideIcons.CircleAlert

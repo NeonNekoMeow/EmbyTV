@@ -206,22 +206,14 @@ class AuthRepository @Inject constructor(
 
     private fun mapTransportError(throwable: Throwable, malformedResponse: AuthError): AuthError =
         when (throwable) {
-            is SocketTimeoutException -> AuthError.Timeout
-            is InterruptedIOException -> {
-                if (throwable.message?.contains("timeout", ignoreCase = true) == true) {
-                    AuthError.Timeout
-                } else {
-                    AuthError.Unreachable
-                }
-            }
-            is UnknownHostException,
-            is ConnectException,
-            is NoRouteToHostException,
-            is SSLException,
-            -> AuthError.Unreachable
-            is IOException -> AuthError.Unreachable
             is IllegalArgumentException -> malformedResponse
-            else -> AuthError.Unknown
+            else -> when (com.neko.tv.core.network.TransportErrorClassifier.classify(throwable)) {
+                com.neko.tv.core.network.TransportErrorCategory.TLS_CERTIFICATE ->
+                    AuthError.TlsCertificate
+                com.neko.tv.core.network.TransportErrorCategory.TIMEOUT -> AuthError.Timeout
+                com.neko.tv.core.network.TransportErrorCategory.UNREACHABLE ->
+                    if (throwable is IOException) AuthError.Unreachable else AuthError.Unknown
+            }
         }
 
     companion object {

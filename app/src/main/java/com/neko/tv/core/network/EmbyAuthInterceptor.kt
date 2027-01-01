@@ -26,22 +26,18 @@ class EmbyAuthInterceptor @Inject constructor(
 
     private data class ServerOrigin(val scheme: String, val host: String, val port: Int)
 
-    @Volatile
-    private var cachedServerUrlRaw: String? = null
+    private data class CachedServerOrigin(val rawServerUrl: String, val origin: ServerOrigin)
 
+    /** One immutable snapshot so a server switch can never tear URL and origin across threads. */
     @Volatile
-    private var cachedServerOrigin: ServerOrigin? = null
+    private var cachedServerOrigin: CachedServerOrigin? = null
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         // Playback progress POSTs have their own short timeout; media/stream requests are long-lived
         // and should not be aborted by the API read timeout.
         val path = request.url.encodedPath
-        val isMediaStream = path.contains("/Videos/") &&
-            (path.contains("/stream", ignoreCase = true) ||
-                path.contains("master.m3u8", ignoreCase = true) ||
-                path.contains(".m3u8", ignoreCase = true) ||
-                path.contains(".ts", ignoreCase = true))
+        val isMediaStream = isEmbyMediaStreamPath(path)
         val isProgressReport = path.endsWith("/Sessions/Playing/Progress") ||
             path.endsWith("/Sessions/Playing")
         val baseBuilder = if (isMediaStream || isProgressReport) {
@@ -102,16 +98,14 @@ class EmbyAuthInterceptor @Inject constructor(
      * still take effect immediately because the raw string changes.
      */
     private fun serverOriginFor(rawServerUrl: String): ServerOrigin? {
-        val cached = cachedServerOrigin
-        if (rawServerUrl == cachedServerUrlRaw && cached != null) return cached
+        cachedServerOrigin?.takeIf { it.rawServerUrl == rawServerUrl }?.let { return it.origin }
         val url = rawServerUrl.trim().toHttpUrlOrNull() ?: return null
         val origin = ServerOrigin(
             scheme = url.scheme,
             host = url.host,
             port = url.port,
         )
-        cachedServerUrlRaw = rawServerUrl
-        cachedServerOrigin = origin
+        cachedServerOrigin = CachedServerOrigin(rawServerUrl, origin)
         return origin
     }
 
@@ -125,3 +119,14 @@ class EmbyAuthInterceptor @Inject constructor(
         const val MEDIA_STREAM_READ_TIMEOUT_MILLIS: Int = 120_000
     }
 }
+
+/**
+ * Classifies Emby media stream paths case-insensitively (some servers emit lowercase `/videos/`
+ * HLS URLs) so they receive the long-lived read timeout instead of the API default.
+ */
+internal fun isEmbyMediaStreamPath(encodedPath: String): Boolean =
+    encodedPath.contains("/Videos/", ignoreCase = true) &&
+        (encodedPath.contains("/stream", ignoreCase = true) ||
+            encodedPath.contains("master.m3u8", ignoreCase = true) ||
+            encodedPath.contains(".m3u8", ignoreCase = true) ||
+            encodedPath.contains(".ts", ignoreCase = true))

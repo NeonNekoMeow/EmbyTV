@@ -13,6 +13,7 @@
     <string name="home_error_title">首页加载失败</string>
     <string name="home_error_timeout">连接服务器超时，请检查网络后重试。</string>
     <string name="home_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="home_error_tls_certificate">服务器证书不受信任，请检查 HTTPS 证书设置。</string>
     <string name="home_error_unauthorized">登录状态可能已失效，请重新登录。</string>
     <string name="home_error_server">服务器返回错误，请稍后重试。</string>
     <string name="home_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
@@ -93,6 +94,7 @@
 
     <string name="login_error_invalid_server">服务器地址无效，请检查后重试</string>
     <string name="login_error_unreachable">无法连接到服务器，请检查地址和网络</string>
+    <string name="login_error_tls_certificate">服务器证书不受信任，请检查 HTTPS 证书</string>
     <string name="login_error_not_emby">该地址不是有效的 Emby 服务</string>
     <string name="login_error_timeout">连接服务器超时，请检查地址和网络</string>
     <string name="login_error_invalid_credentials">用户名或密码错误</string>
@@ -111,6 +113,7 @@
     <string name="splash_fail_title">无法连接到服务器</string>
     <string name="splash_error_timeout">连接超时</string>
     <string name="splash_error_network">网络不可达</string>
+    <string name="splash_error_tls_certificate">证书不受信任</string>
     <string name="splash_error_not_emby">不是 Emby 服务器</string>
     <string name="splash_error_server">服务器错误</string>
     <string name="splash_error_invalid_response">响应异常</string>
@@ -158,6 +161,7 @@
     <string name="detail_error_title">详情加载失败</string>
     <string name="detail_error_timeout">连接服务器超时，请检查网络后重试。</string>
     <string name="detail_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="detail_error_tls_certificate">服务器证书不受信任，请检查 HTTPS 证书设置。</string>
     <string name="detail_error_unauthorized">登录状态可能已失效，请重新登录。</string>
     <string name="detail_error_server">服务器返回错误，请稍后重试。</string>
     <string name="detail_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
@@ -184,6 +188,7 @@
     <string name="library_retry">重试</string>
     <string name="library_error_timeout">连接服务器超时，请检查网络后重试。</string>
     <string name="library_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="library_error_tls_certificate">服务器证书不受信任，请检查 HTTPS 证书设置。</string>
     <string name="library_error_unauthorized">登录状态可能已失效，请重新登录。</string>
     <string name="library_error_server">服务器返回错误，请稍后重试。</string>
     <string name="library_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
@@ -202,6 +207,7 @@
     <string name="search_error_title">搜索失败</string>
     <string name="search_error_timeout">连接服务器超时，请检查网络后重试。</string>
     <string name="search_error_unreachable">无法连接到服务器，请检查网络后重试。</string>
+    <string name="search_error_tls_certificate">服务器证书不受信任，请检查 HTTPS 证书设置。</string>
     <string name="search_error_unauthorized">登录状态可能已失效，请重新登录。</string>
     <string name="search_error_server">服务器返回错误，请稍后重试。</string>
     <string name="search_error_invalid_response">服务器返回了无法识别的数据，请稍后重试。</string>
@@ -388,6 +394,7 @@
     <string name="settings_hint_export_logs">包含内核版本、轨道选择与解码器信息，便于排查问题</string>
     <string name="settings_test_ok">连接正常 · 延迟 %1$s ms</string>
     <string name="settings_test_failed">连接失败</string>
+    <string name="settings_test_tls_failed">连接失败：服务器证书不受信任</string>
     <string name="settings_group_core">播放内核</string>
     <string name="settings_group_playback_experience">播放体验</string>
     <string name="settings_group_video_decoding">解码与缓冲</string>
@@ -591,6 +598,7 @@
     <string name="settings_toast_clear_history_all_failed">清除失败，未删除任何记录</string>
     <string name="settings_toast_reset_settings">已恢复默认设置</string>
     <string name="settings_network_tag_offline">离线</string>
+    <string name="settings_network_no_internet">已连接（无互联网）</string>
     <string name="settings_avatar_fallback">?</string>
     <string name="settings_unit_mb">%1$s MB</string>
     <string name="settings_unit_kb">%1$s KB</string>

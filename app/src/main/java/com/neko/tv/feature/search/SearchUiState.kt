@@ -28,6 +28,7 @@ data class SearchUiState(
 internal fun searchErrorTextRes(error: LibraryLoadError): Int = when (error) {
     LibraryLoadError.Timeout -> R.string.search_error_timeout
     LibraryLoadError.Unreachable -> R.string.search_error_unreachable
+    LibraryLoadError.TlsCertificate -> R.string.search_error_tls_certificate
     LibraryLoadError.Unauthorized -> R.string.search_error_unauthorized
     LibraryLoadError.ServerError -> R.string.search_error_server
     LibraryLoadError.InvalidResponse -> R.string.search_error_invalid_response

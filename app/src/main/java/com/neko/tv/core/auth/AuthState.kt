@@ -49,10 +49,24 @@ data class LaunchTimeouts(
     }
 }
 
+/** Hard upper bound for the best-effort `POST /Sessions/Logout` before local cleanup proceeds. */
+data class LogoutTimeouts(
+    val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+) {
+    init {
+        require(timeoutMillis > 0L) { "timeoutMillis must be > 0" }
+    }
+
+    companion object {
+        const val DEFAULT_TIMEOUT_MILLIS: Long = 3_000L
+    }
+}
+
 /** User-facing failure categories; feature/login maps these to localized strings. */
 sealed interface AuthError {
     data object InvalidServerUrl : AuthError
     data object Unreachable : AuthError
+    data object TlsCertificate : AuthError
     data object NotEmbyServer : AuthError
     data object Timeout : AuthError
     data object InvalidCredentials : AuthError

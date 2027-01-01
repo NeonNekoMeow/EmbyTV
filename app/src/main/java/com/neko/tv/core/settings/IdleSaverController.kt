@@ -21,6 +21,7 @@ class IdleSaverController(
     private var timeoutMs: Long = DEFAULT_TIMEOUT_MINUTES * 60_000L
     private var lastInteractionAt: Long = clock.nowMillis()
     private var paused = false
+    private var blocked = false
     private var idle = false
     private var job: Job? = null
 
@@ -36,6 +37,23 @@ class IdleSaverController(
         lastInteractionAt = clock.nowMillis()
         if (idle) setIdle(false)
         schedule()
+    }
+
+    /**
+     * Temporarily suspend the saver while a modal dialog window is open. The idle timer is
+     * reset when the block is lifted, so the saver restarts with a full interval afterwards.
+     */
+    fun setBlocked(value: Boolean) {
+        if (blocked == value) return
+        blocked = value
+        lastInteractionAt = clock.nowMillis()
+        if (blocked) {
+            job?.cancel()
+            job = null
+            if (idle) setIdle(false)
+        } else {
+            schedule()
+        }
     }
 
     fun onStart() {
@@ -60,7 +78,7 @@ class IdleSaverController(
     private fun schedule() {
         job?.cancel()
         job = null
-        if (paused || timeoutMs <= 0L) return
+        if (paused || blocked || timeoutMs <= 0L) return
         val elapsed = (clock.nowMillis() - lastInteractionAt).coerceAtLeast(0L)
         val remaining = (timeoutMs - elapsed).coerceAtLeast(0L)
         if (remaining <= 0L) {
@@ -69,7 +87,7 @@ class IdleSaverController(
         }
         job = scope.launch {
             delay(remaining)
-            if (!paused && timeoutMs > 0L &&
+            if (!paused && !blocked && timeoutMs > 0L &&
                 clock.nowMillis() - lastInteractionAt >= timeoutMs
             ) {
                 setIdle(true)

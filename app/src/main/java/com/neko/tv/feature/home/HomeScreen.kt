@@ -408,7 +408,7 @@ private fun HomeTopBar(
         Spacer(Modifier.width(16.dp))
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TopBarButton(
@@ -481,16 +481,19 @@ private fun TopBarButton(
     Box(
         modifier = modifier
             .onFocusChanged { state -> if (state.isFocused) onFocused() }
-            .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
+            // Disabled/busy buttons stay a D-pad focus target (onClick=null) so pressing
+            // Refresh/Logout never drops focus while the request is in flight.
             .tvFocusable(
                 shape = RoundedCornerShape(12.dp),
-                onClick = onClick,
-                enabled = enabled,
+                onClick = if (enabled) onClick else null,
+                enabled = true,
                 containerColor = LocalTvPalette.current.buttonContainer,
                 focusedContainerColor = LocalTvPalette.current.buttonContainerFocused,
                 onClickLabel = text,
             )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         val contentColor = if (enabled) {
@@ -500,18 +503,18 @@ private fun TopBarButton(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
             Text(
                 text = text,
                 color = contentColor,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -911,6 +914,7 @@ private fun cardFocusKey(rowKey: String, itemId: String): String = "$rowKey|$ite
 private fun homeErrorTextRes(error: HomeLoadError): Int = when (error) {
     HomeLoadError.Timeout -> R.string.home_error_timeout
     HomeLoadError.Unreachable -> R.string.home_error_unreachable
+    HomeLoadError.TlsCertificate -> R.string.home_error_tls_certificate
     HomeLoadError.Unauthorized -> R.string.home_error_unauthorized
     HomeLoadError.ServerError -> R.string.home_error_server
     HomeLoadError.InvalidResponse -> R.string.home_error_invalid_response

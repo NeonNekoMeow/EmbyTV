@@ -359,20 +359,12 @@ class DetailRepository @Inject constructor(
             else -> DetailLoadError.InvalidResponse
         }
         is SerializationException -> DetailLoadError.InvalidResponse
-        is SocketTimeoutException -> DetailLoadError.Timeout
-        is InterruptedIOException -> {
-            if (throwable.message?.contains("timeout", ignoreCase = true) == true) {
-                DetailLoadError.Timeout
-            } else {
-                DetailLoadError.Unreachable
-            }
+        else -> when (com.neko.tv.core.network.TransportErrorClassifier.classify(throwable)) {
+            com.neko.tv.core.network.TransportErrorCategory.TLS_CERTIFICATE ->
+                DetailLoadError.TlsCertificate
+            com.neko.tv.core.network.TransportErrorCategory.TIMEOUT -> DetailLoadError.Timeout
+            com.neko.tv.core.network.TransportErrorCategory.UNREACHABLE ->
+                if (throwable is IOException) DetailLoadError.Unreachable else DetailLoadError.Unknown
         }
-        is UnknownHostException,
-        is ConnectException,
-        is NoRouteToHostException,
-        is SSLException,
-        -> DetailLoadError.Unreachable
-        is IOException -> DetailLoadError.Unreachable
-        else -> DetailLoadError.Unknown
     }
 }

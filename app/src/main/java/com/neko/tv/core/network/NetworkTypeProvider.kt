@@ -22,6 +22,9 @@ interface NetworkTypeProvider {
     /** True when any network is connected at all. */
     fun isConnected(): Boolean
 
+    /** True when the active network is validated (captive portals / no-internet Wi-Fi false). */
+    fun hasValidatedInternet(): Boolean = false
+
     /** Short machine-stable transport label used by the settings network page. */
     fun transportLabel(): String
 
@@ -29,6 +32,7 @@ interface NetworkTypeProvider {
     companion object NONE : NetworkTypeProvider {
         override fun isCellular(): Boolean = false
         override fun isConnected(): Boolean = false
+        override fun hasValidatedInternet(): Boolean = false
         override fun transportLabel(): String = "none"
     }
 }
@@ -57,6 +61,14 @@ class AndroidNetworkTypeProvider @Inject constructor(
         val network = manager.activeNetwork ?: return@runCatching false
         manager.getNetworkCapabilities(network)
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(false)
+
+    override fun hasValidatedInternet(): Boolean = runCatching {
+        val manager = connectivity ?: return@runCatching false
+        val network = manager.activeNetwork ?: return@runCatching false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return@runCatching false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(false)
 
     override fun transportLabel(): String = runCatching {

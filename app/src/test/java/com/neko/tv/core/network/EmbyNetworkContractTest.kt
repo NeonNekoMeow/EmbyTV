@@ -106,6 +106,31 @@ class EmbyNetworkContractTest {
     }
 
     @Test
+    fun mediaStreamPath_detectionIsCaseInsensitive() {
+        assertTrue(isEmbyMediaStreamPath("/Videos/1/stream"))
+        assertTrue(isEmbyMediaStreamPath("/videos/1/stream"))
+        assertTrue(isEmbyMediaStreamPath("/emby/videos/1/master.m3u8"))
+        assertTrue(isEmbyMediaStreamPath("/Videos/1/hls1/main/0.ts"))
+        assertFalse(isEmbyMediaStreamPath("/videos/1/PlaybackInfo"))
+        assertFalse(isEmbyMediaStreamPath("/Users/user-1/Items/item-1"))
+    }
+
+    @Test
+    fun unauthorizedInterceptor_excludesLoginAndPublicEndpointsOnly() {
+        val interceptor = EmbyUnauthorizedInterceptor(SessionExpiryEvents())
+        fun request(path: String) = okhttp3.Request.Builder()
+            .url("http://emby.invalid$path")
+            .header(EmbyDefaults.TOKEN_HEADER, "token")
+            .build()
+
+        assertTrue(interceptor.isExcludedEndpoint(request("/Users/AuthenticateByName")))
+        assertTrue(interceptor.isExcludedEndpoint(request("/emby/Users/Public")))
+        assertTrue(interceptor.isExcludedEndpoint(request("/emby/System/Info/Public")))
+        assertFalse(interceptor.isExcludedEndpoint(request("/Users/user-1/Items/item-1")))
+        assertFalse(interceptor.isExcludedEndpoint(request("/Sessions/Playing/Progress")))
+    }
+
+    @Test
     fun networkTimeouts_defaultToConnect10s_andRead20s() {
         val defaults = NetworkTimeouts()
 

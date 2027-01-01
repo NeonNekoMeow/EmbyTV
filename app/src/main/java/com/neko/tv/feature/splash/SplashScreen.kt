@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -203,16 +204,20 @@ fun SplashScreen(
             delay(SplashTiming.NAME_DELAY_MILLIS)
             nameIn = true
         }
-        var attempts = 0
-        while (!tryRequestSplashFocus(rootFocus) && attempts < 10) {
-            withFrameNanos { }
-            attempts++
-        }
     }
     LaunchedEffect(entered) {
         if (entered && !panelIn) {
             if (motion) delay(SplashTiming.PANEL_DELAY_MILLIS)
             panelIn = true
+        }
+    }
+    // Root focus must be available as soon as the splash is composed so the fail/first action
+    // buttons accept D-pad input immediately, independent of the entrance animation delays.
+    LaunchedEffect(Unit) {
+        var attempts = 0
+        while (!tryRequestSplashFocus(rootFocus) && attempts < 20) {
+            withFrameNanos { }
+            attempts++
         }
     }
 
@@ -383,7 +388,10 @@ fun SplashScreen(
                         modifier = Modifier
                             .padding(top = metrics.d(48f))
                             .width(metrics.d(1000f))
-                            .height(metrics.d(300f))
+                            // 300 design px is the idle/ready panel height; the fail state adds a
+                            // badge + buttons (and can wrap the error subtitle), so let the panel
+                            // grow instead of clipping/squashing the action buttons.
+                            .heightIn(min = metrics.d(300f))
                             .graphicsLayer {
                                 val progress = panelProgressState.value
                                 alpha = progress
@@ -624,6 +632,8 @@ private fun SplashTitlePanel(
                 fontWeight = FontWeight.Medium,
                 fontFamily = HarmonyOsFontFamily,
                 textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
         if (actions.isNotEmpty()) {

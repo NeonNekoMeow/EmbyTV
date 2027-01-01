@@ -123,21 +123,13 @@ class LibraryRepository @Inject constructor(
             else -> LibraryLoadError.InvalidResponse
         }
         is SerializationException -> LibraryLoadError.InvalidResponse
-        is SocketTimeoutException -> LibraryLoadError.Timeout
-        is InterruptedIOException -> {
-            if (throwable.message?.contains("timeout", ignoreCase = true) == true) {
-                LibraryLoadError.Timeout
-            } else {
-                LibraryLoadError.Unreachable
-            }
+        else -> when (com.neko.tv.core.network.TransportErrorClassifier.classify(throwable)) {
+            com.neko.tv.core.network.TransportErrorCategory.TLS_CERTIFICATE ->
+                LibraryLoadError.TlsCertificate
+            com.neko.tv.core.network.TransportErrorCategory.TIMEOUT -> LibraryLoadError.Timeout
+            com.neko.tv.core.network.TransportErrorCategory.UNREACHABLE ->
+                if (throwable is IOException) LibraryLoadError.Unreachable else LibraryLoadError.Unknown
         }
-        is UnknownHostException,
-        is ConnectException,
-        is NoRouteToHostException,
-        is SSLException,
-        -> LibraryLoadError.Unreachable
-        is IOException -> LibraryLoadError.Unreachable
-        else -> LibraryLoadError.Unknown
     }
 
     companion object {

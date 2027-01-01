@@ -327,6 +327,9 @@ fun PlayerScreen(
     fun openPanel(menu: PlayerMenu, triggerIndex: Int) {
         if (uiState.openMenu != PlayerMenu.NONE || menu == PlayerMenu.NONE) return
         returnControlIndex = triggerIndex
+        // The info overlay is hidden while a side panel is open; clear it so the first BACK
+        // closes the visible panel instead of being swallowed by an invisible infoOpen state.
+        infoOpen = false
         viewModel.openMenu(menu)
     }
 

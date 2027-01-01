@@ -1,6 +1,6 @@
 package com.neko.tv.core.tmdb
 
-import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -133,7 +133,7 @@ class TmdbRepositoryTest {
     fun repository_cachesConfigurationDetailsSearchAndSeason_andMatchesAuth() = runBlocking {
         val api = FakeTmdbApi()
         val keyProvider = FixedKeyProvider("v3-key")
-        val repo = TmdbRepository(api, NetworkRequestLimiter(), keyProvider, TtlCache())
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), keyProvider, TtlCache())
 
         assertTrue(repo.isConfigured())
         assertEquals("https://image.tmdb.org/t/p/", repo.imageBaseUrl())
@@ -176,7 +176,7 @@ class TmdbRepositoryTest {
         // v4/JWT keys use Bearer only.
         val bearerApi = FakeTmdbApi()
         val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"
-        val bearerRepo = TmdbRepository(bearerApi, NetworkRequestLimiter(), FixedKeyProvider(jwt), TtlCache())
+        val bearerRepo = TmdbRepository(bearerApi, ExternalRequestLimiter(), FixedKeyProvider(jwt), TtlCache())
         bearerRepo.imageBaseUrl()
         assertNull(bearerApi.lastApiKey)
         assertEquals("Bearer $jwt", bearerApi.lastAuthorization)
@@ -185,7 +185,7 @@ class TmdbRepositoryTest {
     @Test
     fun repository_missingKeyIsGracefulZeroCalls_andFailureIsNotCached() = runBlocking {
         val api = FakeTmdbApi()
-        val noKeyRepo = TmdbRepository(api, NetworkRequestLimiter(), FixedKeyProvider(""), TtlCache())
+        val noKeyRepo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider(""), TtlCache())
         assertTrue(!noKeyRepo.isConfigured())
         assertNull(noKeyRepo.lookupMetadata(TmdbLookupRequest("tv", tmdbId = 603, title = "x")))
         assertNull(noKeyRepo.imageBaseUrl())
@@ -194,7 +194,7 @@ class TmdbRepositoryTest {
 
         // First detail request fails -> null; the failure is not cached so the next call retries.
         val flakyApi = FakeTmdbApi().apply { failNextDetail = true }
-        val repo = TmdbRepository(flakyApi, NetworkRequestLimiter(), FixedKeyProvider("k"), TtlCache())
+        val repo = TmdbRepository(flakyApi, ExternalRequestLimiter(), FixedKeyProvider("k"), TtlCache())
         val request = TmdbLookupRequest("tv", tmdbId = 603, title = "x")
         assertNull(repo.lookupMetadata(request))
         val recovered = repo.lookupMetadata(request)

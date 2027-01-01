@@ -7,13 +7,17 @@ import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyAuthInterceptor
 import com.neko.tv.core.network.EmbyDefaults
+import com.neko.tv.core.network.EmbyUnauthorizedInterceptor
 import com.neko.tv.core.network.NetworkRequestLimiter
+import com.neko.tv.core.network.SessionExpiryEvents
 import com.neko.tv.core.network.cache.TtlCache
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -47,6 +51,7 @@ class SessionManagerTest {
     private lateinit var cache: TtlCache<String, Any>
     private lateinit var repository: AuthRepository
     private lateinit var manager: SessionManager
+    private lateinit var expiryEvents: SessionExpiryEvents
     private lateinit var serverUrl: String
     private var nowMs: Long = 0L
 
@@ -60,9 +65,11 @@ class SessionManagerTest {
         nowMs = 0L
         cache = TtlCache(clock = { nowMs })
 
+        expiryEvents = SessionExpiryEvents()
         val client = OkHttpClient.Builder()
             .addInterceptor(EmbyBaseUrlInterceptor(store))
             .addInterceptor(EmbyAuthInterceptor(store))
+            .addInterceptor(EmbyUnauthorizedInterceptor(expiryEvents))
             .build()
         val json = Json {
             ignoreUnknownKeys = true
@@ -76,7 +83,12 @@ class SessionManagerTest {
             .create(EmbyApi::class.java)
 
         repository = AuthRepository(api = api, cache = cache, limiter = NetworkRequestLimiter())
-        manager = SessionManager(repository = repository, sessionStore = store, cache = cache)
+        manager = SessionManager(
+            repository = repository,
+            sessionStore = store,
+            cache = cache,
+            sessionExpiryEvents = expiryEvents,
+        )
     }
 
     @After
@@ -448,6 +460,155 @@ class SessionManagerTest {
         assertEquals(LaunchSessionState.None, launch)
         assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
         assertFalse(manager.launchExpired.value)
+    }
+
+    @Test
+    fun midSession401_clearsSessionCacheOnceAndBumpsLoginEpoch() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        manager.start()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        }
+        cache.put("home:rows", "cached", 60_000L)
+        val epochBefore = manager.loginEpoch.value
+        val clearedBefore = store.clearedCount
+
+        server.enqueue(MockResponse().setResponseCode(401))
+        assertEquals(SessionVerificationResult.Unauthorized, repository.verifySession("user-1"))
+
+        withTimeout(5_000L) {
+            manager.authState.first { it == AuthState.Unauthenticated }
+        }
+        assertEquals(1, manager.loginEpoch.value - epochBefore)
+        assertNull(store.session)
+        assertEquals(DEVICE_ID, store.deviceId)
+        assertEquals(0, cache.size)
+        assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
+        // The interceptor event and the explicit unauthorized result must clean up only once.
+        assertEquals(clearedBefore + 1, store.clearedCount)
+
+        // A duplicate late event for the same token is ignored because the state is already logged out.
+        expiryEvents.notifyTokenRejected("saved-token")
+        delay(150L)
+        assertEquals(1, manager.loginEpoch.value - epochBefore)
+        assertEquals(clearedBefore + 1, store.clearedCount)
+    }
+
+    @Test
+    fun concurrent401s_onlyClearSessionOnce() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        manager.start()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        }
+        val epochBefore = manager.loginEpoch.value
+        val clearedBefore = store.clearedCount
+
+        expiryEvents.notifyTokenRejected("saved-token")
+        expiryEvents.notifyTokenRejected("saved-token")
+        expiryEvents.notifyTokenRejected("saved-token")
+
+        withTimeout(5_000L) {
+            manager.authState.first { it == AuthState.Unauthenticated }
+        }
+        delay(150L)
+        assertEquals(1, manager.loginEpoch.value - epochBefore)
+        assertEquals(clearedBefore + 1, store.clearedCount)
+    }
+
+    @Test
+    fun stale401FromOldToken_doesNotClearNewSession() = runBlocking {
+        server.enqueue(loginJson())
+        assertEquals(LoginResult.Success, manager.login(serverUrl, "alice", "secret-password", "Living Room"))
+        val signedIn = manager.authState.value as AuthState.Authenticated
+        val epochBefore = manager.loginEpoch.value
+
+        expiryEvents.notifyTokenRejected("stale-token-from-old-login")
+        delay(200L)
+
+        assertEquals(signedIn, manager.authState.value)
+        assertEquals(epochBefore, manager.loginEpoch.value)
+        assertNotNull(store.session)
+    }
+
+    @Test
+    fun cancelledLogout_stillCleansUpAndAllowsAnotherLogout() = runBlocking {
+        store.session = savedSession()
+        server.enqueue(jsonResponse("""{"Id":"user-1","Name":"Alice"}"""))
+        manager.start()
+        withTimeout(5_000L) {
+            manager.authState.first { it is AuthState.Authenticated }
+        }
+        val requestReceived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/Sessions/Logout") {
+                    requestReceived.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    return MockResponse().setResponseCode(200)
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+        try {
+            val job = launch(Dispatchers.IO) { manager.logout() }
+            assertTrue(requestReceived.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            job.join()
+
+            assertEquals(AuthState.Unauthenticated, manager.authState.value)
+            assertNull(store.session)
+            assertEquals(DEVICE_ID, store.deviceId)
+        } finally {
+            release.countDown()
+        }
+
+        // The single-flight guard must have been reset by the cancelled first attempt.
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setResponseCode(200)
+        }
+        assertTrue(manager.logout())
+        assertEquals(AuthState.Unauthenticated, manager.authState.value)
+        assertNull(store.session)
+    }
+
+    @Test
+    fun logout_waitsAtMostConfiguredTimeoutThenClearsLocally() = runBlocking {
+        server.enqueue(loginJson())
+        assertEquals(LoginResult.Success, manager.login(serverUrl, "alice", "secret-password", "Living Room"))
+        cache.put("home:rows", "cached", 60_000L)
+
+        val requestReceived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requestReceived.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return MockResponse().setResponseCode(200)
+            }
+        }
+        val timed = SessionManager(
+            repository = repository,
+            sessionStore = store,
+            cache = cache,
+            logoutTimeouts = LogoutTimeouts(timeoutMillis = 150L),
+            sessionExpiryEvents = SessionExpiryEvents(),
+        )
+        try {
+            val startedAt = System.nanoTime()
+            assertTrue(timed.logout())
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+            assertTrue("logout should return promptly after the timeout, took ${elapsedMs}ms", elapsedMs < 2_000L)
+            assertTrue(requestReceived.await(5, TimeUnit.SECONDS))
+            assertEquals(AuthState.Unauthenticated, timed.authState.value)
+            assertNull(store.session)
+            assertEquals(0, cache.size)
+        } finally {
+            release.countDown()
+        }
     }
 
     private fun savedSession(
