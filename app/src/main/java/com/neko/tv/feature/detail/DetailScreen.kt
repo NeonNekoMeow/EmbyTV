@@ -2044,7 +2044,15 @@ private fun DetailScrollRow(
         label = "detailRowShift",
     )
     Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
-        Box(modifier = Modifier.offset(x = metrics.safeX - shift)) {
+        // Measure the whole row with unbounded width before we shift it manually. A plain Row
+        // inside bounded stage constraints measures every non-weighted child with the remaining
+        // width, which squeezes the 5th episode / 9th cast card and collapses all later cards to
+        // zero width instead of letting them overflow into the clipped scroll viewport.
+        Box(
+            modifier = Modifier
+                .wrapContentWidth(Alignment.Start, unbounded = true)
+                .offset(x = metrics.safeX - shift),
+        ) {
             content()
         }
         // Right fade 40px always; left fade 96px only after the row horizontally scrolled.

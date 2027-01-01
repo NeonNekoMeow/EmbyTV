@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -1417,17 +1418,22 @@ private fun SearchRowBlock(
         Spacer(Modifier.height(metrics.d(14f)))
         val safeXPx = with(LocalDensity.current) { metrics.safeX.toPx() }
         Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            Box(
                 modifier = Modifier
-                    .padding(top = metrics.d(16f), bottom = metrics.d(48f))
-                    .graphicsLayer { translationX = safeXPx - shiftPx * unit }
-                    .onGloballyPositioned { coordinates ->
-                        onTotalMeasured(coordinates.size.width / unit)
-                    },
-                horizontalArrangement = Arrangement.spacedBy(metrics.d(24f)),
-                verticalAlignment = Alignment.Top,
-                content = content,
-            )
+                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                    .graphicsLayer { translationX = safeXPx - shiftPx * unit },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .padding(top = metrics.d(16f), bottom = metrics.d(48f))
+                        .onGloballyPositioned { coordinates ->
+                            onTotalMeasured(coordinates.size.width / unit)
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(metrics.d(24f)),
+                    verticalAlignment = Alignment.Top,
+                    content = content,
+                )
+            }
             // Right edge fade (40px) and left edge fade (96px once scrolled). Wrapped in a
             // matchParentSize layer so the fades never participate in the row height
             // measurement (previously fillMaxHeight expanded each row to the stage height).
