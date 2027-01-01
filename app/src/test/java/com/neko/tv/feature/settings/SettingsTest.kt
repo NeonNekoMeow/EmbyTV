@@ -450,7 +450,11 @@ class SettingsTest {
     fun changingSettings_writesToStore_withoutAnyPlaybackInfoOrServerRequest() = runBlocking {
         val viewModel = newViewModel()
         viewModel.start()
-        val requestsBefore = dispatcher.allRequests().size
+        // Let start()'s asynchronous /System/Info request finish so the baseline is stable.
+        withTimeout(5_000L) {
+            while (dispatcher.count("/System/Info") == 0) delay(10L)
+        }
+        val requestsBefore = dispatcher.allRequests()
 
         viewModel.setPlaybackQuality(PlaybackQuality.MBPS_10)
         viewModel.setPreferDirectPlay(false)
@@ -463,8 +467,8 @@ class SettingsTest {
         assertFalse(snapshot.preferDirectPlay)
         assertFalse(snapshot.autoPlayNext)
         assertEquals(SubtitlePreference.PREFER_CHINESE, snapshot.subtitlePreference)
-        // Only the initial /System/Info from start(); settings edits trigger zero new requests.
-        assertEquals(requestsBefore, dispatcher.allRequests().filter { !it.contains("/System/Info") }.size)
+        // Settings edits trigger zero new server requests.
+        assertEquals(requestsBefore, dispatcher.allRequests())
         assertEquals(0, dispatcher.count("/PlaybackInfo"))
     }
 

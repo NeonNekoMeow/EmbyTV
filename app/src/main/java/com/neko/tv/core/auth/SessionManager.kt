@@ -68,6 +68,7 @@ class SessionManager @Inject constructor(
                 val saved = sessionStore.loadSession()
                 if (saved == null) {
                     DiagnosticLog.i(TAG, "No saved session; showing login")
+                    verifying.set(false)
                     _authState.value = AuthState.Unauthenticated
                     _restoreState.value = SessionRestoreState.Idle
                 } else {
@@ -75,12 +76,12 @@ class SessionManager @Inject constructor(
                     performColdStartVerification(saved)
                 }
             } catch (cancellation: CancellationException) {
+                verifying.set(false)
                 throw cancellation
             } catch (error: Throwable) {
+                verifying.set(false)
                 DiagnosticLog.w(TAG, "Session restore crashed: ${error.javaClass.simpleName}")
                 _restoreState.value = SessionRestoreState.Failed(AuthError.Unknown)
-            } finally {
-                verifying.set(false)
             }
         }
     }
@@ -99,6 +100,7 @@ class SessionManager @Inject constructor(
             try {
                 val saved = sessionStore.loadSession()
                 if (saved == null) {
+                    verifying.set(false)
                     _authState.value = AuthState.Unauthenticated
                     _restoreState.value = SessionRestoreState.Idle
                 } else {
@@ -106,11 +108,11 @@ class SessionManager @Inject constructor(
                     performColdStartVerification(saved)
                 }
             } catch (cancellation: CancellationException) {
+                verifying.set(false)
                 throw cancellation
             } catch (_: Throwable) {
-                _restoreState.value = SessionRestoreState.Failed(AuthError.Unknown)
-            } finally {
                 verifying.set(false)
+                _restoreState.value = SessionRestoreState.Failed(AuthError.Unknown)
             }
         }
     }
@@ -297,6 +299,7 @@ class SessionManager @Inject constructor(
         when (val result = repository.verifySession(saved.userId)) {
             SessionVerificationResult.Valid -> {
                 DiagnosticLog.i(TAG, "Session restore valid")
+                verifying.set(false)
                 _restoreState.value = SessionRestoreState.Idle
                 _authState.value = AuthState.Authenticated(saved)
             }
@@ -307,12 +310,14 @@ class SessionManager @Inject constructor(
                 savedServerStore?.setAutoLogin(enabled = false, userId = "")
                 cache.clear()
                 activeServerUrl = null
+                verifying.set(false)
                 _restoreState.value = SessionRestoreState.Idle
                 _loginEpoch.update { it + 1 }
                 _authState.value = AuthState.Unauthenticated
             }
             is SessionVerificationResult.Failure -> {
                 DiagnosticLog.w(TAG, "Session restore failed: ${result.error.logName()}")
+                verifying.set(false)
                 _authState.value = AuthState.Unauthenticated
                 _restoreState.value = SessionRestoreState.Failed(result.error)
             }
