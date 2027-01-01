@@ -550,7 +550,10 @@ class DetailPrototypeModelsTest {
             audio = AudioSpec(codec = "eac3", channels = 6),
             embeddedSubtitleCount = 1,
         )
-        val episode = episode(1).copy(mediaSource = source)
+        val episode = episode(1).copy(
+            mediaSource = source,
+            sizeBytes = 774L * 1024L * 1024L,
+        )
         val merged = mergeEpisodes(listOf(episode), emptyMap()).single()
         assertEquals(source, merged.mediaSource)
 
