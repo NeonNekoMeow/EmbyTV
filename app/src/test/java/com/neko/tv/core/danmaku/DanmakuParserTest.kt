@@ -91,15 +91,17 @@ class DanmakuParserTest {
         """.trimIndent()
         val comments = DanmakuParser.parseComments(body)
         assertEquals(2, comments.size)
-        assertEquals(12340L, comments[0].timeMs)
-        assertEquals(DanmakuCommentMode.TOP, comments[0].mode)
-        assertEquals(0xFF0000, comments[0].color)
-        assertEquals("顶部弹幕", comments[0].text)
-        assertEquals(7L, comments[0].id)
-        assertEquals(3000L, comments[1].timeMs)
-        assertEquals(DanmakuCommentMode.BOTTOM, comments[1].mode)
-        assertEquals(0xFF, comments[1].color)
-        assertEquals(8L, comments[1].id)
+        // Comments are sorted by time: 3.0s (bottom) before 12.34s (top).
+        assertEquals(3000L, comments[0].timeMs)
+        assertEquals(DanmakuCommentMode.BOTTOM, comments[0].mode)
+        assertEquals(0xFF, comments[0].color)
+        assertEquals("底部弹幕", comments[0].text)
+        assertEquals(8L, comments[0].id)
+        assertEquals(12340L, comments[1].timeMs)
+        assertEquals(DanmakuCommentMode.TOP, comments[1].mode)
+        assertEquals(0xFF0000, comments[1].color)
+        assertEquals("顶部弹幕", comments[1].text)
+        assertEquals(7L, comments[1].id)
     }
 
     @Test
