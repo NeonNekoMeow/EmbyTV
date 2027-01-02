@@ -1,6 +1,6 @@
 # 设置页 API Key 输入弹窗还原（emby-input-dialog.html）
 
-依据 `emby-input-dialog.html`（1920×1080 设计画布）重做设置页三个 Key 行（`sources/tmdb_key`、`sources/mdblist_key`、`sources/opensubtitles_key`）共用的编辑弹窗。实现位于 `feature/settings/SettingsScreenUi.kt`（`ApiKeyEditorDialog` 及私有组件）、`ApiKeyDialogModels.kt`（纯逻辑）、`SettingsViewModel.kt` 与 `SettingsHtmlComponents.kt`（图标）。
+依据 `emby-input-dialog.html`（1920×1080 设计画布）重做设置页四个 Key 行（`sources/tmdb_key`、`sources/mdblist_key`、`sources/opensubtitles_key`、`sources/youtube_key`）共用的编辑弹窗。实现位于 `feature/settings/SettingsScreenUi.kt`（`ApiKeyEditorDialog` 及私有组件）、`ApiKeyDialogModels.kt`（纯逻辑）、`SettingsViewModel.kt` 与 `SettingsHtmlComponents.kt`（图标）。
 
 ## 1. 换算与布局
 
@@ -21,7 +21,7 @@
 
 ## 3. 校验与状态
 
-- 字符集按 Key 类型区分：TMDB 严格十六进制（`^[0-9a-fA-F]+$`，32 位）；MDBList（25 位，官方签发的 nanoid 风格 Token）与 OpenSubtitles（16 位）允许字母、数字、下划线与连字符（`^[A-Za-z0-9_-]+$`），避免官方签发的非十六进制 Token 被误判为非法字符。输入上限 = 预期长度 + 8（可演示超长计数与长度报错）。
+- 字符集按 Key 类型区分：TMDB 严格十六进制（`^[0-9a-fA-F]+$`，32 位）；MDBList（25 位，官方签发的 nanoid 风格 Token）、OpenSubtitles（16 位）与 YouTube（39 位，Google API Key 形如 `AIza...`）允许字母、数字、下划线与连字符（`^[A-Za-z0-9_-]+$`），避免官方签发的非十六进制 Token 被误判为非法字符。输入上限 = 预期长度 + 8（可演示超长计数与长度报错）。
 - 输入规范化：`normalizeApiKeyInput` 先 trim 首尾空白再截断到上限，粘贴带首尾空白的长 Key 不会被空白占满上限而截断；中间空白保留并在校验时判为非法字符。
 - 校验时机：仅按「保存」或在输入框按 OK 时校验一次；输入过程只更新计数并清除旧错误。错误顺序：空「请输入 API Key」→ 非法字符（TMDB「只能包含 0-9 与 a-f」；其它「只能包含字母、数字、下划线与连字符」）→ 长度（TMDB「应为 N 位十六进制字符，当前 M 位」；其它「应为 N 位字符，当前 M 位」）。保存按钮不置灰。
 - 合法保存：trim 首尾空白、保留输入大小写；持久化、失效对应缓存、关闭弹窗、Toast「已保存」；不记录/不回显 Key。

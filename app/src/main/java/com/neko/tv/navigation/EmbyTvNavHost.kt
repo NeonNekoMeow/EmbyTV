@@ -130,6 +130,11 @@ fun EmbyTvNavHost(
                         PlayerActivity.newIntent(context, playedItemId, mediaSourceId),
                     )
                 },
+                onPlayTrailer = { streamUrl, title ->
+                    context.startActivity(
+                        PlayerActivity.newTrailerIntent(context, streamUrl, title),
+                    )
+                },
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
             )
         }

@@ -26,6 +26,8 @@ import com.neko.tv.core.settings.SettingsStore
 import com.neko.tv.core.settings.SubtitlePreference
 import com.neko.tv.core.subtitles.EmptySubtitleApiKeyProvider
 import com.neko.tv.core.subtitles.SubtitleApiKeyProvider
+import com.neko.tv.core.trailer.EmptyYoutubeApiKeyProvider
+import com.neko.tv.core.trailer.YoutubeApiKeyProvider
 import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
@@ -97,6 +99,7 @@ class SettingsViewModel @Inject constructor(
         com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder.repository,
     private val traktDataSource: TraktDataSource = NoOpTraktDataSource,
     private val wallClock: WallClock = WallClock { System.currentTimeMillis() },
+    private val youtubeKeyProvider: YoutubeApiKeyProvider = EmptyYoutubeApiKeyProvider,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -608,19 +611,28 @@ class SettingsViewModel @Inject constructor(
         false
     }
 
-    private suspend fun readApiKeyConfiguredFlags(): Triple<Boolean, Boolean, Boolean> = Triple(
-        isKeyConfigured { tmdbKeyProvider.apiKey() },
-        isKeyConfigured { mdblistKeyProvider.apiKey() },
-        isKeyConfigured { subtitleKeyProvider.apiKey() },
+    private data class ApiKeyConfiguredFlags(
+        val tmdb: Boolean,
+        val mdblist: Boolean,
+        val subtitles: Boolean,
+        val youtube: Boolean,
+    )
+
+    private suspend fun readApiKeyConfiguredFlags(): ApiKeyConfiguredFlags = ApiKeyConfiguredFlags(
+        tmdb = isKeyConfigured { tmdbKeyProvider.apiKey() },
+        mdblist = isKeyConfigured { mdblistKeyProvider.apiKey() },
+        subtitles = isKeyConfigured { subtitleKeyProvider.apiKey() },
+        youtube = isKeyConfigured { youtubeKeyProvider.apiKey() },
     )
 
     private suspend fun refreshApiKeyStatus() {
-        val (tmdbConfigured, mdblistConfigured, subtitleConfigured) = readApiKeyConfiguredFlags()
+        val flags = readApiKeyConfiguredFlags()
         _uiState.update {
             it.copy(
-                tmdbKeyConfigured = tmdbConfigured,
-                mdblistKeyConfigured = mdblistConfigured,
-                subtitleKeyConfigured = subtitleConfigured,
+                tmdbKeyConfigured = flags.tmdb,
+                mdblistKeyConfigured = flags.mdblist,
+                subtitleKeyConfigured = flags.subtitles,
+                youtubeKeyConfigured = flags.youtube,
             )
         }
     }
@@ -635,6 +647,7 @@ class SettingsViewModel @Inject constructor(
                     ApiKeyKind.TMDB -> tmdbKeyProvider.apiKey()
                     ApiKeyKind.MDBLIST -> mdblistKeyProvider.apiKey()
                     ApiKeyKind.OPENSUBTITLES -> subtitleKeyProvider.apiKey()
+                    ApiKeyKind.YOUTUBE -> youtubeKeyProvider.apiKey()
                 }
                 _uiState.update {
                     it.copy(
@@ -686,6 +699,7 @@ class SettingsViewModel @Inject constructor(
         ApiKeyKind.TMDB -> "TMDB"
         ApiKeyKind.MDBLIST -> "MDBList"
         ApiKeyKind.OPENSUBTITLES -> "OpenSubtitles"
+        ApiKeyKind.YOUTUBE -> "YouTube"
     }
 
     private suspend fun persistApiKey(kind: ApiKeyKind, normalized: String) {
@@ -699,6 +713,7 @@ class SettingsViewModel @Inject constructor(
                 mdblistDataSource.invalidateCache()
             }
             ApiKeyKind.OPENSUBTITLES -> subtitleKeyProvider.setApiKey(normalized)
+            ApiKeyKind.YOUTUBE -> youtubeKeyProvider.setApiKey(normalized)
         }
     }
 
@@ -718,14 +733,15 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 persistApiKey(kind, normalized)
-                val (tmdbConfigured, mdblistConfigured, subtitleConfigured) = readApiKeyConfiguredFlags()
+                val flags = readApiKeyConfiguredFlags()
                 _uiState.update {
                     it.copy(
                         dialog = null,
                         apiKeyEditor = null,
-                        tmdbKeyConfigured = tmdbConfigured,
-                        mdblistKeyConfigured = mdblistConfigured,
-                        subtitleKeyConfigured = subtitleConfigured,
+                        tmdbKeyConfigured = flags.tmdb,
+                        mdblistKeyConfigured = flags.mdblist,
+                        subtitleKeyConfigured = flags.subtitles,
+                        youtubeKeyConfigured = flags.youtube,
                         toast = SettingsToast(incrementToastId(), textProvider.apiKeySaved()),
                     )
                 }
@@ -745,14 +761,15 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 persistApiKey(kind, "")
-                val (tmdbConfigured, mdblistConfigured, subtitleConfigured) = readApiKeyConfiguredFlags()
+                val flags = readApiKeyConfiguredFlags()
                 _uiState.update {
                     it.copy(
                         dialog = null,
                         apiKeyEditor = null,
-                        tmdbKeyConfigured = tmdbConfigured,
-                        mdblistKeyConfigured = mdblistConfigured,
-                        subtitleKeyConfigured = subtitleConfigured,
+                        tmdbKeyConfigured = flags.tmdb,
+                        mdblistKeyConfigured = flags.mdblist,
+                        subtitleKeyConfigured = flags.subtitles,
+                        youtubeKeyConfigured = flags.youtube,
                         toast = SettingsToast(
                             incrementToastId(),
                             textProvider.apiKeyCleared(displayName),

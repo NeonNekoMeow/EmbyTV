@@ -16,6 +16,12 @@ import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbLookupRequest
 import com.neko.tv.core.tmdb.TmdbRecommendation
+import com.neko.tv.core.trailer.NoOpTrailerRepository
+import com.neko.tv.core.trailer.TrailerError
+import com.neko.tv.core.trailer.TrailerRepository
+import com.neko.tv.core.trailer.TrailerResult
+import com.neko.tv.core.trailer.TrailerVideo
+import com.neko.tv.core.trailer.buildTrailerSearchQuery
 import com.neko.tv.core.trakt.NoOpTraktDataSource
 import com.neko.tv.core.trakt.TraktContentType
 import com.neko.tv.core.trakt.TraktDataSource
@@ -55,6 +61,7 @@ class DetailViewModel @Inject constructor(
     private val tmdb: TmdbDataSource = NoOpTmdbDataSource,
     private val mdblist: MdblistDataSource = NoOpMdblistDataSource,
     private val trakt: TraktDataSource = NoOpTraktDataSource,
+    private val trailerRepository: TrailerRepository = NoOpTrailerRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
@@ -70,6 +77,8 @@ class DetailViewModel @Inject constructor(
     private var recommendationJob: Job? = null
     private var traktJob: Job? = null
     private var traktTarget: TraktDetailTarget? = null
+    private var trailerJob: Job? = null
+    private var trailerRequestSeq: Long = 0L
     private val detailSeq = AtomicInteger(0)
     private val episodesSeq = AtomicInteger(0)
 
@@ -143,6 +152,8 @@ class DetailViewModel @Inject constructor(
         mdblistFallbackJob?.cancel()
         recommendationJob?.cancel()
         traktJob?.cancel()
+        trailerJob?.cancel()
+        trailerJob = null
         traktTarget = null
         tmdbSeasonKey = null
         val seq = detailSeq.incrementAndGet()
@@ -175,6 +186,8 @@ class DetailViewModel @Inject constructor(
                 traktActionInFlight = false,
                 traktRatingDialogVisible = false,
                 traktMessageRes = null,
+                trailerDialog = TrailerDialogState(),
+                trailerPlayRequest = null,
             )
         }
         loadJob = viewModelScope.launch {
@@ -195,6 +208,128 @@ class DetailViewModel @Inject constructor(
     fun retry() {
         val itemId = _uiState.value.itemId
         if (itemId.isNotBlank()) load(itemId)
+    }
+
+    /** Opens the trailer picker and performs one YouTube search for the current title. */
+    fun openTrailerDialog() {
+        val dialog = _uiState.value.trailerDialog
+        if (dialog.loading || dialog.resolvingVideoId != null) return
+        launchTrailerSearch()
+    }
+
+    fun retryTrailerSearch() {
+        val dialog = _uiState.value.trailerDialog
+        if (!dialog.visible || dialog.loading || dialog.resolvingVideoId != null) return
+        launchTrailerSearch()
+    }
+
+    private fun launchTrailerSearch() {
+        val state = _uiState.value
+        val item = state.item ?: return
+        val baseTitle = if (item.isEpisode) {
+            item.seriesName?.takeIf { it.isNotBlank() } ?: item.name
+        } else {
+            item.name
+        }
+        val query = buildTrailerSearchQuery(
+            title = baseTitle,
+            originalTitle = item.originalTitle,
+            year = item.productionYear,
+        )
+        val seq = detailSeq.get()
+        trailerJob?.cancel()
+        _uiState.update {
+            it.copy(trailerDialog = TrailerDialogState(visible = true, loading = true))
+        }
+        trailerJob = viewModelScope.launch {
+            val outcome = trailerRepository.searchTrailers(query)
+            if (seq != detailSeq.get() || !_uiState.value.trailerDialog.visible) return@launch
+            _uiState.update { current ->
+                if (seq != detailSeq.get()) return@update current
+                when (outcome) {
+                    is TrailerResult.Success -> current.copy(
+                        trailerDialog = current.trailerDialog.copy(
+                            loading = false,
+                            results = outcome.value,
+                            errorRes = null,
+                        ),
+                    )
+                    is TrailerResult.Failure -> current.copy(
+                        trailerDialog = current.trailerDialog.copy(
+                            loading = false,
+                            results = emptyList(),
+                            errorRes = trailerErrorRes(outcome.error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissTrailerDialog() {
+        trailerJob?.cancel()
+        trailerJob = null
+        _uiState.update { it.copy(trailerDialog = TrailerDialogState()) }
+    }
+
+    /** Resolves the selected YouTube video's direct stream into a one-shot play request. */
+    fun playTrailer(video: TrailerVideo) {
+        val dialog = _uiState.value.trailerDialog
+        if (!dialog.visible || dialog.loading || dialog.resolvingVideoId != null) return
+        val seq = detailSeq.get()
+        trailerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                trailerDialog = it.trailerDialog.copy(
+                    resolvingVideoId = video.videoId,
+                    errorRes = null,
+                ),
+            )
+        }
+        trailerJob = viewModelScope.launch {
+            val outcome = trailerRepository.resolveStream(video.videoId)
+            if (seq != detailSeq.get() || !_uiState.value.trailerDialog.visible) return@launch
+            when (outcome) {
+                is TrailerResult.Success -> {
+                    trailerRequestSeq += 1L
+                    _uiState.update { current ->
+                        if (seq != detailSeq.get()) return@update current
+                        current.copy(
+                            trailerDialog = TrailerDialogState(),
+                            trailerPlayRequest = TrailerPlayRequest(
+                                id = trailerRequestSeq,
+                                streamUrl = outcome.value.url,
+                                title = video.title.ifBlank { outcome.value.title },
+                            ),
+                        )
+                    }
+                }
+                is TrailerResult.Failure -> _uiState.update { current ->
+                    if (seq != detailSeq.get()) return@update current
+                    current.copy(
+                        trailerDialog = current.trailerDialog.copy(
+                            resolvingVideoId = null,
+                            errorRes = trailerErrorRes(outcome.error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeTrailerPlayRequest() {
+        _uiState.update { it.copy(trailerPlayRequest = null) }
+    }
+
+    private fun trailerErrorRes(error: TrailerError): Int = when (error) {
+        TrailerError.NOT_CONFIGURED -> R.string.detail_trailer_error_not_configured
+        TrailerError.AUTH -> R.string.detail_trailer_error_auth
+        TrailerError.RATE_LIMIT -> R.string.detail_trailer_error_rate_limit
+        TrailerError.TIMEOUT -> R.string.detail_trailer_error_timeout
+        TrailerError.NETWORK -> R.string.detail_trailer_error_network
+        TrailerError.INVALID_RESPONSE -> R.string.detail_trailer_error_invalid
+        TrailerError.EMPTY -> R.string.detail_trailer_empty
+        TrailerError.RESOLVE_FAILED -> R.string.detail_trailer_error_resolve
     }
 
     /**

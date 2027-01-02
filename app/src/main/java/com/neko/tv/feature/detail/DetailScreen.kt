@@ -104,6 +104,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.foundation.lazy.list.TvLazyColumn
+import androidx.tv.foundation.lazy.list.itemsIndexed
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -120,6 +122,7 @@ import com.neko.tv.core.network.rememberEmbyImageFailures
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbRecommendation
+import com.neko.tv.core.trailer.TrailerVideo
 import com.neko.tv.core.trakt.TraktDetailData
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -134,6 +137,7 @@ fun DetailRoute(
     onPlay: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit = {},
+    onPlayTrailer: (String, String) -> Unit = { _, _ -> },
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -145,6 +149,11 @@ fun DetailRoute(
         val targetId = uiState.recommendationOpenItemId ?: return@LaunchedEffect
         viewModel.consumeRecommendationOpen()
         onOpenItem(targetId)
+    }
+    LaunchedEffect(uiState.trailerPlayRequest?.id) {
+        val request = uiState.trailerPlayRequest ?: return@LaunchedEffect
+        viewModel.consumeTrailerPlayRequest()
+        onPlayTrailer(request.streamUrl, request.title)
     }
 
     DetailScreen(
@@ -161,6 +170,10 @@ fun DetailRoute(
         onOpenTraktRating = viewModel::openTraktRatingDialog,
         onDismissTraktRating = viewModel::dismissTraktRatingDialog,
         onSetTraktRating = viewModel::setTraktRating,
+        onOpenTrailerDialog = viewModel::openTrailerDialog,
+        onRetryTrailerSearch = viewModel::retryTrailerSearch,
+        onPlayTrailer = viewModel::playTrailer,
+        onDismissTrailerDialog = viewModel::dismissTrailerDialog,
         modifier = modifier,
     )
 }
@@ -181,6 +194,10 @@ fun DetailScreen(
     onOpenTraktRating: () -> Unit = {},
     onDismissTraktRating: () -> Unit = {},
     onSetTraktRating: (Int?) -> Unit = {},
+    onOpenTrailerDialog: () -> Unit = {},
+    onRetryTrailerSearch: () -> Unit = {},
+    onPlayTrailer: (TrailerVideo) -> Unit = {},
+    onDismissTrailerDialog: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val item = uiState.item
@@ -214,12 +231,21 @@ fun DetailScreen(
             onToggleTraktWatchlist = onToggleTraktWatchlist,
             onToggleTraktCollection = onToggleTraktCollection,
             onOpenTraktRating = onOpenTraktRating,
+            onOpenTrailerDialog = onOpenTrailerDialog,
         )
         if (uiState.traktRatingDialogVisible) {
             TraktRatingDialog(
                 currentRating = uiState.traktDetail?.userRating,
                 onDismiss = onDismissTraktRating,
                 onSelect = onSetTraktRating,
+            )
+        }
+        if (uiState.trailerDialog.visible) {
+            DetailTrailerDialog(
+                state = uiState.trailerDialog,
+                onRetry = onRetryTrailerSearch,
+                onSelect = onPlayTrailer,
+                onDismiss = onDismissTrailerDialog,
             )
         }
     }
@@ -391,6 +417,7 @@ private fun DetailStage(
     onToggleTraktWatchlist: () -> Unit,
     onToggleTraktCollection: () -> Unit,
     onOpenTraktRating: () -> Unit,
+    onOpenTrailerDialog: () -> Unit,
 ) {
     val context = LocalContext.current
     val motion = LocalTvMotionEnabled.current
@@ -707,6 +734,7 @@ private fun DetailStage(
                 2 -> onToggleTraktCollection()
                 3 -> onTogglePlayed()
                 4 -> onOpenTraktRating()
+                5 -> onOpenTrailerDialog()
             }
             DetailFocusArea.SEASON -> openSeasonSheet()
             DetailFocusArea.EPISODES -> {
@@ -1602,6 +1630,7 @@ private fun DetailHero(
                 DetailActionChip(
                     metrics = metrics,
                     icon = if (watchlisted) LucideIcons.BookmarkCheck else LucideIcons.Bookmark,
+                    label = context.getString(R.string.detail_trakt_action_watchlist_add),
                     contentDescription = context.getString(
                         if (watchlisted) R.string.detail_trakt_action_watchlist_remove
                         else R.string.detail_trakt_action_watchlist_add,
@@ -1616,6 +1645,7 @@ private fun DetailHero(
                 DetailActionChip(
                     metrics = metrics,
                     icon = LucideIcons.Heart,
+                    label = context.getString(R.string.detail_trakt_action_collection_add),
                     contentDescription = context.getString(
                         if (collected) R.string.detail_trakt_action_collection_remove
                         else R.string.detail_trakt_action_collection_add,
@@ -1630,6 +1660,7 @@ private fun DetailHero(
                 DetailActionChip(
                     metrics = metrics,
                     icon = if (played) LucideIcons.CircleCheck else LucideIcons.Circle,
+                    label = context.getString(R.string.detail_action_label_played),
                     contentDescription = context.getString(
                         if (played) R.string.detail_action_mark_unplayed
                         else R.string.detail_action_mark_played,
@@ -1644,6 +1675,7 @@ private fun DetailHero(
                 DetailActionChip(
                     metrics = metrics,
                     icon = LucideIcons.Star,
+                    label = context.getString(R.string.detail_trakt_action_rating),
                     contentDescription = if (userRating != null) {
                         context.getString(R.string.detail_trakt_rating_value, userRating)
                     } else {
@@ -1653,6 +1685,18 @@ private fun DetailHero(
                     enabledVisual = traktConnected,
                     focused = actionsEnabled && focus.area == DetailFocusArea.ACTIONS && focus.index == 4,
                     key = "ACTIONS:4",
+                    focusRequesters = focusRequesters,
+                    enabled = actionsEnabled,
+                )
+                DetailActionChip(
+                    metrics = metrics,
+                    icon = LucideIcons.Film,
+                    label = context.getString(R.string.detail_action_trailer),
+                    contentDescription = context.getString(R.string.detail_action_trailer),
+                    selected = false,
+                    enabledVisual = true,
+                    focused = actionsEnabled && focus.area == DetailFocusArea.ACTIONS && focus.index == 5,
+                    key = "ACTIONS:5",
                     focusRequesters = focusRequesters,
                     enabled = actionsEnabled,
                 )
@@ -1837,6 +1881,7 @@ private fun DetailPlayButton(
 private fun DetailActionChip(
     metrics: DetailMetrics,
     icon: ImageVector,
+    label: String,
     contentDescription: String,
     selected: Boolean,
     enabledVisual: Boolean,
@@ -1863,9 +1908,10 @@ private fun DetailActionChip(
         selected -> DetailGreen
         else -> Color(0xE6FFFFFF)
     }
-    Box(
+    Row(
         modifier = Modifier
-            .size(metrics.d(64f))
+            .height(metrics.d(64f))
+            .wrapContentWidth()
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -1875,14 +1921,309 @@ private fun DetailActionChip(
             .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
             .background(chipBackground, shape)
             .clip(shape)
-            .detailFocusTarget(key, focusRequesters, enabled),
-        contentAlignment = Alignment.Center,
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .padding(horizontal = metrics.d(20f)),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = textColor,
-            modifier = Modifier.size(metrics.d(30f)),
+            modifier = Modifier.size(metrics.d(28f)),
+        )
+        Spacer(Modifier.width(metrics.d(10f)))
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = metrics.s(24f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun DetailTrailerDialog(
+    state: TrailerDialogState,
+    onRetry: () -> Unit,
+    onSelect: (TrailerVideo) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val firstResultFocus = remember { FocusRequester() }
+    val fallbackFocus = remember { FocusRequester() }
+    val focusKey = when {
+        state.loading -> "loading"
+        state.results.isNotEmpty() -> state.results.first().videoId
+        else -> "fallback:${state.errorRes ?: 0}"
+    }
+    LaunchedEffect(focusKey) {
+        val target = if (!state.loading && state.results.isNotEmpty()) {
+            firstResultFocus
+        } else {
+            fallbackFocus
+        }
+        repeat(20) {
+            withFrameNanos { }
+            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        TrackModalDialog()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x80000000)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(900.dp)
+                    .heightIn(max = 760.dp)
+                    .background(Color(0xFF26262B), RoundedCornerShape(22.dp))
+                    .padding(28.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.detail_trailer_dialog_title),
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (state.resolvingVideoId != null) {
+                        TrailerLoadingArc(diameter = 20.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.detail_trailer_resolving),
+                            color = DetailText2,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                state.errorRes?.let { errorRes ->
+                    Text(
+                        text = stringResource(errorRes),
+                        color = Color(0xFFFF5A52),
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
+                when {
+                    state.loading -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            TrailerLoadingArc(diameter = 40.dp)
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = stringResource(R.string.detail_trailer_searching),
+                                color = DetailText2,
+                                fontSize = 15.sp,
+                            )
+                        }
+                    }
+                    state.results.isNotEmpty() -> {
+                        TvLazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 540.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            itemsIndexed(
+                                items = state.results,
+                                key = { _, video -> video.videoId },
+                            ) { index, video ->
+                                TrailerResultRow(
+                                    video = video,
+                                    resolving = state.resolvingVideoId == video.videoId,
+                                    focusModifier = if (index == 0) {
+                                        Modifier.focusRequester(firstResultFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                    onClick = { onSelect(video) },
+                                )
+                            }
+                        }
+                    }
+                    state.errorRes == null -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.detail_trailer_empty),
+                                color = DetailText2,
+                                fontSize = 15.sp,
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val showRetry = state.results.isEmpty() && !state.loading
+                    if (showRetry) {
+                        TrailerDialogButton(
+                            text = stringResource(R.string.detail_trailer_retry),
+                            modifier = Modifier.focusRequester(fallbackFocus),
+                            onClick = onRetry,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    TrailerDialogButton(
+                        text = stringResource(R.string.detail_trailer_close),
+                        modifier = if (showRetry) {
+                            Modifier
+                        } else if (state.results.isEmpty()) {
+                            Modifier.focusRequester(fallbackFocus)
+                        } else {
+                            Modifier
+                        },
+                        onClick = onDismiss,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrailerResultRow(
+    video: TrailerVideo,
+    resolving: Boolean,
+    focusModifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = focusModifier
+            .fillMaxWidth()
+            .tvFocusable(
+                shape = RoundedCornerShape(12.dp),
+                onClick = onClick,
+                containerColor = Color(0xFF1A1C21),
+                focusedContainerColor = Color(0xFF2E323B),
+            )
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(160.dp)
+                .height(90.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF14161A)),
+        ) {
+            val thumbnail = video.thumbnailUrl
+            if (!thumbnail.isNullOrBlank()) {
+                AsyncImage(
+                    model = thumbnail,
+                    contentDescription = video.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = video.title,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (video.channelTitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = video.channelTitle,
+                    color = DetailText2,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (resolving) {
+            TrailerLoadingArc(diameter = 22.dp)
+        }
+    }
+}
+
+@Composable
+private fun TrailerDialogButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .tvFocusable(
+                shape = RoundedCornerShape(12.dp),
+                onClick = onClick,
+                containerColor = Color(0xFF1A1C21),
+                focusedContainerColor = Color(0xFF2E323B),
+            )
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun TrailerLoadingArc(
+    diameter: Dp = 40.dp,
+    color: Color = Color(0xCCFFFFFF),
+) {
+    val rotation by rememberInfiniteTransition(label = "trailerLoading").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "trailerLoadingRotation",
+    )
+    Canvas(
+        modifier = Modifier
+            .size(diameter)
+            .graphicsLayer { rotationZ = rotation },
+    ) {
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 110f,
+            useCenter = false,
+            style = Stroke(
+                width = this.size.minDimension * 0.12f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            ),
         )
     }
 }

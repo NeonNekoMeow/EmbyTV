@@ -18,6 +18,7 @@
 | 已看、播放进度 | Emby `UserData` + Trakt 快照 | 播放按钮文案/绿色进度条、已看完对勾；Trakt 已看/进度仅作真实补充展示；收藏/已看/想看/评分接入 Trakt 双向同步（分享仍移除，详见 `docs/trakt-scrobble.md` §8） |
 | 播放流与播放写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity`；已看写 Emby `PlayedItems` + Trakt `sync/history`，收藏写 Emby `FavoriteItems` + Trakt collection |
 | 相关推荐（横版剧照卡） | TMDB `recommendations`（空时 `/similar` 兜底）+ Emby 库内匹配 | 详情 `append_to_response` 附带推荐，随 `TmdbCacheStore` 详情缓存（24h）保存；点击 OK 时按 `tmdb.{id}` ProviderId 优先、标题+原名/年份 ±1 回退匹配 Emby 条目，命中跳转详情页，未找到/失败仅 Toast |
+| 预告片 | YouTube Data API v3 搜索 + Piped/Invidious 解析直链（按需） | 点击操作行第 6 项「预告片」打开页内选择弹窗；查询词由标题（分集用所属剧集名）/年份/CJK 判定生成，未配置 `sources/youtube_key` 时零请求并提示；选中结果解析出带音轨的渐进流后交 `onPlayTrailer` 用 `PlayerActivity` 预告片模式播放（0 `PlaybackInfo`/上报）。详见 `docs/trailer.md` |
 
 ### 评分来源说明（MDBList 聚合 + 诚实降级）
 
@@ -44,7 +45,7 @@ Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果�
 
 **推荐入口：设置页 → “账户”分区 → “元数据与评分”分组**：
 
-- **TMDB API Key** 与 **MDBList API Key** 两个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；
+- **TMDB API Key**、**MDBList API Key**、**OpenSubtitles API Key** 与 **YouTube API Key**（39 位字母/数字/`_`/`-`，`emby_youtube_config` 的 `youtube_api_key`，`YOUTUBE_API_KEY` BuildConfig 兜底）四个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；YouTube Key 用于详情页预告片搜索，未配置零请求；
 - 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（TMDB 32 位 `0-9a-fA-F` 十六进制；MDBList 25 位、OpenSubtitles 16 位字母/数字/`_`/`-`），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
 - 保存/清除后调用对应 `invalidateCache()`（`suspend`），立即清空内存缓存并删除 `tmdb_v1.json` / `mdblist_v1.json`，详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
 - 两个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）与 `emby_mdblist_config`（`mdblist_api_key`）；
@@ -100,14 +101,14 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   字体统一 HarmonyOS Sans SC，数值使用 `tnum` 的 `TextStyle(fontFamily = HarmonyOsFontFamily, ...)`。
 - 全幅 TMDB 剧照/Emby 背景 + 左侧与底部双层渐变压暗；无蓝色、无彩色渐变占位。
 - 标题区 Logo：非单集条目以 TMDB `images.logos` 选中的 PNG（`w500`，中文 → 英文 → 无语言 → 其他，取 vote 最高，跳过 SVG）为主，失败或无 TMDB Logo 时回退 Emby `ImageTags.Logo`（`EmbyImageUrlBuilder.logo(maxWidth=800)`）；Logo 下方显示片名（52/700，无 Logo 时保持原 92/700 大标题）；单集详情不显示 Logo。
-- 固定顶栏（返回胶囊 / 设置；分享入口仍移除）、首屏标题区（评分行可含 Trakt 社区评分，操作行含 播放按钮与 4 个图标按钮：想看 Bookmark/BookmarkCheck、收藏 Heart、已看 Circle/CircleCheck、评分 Star，各图标按钮 64×64、图标 30dp，文案写入 contentDescription）、右侧只读署名、下方可滚动内容（top 852）：
+- 固定顶栏（返回胶囊 / 设置；分享入口仍移除）、首屏标题区（评分行可含 Trakt 社区评分，操作行含 播放按钮与 5 个图标+文字按钮：想看 Bookmark/BookmarkCheck、收藏 Heart、已看 Circle/CircleCheck、评分 Star、预告片 Film，各按钮高 64dp、图标 28dp + 24sp 功能名（想看/收藏/已看/评分/预告片），状态文案写入 contentDescription）、右侧只读署名、下方可滚动内容（top 852）：
   - 剧集：选集行（季下拉胶囊、420×236 缩略图 + 标题 + 两行简介 + 左上集号 + 右下时长 + 底部进度 + 已看绿勾）；
   - 电影：播放版本行（460×150 信息卡、当前徽标按真实 `MediaSource.id`）；
   - 演职人员行（176 圆形头像 + 居中姓名 + 角色/职能）；
   - 相关推荐行（420×380 横版剧照卡：w500 backdrop 缺图回退 poster/中性首字占位、类型角标、片名、年份 · 类型 · 评分、两行简介；无推荐时整行隐藏）；
   - 详情信息面板（1728 宽、圆角 28、单一焦点项）：左侧关于 + 评分两列，右侧媒体信息四组；OK 复制
     `buildDetailCopyText()` 拼装的文本并弹出“已复制详情信息”；剧集“当集大小”随选集行焦点移动刷新，离开保持最后选中集。
-- 区域顺序：`TOP → ACTIONS → [SEASON] → 选集/播放版本 → CAST → RECOMMENDATIONS → INFO`，上下不循环、左右夹紧、顶栏/按钮行恢复上次索引；
+- 区域顺序：`TOP → ACTIONS → [SEASON] → 选集/播放版本 → CAST → RECOMMENDATIONS → INFO`，ACTIONS 共 6 项（含预告片），上下不循环、左右夹紧、顶栏/按钮行恢复上次索引；
   初始焦点“播放”；回退（BACK）逐级回上一区域，在顶栏时返回上一页。季下拉打开时焦点锁定弹层、底层焦点态清除、背景模糊。
 - 焦点态仅白/中性色：顶栏胶囊与圆形按钮 1.08 白卡黑字 + 4px 外环；主按钮 1.06（三点“更多”按钮暂时移除）；图片类卡片 1.06 + 4px 白环 +
   投影 + 文字提亮（不用白底）；版本信息卡 1.05 白底黑字；详情信息面板 1.004 白色外环。`LocalTvMotionEnabled=false` 时
@@ -144,3 +145,5 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   焦点返回行键与参数/提示映射；`ApiKeyDialogModelsTest` 覆盖长度规格、校验顺序、计数/超长、焦点与光标边缘转移。
 - 文案：新增 key 全部写入 `values/strings.xml`（仅简体中文资源，无多语言切换），占位符一致，
   `ResourceStringsCompletenessTest` 校验。
+- 预告片：`TrailerRepositoryTest` / `TrailerPlaybackRepositoryTest` / `DetailViewModelTest` 覆盖搜索解析、未配置零请求、
+  流选择与回退、一次性播放请求与错误文案；`DetailPrototypeModelsTest` 覆盖 ACTIONS 6 项焦点夹紧；规范见 `docs/trailer.md`。

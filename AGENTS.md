@@ -49,7 +49,7 @@
 - **TV 特性**：leanback `required=true`、touchscreen `required=false`。
 - **启动 Activity**：exported=true + MAIN/LEANBACK_LAUNCHER/LAUNCHER、`banner=@drawable/tv_banner`（640×360 PNG `drawable-nodpi`）、landscape、`@style/Theme.EmbyTv`。
 - **权限与图标**：权限仅 `INTERNET`、`ACCESS_NETWORK_STATE`；自适应图标 `mipmap-anydpi-v26`。
-- **`PlayerActivity`**：exported=false、sensorLandscape、`FLAG_KEEP_SCREEN_ON`，extras 仅 `itemId`+可选 `mediaSourceId`。
+- **`PlayerActivity`**：exported=false、sensorLandscape、`FLAG_KEEP_SCREEN_ON`，Emby 播放 extras 仅 `itemId`+可选 `mediaSourceId`；预告片 extras 为 `trailerUrl`+可选 `trailerTitle`（不发起 Emby 请求，见 §6 与 `docs/trailer.md`）。
 
 ## 3. 全局 UI / 焦点 / 安全区
 - **可聚焦性**：全部控件 D-pad 可聚焦，OK/DPAD_CENTER/Enter 触发。
@@ -73,7 +73,7 @@
   - 默认 connect 10s / read 20s / write 20s（`NetworkTimeouts`）；Retrofit API 调用另有整体 30s `callTimeout`（媒体流直连客户端不受此限）。
   - 传输层按方法分流：只读客户端 `retryOnConnectionFailure(true)`（GET/图片/Media3），变更客户端 `false`（仅 POST/DELETE）。
   - 无应用层重试；401/403/404/400 不重试；POST/DELETE 永不重试。
-  - 外部栈 connect/read/write 5/10/10s + callTimeout 15s（字幕下载与弹幕评论获取整体 60s；弹幕搜索/匹配链仍 15s）；TMDB/MDBList/IntroDB/Trakt 与弹幕搜索同等短超时约束。
+  - 外部栈 connect/read/write 5/10/10s + callTimeout 15s（字幕下载与弹幕评论获取整体 60s；弹幕搜索/匹配链仍 15s）；TMDB/MDBList/IntroDB/Trakt/YouTube 预告片与弹幕搜索同等短超时约束。
 - **TLS**：`TransportErrorClassifier` 将 `SSLHandshakeException(CertificateException)`/`SSLPeerUnverifiedException` 归 `TlsCertificate`（各错误枚举含此类，文案“服务器证书不受信任”）；不绕过证书校验。
 - **401 与会话过期**：`EmbyUnauthorizedInterceptor` 仅对带 token 的 401 发 `SessionExpiryEvents`；`SessionManager` 仅在 `Authenticated` 且 token 匹配时幂等清理（清会话 / `TtlCache.clear()` / `loginEpoch+1` / `Unauthenticated`）；旧 token 迟到 401 不影响新会话；登录 401 仍 `InvalidCredentials`。
 - **登出与上报超时**：`POST Sessions/Logout` 总体 3s 超时，失败/取消仍 `NonCancellable` 本地清理；`loggingOut` 在 `finally` 复位。媒体流（`/videos/` 路径不区分大小写）用独立客户端读超时 120s；`Sessions/Playing*` 每次整体 8s（`Stopped` 3s），超时静默丢弃不重试。
@@ -178,6 +178,7 @@
 - **Trakt**（`docs/trakt-scrobble.md`）：仅 Emby→Trakt start/pause/stop；凭据仅 BuildConfig（空=零请求）；独立栈+限流+脱敏日志；token 独立 DataStore 不随重置/登出清除；`PlaybackController` 末尾追加 `traktScrobbleSink = NoOpTraktScrobbleSink`；不改变 PlaybackInfo/Playing/Progress/Stopped 次数；规则见文档。
 - **在线字幕**：`core/subtitles/` 存 `opensubtitles_api_key`（或 BuildConfig）；独立栈+限流；下载链接同域校验+重定向复检、10MB 限制；字幕面板 `sub:online`→`PlayerSubtitleSearchDialog`；`addExternalSubtitle` 仅本地加入 `file://` 流，0 新增请求。
 - **播放页 UI**（`docs/player-prototype.md`）：模态面板、字幕单选、下拉弹层、三区焦点、BACK 优先级、`PhosphorBoldIcons`、`PlayerMenu` 末尾追加 `SUBTITLES/AUDIO/AV/MORE/VERSIONS/QUALITY`，全部要求以该文档为准。
+- **预告片播放**（`docs/trailer.md`）：详情页 ACTIONS 第 6 项按标题/年份生成查询词，经 YouTube Data API v3 搜索（Key 为 `sources/youtube_key`，未配置零请求）；选中结果后经 Piped→Invidious 外部解析栈（同一外部短超时 + `ExternalRequestLimiter`，逐个回退，失败 `RESOLVE_FAILED`）解析直链，以 `PlayerActivity` 预告片 extras 复用同一播放页；独立 `TrailerPlaybackRepository` 返回合成直放 plan，0 `PlaybackInfo`/`Playing`/`Progress`/`Stopped`、不写 `PlaybackPreferences`、不启用下一集/跳过/Trakt/弹幕/seek 预览。
 
 ## 7. 设置中心、屏保与关于
 
@@ -210,7 +211,7 @@
 - **负载**：进入设置仅 `GET System/Info`（120s 缓存 `settings:system-info:{serverUrl}`）；切账户最多 1 次 `GET Users/{userId}`；0 PlaybackInfo；网络类型/本机 IP 纯系统 API（`NetworkTypeProvider` 默认 `NONE`，IP 在 `Dispatchers.IO`）。
 
 ### 7.5 账户分组与动作
-- **Key 行**：`sources/tmdb_key`/`mdblist_key`/`opensubtitles_key`（不回显；`ApiKeyEditorDialog` 见 `docs/api-key-dialog.md`；独立 DataStore 不随重置/登出清除；DataStore > BuildConfig；保存/清除 `invalidateCache()`）。
+- **Key 行**：`sources/tmdb_key`/`mdblist_key`/`opensubtitles_key`/`youtube_key`（不回显；`ApiKeyEditorDialog` 见 `docs/api-key-dialog.md`；独立 DataStore 不随重置/登出清除；DataStore > BuildConfig；TMDB/MDBList 保存/清除 `invalidateCache()`；YouTube Key 为 39 位，用于详情页预告片搜索）。
 - **Trakt**：`trakt/account`（`TraktAuthDialog`）+ `trakt/scrobble_enabled`（仅已连接可操作；`SettingsUiState` 追加 `traktConfigured/Connected/ScrobbleEnabled/Auth`，仅打开弹窗后轮询）。
 - **动作**：`clearImageCache` 3s 冷却；`exportLogs` in-flight+`LogExportResultDialog` 不泄露异常；`requestLogout/confirmLogout`（危险确认默认取消→`logout()`+清 Coil 内存）；`clearWatchHistory`（≤20 页/2000 条串行 DELETE `markUnplayed`、失败计数继续、`truncated`、完成失效 `home:` 前缀、危险确认默认取消、Toast 真实数量、不吞 `CancellationException`）。
 
@@ -243,7 +244,7 @@
 - 相关推荐：`RECOMMENDATIONS`（命中缓存 10 分钟/未找到 2 分钟，不触发 PlaybackInfo）。
 - 标题区：以 TMDB Logo 为主（无/失败回退 Emby Logo，均无则原大标题），Logo 下方显示片名（单集不显示 Logo）。
 - 焦点：`TOP→ACTIONS→[SEASON]→选集/版本→CAST→RECOMMENDATIONS→INFO`。
-- 操作：ACTIONS=5（播放/想看/收藏/已看/评分），收藏与已看写 Emby + Trakt 双同步（详见 `docs/trakt-scrobble.md`）；分享仍移除。
+- 操作：ACTIONS=6（播放/想看/收藏/已看/评分/预告片），收藏与已看写 Emby + Trakt 双同步（详见 `docs/trakt-scrobble.md`）；分享仍移除。预告片（第 6 项）打开页内预告片选择弹窗（YouTube 搜索结果，加载/错误/空态 + 重试/关闭，失败不回显 Key）；选中后解析直链并交 `onPlayTrailer` 打开 `PlayerActivity` 预告片模式，0 `PlaybackInfo`（详见 `docs/trailer.md`）。
 
 ### 8.3 媒体库（`docs/library-prototype.md`）
 - 筛选：类型页签数据驱动；类型下拉 `GET Users/{userId}/Items/Filters`（120s，失败降级空）；排序四组。
@@ -273,5 +274,5 @@
 ## 9. 测试与文档索引
 - **测试**：依赖 JUnit4、coroutines-test、MockWebServer；改动网络/缓存/分页/搜索/重试/播放保护/焦点模型必须新增或更新 JVM 单测；既有测试类清单见 `docs/agents-archive.md` §16。
 - **关键实现**：`core/{datastore,auth,common,network,logging,home,detail,library,leaderboard,player,settings,subtitles,skip,trakt,tmdb,mdblist,designsystem}`、`feature/{home,login,detail,library,search,splash,player,settings}`、`navigation/`、`MainActivity.kt`、`EmbyTvApplication.kt`。
-- **文档索引**（`docs/`）：`git-workflow.md`、`player-prototype.md`、`media-detail-tmdb.md`、`search-prototype.md`、`splash-prototype.md`、`home-prototype.md`、`library-prototype.md`、`watch-hub.md`、`about-prototype.md`、`api-key-dialog.md`、`skip-segments.md`、`trakt-scrobble.md`、`mpv-engine-fixes.md`、`jellyfin-media3-ffmpeg.md`、`stage6-2-fixes.md`、`ui-polish-fixes.md`、`external-cache.md`、`dolby-support.md`、`icon-sources.md`、`danmaku.md`、`akdanmaku-fork.md`、`agents-archive.md`（归档）。
+- **文档索引**（`docs/`）：`git-workflow.md`、`player-prototype.md`、`media-detail-tmdb.md`、`trailer.md`、`search-prototype.md`、`splash-prototype.md`、`home-prototype.md`、`library-prototype.md`、`watch-hub.md`、`about-prototype.md`、`api-key-dialog.md`、`skip-segments.md`、`trakt-scrobble.md`、`mpv-engine-fixes.md`、`jellyfin-media3-ffmpeg.md`、`stage6-2-fixes.md`、`ui-polish-fixes.md`、`external-cache.md`、`dolby-support.md`、`icon-sources.md`、`danmaku.md`、`akdanmaku-fork.md`、`agents-archive.md`（归档）。
 - **真机自检**：登录/会话/切服；各页面；双内核/切换/兜底/字幕/上报/Stopped/面板/BACK；设置分区/弹窗/Key/Trakt/日志/缓存/退出；关于页；logcat 无凭据。

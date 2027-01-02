@@ -10,7 +10,24 @@ import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbRecommendation
+import com.neko.tv.core.trailer.TrailerVideo
 import com.neko.tv.core.trakt.TraktDetailData
+
+/** On-demand YouTube trailer picker state; results are discarded when the item/dialog changes. */
+data class TrailerDialogState(
+    val visible: Boolean = false,
+    val loading: Boolean = false,
+    val results: List<TrailerVideo> = emptyList(),
+    val resolvingVideoId: String? = null,
+    @param:StringRes val errorRes: Int? = null,
+)
+
+/** One-shot play handoff consumed by the detail route after a trailer stream is resolved. */
+data class TrailerPlayRequest(
+    val id: Long,
+    val streamUrl: String,
+    val title: String,
+)
 
 data class DetailUiState(
     val itemId: String = "",
@@ -44,6 +61,9 @@ data class DetailUiState(
     val traktRatingDialogVisible: Boolean = false,
     @param:StringRes val traktMessageRes: Int? = null,
     val traktMessageSeq: Int = 0,
+    // On-demand YouTube trailer search/play flow (never prefetched).
+    val trailerDialog: TrailerDialogState = TrailerDialogState(),
+    val trailerPlayRequest: TrailerPlayRequest? = null,
 )
 
 @StringRes

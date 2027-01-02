@@ -24,6 +24,11 @@ import com.neko.tv.core.tmdb.TmdbLookupRequest
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.tmdb.TmdbSeason
+import com.neko.tv.core.trailer.TrailerError
+import com.neko.tv.core.trailer.TrailerRepository
+import com.neko.tv.core.trailer.TrailerResult
+import com.neko.tv.core.trailer.TrailerStream
+import com.neko.tv.core.trailer.TrailerVideo
 import com.neko.tv.core.trakt.FakeTraktDataSource
 import com.neko.tv.core.trakt.TraktDetailData
 import java.util.concurrent.ConcurrentHashMap
@@ -681,6 +686,100 @@ class DetailViewModelTest {
         assertNull(state.recommendationOpenItemId)
         assertEquals(0, state.recommendationMessageSeq)
         assertFalse(state.recommendationResolving)
+    }
+
+    @Test
+    fun trailerDialog_searchesYoutube_resolvesStream_andPublishesOneShotPlayRequest() {
+        dispatcher = DetailDispatcher(movieJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        val trailerRepository = FakeTrailerRepository()
+        viewModel = DetailViewModel(
+            manager,
+            detailRepository,
+            trailerRepository = trailerRepository,
+        )
+        viewModel.load("movie-1")
+        awaitState { it.item?.id == "movie-1" && !it.isLoading }
+
+        viewModel.openTrailerDialog()
+        val withResults = awaitState {
+            it.trailerDialog.visible && !it.trailerDialog.loading && it.trailerDialog.results.isNotEmpty()
+        }
+        assertEquals("蝙蝠侠 2008 预告片", trailerRepository.lastQuery)
+        assertEquals(listOf("v1"), withResults.trailerDialog.results.map { it.videoId })
+
+        viewModel.playTrailer(withResults.trailerDialog.results.first())
+        val played = awaitState { it.trailerPlayRequest != null }
+        assertEquals("https://cdn.example.com/trailer.mp4", played.trailerPlayRequest?.streamUrl)
+        assertEquals("官方预告", played.trailerPlayRequest?.title)
+        assertFalse(played.trailerDialog.visible)
+        viewModel.consumeTrailerPlayRequest()
+        assertNull(viewModel.uiState.value.trailerPlayRequest)
+        assertEquals(1, trailerRepository.resolveCalls)
+    }
+
+    @Test
+    fun trailerDialog_notConfigured_showsGuidance_andDismissClearsState() {
+        dispatcher = DetailDispatcher(movieJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        viewModel = DetailViewModel(
+            manager,
+            detailRepository,
+            trailerRepository = FakeTrailerRepository(
+                searchResult = TrailerResult.Failure(TrailerError.NOT_CONFIGURED),
+            ),
+        )
+        viewModel.load("movie-1")
+        awaitState { it.item?.id == "movie-1" && !it.isLoading }
+
+        viewModel.openTrailerDialog()
+        val state = awaitState {
+            it.trailerDialog.visible && !it.trailerDialog.loading && it.trailerDialog.errorRes != null
+        }
+        assertEquals(R.string.detail_trailer_error_not_configured, state.trailerDialog.errorRes)
+        assertTrue(state.trailerDialog.results.isEmpty())
+        viewModel.dismissTrailerDialog()
+        val dismissed = viewModel.uiState.value
+        assertFalse(dismissed.trailerDialog.visible)
+        assertTrue(dismissed.trailerDialog.results.isEmpty())
+        assertNull(dismissed.trailerDialog.errorRes)
+    }
+
+    private class FakeTrailerRepository(
+        private val searchResult: TrailerResult<List<TrailerVideo>> = TrailerResult.Success(
+            listOf(
+                TrailerVideo(
+                    videoId = "v1",
+                    title = "官方预告",
+                    channelTitle = "示例频道",
+                    thumbnailUrl = "https://img.example.com/v1.jpg",
+                ),
+            ),
+        ),
+        private val streamResult: TrailerResult<TrailerStream> = TrailerResult.Success(
+            TrailerStream(
+                url = "https://cdn.example.com/trailer.mp4",
+                title = "官方预告",
+                qualityLabel = "720p",
+            ),
+        ),
+    ) : TrailerRepository {
+        var lastQuery: String? = null
+        var resolveCalls: Int = 0
+
+        override suspend fun isConfigured(): Boolean = true
+
+        override suspend fun searchTrailers(query: String): TrailerResult<List<TrailerVideo>> {
+            lastQuery = query
+            return searchResult
+        }
+
+        override suspend fun resolveStream(videoId: String): TrailerResult<TrailerStream> {
+            resolveCalls += 1
+            return streamResult
+        }
     }
 
     private fun startViewModel() {

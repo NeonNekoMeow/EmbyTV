@@ -72,6 +72,10 @@ class SettingsPureHelpersTest {
             "sources/opensubtitles_key",
             dialogReturnRowKey(SettingsDialog.ApiKeyEditor(ApiKeyKind.OPENSUBTITLES)),
         )
+        assertEquals(
+            "sources/youtube_key",
+            dialogReturnRowKey(SettingsDialog.ApiKeyEditor(ApiKeyKind.YOUTUBE)),
+        )
         assertEquals("trakt/account", dialogReturnRowKey(SettingsDialog.TraktAuth))
     }
 
@@ -80,9 +84,11 @@ class SettingsPureHelpersTest {
         assertNull(settingsRowParam("sources/tmdb_key", false))
         assertNull(settingsRowParam("sources/mdblist_key", true))
         assertNull(settingsRowParam("sources/opensubtitles_key", false))
+        assertNull(settingsRowParam("sources/youtube_key", false))
         assertNotNull(settingsRowHintRes("sources/tmdb_key", false))
         assertNotNull(settingsRowHintRes("sources/mdblist_key", true))
         assertNotNull(settingsRowHintRes("sources/opensubtitles_key", false))
+        assertNotNull(settingsRowHintRes("sources/youtube_key", false))
         assertNull(settingsRowParam("trakt/account", false))
         assertNotNull(settingsRowHintRes("trakt/account", false))
         assertNotNull(settingsRowHintRes("trakt/scrobble_enabled", true))

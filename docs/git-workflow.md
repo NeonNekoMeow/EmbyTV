@@ -34,7 +34,7 @@ git rev-parse HEAD                 # 记录本次提交 SHA
 
 注意：
 
-- 不要提交真实 API Key（`TMDB_API_KEY` / `MDBLIST_API_KEY` / `OPENSUBTITLES_API_KEY`）或任何 keystore。
+- 不要提交真实 API Key（`TMDB_API_KEY` / `MDBLIST_API_KEY` / `OPENSUBTITLES_API_KEY` / `YOUTUBE_API_KEY`）或任何 keystore。
 - 不要提交 `build/`、`*.apk` 等本地产物（`.gitignore` 已覆盖，但提交前仍应检查 `git status`）。
 - 推送后立即进入下一节的 CI 核对；**只有最新 run 的 `head_sha` 等于本次提交、`status=completed` 且 `conclusion=success` 才算通过**。
 - 失败时修复代码后**新建提交再推送**（不要只改工作区；不要用本地 Gradle“预验证”替代 CI）。新 push 会取消旧运行，始终以 `head_sha` 匹配的最新运行为准。

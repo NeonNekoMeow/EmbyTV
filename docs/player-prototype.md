@@ -70,6 +70,10 @@
 - 跳过片头玻璃胶囊与 `MediaSegments`/Intro 逻辑已彻底移除；下一集提示卡沿用既有布局与逻辑，错误页改为 `PlayerErrorState` 固定深色环境光舞台 + 白卡焦点胶囊按钮（见 §2）。
 - 轨道下拉弹层（`emby-dialog.html`）：原型 `backdrop-filter` 模糊以不透明 `#26262B` + 1px 白 10% 描边 + 阴影近似；弹层不跨越触发器行之外对齐，内部滚动为手算平移（无惯性/回弹），选中项仅对勾 + 8% 白微亮底，焦点白卡与面板行同规则。`subtitle:off` 选择后保持面板打开（与下拉选择一致，仅 Toast）。
 
+## 6.5 预告片模式
+
+- `PlayerActivity` 额外接受 `trailerUrl` + 可选 `trailerTitle` extras（`newTrailerIntent`），由 `PlayerViewModel.startTrailer` 使用独立 `PlaybackController` + `TrailerPlaybackRepository` 启动：合成直放 plan、空服务端身份、`reportPlaying/Progress/Stopped` 全部本地成功无 HTTP；不写 `PlaybackPreferences`、不启用下一集/跳过/Trakt/弹幕/seek 预览（`syncDanmakuItem` 跳过）。界面、按键、焦点、字幕样式与 Panels 复用同一播放页；详见 `docs/trailer.md`。
+
 ## 7. 在线字幕 / 弹幕搜索弹窗
 
 - `PlayerSubtitleSearchDialog`（在线搜索字幕）继续使用 `feature/player/PlayerSearchDialogUi.kt` 按 `trakt-rating-appletv.html` 的 Apple TV 玻璃材质弹窗风格重做；网络/状态/回调契约与 `PlayerViewModel` 不变。

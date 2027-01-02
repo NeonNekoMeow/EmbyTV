@@ -18,6 +18,7 @@ import com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder
 import com.neko.tv.core.detail.ChapterInfo
 import com.neko.tv.core.player.AddExternalSubtitleResult
 import com.neko.tv.core.player.InMemoryPlaybackPreferenceStore
+import com.neko.tv.core.player.NoOpPlayerExtrasSource
 import com.neko.tv.core.player.PlaybackController
 import com.neko.tv.core.player.PlaybackPreferenceStore
 import com.neko.tv.core.player.PlaybackRepository
@@ -31,6 +32,7 @@ import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.ProgressReporter
 import com.neko.tv.core.player.NoOpSeekPreviewSource
 import com.neko.tv.core.player.SeekPreviewSource
+import com.neko.tv.core.player.TrailerPlaybackRepository
 import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.KernelPreference
@@ -47,14 +49,17 @@ import com.neko.tv.core.trakt.NoOpTraktScrobbleSink
 import com.neko.tv.core.trakt.TraktScrobbleSink
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
 /** Exposes an immutable PlayerUiState and forwards all control events to PlaybackController. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     repository: PlaybackRepository,
@@ -74,7 +79,7 @@ class PlayerViewModel @Inject constructor(
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
     private val reporter = ProgressReporter(repository, clock, viewModelScope)
-    private val controller = PlaybackController(
+    private val mainController = PlaybackController(
         repository = repository,
         engineFactory = engineFactory,
         preferences = preferences,
@@ -88,6 +93,9 @@ class PlayerViewModel @Inject constructor(
         traktScrobbleSink = traktScrobbleSink,
         seekPreviewSource = seekPreviewSource,
     )
+    private val activeController = MutableStateFlow(mainController)
+    private val controller: PlaybackController get() = activeController.value
+    private var trailerMode = false
 
     private val danmakuController = DanmakuSessionController(
         repository = danmakuRepository,
@@ -122,7 +130,7 @@ class PlayerViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            controller.state.collect { session ->
+            activeController.flatMapLatest { it.state }.collect { session ->
                 syncDanmakuItem(session)
                 val previous = _uiState.value
                 val next = session.toUiState(previous)
@@ -182,6 +190,52 @@ class PlayerViewModel @Inject constructor(
                 userId = session?.userId.orEmpty(),
                 subtitlePreference = settings.subtitlePreference,
                 autoPlayNext = settings.autoPlayNext,
+                settings = settings,
+            )
+        }
+    }
+
+    /**
+     * Starts a direct trailer stream in the same player screen. A dedicated controller uses a
+     * prebuilt-plan repository, so no Emby PlaybackInfo/Playing/Progress/Stopped, skip, Trakt,
+     * danmaku or persisted playback-preference traffic happens for a trailer.
+     */
+    fun startTrailer(streamUrl: String, title: String) {
+        if (started) return
+        started = true
+        trailerMode = true
+        viewModelScope.launch {
+            val settings = runCatching { settingsStore.snapshot() }.getOrDefault(AppSettings())
+            val engineType = when (settings.kernel) {
+                KernelPreference.MEDIA3 -> PlayerEngineType.MEDIA3
+                KernelPreference.MPV -> PlayerEngineType.MPV
+                KernelPreference.AUTO -> preferences.defaultEngine()
+            }
+            val trailerRepository = TrailerPlaybackRepository(streamUrl = streamUrl, title = title)
+            val trailerReporter = ProgressReporter(trailerRepository, clock, viewModelScope)
+            val trailerController = PlaybackController(
+                repository = trailerRepository,
+                engineFactory = engineFactory,
+                preferences = preferences,
+                progressReporter = trailerReporter,
+                scope = viewModelScope,
+                clock = clock,
+                extrasSource = NoOpPlayerExtrasSource,
+                settingsSnapshot = { settingsStore.snapshot() },
+                playbackPreferences = InMemoryPlaybackPreferenceStore(),
+                skipSegmentSource = NoOpSkipSegmentSource,
+                traktScrobbleSink = NoOpTraktScrobbleSink,
+                seekPreviewSource = NoOpSeekPreviewSource,
+            )
+            trailerController.setEngineType(engineType)
+            activeController.value = trailerController
+            trailerController.start(
+                itemId = TRAILER_ITEM_ID,
+                mediaSourceId = null,
+                title = title,
+                userId = "",
+                subtitlePreference = settings.subtitlePreference,
+                autoPlayNext = false,
                 settings = settings,
             )
         }
@@ -434,6 +488,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun syncDanmakuItem(session: com.neko.tv.core.player.PlayerSessionState) {
+        if (trailerMode) return
         val itemKey = session.currentEpisodeId.ifBlank { session.itemId }
         val keyword = if (session.isEpisode) {
             session.seriesName?.takeIf { it.isNotBlank() } ?: session.title
@@ -636,6 +691,7 @@ class PlayerViewModel @Inject constructor(
     companion object {
         const val CONTROLS_AUTO_HIDE_MILLIS: Long = 5_000L
         const val MAX_SUBTITLE_QUERY_LENGTH: Int = 120
+        const val TRAILER_ITEM_ID: String = "trailer"
 
         internal fun shouldScheduleAutoHideOnStateChange(
             previousIsPlaying: Boolean,

@@ -151,14 +151,18 @@ class DetailPrototypeModelsTest {
             DetailFocusPosition(DetailFocusArea.TOP, 1),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 0), DetailDirection.UP, areas, counts, 1, 0),
         )
-        // ACTIONS has play + watchlist/collection/played/rating: horizontal clamps at both ends.
+        // ACTIONS has play + watchlist/collection/played/rating/trailer: horizontal moves clamp.
         assertEquals(
             DetailFocusPosition(DetailFocusArea.ACTIONS, 1),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 0), DetailDirection.RIGHT, areas, counts, 1, 0),
         )
         assertEquals(
-            DetailFocusPosition(DetailFocusArea.ACTIONS, 4),
+            DetailFocusPosition(DetailFocusArea.ACTIONS, 5),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 4), DetailDirection.RIGHT, areas, counts, 1, 0),
+        )
+        assertEquals(
+            DetailFocusPosition(DetailFocusArea.ACTIONS, 5),
+            moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 5), DetailDirection.RIGHT, areas, counts, 1, 0),
         )
         assertEquals(
             DetailFocusPosition(DetailFocusArea.ACTIONS, 0),

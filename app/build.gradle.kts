@@ -61,6 +61,14 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$opensubtitlesApiKey\"")
+        // YouTube Data API v3 key used by the detail-page trailer search. Blank disables the
+        // runtime DataStore fallback and trailer search reports "not configured" with zero network.
+        val youtubeApiKey = ((project.findProperty("YOUTUBE_API_KEY") as String?)
+            ?: System.getenv("YOUTUBE_API_KEY")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
 
         // Trakt OAuth application credentials (client id/secret). Never hardcoded or committed;
         // configure via Gradle property / environment variable (TRAKT_CLIENT_ID / TRAKT_CLIENT_SECRET).

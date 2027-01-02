@@ -20,8 +20,10 @@ import dagger.hilt.android.AndroidEntryPoint
 /**
  * Independent full-screen playback Activity.
  *
- * Receives only itemId and optional mediaSourceId via extras; serverUrl/token are resolved from
- * the persisted session by SessionStore and injected by the network interceptors.
+ * Emby playback receives itemId and optional mediaSourceId via extras; serverUrl/token are
+ * resolved from the persisted session by SessionStore and injected by the network interceptors.
+ * A trailer receives a resolved trailerUrl and display title instead, playing through the same
+ * screen without any Emby PlaybackInfo/progress reporting.
  */
 @AndroidEntryPoint
 class PlayerActivity : ComponentActivity() {
@@ -43,6 +45,15 @@ class PlayerActivity : ComponentActivity() {
                     PlayerScreen(viewModel = viewModel, onBack = { finish() })
                 }
             }
+        }
+        val trailerUrl = intent.getStringExtra(EXTRA_TRAILER_URL).orEmpty()
+        if (trailerUrl.isNotBlank()) {
+            DiagnosticLog.i("PlayerActivity", "onCreate trailer")
+            viewModel.startTrailer(
+                streamUrl = trailerUrl,
+                title = intent.getStringExtra(EXTRA_TRAILER_TITLE).orEmpty(),
+            )
+            return
         }
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
         if (itemId.isBlank()) {
@@ -106,6 +117,8 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ITEM_ID: String = "itemId"
         const val EXTRA_MEDIA_SOURCE_ID: String = "mediaSourceId"
+        const val EXTRA_TRAILER_URL: String = "trailerUrl"
+        const val EXTRA_TRAILER_TITLE: String = "trailerTitle"
 
         fun newIntent(
             context: Context,
@@ -115,6 +128,17 @@ class PlayerActivity : ComponentActivity() {
             putExtra(EXTRA_ITEM_ID, itemId)
             if (!mediaSourceId.isNullOrBlank()) {
                 putExtra(EXTRA_MEDIA_SOURCE_ID, mediaSourceId)
+            }
+        }
+
+        fun newTrailerIntent(
+            context: Context,
+            streamUrl: String,
+            title: String,
+        ): Intent = Intent(context, PlayerActivity::class.java).apply {
+            putExtra(EXTRA_TRAILER_URL, streamUrl)
+            if (title.isNotBlank()) {
+                putExtra(EXTRA_TRAILER_TITLE, title)
             }
         }
     }
