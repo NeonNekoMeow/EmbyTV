@@ -35,7 +35,7 @@ class PlayerStepperModelsTest {
         assertEquals(0, volume.min)
         assertEquals(100, volume.max)
         assertEquals(5, volume.step)
-        assertEquals(80, volume.defaultIndex)
+        assertEquals(16, volume.defaultIndex)
 
         val audioDelay = playerStepperSpec(PlayerStepperKind.AUDIO_DELAY)
         assertEquals(-500, audioDelay.min)
