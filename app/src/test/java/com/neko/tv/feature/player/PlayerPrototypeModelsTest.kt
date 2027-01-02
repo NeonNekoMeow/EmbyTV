@@ -440,12 +440,21 @@ class PlayerPrototypeModelsTest {
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, state),
         )
         assertEquals(PLAYER_AUDIO_SELECT_KEY, initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AUDIO, state))
-        assertEquals("speed:0.75", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AV, state))
         assertEquals(
-            listOf("av:zoom:minus", "av:zoom:plus"),
-            playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state).takeLast(2),
+            PLAYER_AV_SPEED_SELECT_KEY,
+            initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AV, state),
         )
-        assertEquals(18, playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state).size)
+        assertEquals(
+            listOf(
+                PLAYER_AV_SPEED_SELECT_KEY,
+                PLAYER_AV_ASPECT_SELECT_KEY,
+                "resize:FIT",
+                "resize:ZOOM",
+                "av:zoom:minus",
+                "av:zoom:plus",
+            ),
+            playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state),
+        )
         assertEquals("more:info", initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.MORE, state))
         assertEquals(
             listOf("episode:e1", "episode:e2"),
@@ -610,6 +619,30 @@ class PlayerPrototypeModelsTest {
         val audioOptions = audioSelectOptions(state)
         assertEquals(buildAudioChoices(state), audioOptions)
         assertEquals(a2, audioSelectValue(state))
+    }
+
+    @Test
+    fun avSelectOptions_feedSpeedAndAspectDropdowns() {
+        val state = PlayerUiState(playbackSpeed = 1.5f, videoAspect = "4_3")
+        val speedOptions = avSpeedSelectOptions(state)
+        assertEquals(
+            PlayerViewModel.PLAYBACK_SPEEDS.map { "speed:$it" },
+            speedOptions.map { it.key },
+        )
+        assertTrue(speedOptions.all { it.track == null })
+        assertTrue(speedOptions.all { it.avChoice?.speed != null })
+        assertTrue(speedOptions[5].selected)
+        assertEquals(listOf(PlayerTrackTag.SPEED), speedOptions[5].tags)
+
+        val aspectOptions = avAspectSelectOptions(state)
+        assertEquals(
+            listOf("aspect:auto", "aspect:16_9", "aspect:4_3", "aspect:original"),
+            aspectOptions.map { it.key },
+        )
+        assertTrue(aspectOptions.all { it.avChoice?.aspect != null })
+        assertTrue(aspectOptions[2].selected)
+        assertEquals(listOf(PlayerTrackTag.PICTURE), aspectOptions[2].tags)
+        assertEquals(2, initialSelectOptionIndex(aspectOptions, null))
     }
 
     @Test

@@ -218,6 +218,18 @@ internal fun playerAspectLabelRes(aspect: String): Int = when (aspect) {
     else -> R.string.player_aspect_auto
 }
 
+internal fun playerAvChoiceLabel(context: Context, choice: PlayerAvChoice?): String? {
+    if (choice == null) return null
+    return choice.speed?.let { playerSpeedLabel(context, it) }
+        ?: choice.aspect?.let { context.getString(playerAspectLabelRes(it)) }
+        ?: choice.resizeMode?.let { context.getString(playerResizeLabelRes(it)) }
+}
+
+internal fun playerSelectChoiceLabel(context: Context, choice: PlayerTrackChoice): String =
+    choice.track?.let { playerTrackDisplayName(context, it) }
+        ?: playerAvChoiceLabel(context, choice.avChoice)
+        ?: ""
+
 private fun playerHwDecLabelRes(pref: String): Int = when (pref) {
     "force_hw" -> R.string.settings_hwdec_force
     "software" -> R.string.settings_hwdec_software
@@ -1316,11 +1328,53 @@ private fun PlayerSidePanelContent(
                     }
                 }
                 PlayerMenu.AV -> {
-                    buildAvChoices(uiState).forEach { choice ->
-                        val label = choice.speed?.let { playerSpeedLabel(context, it) }
-                            ?: choice.aspect?.let { context.getString(playerAspectLabelRes(it)) }
-                            ?: choice.resizeMode?.let { context.getString(playerResizeLabelRes(it)) }
-                            ?: ""
+                    val speedOptions = avSpeedSelectOptions(uiState)
+                    val selectedSpeed = speedOptions.firstOrNull { it.selected }
+                    PanelOptionRow(
+                        metrics = metrics,
+                        key = PLAYER_AV_SPEED_SELECT_KEY,
+                        title = playerAvChoiceLabel(context, selectedSpeed?.avChoice)
+                            ?: playerSpeedLabel(context, uiState.playbackSpeed),
+                        tags = selectedSpeed?.tags
+                            ?.map { context.getString(playerTagLabelRes(it)) }
+                            .orEmpty(),
+                        desc = null,
+                        rightValue = null,
+                        selected = false,
+                        danger = false,
+                        enabled = panelOpen,
+                        focusKey = focusKey,
+                        focusRequesters = focusRequesters,
+                        onClick = { onActivate(PLAYER_AV_SPEED_SELECT_KEY) },
+                        trailingIcon = PhosphorBoldIcons.CaretDown,
+                        forceActive = selectState?.openKey == PLAYER_AV_SPEED_SELECT_KEY,
+                        onPositioned = reportTriggerAnchor,
+                    )
+                    val aspectOptions = avAspectSelectOptions(uiState)
+                    val selectedAspect = aspectOptions.firstOrNull { it.selected }
+                        ?: aspectOptions.firstOrNull { it.avChoice?.aspect == uiState.videoAspect }
+                    PanelOptionRow(
+                        metrics = metrics,
+                        key = PLAYER_AV_ASPECT_SELECT_KEY,
+                        title = playerAvChoiceLabel(context, selectedAspect?.avChoice)
+                            ?: context.getString(playerAspectLabelRes(uiState.videoAspect)),
+                        tags = selectedAspect?.tags
+                            ?.map { context.getString(playerTagLabelRes(it)) }
+                            .orEmpty(),
+                        desc = null,
+                        rightValue = null,
+                        selected = false,
+                        danger = false,
+                        enabled = panelOpen,
+                        focusKey = focusKey,
+                        focusRequesters = focusRequesters,
+                        onClick = { onActivate(PLAYER_AV_ASPECT_SELECT_KEY) },
+                        trailingIcon = PhosphorBoldIcons.CaretDown,
+                        forceActive = selectState?.openKey == PLAYER_AV_ASPECT_SELECT_KEY,
+                        onPositioned = reportTriggerAnchor,
+                    )
+                    buildAvChoices(uiState).filter { it.resizeMode != null }.forEach { choice ->
+                        val label = playerAvChoiceLabel(context, choice).orEmpty()
                         PanelOptionRow(
                             metrics = metrics,
                             key = choice.key,
@@ -1922,8 +1976,7 @@ private fun PlayerSelectDropdown(
                             .graphicsLayer { translationY = -shiftPx },
                     ) {
                         options.forEachIndexed { index, choice ->
-                            val label = choice.track?.let { playerTrackDisplayName(context, it) }
-                                .orEmpty()
+                            val label = playerSelectChoiceLabel(context, choice)
                             SelectOptionRow(
                                 metrics = metrics,
                                 key = choice.key,

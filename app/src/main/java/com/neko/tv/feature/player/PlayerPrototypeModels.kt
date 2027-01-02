@@ -122,6 +122,7 @@ data class PlayerTrackChoice(
     val track: PlayerTrack?,
     val selected: Boolean,
     val tags: List<PlayerTrackTag>,
+    val avChoice: PlayerAvChoice? = null,
 )
 
 fun trackTags(track: PlayerTrack?): List<PlayerTrackTag> {
@@ -201,6 +202,8 @@ fun buildAudioChoices(uiState: PlayerUiState): List<PlayerTrackChoice> {
 
 const val PLAYER_SUBTITLE_SELECT_KEY: String = "subtitle:select"
 const val PLAYER_AUDIO_SELECT_KEY: String = "audio:select"
+const val PLAYER_AV_SPEED_SELECT_KEY: String = "av:speed:select"
+const val PLAYER_AV_ASPECT_SELECT_KEY: String = "av:aspect:select"
 
 /** Currently selected track shown on the trigger row (null = off / unknown). */
 fun subtitleSelectValue(uiState: PlayerUiState): PlayerTrack? = uiState.selectedSubtitleTrack
@@ -214,6 +217,34 @@ fun subtitleSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
 
 fun audioSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
     buildAudioChoices(uiState)
+
+/** Dropdown options for playback speed: the 10 local PLAYBACK_SPEEDS choices. */
+fun avSpeedSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
+    buildAvChoices(uiState)
+        .filter { it.speed != null }
+        .map { choice ->
+            PlayerTrackChoice(
+                key = choice.key,
+                track = null,
+                selected = choice.selected,
+                tags = listOf(choice.tag),
+                avChoice = choice,
+            )
+        }
+
+/** Dropdown options for aspect ratio: AUTO / 16:9 / 4:3 / ORIGINAL. */
+fun avAspectSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
+    buildAvChoices(uiState)
+        .filter { it.aspect != null }
+        .map { choice ->
+            PlayerTrackChoice(
+                key = choice.key,
+                track = null,
+                selected = choice.selected,
+                tags = listOf(choice.tag),
+                avChoice = choice,
+            )
+        }
 
 /** Focused option when opening: the selected option if present, otherwise the first one. */
 fun initialSelectOptionIndex(options: List<PlayerTrackChoice>, selectedKey: String?): Int {
@@ -836,7 +867,10 @@ fun playerPanelKeys(
             listOf(PLAYER_SUBTITLE_SELECT_KEY, "subtitle:off") + subtitleAdjustmentKeys(uiState)
         com.neko.tv.core.player.PlayerMenu.AUDIO ->
             listOf(PLAYER_AUDIO_SELECT_KEY) + audioAdjustmentKeys(uiState)
-        com.neko.tv.core.player.PlayerMenu.AV -> buildAvChoices(uiState).map { it.key } + avAdjustmentKeys()
+        com.neko.tv.core.player.PlayerMenu.AV ->
+            listOf(PLAYER_AV_SPEED_SELECT_KEY, PLAYER_AV_ASPECT_SELECT_KEY) +
+                buildAvChoices(uiState).filter { it.resizeMode != null }.map { it.key } +
+                avAdjustmentKeys()
         com.neko.tv.core.player.PlayerMenu.MORE -> buildMoreChoices(uiState, danmakuState).map { it.key }
         com.neko.tv.core.player.PlayerMenu.EPISODES -> uiState.episodes.map { "episode:${it.id}" }
         com.neko.tv.core.player.PlayerMenu.CHAPTERS ->
@@ -857,8 +891,7 @@ fun initialPlayerPanelKey(
     when (menu) {
         com.neko.tv.core.player.PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
         com.neko.tv.core.player.PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
-        com.neko.tv.core.player.PlayerMenu.AV ->
-            buildAvChoices(uiState).firstOrNull { it.selected }?.key
+        com.neko.tv.core.player.PlayerMenu.AV -> PLAYER_AV_SPEED_SELECT_KEY
         com.neko.tv.core.player.PlayerMenu.MORE ->
             buildMoreChoices(uiState, danmakuState).firstOrNull()?.key
         com.neko.tv.core.player.PlayerMenu.EPISODES ->

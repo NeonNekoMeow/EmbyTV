@@ -249,6 +249,9 @@ fun PlayerScreen(
                 val validSelectKey = when (uiState.openMenu) {
                     PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
                     PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
+                    PlayerMenu.AV -> selectOpenKey?.takeIf {
+                        it == PLAYER_AV_SPEED_SELECT_KEY || it == PLAYER_AV_ASPECT_SELECT_KEY
+                    }
                     else -> null
                 }
                 if (selectOpenKey != validSelectKey) selectOpenKey = null
@@ -264,12 +267,15 @@ fun PlayerScreen(
         panelOpen && panelFocusKey == key && when (key) {
             PLAYER_SUBTITLE_SELECT_KEY -> uiState.openMenu == PlayerMenu.SUBTITLES
             PLAYER_AUDIO_SELECT_KEY -> uiState.openMenu == PlayerMenu.AUDIO
+            PLAYER_AV_SPEED_SELECT_KEY, PLAYER_AV_ASPECT_SELECT_KEY -> uiState.openMenu == PlayerMenu.AV
             else -> false
         }
     }
     val selectOptions: List<PlayerTrackChoice> = when (activeSelectKey) {
         PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
         PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
+        PLAYER_AV_SPEED_SELECT_KEY -> avSpeedSelectOptions(uiState)
+        PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
         else -> emptyList()
     }
 
@@ -395,6 +401,8 @@ fun PlayerScreen(
         val options = when (key) {
             PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
             PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
+            PLAYER_AV_SPEED_SELECT_KEY -> avSpeedSelectOptions(uiState)
+            PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
             else -> return
         }
         panelFocusKey = key
@@ -419,6 +427,28 @@ fun PlayerScreen(
                     context.getString(
                         R.string.player_toast_audio,
                         playerTrackDisplayName(context, track),
+                    ),
+                )
+            }
+            PLAYER_AV_SPEED_SELECT_KEY -> {
+                val speed = choice.avChoice?.speed ?: return
+                viewModel.setPlaybackSpeed(speed)
+                selectOpenKey = null
+                showToast(
+                    context.getString(
+                        R.string.player_toast_speed,
+                        playerSpeedLabel(context, speed),
+                    ),
+                )
+            }
+            PLAYER_AV_ASPECT_SELECT_KEY -> {
+                val aspect = choice.avChoice?.aspect ?: return
+                viewModel.setAspect(aspect)
+                selectOpenKey = null
+                showToast(
+                    context.getString(
+                        R.string.player_toast_aspect,
+                        context.getString(playerAspectLabelRes(aspect)),
                     ),
                 )
             }
@@ -473,6 +503,14 @@ fun PlayerScreen(
                 }
             }
             PlayerMenu.AV -> {
+                if (key == PLAYER_AV_SPEED_SELECT_KEY || key == PLAYER_AV_ASPECT_SELECT_KEY) {
+                    if (selectOpenKey == key) {
+                        selectOpenKey = null
+                    } else {
+                        openSelect(key)
+                    }
+                    return
+                }
                 if (key.startsWith("av:")) {
                     when (key) {
                         "av:zoom:minus" -> viewModel.adjustZoomPercent(-5)
