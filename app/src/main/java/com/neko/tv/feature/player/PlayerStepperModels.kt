@@ -11,6 +11,10 @@ enum class PlayerStepperKind {
     AUDIO_DELAY,
     ZOOM,
     SPEED,
+    PICTURE_BRIGHTNESS,
+    PICTURE_CONTRAST,
+    PICTURE_SATURATION,
+    PICTURE_GAMMA,
 }
 
 enum class PlayerStepperFocus {
@@ -143,6 +147,23 @@ fun playerStepperSpec(kind: PlayerStepperKind): PlayerStepperSpec = when (kind) 
         labelEvery = 5,
         accel = PLAYER_STEPPER_ACCEL_SPEED,
     )
+    PlayerStepperKind.PICTURE_BRIGHTNESS,
+    PlayerStepperKind.PICTURE_CONTRAST,
+    PlayerStepperKind.PICTURE_SATURATION,
+    PlayerStepperKind.PICTURE_GAMMA,
+    -> PlayerStepperSpec(
+        kind = kind,
+        min = -50,
+        max = 50,
+        step = 5,
+        default = 0,
+        digits = 0,
+        signed = true,
+        unit = "",
+        unitSpace = false,
+        labelEvery = 4,
+        accel = PLAYER_STEPPER_ACCEL_STANDARD,
+    )
 }
 
 fun stepperClampIndex(spec: PlayerStepperSpec, index: Int): Int = index.coerceIn(0, spec.steps)
@@ -217,6 +238,10 @@ fun playerStepperRawValue(kind: PlayerStepperKind, uiState: PlayerUiState): Int 
     PlayerStepperKind.AUDIO_DELAY -> uiState.audioDelayMs
     PlayerStepperKind.ZOOM -> uiState.videoZoomPercent
     PlayerStepperKind.SPEED -> stepperSpeedRaw(uiState.playbackSpeed)
+    PlayerStepperKind.PICTURE_BRIGHTNESS -> uiState.videoBrightness
+    PlayerStepperKind.PICTURE_CONTRAST -> uiState.videoContrast
+    PlayerStepperKind.PICTURE_SATURATION -> uiState.videoSaturation
+    PlayerStepperKind.PICTURE_GAMMA -> uiState.videoGamma
 }
 
 fun playerStepperIndexOfState(kind: PlayerStepperKind, uiState: PlayerUiState): Int =
@@ -228,6 +253,10 @@ const val PLAYER_STEPPER_AUDIO_VOLUME_KEY: String = "audio:volume"
 const val PLAYER_STEPPER_AUDIO_DELAY_KEY: String = "audio:delay"
 const val PLAYER_STEPPER_AV_ZOOM_KEY: String = "av:zoom"
 const val PLAYER_STEPPER_AV_SPEED_KEY: String = "av:speed"
+const val PLAYER_STEPPER_PICTURE_BRIGHTNESS_KEY: String = "picture:brightness"
+const val PLAYER_STEPPER_PICTURE_CONTRAST_KEY: String = "picture:contrast"
+const val PLAYER_STEPPER_PICTURE_SATURATION_KEY: String = "picture:saturation"
+const val PLAYER_STEPPER_PICTURE_GAMMA_KEY: String = "picture:gamma"
 
 /** Maps a side-panel row key to the stepper it opens; null for regular rows. */
 fun playerStepperKindForRowKey(key: String): PlayerStepperKind? = when (key) {
@@ -237,6 +266,10 @@ fun playerStepperKindForRowKey(key: String): PlayerStepperKind? = when (key) {
     PLAYER_STEPPER_AUDIO_DELAY_KEY -> PlayerStepperKind.AUDIO_DELAY
     PLAYER_STEPPER_AV_ZOOM_KEY -> PlayerStepperKind.ZOOM
     PLAYER_STEPPER_AV_SPEED_KEY -> PlayerStepperKind.SPEED
+    PLAYER_STEPPER_PICTURE_BRIGHTNESS_KEY -> PlayerStepperKind.PICTURE_BRIGHTNESS
+    PLAYER_STEPPER_PICTURE_CONTRAST_KEY -> PlayerStepperKind.PICTURE_CONTRAST
+    PLAYER_STEPPER_PICTURE_SATURATION_KEY -> PlayerStepperKind.PICTURE_SATURATION
+    PLAYER_STEPPER_PICTURE_GAMMA_KEY -> PlayerStepperKind.PICTURE_GAMMA
     else -> null
 }
 

@@ -1030,6 +1030,10 @@ class MpvPlayerEngine(
         )
         setPropertyStringChecked(b, "tone-mapping", config.mpvTonemap.mpvValue)
         setPropertyStringChecked(b, "scale", config.mpvScaleAlgorithm.mpvValue)
+        setPropertyDoubleChecked(b, "brightness", config.videoBrightness.coerceIn(-50, 50).toDouble())
+        setPropertyDoubleChecked(b, "contrast", config.videoContrast.coerceIn(-50, 50).toDouble())
+        setPropertyDoubleChecked(b, "saturation", config.videoSaturation.coerceIn(-50, 50).toDouble())
+        setPropertyDoubleChecked(b, "gamma", config.videoGamma.coerceIn(-50, 50).toDouble())
         setRuntimeOptionChecked(b, "sub-ass-override", config.assOverride.mpvValue)
         setPropertyStringChecked(
             b,

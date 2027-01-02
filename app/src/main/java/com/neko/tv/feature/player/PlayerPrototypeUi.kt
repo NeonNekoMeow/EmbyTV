@@ -1655,38 +1655,47 @@ private fun PlayerSidePanelContent(
                 }
                 PlayerMenu.QUALITY -> {
                     qualityPanelKeys(uiState).forEach { key ->
-                        val labelRes = when (key) {
-                            "quality:hwdec" -> R.string.settings_hwdec_title
-                            "quality:resolution" -> R.string.settings_resolution_title
-                            "quality:buffer" -> R.string.settings_buffer_title
-                            "quality:tonemap" -> R.string.settings_mpv_tonemap_title
-                            "quality:scale" -> R.string.settings_mpv_scale_title
-                            "quality:channels" -> R.string.settings_channels_title
-                            "quality:night" -> R.string.settings_night_title
-                            else -> if (uiState.engineType == PlayerEngineType.MEDIA3) {
-                                R.string.settings_passthrough_media3_title
-                            } else {
-                                R.string.settings_passthrough_mpv_title
+                        val stepperKind = playerStepperKindForRowKey(key)
+                        val labelRes = if (stepperKind != null) {
+                            stepperTitleRes(stepperKind)
+                        } else {
+                            when (key) {
+                                "quality:hwdec" -> R.string.settings_hwdec_title
+                                "quality:resolution" -> R.string.settings_resolution_title
+                                "quality:buffer" -> R.string.settings_buffer_title
+                                "quality:tonemap" -> R.string.settings_mpv_tonemap_title
+                                "quality:scale" -> R.string.settings_mpv_scale_title
+                                "quality:channels" -> R.string.settings_channels_title
+                                "quality:night" -> R.string.settings_night_title
+                                else -> if (uiState.engineType == PlayerEngineType.MEDIA3) {
+                                    R.string.settings_passthrough_media3_title
+                                } else {
+                                    R.string.settings_passthrough_mpv_title
+                                }
                             }
                         }
-                        val rightValue = when (key) {
-                            "quality:hwdec" -> context.getString(playerHwDecLabelRes(uiState.hwDecPreference))
-                            "quality:resolution" ->
-                                context.getString(playerResolutionLabelRes(uiState.resolutionPreference))
-                            "quality:buffer" ->
-                                context.getString(playerBufferLabelRes(uiState.bufferStrategyPreference))
-                            "quality:tonemap" ->
-                                context.getString(playerTonemapLabelRes(uiState.mpvTonemapPreference))
-                            "quality:scale" ->
-                                context.getString(playerScaleLabelRes(uiState.mpvScalePreference))
-                            "quality:channels" ->
-                                context.getString(playerChannelsLabelRes(uiState.audioChannelsPreference))
-                            "quality:passthrough" -> context.getString(
-                                if (uiState.passthroughEnabled) R.string.settings_on else R.string.settings_off,
-                            )
-                            else -> context.getString(
-                                if (uiState.nightMode) R.string.settings_on else R.string.settings_off,
-                            )
+                        val rightValue = if (stepperKind != null) {
+                            playerStepperPanelValue(context, stepperKind, uiState)
+                        } else {
+                            when (key) {
+                                "quality:hwdec" -> context.getString(playerHwDecLabelRes(uiState.hwDecPreference))
+                                "quality:resolution" ->
+                                    context.getString(playerResolutionLabelRes(uiState.resolutionPreference))
+                                "quality:buffer" ->
+                                    context.getString(playerBufferLabelRes(uiState.bufferStrategyPreference))
+                                "quality:tonemap" ->
+                                    context.getString(playerTonemapLabelRes(uiState.mpvTonemapPreference))
+                                "quality:scale" ->
+                                    context.getString(playerScaleLabelRes(uiState.mpvScalePreference))
+                                "quality:channels" ->
+                                    context.getString(playerChannelsLabelRes(uiState.audioChannelsPreference))
+                                "quality:passthrough" -> context.getString(
+                                    if (uiState.passthroughEnabled) R.string.settings_on else R.string.settings_off,
+                                )
+                                else -> context.getString(
+                                    if (uiState.nightMode) R.string.settings_on else R.string.settings_off,
+                                )
+                            }
                         }
                         PanelOptionRow(
                             metrics = metrics,

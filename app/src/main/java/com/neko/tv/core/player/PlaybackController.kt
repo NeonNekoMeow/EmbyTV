@@ -137,6 +137,10 @@ data class PlayerSessionState(
     val subtitleOutline: String = "medium",
     val videoAspect: String = "auto",
     val videoZoomPercent: Int = 100,
+    val videoBrightness: Int = 0,
+    val videoContrast: Int = 0,
+    val videoSaturation: Int = 0,
+    val videoGamma: Int = 0,
     // --- Live local controls (never trigger PlaybackInfo or server transcoding) ---
     val volumePercent: Int = 80,
     val muted: Boolean = false,
@@ -548,6 +552,10 @@ class PlaybackController(
                             subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
                             videoAspect = settingsCache.aspect.preferenceValue,
                             videoZoomPercent = settingsCache.zoomPercent,
+                            videoBrightness = settingsCache.videoBrightness,
+                            videoContrast = settingsCache.videoContrast,
+                            videoSaturation = settingsCache.videoSaturation,
+                            videoGamma = settingsCache.videoGamma,
                             seekStepMs = settingsCache.seekStepSeconds * 1000L,
                             playbackSpeed = initialSpeed,
                             resizeMode = initialResize,
@@ -1016,10 +1024,17 @@ class PlaybackController(
             isForeground && afterSkip.isPlaying && afterSkip.error == null &&
             afterSkip.skipPrompt == null
         ) {
-            val remaining = duration - position
+            val creditsSegment = SkipSegmentPolicy.effectiveSegments(
+                skipSegments,
+                duration,
+                setOf(SkipSegmentKind.CREDITS),
+            ).firstOrNull()
             if (
-                remaining <= NEXT_EPISODE_REMAINING_MS &&
-                remaining >= 0L &&
+                NextEpisodePromptPolicy.shouldShow(
+                    positionMs = position,
+                    durationMs = duration,
+                    creditsSegment = creditsSegment,
+                ) &&
                 afterSkip.autoPlayNextEnabled &&
                 !isPassoutExpired() &&
                 afterSkip.nextEpisodePrompt == null &&
@@ -2119,6 +2134,31 @@ class PlaybackController(
 
     fun adjustZoomPercent(delta: Int) = setZoomPercent(settingsCache.zoomPercent + delta)
 
+    fun setVideoBrightness(value: Int) = setVideoPicture(brightness = value.coerceIn(-50, 50))
+
+    fun setVideoContrast(value: Int) = setVideoPicture(contrast = value.coerceIn(-50, 50))
+
+    fun setVideoSaturation(value: Int) = setVideoPicture(saturation = value.coerceIn(-50, 50))
+
+    fun setVideoGamma(value: Int) = setVideoPicture(gamma = value.coerceIn(-50, 50))
+
+    private fun setVideoPicture(
+        brightness: Int = settingsCache.videoBrightness,
+        contrast: Int = settingsCache.videoContrast,
+        saturation: Int = settingsCache.videoSaturation,
+        gamma: Int = settingsCache.videoGamma,
+    ) {
+        if (_state.value.engineType != PlayerEngineType.MPV) return
+        settingsCache = settingsCache.copy(
+            videoBrightness = brightness.coerceIn(-50, 50),
+            videoContrast = contrast.coerceIn(-50, 50),
+            videoSaturation = saturation.coerceIn(-50, 50),
+            videoGamma = gamma.coerceIn(-50, 50),
+        )
+        syncLiveConfig()
+        schedulePreferenceSave()
+    }
+
     fun cycleHwDec() {
         val modes = HwDecMode.entries
         val next = modes[(modes.indexOf(settingsCache.hwDec) + 1) % modes.size]
@@ -2194,6 +2234,10 @@ class PlaybackController(
                 subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
                 videoAspect = settingsCache.aspect.preferenceValue,
                 videoZoomPercent = settingsCache.zoomPercent,
+                            videoBrightness = settingsCache.videoBrightness,
+                            videoContrast = settingsCache.videoContrast,
+                            videoSaturation = settingsCache.videoSaturation,
+                            videoGamma = settingsCache.videoGamma,
                 audioDelayMs = settingsCache.audioDelayMs,
                 hwDecPreference = settingsCache.hwDec.preferenceValue,
                 resolutionPreference = settingsCache.resolution.preferenceValue,
@@ -2335,6 +2379,10 @@ class PlaybackController(
             media3AudioPassthrough = settingsCache.media3AudioPassthrough,
             mpvAudioPassthrough = settingsCache.mpvAudioPassthrough,
             nightMode = settingsCache.nightMode,
+            videoBrightness = settingsCache.videoBrightness,
+            videoContrast = settingsCache.videoContrast,
+            videoSaturation = settingsCache.videoSaturation,
+            videoGamma = settingsCache.videoGamma,
         )
     }
 
@@ -2676,6 +2724,10 @@ class PlaybackController(
                         subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
                         videoAspect = settingsCache.aspect.preferenceValue,
                         videoZoomPercent = settingsCache.zoomPercent,
+                            videoBrightness = settingsCache.videoBrightness,
+                            videoContrast = settingsCache.videoContrast,
+                            videoSaturation = settingsCache.videoSaturation,
+                            videoGamma = settingsCache.videoGamma,
                         volumePercent = settingsCache.defaultVolumePercent,
                         muted = false,
                         audioDelayMs = settingsCache.audioDelayMs,

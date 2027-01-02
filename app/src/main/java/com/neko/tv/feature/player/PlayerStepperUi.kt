@@ -71,6 +71,10 @@ internal fun stepperTitleRes(kind: PlayerStepperKind): Int = when (kind) {
     PlayerStepperKind.AUDIO_DELAY -> R.string.player_stepper_audio_delay_title
     PlayerStepperKind.ZOOM -> R.string.player_stepper_zoom_title
     PlayerStepperKind.SPEED -> R.string.player_stepper_speed_title
+    PlayerStepperKind.PICTURE_BRIGHTNESS -> R.string.player_stepper_brightness_title
+    PlayerStepperKind.PICTURE_CONTRAST -> R.string.player_stepper_contrast_title
+    PlayerStepperKind.PICTURE_SATURATION -> R.string.player_stepper_saturation_title
+    PlayerStepperKind.PICTURE_GAMMA -> R.string.player_stepper_gamma_title
 }
 
 @StringRes
@@ -81,6 +85,11 @@ internal fun stepperHintRes(kind: PlayerStepperKind): Int = when (kind) {
     PlayerStepperKind.AUDIO_DELAY -> R.string.player_stepper_audio_delay_hint
     PlayerStepperKind.ZOOM -> R.string.player_stepper_zoom_hint
     PlayerStepperKind.SPEED -> R.string.player_stepper_speed_hint
+    PlayerStepperKind.PICTURE_BRIGHTNESS,
+    PlayerStepperKind.PICTURE_CONTRAST,
+    PlayerStepperKind.PICTURE_SATURATION,
+    PlayerStepperKind.PICTURE_GAMMA,
+    -> R.string.player_stepper_picture_hint
 }
 
 /** Right-hand panel value for a stepper-backed row (mirrors the stepper readout format). */
@@ -162,6 +171,21 @@ internal fun stepperMeaningText(context: Context, spec: PlayerStepperSpec, index
             )
             else -> context.getString(
                 R.string.player_stepper_meaning_speed_slower,
+                spec.default - raw,
+            )
+        }
+        PlayerStepperKind.PICTURE_BRIGHTNESS,
+        PlayerStepperKind.PICTURE_CONTRAST,
+        PlayerStepperKind.PICTURE_SATURATION,
+        PlayerStepperKind.PICTURE_GAMMA,
+        -> when {
+            raw == spec.default -> context.getString(R.string.player_stepper_meaning_picture_default)
+            raw > spec.default -> context.getString(
+                R.string.player_stepper_meaning_above_default,
+                raw - spec.default,
+            )
+            else -> context.getString(
+                R.string.player_stepper_meaning_below_default,
                 spec.default - raw,
             )
         }

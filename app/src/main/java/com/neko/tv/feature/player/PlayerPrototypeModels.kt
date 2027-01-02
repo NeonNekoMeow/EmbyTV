@@ -621,6 +621,10 @@ fun qualityPanelKeys(uiState: PlayerUiState): List<String> = buildList {
     if (uiState.engineType == PlayerEngineType.MPV) {
         add("quality:tonemap")
         add("quality:scale")
+        add(PLAYER_STEPPER_PICTURE_BRIGHTNESS_KEY)
+        add(PLAYER_STEPPER_PICTURE_CONTRAST_KEY)
+        add(PLAYER_STEPPER_PICTURE_SATURATION_KEY)
+        add(PLAYER_STEPPER_PICTURE_GAMMA_KEY)
     }
     add("quality:channels")
     add("quality:passthrough")

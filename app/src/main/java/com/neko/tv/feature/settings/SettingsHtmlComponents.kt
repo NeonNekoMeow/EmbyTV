@@ -617,6 +617,10 @@ internal val MPV_ONLY_SETTING_KEYS: Set<String> = setOf(
     "video/tunnel",
     "video/non_secure",
     "audio/delay_slider",
+    "video/brightness_slider",
+    "video/contrast_slider",
+    "video/saturation_slider",
+    "video/gamma_slider",
 )
 
 internal fun settingsRowEnabled(key: String, kernel: KernelPreference): Boolean =
@@ -643,6 +647,11 @@ internal fun settingsRowParam(key: String, isMpv: Boolean): Int? = when (key) {
     "video/refresh" -> if (isMpv) R.string.settings_param_video_refresh_mpv else R.string.settings_param_video_refresh
     "video/aspect" -> if (isMpv) R.string.settings_param_video_aspect_mpv else R.string.settings_param_video_aspect
     "video/zoom_slider" -> if (isMpv) R.string.settings_param_video_zoom_mpv else R.string.settings_param_video_zoom
+    "video/brightness_slider",
+    "video/contrast_slider",
+    "video/saturation_slider",
+    "video/gamma_slider",
+    -> if (isMpv) R.string.settings_param_video_picture_mpv else R.string.settings_param_mpv_only
     "audio/channels" -> if (isMpv) R.string.settings_param_audio_channels_mpv else R.string.settings_param_audio_channels
     "audio/delay_slider" -> if (isMpv) R.string.settings_param_audio_delay_mpv else R.string.settings_param_mpv_only
     "audio/passthrough_media3" -> R.string.settings_param_audio_passthrough_media3
@@ -683,6 +692,11 @@ internal fun settingsRowHintRes(key: String, isMpv: Boolean): Int? = when (key) 
     "video/tunnel" -> if (isMpv) R.string.settings_hint_tunnel else R.string.settings_hint_mpv_only_disabled
     "video/hdr" -> if (isMpv) R.string.settings_hint_hdr else R.string.settings_hint_mpv_only_disabled
     "video/motion" -> R.string.settings_hint_motion_interp
+    "video/brightness_slider",
+    "video/contrast_slider",
+    "video/saturation_slider",
+    "video/gamma_slider",
+    -> if (isMpv) R.string.settings_hint_video_picture else R.string.settings_hint_mpv_only_disabled
     "video/mpv_vo" -> R.string.settings_hint_mpv_vo
     "video/mpv_gpu" -> R.string.settings_hint_mpv_gpu
     "video/mpv_tonemap" -> R.string.settings_hint_mpv_tonemap

@@ -300,6 +300,10 @@ fun PlayerScreen(
             PlayerStepperKind.AUDIO_DELAY -> viewModel.setAudioDelayMs(raw)
             PlayerStepperKind.ZOOM -> viewModel.setZoomPercent(raw)
             PlayerStepperKind.SPEED -> viewModel.setPlaybackSpeed(stepperSpeedValue(raw))
+            PlayerStepperKind.PICTURE_BRIGHTNESS -> viewModel.setVideoBrightness(raw)
+            PlayerStepperKind.PICTURE_CONTRAST -> viewModel.setVideoContrast(raw)
+            PlayerStepperKind.PICTURE_SATURATION -> viewModel.setVideoSaturation(raw)
+            PlayerStepperKind.PICTURE_GAMMA -> viewModel.setVideoGamma(raw)
         }
     }
 

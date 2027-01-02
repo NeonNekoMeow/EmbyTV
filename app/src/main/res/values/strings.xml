@@ -676,6 +676,13 @@
     <string name="settings_param_video_aspect_mpv">--video-aspect-override</string>
     <string name="settings_param_video_aspect">Media3 画面容器比例</string>
     <string name="settings_param_video_zoom_mpv">--video-zoom</string>
+    <string name="settings_param_video_picture_mpv">mpv 颜色属性</string>
+    <string name="settings_hint_video_picture">实时调整 mpv 画面亮度/对比度/饱和度/伽马，默认 0；Media3 下不可用</string>
+    <string name="settings_video_brightness_title">画面亮度</string>
+    <string name="settings_video_contrast_title">画面对比度</string>
+    <string name="settings_video_saturation_title">画面饱和度</string>
+    <string name="settings_video_gamma_title">画面伽马</string>
+    <string name="settings_value_signed_int">%1$+d</string>
     <string name="settings_param_video_zoom">media3VideoContainerSize</string>
     <string name="settings_param_audio_channels_mpv">--audio-channels</string>
     <string name="settings_param_audio_channels">setMaxAudioChannelCount</string>
@@ -906,6 +913,12 @@
     <string name="player_stepper_meaning_zoom_in">放大 %1$d%%</string>
     <string name="player_stepper_meaning_zoom_out">缩小 %1$d%%</string>
     <string name="player_stepper_meaning_speed_normal">正常速度</string>
+    <string name="player_stepper_brightness_title">画面亮度</string>
+    <string name="player_stepper_contrast_title">画面对比度</string>
+    <string name="player_stepper_saturation_title">画面饱和度</string>
+    <string name="player_stepper_gamma_title">画面伽马</string>
+    <string name="player_stepper_picture_hint">仅 mpv 实时生效，默认 0</string>
+    <string name="player_stepper_meaning_picture_default">默认</string>
     <string name="player_stepper_meaning_speed_faster">比正常快 %1$d%%</string>
     <string name="player_stepper_meaning_speed_slower">比正常慢 %1$d%%</string>
     <string name="player_info_resolution">分辨率</string>

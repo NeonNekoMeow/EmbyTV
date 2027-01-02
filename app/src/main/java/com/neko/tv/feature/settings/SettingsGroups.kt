@@ -374,14 +374,19 @@ private fun rememberVideoGroups(settings: AppSettings): List<SettingsGroup> {
     val tonemapDisplay = stringResource(tonemapLabelRes(settings.mpvTonemap))
     val scaleDisplay = stringResource(scaleLabelRes(settings.mpvScaleAlgorithm))
     val zoomDisplay = stringResource(R.string.settings_value_percent, settings.zoomPercent)
+    val brightnessDisplay = stringResource(R.string.settings_value_signed_int, settings.videoBrightness)
+    val contrastDisplay = stringResource(R.string.settings_value_signed_int, settings.videoContrast)
+    val saturationDisplay = stringResource(R.string.settings_value_signed_int, settings.videoSaturation)
+    val gammaDisplay = stringResource(R.string.settings_value_signed_int, settings.videoGamma)
     return remember(settings.kernel, settings.hwDec, settings.bufferStrategy, settings.resolution,
         settings.refreshRateMode, settings.aspect, settings.videoRenderSurface, settings.hdrOutput,
         settings.mpvVideoOutput, settings.mpvGpuApi, settings.mpvTonemap, settings.mpvScaleAlgorithm,
         settings.mpvMotionInterpolation, settings.tunnelEnabled, settings.allowNonSecureDecoder,
-        settings.zoomPercent,
+        settings.zoomPercent, settings.videoBrightness, settings.videoContrast,
+        settings.videoSaturation, settings.videoGamma,
         hwDecDisplay, bufferDisplay, resolutionDisplay, refreshDisplay, aspectDisplay,
         surfaceDisplay, hdrDisplay, mpvVoDisplay, mpvGpuDisplay, tonemapDisplay, scaleDisplay,
-        zoomDisplay,
+        zoomDisplay, brightnessDisplay, contrastDisplay, saturationDisplay, gammaDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -548,6 +553,46 @@ private fun rememberVideoGroups(settings: AppSettings): List<SettingsGroup> {
                         key = "video/motion",
                         titleRes = R.string.settings_motion_interp_title,
                         checked = settings.mpvMotionInterpolation,
+                    ),
+                    SettingsRow.Slider(
+                        key = "video/brightness_slider",
+                        titleRes = R.string.settings_video_brightness_title,
+                        min = -50,
+                        max = 50,
+                        current = settings.videoBrightness,
+                        displayValue = brightnessDisplay,
+                        step = 5,
+                        isEnabled = settingsRowEnabled("video/brightness_slider", settings.kernel),
+                    ),
+                    SettingsRow.Slider(
+                        key = "video/contrast_slider",
+                        titleRes = R.string.settings_video_contrast_title,
+                        min = -50,
+                        max = 50,
+                        current = settings.videoContrast,
+                        displayValue = contrastDisplay,
+                        step = 5,
+                        isEnabled = settingsRowEnabled("video/contrast_slider", settings.kernel),
+                    ),
+                    SettingsRow.Slider(
+                        key = "video/saturation_slider",
+                        titleRes = R.string.settings_video_saturation_title,
+                        min = -50,
+                        max = 50,
+                        current = settings.videoSaturation,
+                        displayValue = saturationDisplay,
+                        step = 5,
+                        isEnabled = settingsRowEnabled("video/saturation_slider", settings.kernel),
+                    ),
+                    SettingsRow.Slider(
+                        key = "video/gamma_slider",
+                        titleRes = R.string.settings_video_gamma_title,
+                        min = -50,
+                        max = 50,
+                        current = settings.videoGamma,
+                        displayValue = gammaDisplay,
+                        step = 5,
+                        isEnabled = settingsRowEnabled("video/gamma_slider", settings.kernel),
                     ),
                 ),
             ),

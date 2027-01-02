@@ -419,5 +419,17 @@ internal fun applySliderDelta(settings: AppSettings, key: String, delta: Int): A
             subtitleBackgroundOpacityPercent = (settings.subtitleBackgroundOpacityPercent + delta)
                 .coerceIn(0, 100),
         )
+        "video/brightness_slider" -> settings.copy(
+            videoBrightness = (settings.videoBrightness + delta).coerceIn(-50, 50),
+        )
+        "video/contrast_slider" -> settings.copy(
+            videoContrast = (settings.videoContrast + delta).coerceIn(-50, 50),
+        )
+        "video/saturation_slider" -> settings.copy(
+            videoSaturation = (settings.videoSaturation + delta).coerceIn(-50, 50),
+        )
+        "video/gamma_slider" -> settings.copy(
+            videoGamma = (settings.videoGamma + delta).coerceIn(-50, 50),
+        )
         else -> settings
     }

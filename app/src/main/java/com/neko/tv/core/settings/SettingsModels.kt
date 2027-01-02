@@ -428,6 +428,10 @@ data class AppSettings(
     val subtitleColor: SubtitleColorMode = SubtitleColorMode.WHITE,
     val subtitleBackgroundOpacityPercent: Int = 0,
     val subtitleOutline: SubtitleOutlineWidth = SubtitleOutlineWidth.MEDIUM,
+    val videoBrightness: Int = 0,
+    val videoContrast: Int = 0,
+    val videoSaturation: Int = 0,
+    val videoGamma: Int = 0,
 ) {
     val maxStreamingBitrate: Long get() = playbackQuality.bitrate
 }

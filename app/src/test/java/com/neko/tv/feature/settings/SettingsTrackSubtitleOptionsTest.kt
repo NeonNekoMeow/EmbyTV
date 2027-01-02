@@ -60,6 +60,14 @@ class SettingsTrackSubtitleOptionsTest {
     }
 
     @Test
+    fun pictureAdjustmentSliders_clampToRange() {
+        assertEquals(5, applySliderDelta(base, "video/brightness_slider", 5).videoBrightness)
+        assertEquals(50, applySliderDelta(base.copy(videoContrast = 48), "video/contrast_slider", 5).videoContrast)
+        assertEquals(-50, applySliderDelta(base.copy(videoSaturation = -48), "video/saturation_slider", -5).videoSaturation)
+        assertEquals(-5, applySliderDelta(base, "video/gamma_slider", -5).videoGamma)
+    }
+
+    @Test
     fun assMpvSwitchRow_mapsManualAndAuto() {
         assertEquals(AssMpvSwitchMode.MANUAL, base.assMpvSwitchMode)
         assertEquals(

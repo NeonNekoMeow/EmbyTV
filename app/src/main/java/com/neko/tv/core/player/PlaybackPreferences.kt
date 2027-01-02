@@ -59,13 +59,19 @@ data class StoredPlaybackPreferences(
     /** Last manually chosen track languages for this user/server (normalized tags only). */
     val lastAudioLanguage: String? = null,
     val lastSubtitleLanguage: String? = null,
+    val videoBrightness: Int? = null,
+    val videoContrast: Int? = null,
+    val videoSaturation: Int? = null,
+    val videoGamma: Int? = null,
 ) {
     val isEmpty: Boolean
         get() = audioEmbyIndex == null && !hasSubtitleSelection && playbackSpeed == null &&
             aspect == null && zoomPercent == null && resizeMode == null && resolution == null &&
             hwDec == null && bufferStrategy == null && mpvTonemap == null && mpvScale == null &&
             audioChannels == null && media3AudioPassthrough == null && mpvAudioPassthrough == null &&
-            nightMode == null && lastAudioLanguage == null && lastSubtitleLanguage == null
+            nightMode == null && lastAudioLanguage == null && lastSubtitleLanguage == null &&
+            videoBrightness == null && videoContrast == null && videoSaturation == null &&
+            videoGamma == null
 
     /** Merges stored picture/quality fields over the global settings snapshot for this session. */
     fun applyToSettings(base: AppSettings): AppSettings = base.copy(
@@ -81,6 +87,10 @@ data class StoredPlaybackPreferences(
         media3AudioPassthrough = media3AudioPassthrough ?: base.media3AudioPassthrough,
         mpvAudioPassthrough = mpvAudioPassthrough ?: base.mpvAudioPassthrough,
         nightMode = nightMode ?: base.nightMode,
+        videoBrightness = videoBrightness?.takeIf { it in -50..50 } ?: base.videoBrightness,
+        videoContrast = videoContrast?.takeIf { it in -50..50 } ?: base.videoContrast,
+        videoSaturation = videoSaturation?.takeIf { it in -50..50 } ?: base.videoSaturation,
+        videoGamma = videoGamma?.takeIf { it in -50..50 } ?: base.videoGamma,
     )
 }
 

@@ -180,6 +180,10 @@ object SettingsPreferencesMapping {
         subtitleColor = SubtitleColorMode.fromPreference(prefs[Keys.SUBTITLE_COLOR]),
         subtitleBackgroundOpacityPercent = (prefs[Keys.SUBTITLE_BACKGROUND_OPACITY] ?: 0).coerceIn(0, 100),
         subtitleOutline = SubtitleOutlineWidth.fromPreference(prefs[Keys.SUBTITLE_OUTLINE]),
+        videoBrightness = (prefs[Keys.VIDEO_BRIGHTNESS] ?: 0).coerceIn(-50, 50),
+        videoContrast = (prefs[Keys.VIDEO_CONTRAST] ?: 0).coerceIn(-50, 50),
+        videoSaturation = (prefs[Keys.VIDEO_SATURATION] ?: 0).coerceIn(-50, 50),
+        videoGamma = (prefs[Keys.VIDEO_GAMMA] ?: 0).coerceIn(-50, 50),
     )
 
     /** Writes [settings] into [prefs]; used by PreferencesSettingsStore inside one edit block. */
@@ -249,6 +253,10 @@ object SettingsPreferencesMapping {
             prefs[Keys.SUBTITLE_COLOR] = subtitleColor.preferenceValue
             prefs[Keys.SUBTITLE_BACKGROUND_OPACITY] = subtitleBackgroundOpacityPercent.coerceIn(0, 100)
             prefs[Keys.SUBTITLE_OUTLINE] = subtitleOutline.preferenceValue
+            prefs[Keys.VIDEO_BRIGHTNESS] = videoBrightness.coerceIn(-50, 50)
+            prefs[Keys.VIDEO_CONTRAST] = videoContrast.coerceIn(-50, 50)
+            prefs[Keys.VIDEO_SATURATION] = videoSaturation.coerceIn(-50, 50)
+            prefs[Keys.VIDEO_GAMMA] = videoGamma.coerceIn(-50, 50)
         }
     }
 
@@ -313,6 +321,10 @@ object SettingsPreferencesMapping {
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
         val SUBTITLE_BACKGROUND_OPACITY = intPreferencesKey("subtitle_background_opacity")
         val SUBTITLE_OUTLINE = stringPreferencesKey("subtitle_outline")
+        val VIDEO_BRIGHTNESS = intPreferencesKey("video_brightness")
+        val VIDEO_CONTRAST = intPreferencesKey("video_contrast")
+        val VIDEO_SATURATION = intPreferencesKey("video_saturation")
+        val VIDEO_GAMMA = intPreferencesKey("video_gamma")
     }
 }
 
