@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -107,6 +108,9 @@ private val HomeEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
 
 /** Slightly longer than the 500ms rowsShift animation so the old window stays until it settles. */
 private const val HOME_ROW_TRAIL_MILLIS = 550L
+
+/** Design-pixel blur radius applied to the backdrop once the focused row is deep. */
+private const val HOME_BACKDROP_BLUR_PX = 28f
 
 private object HomeColors {
     val FOCUS_BG = Color(0xFFF5F5F7)
@@ -587,6 +591,7 @@ fun HomeScreen(
                     onCardVisible = onCardVisible,
                     dim = backdropDim,
                     motion = motion,
+                    blurRadius = metrics.d(HOME_BACKDROP_BLUR_PX),
                 )
 
                 HomeTopBar(
@@ -691,6 +696,31 @@ fun HomeScreen(
                     )
                 }
 
+                // Top scrim above the rows but below the top bar, so scrolled cards never hurt
+                // top-bar readability.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(metrics.d(190f))
+                        .zIndex(1f)
+                        .drawBehind {
+                            val strength = backdropDim.value.coerceIn(0f, 1f)
+                            if (strength > 0f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0f to Color.Black.copy(alpha = 0.55f * strength),
+                                            0.55f to Color.Black.copy(alpha = 0.22f * strength),
+                                            1f to Color.Transparent,
+                                        ),
+                                        endY = size.height,
+                                    ),
+                                )
+                            }
+                        },
+                )
+
                 // Toast (top-right pill, 1.6s). Keep the last text so the exit fade never flashes
                 // an empty pill.
                 val liveToast = toast
@@ -698,7 +728,8 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = metrics.d(HOME_TOAST_TOP), end = metrics.safeX),
+                        .padding(top = metrics.d(HOME_TOAST_TOP), end = metrics.safeX)
+                        .zIndex(3f),
                 ) {
                     AnimatedVisibility(
                         visible = liveToast != null,
@@ -774,6 +805,7 @@ private fun HomeBackdropLayer(
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     dim: State<Float>,
     motion: Boolean,
+    blurRadius: Dp,
 ) {
     val heroTmdbKey = remember(item?.tmdbMediaType, item?.tmdbId) {
         val mediaType = item?.tmdbMediaType
@@ -790,59 +822,61 @@ private fun HomeBackdropLayer(
     }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (item != null) {
-            Crossfade(
-                targetState = item,
-                animationSpec = tween(if (motion) 600 else 0, easing = HomeEase),
-                label = "homeBackdrop",
-            ) { target ->
-                val targetTmdbKey = remember(target.tmdbMediaType, target.tmdbId) {
-                    val mediaType = target.tmdbMediaType
-                    val tmdbId = target.tmdbId
-                    if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
-                    else tmdbArtworkKey(mediaType, tmdbId)
-                }
-                val targetTmdbPaths by remember(targetTmdbKey) {
-                    derivedStateOf { targetTmdbKey?.let { tmdbImagesState.value[it] } }
-                }
-                val tmdbBackdropUrl = remember(tmdbArtworkBaseUrl, targetTmdbPaths) {
-                    tmdbArtworkUrl(tmdbArtworkBaseUrl, "w1280", targetTmdbPaths?.backdropPath)
-                        ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", targetTmdbPaths?.posterPath)
-                }
-                val embyBackdropUrl = remember(serverUrl, target.id, target.backdropTag) {
-                    if (serverUrl.isBlank()) {
-                        null
-                    } else {
-                        EmbyImageUrlBuilder.backdrop(
-                            serverUrl = serverUrl,
-                            itemId = target.id,
-                            imageTag = target.backdropTag,
-                            maxWidth = 1920,
-                        )
+            BackdropBlurLayer(progress = dim, maxRadius = blurRadius) {
+                Crossfade(
+                    targetState = item,
+                    animationSpec = tween(if (motion) 600 else 0, easing = HomeEase),
+                    label = "homeBackdrop",
+                ) { target ->
+                    val targetTmdbKey = remember(target.tmdbMediaType, target.tmdbId) {
+                        val mediaType = target.tmdbMediaType
+                        val tmdbId = target.tmdbId
+                        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+                        else tmdbArtworkKey(mediaType, tmdbId)
                     }
-                }
-                val failedUrls = rememberEmbyImageFailures(target.id, tmdbBackdropUrl, embyBackdropUrl)
-                val url = listOfNotNull(tmdbBackdropUrl, embyBackdropUrl).firstOrNull { candidate ->
-                    !failedUrls.isFailed(candidate)
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1B1C24), Color(0xFF07070A)),
+                    val targetTmdbPaths by remember(targetTmdbKey) {
+                        derivedStateOf { targetTmdbKey?.let { tmdbImagesState.value[it] } }
+                    }
+                    val tmdbBackdropUrl = remember(tmdbArtworkBaseUrl, targetTmdbPaths) {
+                        tmdbArtworkUrl(tmdbArtworkBaseUrl, "w1280", targetTmdbPaths?.backdropPath)
+                            ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", targetTmdbPaths?.posterPath)
+                    }
+                    val embyBackdropUrl = remember(serverUrl, target.id, target.backdropTag) {
+                        if (serverUrl.isBlank()) {
+                            null
+                        } else {
+                            EmbyImageUrlBuilder.backdrop(
+                                serverUrl = serverUrl,
+                                itemId = target.id,
+                                imageTag = target.backdropTag,
+                                maxWidth = 1920,
+                            )
+                        }
+                    }
+                    val failedUrls = rememberEmbyImageFailures(target.id, tmdbBackdropUrl, embyBackdropUrl)
+                    val url = listOfNotNull(tmdbBackdropUrl, embyBackdropUrl).firstOrNull { candidate ->
+                        !failedUrls.isFailed(candidate)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF1B1C24), Color(0xFF07070A)),
+                                ),
                             ),
-                        ),
-                ) {
-                    if (url != null) {
-                        AsyncImage(
-                            model = url,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            onError = { state ->
-                                failedUrls.recordFailure(url, state.result.throwable)
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                    ) {
+                        if (url != null) {
+                            AsyncImage(
+                                model = url,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                onError = { state ->
+                                    failedUrls.recordFailure(url, state.result.throwable)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -901,6 +935,22 @@ private fun HomeBackdropLayer(
 }
 
 @Composable
+private fun BackdropBlurLayer(
+    progress: State<Float>,
+    maxRadius: Dp,
+    content: @Composable () -> Unit,
+) {
+    val radius = maxRadius * progress.value.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .blur(radius),
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun HomeTopBar(
     metrics: HomeMetrics,
     serverName: String,
@@ -911,6 +961,7 @@ private fun HomeTopBar(
 ) {
     Row(
         modifier = Modifier
+            .zIndex(2f)
             .offset(x = metrics.safeX, y = metrics.topInset)
             .width(metrics.d(metrics.contentWidthPx))
             .height(metrics.d(HOME_TOP_BAR_HEIGHT)),
