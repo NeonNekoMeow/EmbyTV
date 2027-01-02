@@ -163,6 +163,15 @@ object SettingsPreferencesMapping {
         skipIntro = prefs[Keys.SKIP_INTRO] ?: true,
         skipOutro = prefs[Keys.SKIP_OUTRO] ?: true,
         skipCountdownSeconds = SkipModeSetting.validCountdownSeconds(prefs[Keys.SKIP_COUNTDOWN_SECONDS]),
+        mergeContinueWatching = prefs[Keys.MERGE_CONTINUE_WATCHING] ?: true,
+        rememberLibraryTab = prefs[Keys.REMEMBER_LIBRARY_TAB] ?: true,
+        resumeRewindSeconds = PlaybackQoSSettings.validResumeRewindSeconds(prefs[Keys.RESUME_REWIND_SECONDS]),
+        passoutProtectionMinutes = PlaybackQoSSettings.validPassoutProtectionMinutes(
+            prefs[Keys.PASSOUT_PROTECTION_MINUTES],
+        ),
+        nextEpisodeCountdownSeconds = PlaybackQoSSettings.validNextEpisodeCountdownSeconds(
+            prefs[Keys.NEXT_EPISODE_COUNTDOWN_SECONDS],
+        ),
     )
 
     /** Writes [settings] into [prefs]; used by PreferencesSettingsStore inside one edit block. */
@@ -217,6 +226,15 @@ object SettingsPreferencesMapping {
             prefs[Keys.SKIP_INTRO] = skipIntro
             prefs[Keys.SKIP_OUTRO] = skipOutro
             prefs[Keys.SKIP_COUNTDOWN_SECONDS] = SkipModeSetting.validCountdownSeconds(skipCountdownSeconds)
+            prefs[Keys.MERGE_CONTINUE_WATCHING] = mergeContinueWatching
+            prefs[Keys.REMEMBER_LIBRARY_TAB] = rememberLibraryTab
+            prefs[Keys.RESUME_REWIND_SECONDS] = PlaybackQoSSettings.validResumeRewindSeconds(resumeRewindSeconds)
+            prefs[Keys.PASSOUT_PROTECTION_MINUTES] = PlaybackQoSSettings.validPassoutProtectionMinutes(
+                passoutProtectionMinutes,
+            )
+            prefs[Keys.NEXT_EPISODE_COUNTDOWN_SECONDS] = PlaybackQoSSettings.validNextEpisodeCountdownSeconds(
+                nextEpisodeCountdownSeconds,
+            )
         }
     }
 
@@ -270,6 +288,11 @@ object SettingsPreferencesMapping {
         val SKIP_INTRO = booleanPreferencesKey("skip_intro")
         val SKIP_OUTRO = booleanPreferencesKey("skip_outro")
         val SKIP_COUNTDOWN_SECONDS = intPreferencesKey("skip_countdown_seconds")
+        val MERGE_CONTINUE_WATCHING = booleanPreferencesKey("merge_continue_watching")
+        val REMEMBER_LIBRARY_TAB = booleanPreferencesKey("remember_library_tab")
+        val RESUME_REWIND_SECONDS = intPreferencesKey("resume_rewind_seconds")
+        val PASSOUT_PROTECTION_MINUTES = intPreferencesKey("passout_protection_minutes")
+        val NEXT_EPISODE_COUNTDOWN_SECONDS = intPreferencesKey("next_episode_countdown_seconds")
     }
 }
 

@@ -8,9 +8,16 @@ import org.junit.Test
 
 class HomeDisplayPreferencesTest {
 
-    private fun item(id: String, played: Boolean = false) = HomeItem(
+    private fun item(
+        id: String,
+        played: Boolean = false,
+        type: String = "Movie",
+        seriesId: String? = null,
+    ) = HomeItem(
         id = id,
         name = "Item $id",
+        type = type,
+        seriesId = seriesId,
         isPlayed = played,
     )
 
@@ -99,6 +106,51 @@ class HomeDisplayPreferencesTest {
         assertEquals(
             listOf("latest:u1:libA", "latest:u1:libB", "latest:u1:libZ", "resume:u1", "nextup:u1"),
             result.map { it.key },
+        )
+    }
+
+    @Test
+    fun mergeContinueWatching_collapsesSameSeriesEpisodes_andKeepsMoviesAndOrder() {
+        val resume = row(
+            "resume:u1",
+            HomeRowType.RESUME,
+            listOf(
+                item("ep-1", type = "Episode", seriesId = "series-a"),
+                item("movie-1"),
+                item("ep-2", type = "Episode", seriesId = "series-a"),
+                item("ep-3", type = "Episode", seriesId = "series-b"),
+                item("ep-4", type = "Episode", seriesId = null),
+                item("ep-5", type = "Episode", seriesId = "series-b"),
+            ),
+        )
+        val merged = applyHomeDisplayPreferences(
+            listOf(resume),
+            HomeLayoutMode.STANDARD,
+            hideWatched = false,
+            mergeContinueWatching = true,
+        )
+        assertEquals(
+            listOf("ep-1", "movie-1", "ep-3", "ep-4"),
+            merged.single().items.map { it.id },
+        )
+
+        val unmerged = applyHomeDisplayPreferences(
+            listOf(resume),
+            HomeLayoutMode.STANDARD,
+            hideWatched = false,
+            mergeContinueWatching = false,
+        )
+        assertEquals(listOf("ep-1", "movie-1", "ep-2", "ep-3", "ep-4", "ep-5"), unmerged.single().items.map { it.id })
+        // Only the resume row is affected; next-up rows are untouched.
+        val nextUp = row("nextup:u1", HomeRowType.NEXT_UP, listOf(item("n1"), item("n2")))
+        assertEquals(
+            listOf("n1", "n2"),
+            applyHomeDisplayPreferences(
+                listOf(nextUp),
+                HomeLayoutMode.STANDARD,
+                hideWatched = false,
+                mergeContinueWatching = true,
+            ).single().items.map { it.id },
         )
     }
 

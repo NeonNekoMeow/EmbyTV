@@ -674,6 +674,11 @@ enum class PlayerInfoField {
     AUDIO_PROFILE,
     AUDIO_CHANNELS,
     PASSTHROUGH,
+    VIDEO_DECODER,
+    AUDIO_DECODER,
+    VIDEO_BITRATE,
+    AUDIO_BITRATE,
+    DROPPED_FRAMES,
 }
 
 sealed interface PlayerInfoValue {
@@ -693,6 +698,9 @@ sealed interface PlayerInfoValue {
     data class AudioProfile(val profile: String?, val isAtmos: Boolean) : PlayerInfoValue
     data class Channels(val count: Int) : PlayerInfoValue
     data class Passthrough(val enabled: Boolean) : PlayerInfoValue
+    data class Decoder(val name: String) : PlayerInfoValue
+    data class Bitrate(val bitsPerSecond: Long) : PlayerInfoValue
+    data class DroppedFrames(val count: Int) : PlayerInfoValue
 }
 
 data class PlayerInfoEntry(
@@ -779,6 +787,26 @@ fun buildPlayerInfoEntries(
         add(PlayerInfoEntry(PlayerInfoField.AUDIO_CHANNELS, PlayerInfoValue.Channels(channels)))
     }
     add(PlayerInfoEntry(PlayerInfoField.PASSTHROUGH, PlayerInfoValue.Passthrough(uiState.passthroughEnabled)))
+    uiState.videoDecoderName?.takeIf { it.isNotBlank() }?.let { name ->
+        add(PlayerInfoEntry(PlayerInfoField.VIDEO_DECODER, PlayerInfoValue.Decoder(name)))
+    }
+    uiState.audioDecoderName?.takeIf { it.isNotBlank() }?.let { name ->
+        add(PlayerInfoEntry(PlayerInfoField.AUDIO_DECODER, PlayerInfoValue.Decoder(name)))
+    }
+    if (uiState.videoBitrateBps > 0L) {
+        add(PlayerInfoEntry(PlayerInfoField.VIDEO_BITRATE, PlayerInfoValue.Bitrate(uiState.videoBitrateBps)))
+    }
+    if (uiState.audioBitrateBps > 0L) {
+        add(PlayerInfoEntry(PlayerInfoField.AUDIO_BITRATE, PlayerInfoValue.Bitrate(uiState.audioBitrateBps)))
+    }
+    if (uiState.droppedVideoFrames > 0) {
+        add(
+            PlayerInfoEntry(
+                PlayerInfoField.DROPPED_FRAMES,
+                PlayerInfoValue.DroppedFrames(uiState.droppedVideoFrames),
+            ),
+        )
+    }
 }
 
 /**

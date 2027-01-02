@@ -98,6 +98,14 @@ interface EmbyApi {
 
     // Stage 4: detail, seasons/episodes, paged library grid, search and user-data writes.
 
+    /** Seek-preview thumbnail metadata (Emby 4.9+). 404 means the server has no previews. */
+    @GET("Items/{itemId}/ThumbnailSet")
+    suspend fun getThumbnailSet(
+        @Path("itemId") itemId: String,
+        @Query("Width") width: Int = SEEK_PREVIEW_WIDTH,
+        @Query("MediaSourceId") mediaSourceId: String? = null,
+    ): ThumbnailSetDto
+
     /** Full item detail for movie, series or episode. */
     @GET("Users/{userId}/Items/{itemId}")
     suspend fun getItemDetail(
@@ -269,6 +277,9 @@ interface EmbyApi {
         const val HOME_ITEM_FIELDS: String =
             "PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,OriginalTitle"
         const val HOME_IMAGE_TYPES: String = "Primary,Thumb,Backdrop,Logo"
+
+        /** Emby seek-preview thumbnail width (matches the server's generated 320px BIF set). */
+        const val SEEK_PREVIEW_WIDTH: Int = 320
 
         /** Library grid: poster cards + list thumbnails need both image tags. */
         const val LIBRARY_IMAGE_TYPES: String = "Primary,Thumb"

@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -102,6 +103,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
@@ -917,6 +919,46 @@ private fun PlayerProgressBar(
         val bubbleX = (barWidthPx * bubbleAnchor - bubbleWidthPx / 2f)
             .coerceIn(0f, (barWidthPx - bubbleWidthPx).coerceAtLeast(0f))
             .roundToInt()
+        val thumbWidthDp = metrics.d(320f)
+        val aspectRatio = progress.seekPreviewImageAspectRatio
+            .takeIf { it.isFinite() && it > 0.1f } ?: (16f / 9f)
+        val thumbHeightDp = thumbWidthDp / aspectRatio
+        var thumbWidthPx by remember { mutableIntStateOf(0) }
+        val thumbX = (barWidthPx * bubbleAnchor - thumbWidthPx / 2f)
+            .coerceIn(0f, (barWidthPx - thumbWidthPx).coerceAtLeast(0f))
+            .roundToInt()
+        val thumbTopPx = with(density) {
+            -(thumbHeightDp.toPx() + metrics.d(12f).toPx()).roundToInt()
+        }
+        val previewUrl = progress.seekPreviewImageUrl
+        if (focused && progress.seekPreviewMs != null && previewUrl != null) {
+            AsyncImage(
+                model = previewUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(thumbX, thumbTopPx) }
+                    .onSizeChanged { thumbWidthPx = it.width }
+                    .size(width = thumbWidthDp, height = thumbHeightDp)
+                    .graphicsLayer {
+                        alpha = bubbleAlpha
+                        scaleX = bubbleScale
+                        scaleY = bubbleScale
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
+                    .shadow(
+                        elevation = metrics.d(16f),
+                        shape = RoundedCornerShape(metrics.d(16f)),
+                        clip = false,
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black,
+                    )
+                    .clip(RoundedCornerShape(metrics.d(16f)))
+                    .background(Color(0xCC000000))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(metrics.d(16f))),
+            )
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -2138,6 +2180,15 @@ private fun SelectOptionRow(
     }
 }
 
+private fun formatPlayerBitrate(context: Context, bitsPerSecond: Long): String {
+    if (bitsPerSecond >= 1_000_000L) {
+        val mbps = String.format(java.util.Locale.US, "%.1f", bitsPerSecond / 1_000_000.0)
+        return context.getString(R.string.player_info_bitrate_mbps_value, mbps)
+    }
+    val kbps = ((bitsPerSecond + 500L) / 1_000L).coerceAtLeast(1L)
+    return context.getString(R.string.player_info_bitrate_kbps_value, kbps)
+}
+
 @Composable
 internal fun PlayerInfoOverlay(
     metrics: PlayerMetrics,
@@ -2224,6 +2275,11 @@ internal fun PlayerInfoOverlay(
                     PlayerInfoField.AUDIO_PROFILE -> R.string.player_info_audio_profile
                     PlayerInfoField.AUDIO_CHANNELS -> R.string.player_info_audio_channels
                     PlayerInfoField.PASSTHROUGH -> R.string.player_info_passthrough
+                    PlayerInfoField.VIDEO_DECODER -> R.string.player_info_decoder
+                    PlayerInfoField.AUDIO_DECODER -> R.string.player_info_audio_decoder
+                    PlayerInfoField.VIDEO_BITRATE -> R.string.player_info_video_bitrate
+                    PlayerInfoField.AUDIO_BITRATE -> R.string.player_info_audio_bitrate
+                    PlayerInfoField.DROPPED_FRAMES -> R.string.player_info_dropped_frames
                 }
                 val valueText = when (val value = entry.value) {
                     is PlayerInfoValue.Kernel -> context.getString(playerKernelLabelRes(value.engine))
@@ -2278,6 +2334,12 @@ internal fun PlayerInfoOverlay(
                         context.getString(R.string.player_info_audio_channels_value, value.count)
                     is PlayerInfoValue.Passthrough -> context.getString(
                         if (value.enabled) R.string.settings_on else R.string.settings_off,
+                    )
+                    is PlayerInfoValue.Decoder -> value.name
+                    is PlayerInfoValue.Bitrate -> formatPlayerBitrate(context, value.bitsPerSecond)
+                    is PlayerInfoValue.DroppedFrames -> context.getString(
+                        R.string.player_info_dropped_frames_value,
+                        value.count,
                     )
                 }
                 Row(

@@ -29,6 +29,14 @@ data class PlayerEngineState(
     val videoDynamicRange: String? = null,
     /** Real decoded/output channel count reported by the engine (0 when unavailable). */
     val audioChannels: Int = 0,
+    /** Real active decoder names reported by the engine (null when unavailable). */
+    val videoDecoderName: String? = null,
+    val audioDecoderName: String? = null,
+    /** Real track bitrates reported by the engine (0 when unavailable). */
+    val videoBitrateBps: Long = 0L,
+    val audioBitrateBps: Long = 0L,
+    /** Cumulative dropped video frames reported by the engine (0 when none/unknown). */
+    val droppedVideoFrames: Int = 0,
 )
 
 /** Local picture scaling mode; never triggers network traffic. */

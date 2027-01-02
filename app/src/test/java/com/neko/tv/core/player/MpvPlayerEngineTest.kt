@@ -720,6 +720,29 @@ class MpvPlayerEngineTest {
     }
 
     @Test
+    fun refreshMpvStats_reportsRealDecoderBitrateAndDroppedFrames() {
+        val bridge = FakeMpvBridge()
+        bridge.stringProps["hwdec-current"] = "mediacodec"
+        bridge.doubleProps["video-bitrate"] = 4_500_000.0
+        bridge.doubleProps["audio-bitrate"] = 640_000.0
+        bridge.intProps["frame-drop-count"] = 2
+        bridge.intProps["decoder-frame-drop-count"] = 1
+        val engine = newEngine(bridge)
+        engine.prepare(plan(), 0L)
+        loadFile(bridge)
+        val state = engine.state.value
+        assertEquals("mediacodec", state.videoDecoderName)
+        assertEquals(4_500_000L, state.videoBitrateBps)
+        assertEquals(640_000L, state.audioBitrateBps)
+        assertEquals(3, state.droppedVideoFrames)
+
+        bridge.intProps["frame-drop-count"] = 5
+        bridge.emitProperty("frame-drop-count", 5L)
+        assertEquals(6, engine.state.value.droppedVideoFrames)
+        engine.release()
+    }
+
+    @Test
     fun logObserver_recordsFatalErrorAndWarn_withRealMpvLevels() {
         DiagnosticLog.clear()
         val bridge = FakeMpvBridge()

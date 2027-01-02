@@ -67,6 +67,8 @@ data class PlayerProgressState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
+    val seekPreviewImageUrl: String? = null,
+    val seekPreviewImageAspectRatio: Float = 16f / 9f,
 ) {
     val displayPositionMs: Long get() = seekPreviewMs ?: positionMs
 }
@@ -85,6 +87,8 @@ data class PlayerUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
+    val seekPreviewImageUrl: String? = null,
+    val seekPreviewImageAspectRatio: Float = 16f / 9f,
     val isSwitchingEngine: Boolean = false,
     val error: PlayerErrorKind? = null,
     val audioTracks: List<PlayerTrack> = emptyList(),
@@ -146,6 +150,11 @@ data class PlayerUiState(
     // Real dynamic range / channels reported by the engine plus source metadata from the plan.
     val videoDynamicRange: String? = null,
     val audioChannels: Int = 0,
+    val videoDecoderName: String? = null,
+    val audioDecoderName: String? = null,
+    val videoBitrateBps: Long = 0L,
+    val audioBitrateBps: Long = 0L,
+    val droppedVideoFrames: Int = 0,
     val sourceVideoRangeType: String? = null,
     val sourceVideoRange: String? = null,
     val sourceColorTransfer: String? = null,
@@ -173,6 +182,8 @@ fun PlayerUiState.toProgressState(): PlayerProgressState = PlayerProgressState(
     positionMs = positionMs,
     durationMs = durationMs,
     seekPreviewMs = seekPreviewMs,
+    seekPreviewImageUrl = seekPreviewImageUrl,
+    seekPreviewImageAspectRatio = seekPreviewImageAspectRatio,
 )
 
 /** Copy with only the high-frequency progress fields reset, used for chrome-change detection. */
@@ -180,6 +191,8 @@ fun PlayerUiState.withoutProgress(): PlayerUiState = copy(
     positionMs = 0L,
     durationMs = 0L,
     seekPreviewMs = null,
+    seekPreviewImageUrl = null,
+    seekPreviewImageAspectRatio = 16f / 9f,
 )
 
 fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previous.copy(
@@ -195,6 +208,8 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     positionMs = positionMs,
     durationMs = durationMs,
     seekPreviewMs = seekPreviewMs,
+    seekPreviewImageUrl = seekPreviewImageUrl,
+    seekPreviewImageAspectRatio = seekPreviewImageAspectRatio,
     isSwitchingEngine = isSwitchingEngine,
     error = error,
     audioTracks = audioTracks,
@@ -251,6 +266,11 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     audioCodec = audioCodec,
     videoDynamicRange = videoDynamicRange,
     audioChannels = audioChannels,
+    videoDecoderName = videoDecoderName,
+    audioDecoderName = audioDecoderName,
+    videoBitrateBps = videoBitrateBps,
+    audioBitrateBps = audioBitrateBps,
+    droppedVideoFrames = droppedVideoFrames,
     sourceVideoRangeType = plan?.videoRangeType,
     sourceVideoRange = plan?.videoRange,
     sourceColorTransfer = plan?.colorTransfer,

@@ -382,6 +382,11 @@ class MpvPlayerEngine(
                 audioCodec = null,
                 videoDynamicRange = null,
                 audioChannels = 0,
+                videoDecoderName = null,
+                audioDecoderName = null,
+                videoBitrateBps = 0L,
+                audioBitrateBps = 0L,
+                droppedVideoFrames = 0,
             )
         }
         if (b == null) {
@@ -484,6 +489,8 @@ class MpvPlayerEngine(
         observeChecked(b, "paused-for-cache", MPV_FORMAT_FLAG)
         observeChecked(b, "vo-configured", MPV_FORMAT_FLAG)
         observeChecked(b, "current-vo", MPV_FORMAT_STRING)
+        observeChecked(b, "frame-drop-count", MPV_FORMAT_INT64)
+        observeChecked(b, "decoder-frame-drop-count", MPV_FORMAT_INT64)
 
         val version = runCatching { b.getPropertyString("mpv-version") }.getOrNull()?.take(48)
         DiagnosticLog.i(
@@ -744,6 +751,10 @@ class MpvPlayerEngine(
         if (released.get()) return
         if (name == "track-list/count" && isCurrentFileLoaded()) {
             bridge?.let { readTrackList(it, loadGeneration) }
+        } else if ((name == "frame-drop-count" || name == "decoder-frame-drop-count") &&
+            isCurrentFileLoaded()
+        ) {
+            bridge?.let { refreshMpvStats(it) }
         }
     }
 
@@ -976,10 +987,21 @@ class MpvPlayerEngine(
             else -> null
         }
         val audioChannels = safeGetInt(b, "audio-params/channel-count")?.takeIf { it > 0 } ?: 0
+        val hwdecCurrent = safeGetString(b, "hwdec-current")
+            ?.takeIf { it.isNotBlank() && !it.equals("no", ignoreCase = true) }
+            ?.take(MAX_DECODER_NAME_LENGTH)
+        val videoBitrate = safeGetDouble(b, "video-bitrate")
+            ?.takeIf { it > 0.0 }?.toLong() ?: 0L
+        val audioBitrate = safeGetDouble(b, "audio-bitrate")
+            ?.takeIf { it > 0.0 }?.toLong() ?: 0L
+        val dropCount = (safeGetInt(b, "frame-drop-count") ?: 0).coerceAtLeast(0) +
+            (safeGetInt(b, "decoder-frame-drop-count") ?: 0).coerceAtLeast(0)
         val current = _state.value
         if (current.videoWidth != width || current.videoHeight != height ||
             current.videoCodec != videoCodec || current.audioCodec != audioCodec ||
-            current.videoDynamicRange != videoDynamicRange || current.audioChannels != audioChannels
+            current.videoDynamicRange != videoDynamicRange || current.audioChannels != audioChannels ||
+            current.videoDecoderName != hwdecCurrent || current.videoBitrateBps != videoBitrate ||
+            current.audioBitrateBps != audioBitrate || current.droppedVideoFrames != dropCount
         ) {
             _state.update {
                 it.copy(
@@ -989,6 +1011,10 @@ class MpvPlayerEngine(
                     audioCodec = audioCodec,
                     videoDynamicRange = videoDynamicRange,
                     audioChannels = audioChannels,
+                    videoDecoderName = hwdecCurrent,
+                    videoBitrateBps = videoBitrate,
+                    audioBitrateBps = audioBitrate,
+                    droppedVideoFrames = dropCount,
                 )
             }
         }
@@ -1109,6 +1135,9 @@ class MpvPlayerEngine(
 
     private fun safeGetString(b: MpvBridge, name: String): String? =
         runCatching { b.getPropertyString(name) }.getOrNull()
+
+    private fun safeGetDouble(b: MpvBridge, name: String): Double? =
+        runCatching { b.getPropertyDouble(name) }.getOrNull()
 
     private fun safeGetBoolean(b: MpvBridge, name: String): Boolean? =
         runCatching { b.getPropertyBoolean(name) }.getOrNull()
@@ -1266,6 +1295,7 @@ class MpvPlayerEngine(
         private const val MPV_LOG_LEVEL_NONE = 0
         private const val MPV_LOG_LEVEL_ERROR = 20
         private const val MPV_LOG_LEVEL_WARN = 30
+        private const val MAX_DECODER_NAME_LENGTH = 120
         const val LOAD_TIMEOUT_MS: Long = 15_000L
         const val VO_CONFIRM_TIMEOUT_MS: Long = 10_000L
     }

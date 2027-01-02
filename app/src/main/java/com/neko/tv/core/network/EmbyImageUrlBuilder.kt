@@ -95,6 +95,44 @@ object EmbyImageUrlBuilder {
         maxWidth = maxWidth,
     )
 
+    const val DEFAULT_SEEK_PREVIEW_MAX_WIDTH: Int = 320
+
+    /**
+     * Seek-preview frame URL for Emby 4.9 generated video preview thumbnails:
+     * `/Items/{id}/Images/Thumbnail?maxWidth=320&tag={tag}&PositionTicks={ticks}[&MediaSourceId=...]&quality=90`.
+     *
+     * Credentials are injected by OkHttp interceptors; this URL never carries an API key.
+     */
+    fun seekPreview(
+        serverUrl: String,
+        itemId: String,
+        imageTag: String,
+        positionTicks: Long,
+        maxWidth: Int = DEFAULT_SEEK_PREVIEW_MAX_WIDTH,
+        mediaSourceId: String? = null,
+        quality: Int = 90,
+    ): String {
+        require(maxWidth > 0) { "maxWidth must be > 0; original-size artwork is forbidden" }
+        require(itemId.isNotBlank()) { "itemId must not be blank" }
+        require(imageTag.isNotBlank()) { "imageTag must not be blank" }
+        require(positionTicks >= 0L) { "positionTicks must be >= 0" }
+        val normalizedServerUrl = serverUrl.trim().trimEnd('/')
+        val builder = normalizedServerUrl.toHttpUrlOrNull()?.newBuilder()
+            ?: throw IllegalArgumentException("Invalid Emby server URL: $serverUrl")
+        builder.addPathSegment("Items")
+        builder.addPathSegment(itemId)
+        builder.addPathSegment("Images")
+        builder.addPathSegment("Thumbnail")
+        builder.addQueryParameter("maxWidth", maxWidth.toString())
+        builder.addQueryParameter("tag", imageTag)
+        builder.addQueryParameter("PositionTicks", positionTicks.toString())
+        mediaSourceId?.takeIf { it.isNotBlank() }?.let { sourceId ->
+            builder.addQueryParameter("MediaSourceId", sourceId)
+        }
+        builder.addQueryParameter("quality", quality.coerceIn(1, 100).toString())
+        return builder.build().toString()
+    }
+
     const val DEFAULT_AVATAR_MAX_WIDTH: Int = 300
 
     /**

@@ -46,7 +46,9 @@
 | 更多 | `PlayerMenu.MORE`：播放信息（已显示/已隐藏开关浮层）、播放内核（`switchEngine()` + Toast“已切换到 {内核}，正在重新加载”）、播放版本（`availableVersions.size > 1`，当前版本名，进入 `PlayerMenu.VERSIONS`）、画质与解码（进入 `PlayerMenu.QUALITY`）、选集（仅 `isEpisode`，当前集右侧值，进入 `PlayerMenu.EPISODES`）、章节（`chapters` 非空，章节数，进入 `PlayerMenu.CHAPTERS`）、退出播放（danger → `onBack`）；不实现睡眠定时 |
 | 播放版本 | `PlayerMenu.VERSIONS`：仅列出同一次 `PlaybackInfo` 响应中可本地直放的 `availableSources`（排除纯转码源），选中调用 `selectMediaSource`，当前引擎本地 prepare 新版本（保留位置/播放暂停/音轨字幕选择），0 新增 `PlaybackInfo`/`Playing`/`Stopped`，Toast“已切换到：{name}”或当前版本提示 |
 | 画质与解码 | `PlayerMenu.QUALITY`：硬解/自动/软解、Media3 分辨率上限、缓冲策略、mpv tone mapping/缩放算法、音频声道、直通、夜间压缩；实时属性走 `applyPlaybackConfig`，构造期参数（硬解/缓冲）走同内核本地重建，右侧显示当前值，0 新增 `PlaybackInfo`/`Playing`/`Stopped`，不改写持久化设置 |
-| 播放信息浮层 | 内核、解码方式（`isDirectPlay` true=DirectPlay/false=转码，null 隐藏）、倍速、画面比例（FIT/ZOOM）、音轨（无选中隐藏）、字幕（关闭/名称）、帧率（`videoFrameRate > 0`）、真实分辨率（`videoWidth > 0 && videoHeight > 0`）、视频编码（`videoCodec`）、音频编码（`audioCodec`）、进度/时长（`durationMs > 0`）、渲染表面（surface_view/texture_view）、刷新率模式；解码器名/HDR/码率/丢帧无真实来源直接省略 |
+| 播放信息浮层 | 内核、解码方式（`isDirectPlay` true=DirectPlay/false=转码，null 隐藏）、倍速、画面比例（FIT/ZOOM）、音轨（无选中隐藏）、字幕（关闭/名称）、帧率（`videoFrameRate > 0`）、真实分辨率（`videoWidth > 0 && videoHeight > 0`）、视频编码（`videoCodec`）、音频编码（`audioCodec`）、进度/时长（`durationMs > 0`）、渲染表面（surface_view/texture_view）、刷新率模式；真实引擎统计追加视频/音频解码器名（Media3 `AnalyticsListener` / mpv `hwdec-current`）、视频/音频码率（Media3 `Format` / mpv `video-bitrate`、`audio-bitrate`）、丢帧数（Media3 `onDroppedVideoFrames` / mpv 丢帧属性），无真实值继续省略 |
+| 进度条预览 | 首次拖动/方向键 seek 时懒加载一次 Emby 4.9 `Items/{itemId}/ThumbnailSet` 并在进度条上方显示当前时间点最近的预览帧（`EmbyImageUrlBuilder.seekPreview`，Coil 加载）；无预览数据静默隐藏，0 新增 `PlaybackInfo`/`Playing`/`Progress`/`Stopped` |
+| 快进与播放保护 | 方向键连续同向快进按 750ms 窗口 1×/3×/6×/10× 步长加速并保持 500ms debounce；暂停恢复可选 `resumeRewindSeconds` 本地回退；`passoutProtectionMinutes` 无交互时抑制下一集提示与自动连播；下一集倒计时秒数读设置 `nextEpisodeCountdownSeconds`（默认 10） |
 
 ## 5. 数据与资源
 
@@ -57,7 +59,7 @@
 
 ## 6. 与原型/旧实现的差异说明
 
-- 原型中的占位数据（4K HDR、Dolby Atmos、码率、解码器名、丢帧、睡眠定时、画质转码档位）不实现，按上表替换为真实能力；顶部只显示真实音轨徽章。
+- 原型中的占位数据（4K HDR、Dolby Atmos、码率、解码器名、丢帧、睡眠定时、画质转码档位）不伪造；码率/解码器/丢帧仅在引擎上报真实值时展示，其余按上表替换为真实能力；顶部只显示真实音轨徽章。
 - 进度气泡按 `emby-player.html` 的 `.bubble { top: 76px }` 放在进度条与按钮行之间（空隙 100px 内），不遮挡元信息行。
 - 原型 4s 自动隐藏不采用，继续使用既有 5s 契约以通过既有测试。
 - 跳过片头玻璃胶囊与 `MediaSegments`/Intro 逻辑已彻底移除；下一集提示卡沿用既有布局与逻辑，错误页继续使用全局 `TvScreen`/`TvButton`（非原型覆盖范围）。

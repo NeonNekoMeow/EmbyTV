@@ -46,7 +46,7 @@
 
 | 原型项 | 实现 |
 |---|---|
-| 继续观看 / 接下来看 / 最新添加 | `HomeViewModel` 原有三行（`resume` / `nextup` / `latest:{libId}`），展示顺序仍受 `HomeDisplayPreferences`（LIBRARY_FIRST / hideWatched）控制 |
+| 继续观看 / 接下来看 / 最新添加 | `HomeViewModel` 原有三行（`resume` / `nextup` / `latest:{libId}`），展示顺序仍受 `HomeDisplayPreferences`（LIBRARY_FIRST / hideWatched / mergeContinueWatching）控制；`mergeContinueWatching=true` 时继续观看按 `seriesId` 合并同一剧集，保留最近一条（本地 0 网络） |
 | 卡片画面 | `ImageTags.Thumb` → `Backdrop` → 无 tag Thumb，`EmbyImageUrlBuilder.thumb/backdrop(maxWidth=720)` |
 | 背景剧照 | `BackdropImageTags[0]` → `EmbyImageUrlBuilder.backdrop(maxWidth=1920)` |
 | Hero Logo | `ImageTags.Logo` → `EmbyImageUrlBuilder.logo(maxWidth=800)`；无则用标题文字（`HomePrototypeIcons`/文本按 860 自适应） |

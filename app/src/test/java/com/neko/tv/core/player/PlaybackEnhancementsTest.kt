@@ -54,6 +54,20 @@ class FakePlayerExtrasSource(
     }
 }
 
+class FakeSeekPreviewSource(
+    private val result: SeekPreviewThumbnailSet?,
+) : SeekPreviewSource {
+    val calls = mutableListOf<Pair<String, String?>>()
+
+    override suspend fun loadThumbnailSet(
+        itemId: String,
+        mediaSourceId: String?,
+    ): SeekPreviewThumbnailSet? {
+        calls += itemId to mediaSourceId
+        return result
+    }
+}
+
 /**
  * Stage 5 enhancement tests: local/transcode track switching, episode switching and auto next,
  * chapters/intro skipping, and progress-suppression during stream reloads.
@@ -78,6 +92,7 @@ class PlaybackEnhancementsTest {
         autoReady: Boolean = true,
         durationMs: Long = 600_000L,
         preferenceStore: PlaybackPreferenceStore = InMemoryPlaybackPreferenceStore(),
+        seekPreviewSource: SeekPreviewSource = NoOpSeekPreviewSource,
     ): PlaybackController {
         extras = extrasSource
         repository = RecordingPlaybackRepository(directPlay = directPlayRepository)
@@ -95,6 +110,7 @@ class PlaybackEnhancementsTest {
             extrasSource = extrasSource,
             settingsSnapshot = { settings },
             playbackPreferences = preferenceStore,
+            seekPreviewSource = seekPreviewSource,
         ).also {
             it.setEngineType(defaultEngine)
             it.seekDebounceEnabled = false
@@ -1048,6 +1064,212 @@ class PlaybackEnhancementsTest {
             DownloadedSubtitle(file = assFile, fileName = "movie.ass", format = "ass", language = "ja"),
         )
         assertEquals(AddExternalSubtitleResult.UNSUPPORTED_ASS, rejected)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun seekPreview_loadsOnceOnFirstScrub_andResolvesClosestFrameUrl_zeroPlaybackInfo() = runTest {
+        val source = FakeSeekPreviewSource(
+            SeekPreviewThumbnailSet(
+                aspectRatio = 16f / 9f,
+                thumbnails = listOf(
+                    SeekPreviewThumbnail(0L, "zero"),
+                    SeekPreviewThumbnail(100_000_000L, "ten"),
+                    SeekPreviewThumbnail(200_000_000L, "twenty"),
+                ),
+            ),
+        )
+        controller = createController(scope = this, seekPreviewSource = source)
+        controller.seekDebounceEnabled = true
+        controller.start("movie-1", null, "电影", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        runCurrent()
+
+        controller.previewSeekBy(12_000L)
+        runCurrent()
+        assertEquals(1, source.calls.size)
+        assertEquals("movie-1" to "source-1", source.calls.single())
+        val firstUrl = controller.state.value.seekPreviewImageUrl
+        assertNotNull(firstUrl)
+        assertTrue(firstUrl!!.contains("PositionTicks=100000000"))
+        assertTrue(firstUrl.contains("MediaSourceId=source-1"))
+
+        // Moving within the same frame range must not re-request the thumbnail set.
+        controller.previewSeekBy(10_000L)
+        runCurrent()
+        assertEquals(1, source.calls.size)
+        val secondUrl = controller.state.value.seekPreviewImageUrl
+        assertNotNull(secondUrl)
+        assertTrue(secondUrl!!.contains("PositionTicks=200000000"))
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun pauseResumeRewind_seeksBackConfiguredSeconds_locally() = runTest {
+        controller = createController(
+            scope = this,
+            settings = AppSettings(
+                kernel = com.neko.tv.core.settings.KernelPreference.MEDIA3,
+                resumeRewindSeconds = 10,
+            ),
+        )
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        runCurrent()
+        val engine = factory.latest()
+        engine.setPosition(60_000L)
+        runCurrent()
+
+        controller.togglePlayPause()
+        runCurrent()
+        controller.togglePlayPause()
+        runCurrent()
+
+        assertEquals(50_000L, engine.seekCalls.last())
+        assertEquals(50_000L, controller.state.value.positionMs)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        assertEquals(1, repository.playingRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun nextEpisodePrompt_usesConfiguredCountdownSeconds() = runTest {
+        val episodes = listOf(
+            PlayerEpisode("ep-1", "第 1 集", seasonNumber = 1, episodeNumber = 1),
+            PlayerEpisode("ep-2", "第 2 集", seasonNumber = 1, episodeNumber = 2),
+        )
+        val extras = FakePlayerExtrasSource(
+            episodesBySeries = mapOf("series-1" to episodes),
+            episodeItems = episodes.map { it.id }.toSet(),
+        )
+        controller = createController(
+            scope = this,
+            extrasSource = extras,
+            settings = AppSettings(
+                kernel = com.neko.tv.core.settings.KernelPreference.MEDIA3,
+                autoPlayNext = true,
+                nextEpisodeCountdownSeconds = 15,
+            ),
+            durationMs = 600_000L,
+        )
+        controller.start("ep-1", null, "第 1 集", "user-1")
+        waitFor("next episode resolved") { controller.state.value.nextEpisode?.id == "ep-2" }
+        val engine = factory.latest()
+        engine.setPosition(580_000L)
+        runCurrent()
+        waitFor("next episode prompt") { controller.state.value.nextEpisodePrompt != null }
+        assertEquals(15, controller.state.value.nextEpisodePrompt?.secondsRemaining)
+        controller.cancelNextEpisodePrompt()
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun passoutProtection_suppressesNextPrompt_untilUserInteraction() = runTest {
+        clockMillis = 0L
+        val episodes = listOf(
+            PlayerEpisode("ep-1", "第 1 集", seasonNumber = 1, episodeNumber = 1),
+            PlayerEpisode("ep-2", "第 2 集", seasonNumber = 1, episodeNumber = 2),
+        )
+        val extras = FakePlayerExtrasSource(
+            episodesBySeries = mapOf("series-1" to episodes),
+            episodeItems = episodes.map { it.id }.toSet(),
+        )
+        controller = createController(
+            scope = this,
+            extrasSource = extras,
+            settings = AppSettings(
+                kernel = com.neko.tv.core.settings.KernelPreference.MEDIA3,
+                autoPlayNext = true,
+                passoutProtectionMinutes = 60,
+            ),
+            durationMs = 600_000L,
+        )
+        controller.start("ep-1", null, "第 1 集", "user-1")
+        waitFor("next episode resolved") { controller.state.value.nextEpisode?.id == "ep-2" }
+        val engine = factory.latest()
+        clockMillis = 60 * 60_000L
+        engine.setPosition(580_000L)
+        runCurrent()
+        delay(50L)
+        runCurrent()
+        assertNull(controller.state.value.nextEpisodePrompt)
+
+        // A fresh user interaction resets the idle window so the prompt can appear.
+        controller.noteUserInteraction()
+        engine.setPosition(579_000L)
+        runCurrent()
+        waitFor("prompt after interaction") { controller.state.value.nextEpisodePrompt != null }
+        controller.cancelNextEpisodePrompt()
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun passoutProtection_suppressesAutoNextAtEnd_withoutPlaybackInfoForNextEpisode() = runTest {
+        clockMillis = 0L
+        val episodes = listOf(
+            PlayerEpisode("ep-1", "第 1 集", seasonNumber = 1, episodeNumber = 1),
+            PlayerEpisode("ep-2", "第 2 集", seasonNumber = 1, episodeNumber = 2),
+        )
+        val extras = FakePlayerExtrasSource(
+            episodesBySeries = mapOf("series-1" to episodes),
+            episodeItems = episodes.map { it.id }.toSet(),
+        )
+        controller = createController(
+            scope = this,
+            extrasSource = extras,
+            settings = AppSettings(
+                kernel = com.neko.tv.core.settings.KernelPreference.MEDIA3,
+                autoPlayNext = true,
+                passoutProtectionMinutes = 60,
+            ),
+            durationMs = 600_000L,
+        )
+        controller.start("ep-1", null, "第 1 集", "user-1")
+        waitFor("next episode resolved") { controller.state.value.nextEpisode?.id == "ep-2" }
+        val engine = factory.latest()
+        clockMillis = 60 * 60_000L
+        engine.setEnded()
+        runCurrent()
+        delay(50L)
+        runCurrent()
+        assertTrue(repository.fetchAttempts.none { it == "ep-2" })
+        assertEquals("ep-1", controller.state.value.itemId)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size == 1 }
+    }
+
+    @Test
+    fun previewSeekByDirection_acceleratesRapidPresses_andResetsOnGapOrDirection() = runTest {
+        clockMillis = 0L
+        controller = createController(
+            scope = this,
+            settings = AppSettings(
+                kernel = com.neko.tv.core.settings.KernelPreference.MEDIA3,
+                seekStepSeconds = 10,
+            ),
+        )
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        runCurrent()
+
+        assertEquals(10_000L, controller.previewSeekByDirection(1))
+        clockMillis = 100L
+        assertEquals(30_000L, controller.previewSeekByDirection(1))
+        clockMillis = 200L
+        assertEquals(60_000L, controller.previewSeekByDirection(1))
+        clockMillis = 1_000L
+        assertEquals(10_000L, controller.previewSeekByDirection(1))
+        clockMillis = 1_100L
+        assertEquals(-10_000L, controller.previewSeekByDirection(-1))
+        assertEquals(1, repository.playbackInfoRequests.size)
         controller.stopAndRelease()
         waitFor("Stopped") { repository.stoppedRequests.size == 1 }
     }

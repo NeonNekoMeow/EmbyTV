@@ -53,6 +53,21 @@ private fun rememberPlaybackGroups(
         if (settings.autoPlayNext) R.string.settings_on else R.string.settings_off,
     )
     val seekStepDisplay = stringResource(R.string.settings_value_seconds_int, settings.seekStepSeconds)
+    val resumeRewindDisplay = if (settings.resumeRewindSeconds <= 0) {
+        stringResource(R.string.settings_off)
+    } else {
+        stringResource(R.string.settings_value_seconds_int, settings.resumeRewindSeconds)
+    }
+    val passoutDisplay = when (settings.passoutProtectionMinutes) {
+        60 -> stringResource(R.string.settings_value_minutes_60)
+        120 -> stringResource(R.string.settings_value_minutes_120)
+        180 -> stringResource(R.string.settings_value_minutes_180)
+        else -> stringResource(R.string.settings_off)
+    }
+    val nextCountdownDisplay = stringResource(
+        R.string.settings_value_seconds_int,
+        settings.nextEpisodeCountdownSeconds,
+    )
     val skipModeDisplay = stringResource(
         when (settings.skipMode) {
             com.neko.tv.core.settings.SkipModeSetting.OFF -> R.string.settings_skip_mode_off
@@ -79,8 +94,11 @@ private fun rememberPlaybackGroups(
     val danmakuFontDisplay = stringResource(R.string.settings_value_percent, danmaku.fontSizePercent)
     val danmakuSpeedDisplay = stringResource(R.string.settings_value_percent, danmaku.speedPercent)
     return remember(settings.kernel, settings.autoPlayNext, settings.seekStepSeconds,
+        settings.resumeRewindSeconds, settings.passoutProtectionMinutes,
+        settings.nextEpisodeCountdownSeconds,
         settings.skipMode, settings.skipIntro, settings.skipOutro, settings.skipCountdownSeconds,
-        kernelDisplay, autoNextDisplay, seekStepDisplay, skipModeDisplay, skipCountdownDisplay,
+        kernelDisplay, autoNextDisplay, seekStepDisplay, resumeRewindDisplay, passoutDisplay,
+        nextCountdownDisplay, skipModeDisplay, skipCountdownDisplay,
         danmaku.enabled, danmaku.configured, danmaku.displayArea, danmaku.opacityPercent,
         danmaku.fontSizePercent, danmaku.speedPercent,
         danmakuServerDisplay, danmakuAreaDisplay, danmakuOpacityDisplay, danmakuFontDisplay,
@@ -122,6 +140,45 @@ private fun rememberPlaybackGroups(
                         ),
                         selectedValue = settings.seekStepSeconds.toString(),
                         displayValue = seekStepDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "playback/resume_rewind",
+                        titleRes = R.string.settings_resume_rewind_title,
+                        options = listOf(
+                            SettingsOption("0", R.string.settings_off),
+                            SettingsOption("3", R.string.settings_value_seconds_3),
+                            SettingsOption("5", R.string.settings_value_seconds_5),
+                            SettingsOption("10", R.string.settings_value_seconds_10),
+                            SettingsOption("15", R.string.settings_value_seconds_15),
+                            SettingsOption("30", R.string.settings_value_seconds_30),
+                        ),
+                        selectedValue = settings.resumeRewindSeconds.toString(),
+                        displayValue = resumeRewindDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "playback/passout",
+                        titleRes = R.string.settings_passout_title,
+                        options = listOf(
+                            SettingsOption("0", R.string.settings_off),
+                            SettingsOption("60", R.string.settings_value_minutes_60),
+                            SettingsOption("120", R.string.settings_value_minutes_120),
+                            SettingsOption("180", R.string.settings_value_minutes_180),
+                        ),
+                        selectedValue = settings.passoutProtectionMinutes.toString(),
+                        displayValue = passoutDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "playback/next_countdown",
+                        titleRes = R.string.settings_next_episode_countdown_title,
+                        options = listOf(
+                            SettingsOption("5", R.string.settings_value_seconds_5),
+                            SettingsOption("10", R.string.settings_value_seconds_10),
+                            SettingsOption("15", R.string.settings_value_seconds_15),
+                            SettingsOption("30", R.string.settings_value_seconds_30),
+                            SettingsOption("60", R.string.settings_value_seconds_60),
+                        ),
+                        selectedValue = settings.nextEpisodeCountdownSeconds.toString(),
+                        displayValue = nextCountdownDisplay,
                     ),
                 ),
             ),
@@ -638,6 +695,7 @@ private fun rememberInterfaceGroups(settings: AppSettings): List<SettingsGroup> 
     )
     return remember(settings.theme, settings.motionEnabled,
         settings.showItemTitles, settings.homeLayout, settings.hideWatched,
+        settings.mergeContinueWatching, settings.rememberLibraryTab,
         settings.screenSaverMinutes,
         themeDisplay, layoutDisplay, saverDisplay,
     ) {
@@ -686,6 +744,16 @@ private fun rememberInterfaceGroups(settings: AppSettings): List<SettingsGroup> 
                         key = "interface/hide_watched",
                         titleRes = R.string.settings_hide_watched_title,
                         checked = settings.hideWatched,
+                    ),
+                    SettingsRow.Toggle(
+                        key = "interface/merge_resume",
+                        titleRes = R.string.settings_merge_resume_title,
+                        checked = settings.mergeContinueWatching,
+                    ),
+                    SettingsRow.Toggle(
+                        key = "interface/remember_library_tab",
+                        titleRes = R.string.settings_remember_library_tab_title,
+                        checked = settings.rememberLibraryTab,
                     ),
                     SettingsRow.Select(
                         key = "interface/saver",

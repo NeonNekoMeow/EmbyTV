@@ -13,6 +13,7 @@ import com.neko.tv.core.network.PublicSystemInfoDto
 import com.neko.tv.core.network.PublicUserDto
 import com.neko.tv.core.network.QueryFiltersDto
 import com.neko.tv.core.network.SystemInfoDto
+import com.neko.tv.core.network.ThumbnailSetDto
 import com.neko.tv.core.network.UserDto
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody
@@ -86,6 +87,7 @@ class FakeEmbyApi : EmbyApi {
     var onItemDetail: suspend (String, String) -> MediaItemDto = { _, _ ->
         error("itemDetail not configured")
     }
+    var onThumbnailSet: suspend (String, String?) -> ThumbnailSetDto = { _, _ -> ThumbnailSetDto() }
     var onSeasons: suspend (String, String) -> ItemsResultDto = { _, _ ->
         error("seasons not configured")
     }
@@ -189,6 +191,12 @@ class FakeEmbyApi : EmbyApi {
         itemId: String,
         fields: String,
     ): MediaItemDto = onItemDetail(userId, itemId)
+
+    override suspend fun getThumbnailSet(
+        itemId: String,
+        width: Int,
+        mediaSourceId: String?,
+    ): ThumbnailSetDto = onThumbnailSet(itemId, mediaSourceId)
 
     override suspend fun getSeasons(seriesId: String, userId: String): ItemsResultDto =
         onSeasons(seriesId, userId)

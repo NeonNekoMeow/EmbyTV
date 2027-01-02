@@ -668,6 +668,7 @@ class HomeViewModel @Inject constructor(
             rows = state.rows,
             layout = settings.homeLayout,
             hideWatched = settings.hideWatched,
+            mergeContinueWatching = settings.mergeContinueWatching,
         )
     }.distinctUntilChanged()
 

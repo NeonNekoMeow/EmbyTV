@@ -231,6 +231,39 @@ class EmbyImageUrlBuilderTest {
     }
 
     @Test
+    fun seekPreview_buildsPositionedThumbnailUrl_andRejectsInvalidInputs() {
+        val url = EmbyImageUrlBuilder.seekPreview(
+            serverUrl = "https://emby.example.com/emby",
+            itemId = "item-1",
+            imageTag = "bif-tag",
+            positionTicks = 200_000_000L,
+            mediaSourceId = "source-1",
+        )
+        assertEquals(
+            "https://emby.example.com/emby/Items/item-1/Images/Thumbnail" +
+                "?maxWidth=320&tag=bif-tag&PositionTicks=200000000&MediaSourceId=source-1&quality=90",
+            url,
+        )
+        val noSource = EmbyImageUrlBuilder.seekPreview(
+            serverUrl = "https://emby.example.com",
+            itemId = "item-1",
+            imageTag = "tag",
+            positionTicks = 0L,
+        )
+        assertEquals(
+            "https://emby.example.com/Items/item-1/Images/Thumbnail" +
+                "?maxWidth=320&tag=tag&PositionTicks=0&quality=90",
+            noSource,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.seekPreview("https://emby.example.com", "item", "tag", 0L, maxWidth = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            EmbyImageUrlBuilder.seekPreview("https://emby.example.com", "item", " ", 0L)
+        }
+    }
+
+    @Test
     fun logo_usesDefaultWidth800_andLogoPath() {
         val url = EmbyImageUrlBuilder.logo(
             serverUrl = "https://emby.example.com/emby",

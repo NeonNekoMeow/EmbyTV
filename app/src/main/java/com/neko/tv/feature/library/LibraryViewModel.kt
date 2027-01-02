@@ -5,14 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.common.FocusMemoryStore
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.home.HomeResult
+import com.neko.tv.core.library.InMemoryLibraryViewPreferenceStore
 import com.neko.tv.core.library.LibraryKind
+import com.neko.tv.core.library.LibraryQuery
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.LibrarySort
+import com.neko.tv.core.library.LibraryViewPreferenceStore
+import com.neko.tv.core.settings.InMemorySettingsStore
+import com.neko.tv.core.settings.SettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -46,6 +52,9 @@ class LibraryViewModel @Inject constructor(
     private val focusMemoryStore: FocusMemoryStore,
     private val clock: MonotonicClock,
     private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
+    private val settingsStore: SettingsStore = InMemorySettingsStore(),
+    private val libraryViewPreferenceStore: LibraryViewPreferenceStore =
+        InMemoryLibraryViewPreferenceStore(),
 ) : ViewModel() {
 
     private val artworkLoader by lazy {
@@ -89,17 +98,36 @@ class LibraryViewModel @Inject constructor(
         val userId = session.userId
         val state = _uiState.value
         if (state.items.isNotEmpty() && state.userId == userId) return
+        val restored = if (settingsStore.current().rememberLibraryTab) {
+            libraryViewPreferenceStore.cachedQuery(userId, session.serverUrl, libraryId)?.toQuery()
+        } else {
+            null
+        }
+        val effectiveState = if (restored != null) {
+            state.copy(
+                kind = restored.kind,
+                kindGenre = restored.kindGenre,
+                genre = restored.genre,
+                sort = restored.sort,
+            )
+        } else {
+            state
+        }
         val hasCache = libraryRepository.hasCachedPage(
             userId = userId,
             libraryId = libraryId,
             startIndex = 0,
-            scope = state.query.scopeKey(),
+            scope = effectiveState.query.scopeKey(),
         )
         _uiState.update {
             it.copy(
                 userId = userId,
                 serverUrl = session.serverUrl,
                 serverName = session.serverName,
+                kind = effectiveState.kind,
+                kindGenre = effectiveState.kindGenre,
+                genre = effectiveState.genre,
+                sort = effectiveState.sort,
                 isLoading = !hasCache,
                 error = null,
                 loadMoreError = null,
@@ -210,7 +238,22 @@ class LibraryViewModel @Inject constructor(
                 queryVersion = it.queryVersion + 1,
             )
         }
+        persistLibraryQuery(session, updated.query)
         requestPage(session.userId, startIndex = 0, replaceInFlight = true)
+    }
+
+    private fun persistLibraryQuery(session: AuthSession, query: LibraryQuery) {
+        if (!settingsStore.current().rememberLibraryTab) return
+        viewModelScope.launch {
+            runCatching {
+                libraryViewPreferenceStore.saveQuery(
+                    userId = session.userId,
+                    serverUrl = session.serverUrl,
+                    libraryId = libraryId,
+                    query = query,
+                )
+            }
+        }
     }
 
     private fun resetPaging() {

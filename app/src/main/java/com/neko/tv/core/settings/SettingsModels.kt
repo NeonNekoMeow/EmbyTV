@@ -276,6 +276,22 @@ enum class SkipModeSetting(val preferenceValue: String) {
     }
 }
 
+/** Validation helpers for the playback QoL options; unknown/absent values fall back safely. */
+object PlaybackQoSSettings {
+    private val RESUME_REWIND_SECONDS = setOf(0, 3, 5, 10, 15, 30)
+    private val PASSOUT_MINUTES = setOf(0, 60, 120, 180)
+    private val NEXT_EPISODE_COUNTDOWNS = setOf(5, 10, 15, 30, 60)
+
+    fun validResumeRewindSeconds(value: Int?): Int =
+        value?.takeIf { it in RESUME_REWIND_SECONDS } ?: 0
+
+    fun validPassoutProtectionMinutes(value: Int?): Int =
+        value?.takeIf { it in PASSOUT_MINUTES } ?: 0
+
+    fun validNextEpisodeCountdownSeconds(value: Int?): Int =
+        value?.takeIf { it in NEXT_EPISODE_COUNTDOWNS } ?: 10
+}
+
 /** Home screen row layout. STANDARD keeps the original order and card sizes. */
 enum class HomeLayoutMode(val preferenceValue: String) {
     STANDARD("standard"),
@@ -346,6 +362,12 @@ data class AppSettings(
     val skipIntro: Boolean = true,
     val skipOutro: Boolean = true,
     val skipCountdownSeconds: Int = 5,
+    // Home/library and playback QoL additions (appended with safe defaults).
+    val mergeContinueWatching: Boolean = true,
+    val rememberLibraryTab: Boolean = true,
+    val resumeRewindSeconds: Int = 0,
+    val passoutProtectionMinutes: Int = 0,
+    val nextEpisodeCountdownSeconds: Int = 10,
 ) {
     val maxStreamingBitrate: Long get() = playbackQuality.bitrate
 }

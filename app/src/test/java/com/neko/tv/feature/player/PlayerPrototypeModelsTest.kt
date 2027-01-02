@@ -354,6 +354,11 @@ class PlayerPrototypeModelsTest {
             sourceAudioProfile = "Dolby Digital Plus with Dolby Atmos",
             sourceIsDolbyAtmos = true,
             passthroughEnabled = true,
+            videoDecoderName = "c2.android.avc.decoder",
+            audioDecoderName = "c2.android.eac3.decoder",
+            videoBitrateBps = 12_500_000L,
+            audioBitrateBps = 640_000L,
+            droppedVideoFrames = 3,
         )
         val entries = buildPlayerInfoEntries(full)
         assertEquals(PlayerInfoField.entries, entries.map { it.field })
@@ -376,6 +381,26 @@ class PlayerPrototypeModelsTest {
         assertEquals(PlayerInfoValue.Codec("eac3"), entries.first { it.field == PlayerInfoField.AUDIO_CODEC }.value)
         assertEquals(PlayerInfoValue.Surface("texture_view"), entries.first { it.field == PlayerInfoField.SURFACE }.value)
         assertEquals(PlayerInfoValue.Refresh("force_60"), entries.first { it.field == PlayerInfoField.REFRESH }.value)
+        assertEquals(
+            PlayerInfoValue.Decoder("c2.android.avc.decoder"),
+            entries.first { it.field == PlayerInfoField.VIDEO_DECODER }.value,
+        )
+        assertEquals(
+            PlayerInfoValue.Decoder("c2.android.eac3.decoder"),
+            entries.first { it.field == PlayerInfoField.AUDIO_DECODER }.value,
+        )
+        assertEquals(
+            PlayerInfoValue.Bitrate(12_500_000L),
+            entries.first { it.field == PlayerInfoField.VIDEO_BITRATE }.value,
+        )
+        assertEquals(
+            PlayerInfoValue.Bitrate(640_000L),
+            entries.first { it.field == PlayerInfoField.AUDIO_BITRATE }.value,
+        )
+        assertEquals(
+            PlayerInfoValue.DroppedFrames(3),
+            entries.first { it.field == PlayerInfoField.DROPPED_FRAMES }.value,
+        )
     }
 
     @Test

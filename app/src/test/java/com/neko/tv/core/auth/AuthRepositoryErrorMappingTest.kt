@@ -267,6 +267,12 @@ class AuthRepositoryErrorMappingTest {
         override suspend fun getItemDetail(userId: String, itemId: String, fields: String): MediaItemDto =
             error("getItemDetail not configured")
 
+        override suspend fun getThumbnailSet(
+            itemId: String,
+            width: Int,
+            mediaSourceId: String?,
+        ): com.neko.tv.core.network.ThumbnailSetDto = com.neko.tv.core.network.ThumbnailSetDto()
+
         override suspend fun getSeasons(seriesId: String, userId: String): ItemsResultDto =
             error("getSeasons not configured")
 

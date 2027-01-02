@@ -15,7 +15,12 @@ import com.neko.tv.core.library.LibraryQuery
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.LibrarySort
+import com.neko.tv.core.library.InMemoryLibraryViewPreferenceStore
+import com.neko.tv.core.library.LibraryViewPreferenceStore
 import com.neko.tv.core.network.EmbyApi
+import com.neko.tv.core.settings.AppSettings
+import com.neko.tv.core.settings.InMemorySettingsStore
+import com.neko.tv.core.settings.SettingsStore
 import com.neko.tv.core.network.EmbyAuthInterceptor
 import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyDefaults
@@ -139,13 +144,18 @@ class LibraryViewModelTest {
         }
     }
 
-    private fun newViewModel(): LibraryViewModel = LibraryViewModel(
+    private fun newViewModel(
+        viewPreferenceStore: LibraryViewPreferenceStore = InMemoryLibraryViewPreferenceStore(),
+        settingsStore: SettingsStore = InMemorySettingsStore(),
+    ): LibraryViewModel = LibraryViewModel(
         savedStateHandle = SavedStateHandle(mapOf(LibraryViewModel.ARG_LIBRARY_ID to LIBRARY_ID)),
         sessionManager = manager,
         libraryRepository = libraryRepository,
         homeRepository = homeRepository,
         focusMemoryStore = focusMemoryStore,
         clock = MonotonicClock { mainRule.scheduler.currentTime },
+        settingsStore = settingsStore,
+        libraryViewPreferenceStore = viewPreferenceStore,
     )
 
     private fun startTest(block: suspend TestScope.() -> Unit) = runTest(mainRule.testDispatcher) {
@@ -342,6 +352,37 @@ class LibraryViewModelTest {
         val animationCall = calls().last()
         assertEquals("Movie,Series", animationCall.includeItemTypes)
         assertEquals("动画", animationCall.genres)
+    }
+
+    @Test
+    fun rememberLibraryTab_restoresSavedQuery_andCanBeDisabled() = startTest {
+        pages = mapOf(0 to (1..10).map { "item-$it" }); totalRecordCount = 10
+        val store = InMemoryLibraryViewPreferenceStore()
+        val enabledSettings = InMemorySettingsStore()
+        val first = newViewModel(store, enabledSettings)
+        first.loadInitial()
+        runCurrent()
+        first.selectKind(LibraryKind.MOVIE)
+        first.selectSort(LibrarySort.RATING)
+        runCurrent()
+
+        val callsAfterFirst = calls().size
+        val restored = newViewModel(store, enabledSettings)
+        restored.loadInitial()
+        runCurrent()
+        assertEquals(LibraryKind.MOVIE, restored.uiState.value.kind)
+        assertEquals(LibrarySort.RATING, restored.uiState.value.sort)
+        // The saved query's first page is already cached; no extra request is needed.
+        assertEquals(callsAfterFirst, calls().size)
+
+        val disabled = newViewModel(
+            store,
+            InMemorySettingsStore(AppSettings(rememberLibraryTab = false)),
+        )
+        disabled.loadInitial()
+        runCurrent()
+        assertEquals(LibraryKind.ALL, disabled.uiState.value.kind)
+        assertEquals(LibrarySort.ADDED, disabled.uiState.value.sort)
     }
 
     @Test

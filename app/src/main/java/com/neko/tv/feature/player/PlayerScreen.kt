@@ -359,12 +359,12 @@ fun PlayerScreen(
 
     fun performSeek(direction: Int) {
         if (!uiState.seekEnabled) return
-        val step = uiState.seekStepMs * direction
         val progress = viewModel.currentProgress()
         val base = progress.displayPositionMs
+        val step = viewModel.previewSeekByDirection(direction)
+        if (step == 0L) return
         val target = computeSeekTargetMs(base, step, progress.durationMs)
         val deltaSeconds = computeSeekDeltaSeconds(base, target)
-        viewModel.previewSeekBy(step)
         if (deltaSeconds != null) {
             seekDeltaSeconds = deltaSeconds
             seekDeltaVisible = true
@@ -717,6 +717,7 @@ fun PlayerScreen(
             .onPreviewKeyEvent { event ->
                 val code = event.nativeKeyEvent.keyCode
                 val down = event.type == KeyEventType.KeyDown
+                if (down) viewModel.noteUserInteraction()
                 val confirm = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
                     code == android.view.KeyEvent.KEYCODE_ENTER ||
                     code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||

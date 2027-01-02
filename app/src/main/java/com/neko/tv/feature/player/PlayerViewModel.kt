@@ -29,6 +29,8 @@ import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerPreferencesStore
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.ProgressReporter
+import com.neko.tv.core.player.NoOpSeekPreviewSource
+import com.neko.tv.core.player.SeekPreviewSource
 import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.KernelPreference
@@ -67,6 +69,7 @@ class PlayerViewModel @Inject constructor(
     private val danmakuConfigStore: DanmakuConfigStore = InMemoryDanmakuConfigStore(),
     private val skipSegmentSource: SkipSegmentSource = NoOpSkipSegmentSource,
     private val traktScrobbleSink: TraktScrobbleSink = NoOpTraktScrobbleSink,
+    private val seekPreviewSource: SeekPreviewSource = NoOpSeekPreviewSource,
 ) : ViewModel() {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
@@ -83,6 +86,7 @@ class PlayerViewModel @Inject constructor(
         playbackPreferences = playbackPreferenceStore,
         skipSegmentSource = skipSegmentSource,
         traktScrobbleSink = traktScrobbleSink,
+        seekPreviewSource = seekPreviewSource,
     )
 
     private val danmakuController = DanmakuSessionController(
@@ -414,6 +418,16 @@ class PlayerViewModel @Inject constructor(
         controller.previewSeekBy(deltaMs)
     }
 
+    /** D-pad LEFT/RIGHT seek with progressive multi-press step acceleration. */
+    fun previewSeekByDirection(direction: Int): Long {
+        wakeControls()
+        return controller.previewSeekByDirection(direction)
+    }
+
+    fun noteUserInteraction() {
+        controller.noteUserInteraction()
+    }
+
     fun switchEngine() {
         wakeControls()
         controller.switchEngine()
@@ -522,6 +536,7 @@ class PlayerViewModel @Inject constructor(
 
     fun selectEpisode(episode: PlayerEpisode) {
         controller.closeMenu()
+        controller.noteUserInteraction()
         controller.playEpisode(episode.id, episode.name)
     }
 

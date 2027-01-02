@@ -184,6 +184,8 @@ internal fun toggleRow(settings: AppSettings, key: String): AppSettings = when (
     "interface/motion" -> settings.copy(motionEnabled = !settings.motionEnabled)
     "interface/titles" -> settings.copy(showItemTitles = !settings.showItemTitles)
     "interface/hide_watched" -> settings.copy(hideWatched = !settings.hideWatched)
+    "interface/merge_resume" -> settings.copy(mergeContinueWatching = !settings.mergeContinueWatching)
+    "interface/remember_library_tab" -> settings.copy(rememberLibraryTab = !settings.rememberLibraryTab)
     else -> settings
 }
 
@@ -320,6 +322,20 @@ internal fun applyOption(settings: AppSettings, key: String, optionValue: String
             skipCountdownSeconds = com.neko.tv.core.settings.SkipModeSetting.validCountdownSeconds(
                 optionValue.toIntOrNull(),
             ),
+        )
+        "playback/resume_rewind" -> settings.copy(
+            resumeRewindSeconds = com.neko.tv.core.settings.PlaybackQoSSettings.validResumeRewindSeconds(
+                optionValue.toIntOrNull(),
+            ),
+        )
+        "playback/passout" -> settings.copy(
+            passoutProtectionMinutes = com.neko.tv.core.settings.PlaybackQoSSettings.validPassoutProtectionMinutes(
+                optionValue.toIntOrNull(),
+            ),
+        )
+        "playback/next_countdown" -> settings.copy(
+            nextEpisodeCountdownSeconds = com.neko.tv.core.settings.PlaybackQoSSettings
+                .validNextEpisodeCountdownSeconds(optionValue.toIntOrNull()),
         )
         "video/hwdec" -> settings.copy(hwDec = HwDecEntries.from(optionValue))
         "video/buffer" -> settings.copy(bufferStrategy = BufferEntries.from(optionValue))

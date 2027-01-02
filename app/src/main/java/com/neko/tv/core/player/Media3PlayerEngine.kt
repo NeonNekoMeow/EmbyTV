@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -15,6 +16,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.settings.HwDecMode
@@ -189,9 +191,53 @@ class Media3PlayerEngine(
         }
     }
 
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            if (released.get()) return
+            val safeName = decoderName.takeIf { it.isNotBlank() }?.take(MAX_DECODER_NAME_LENGTH)
+            _state.update {
+                if (it.videoDecoderName == safeName) it else it.copy(videoDecoderName = safeName)
+            }
+        }
+
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            if (released.get()) return
+            val safeName = decoderName.takeIf { it.isNotBlank() }?.take(MAX_DECODER_NAME_LENGTH)
+            _state.update {
+                if (it.audioDecoderName == safeName) it else it.copy(audioDecoderName = safeName)
+            }
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long,
+        ) {
+            if (released.get() || droppedFrames <= 0) return
+            _state.update { it.copy(droppedVideoFrames = it.droppedVideoFrames + droppedFrames) }
+        }
+    }
+
     init {
         player.addListener(listener)
+        player.addAnalyticsListener(analyticsListener)
     }
+
+    private fun Format.bitrateBps(): Long =
+        listOf(bitrate, averageBitrate, peakBitrate)
+            .firstOrNull { it > 0 }
+            ?.toLong()
+            ?: 0L
 
     /** Copies only explicitly set Media3 cue fields into the pure-Kotlin [SubtitleCue]. */
     private fun Cue.toSubtitleCue(): SubtitleCue? {
@@ -242,6 +288,11 @@ class Media3PlayerEngine(
                 audioCodec = null,
                 videoDynamicRange = null,
                 audioChannels = 0,
+                videoDecoderName = null,
+                audioDecoderName = null,
+                videoBitrateBps = 0L,
+                audioBitrateBps = 0L,
+                droppedVideoFrames = 0,
             )
         }
         player.trackSelectionParameters = buildBaseTrackSelectionParameters()
@@ -451,10 +502,13 @@ class Media3PlayerEngine(
             else -> null
         }
         val audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0
+        val videoBitrate = video?.bitrateBps() ?: 0L
+        val audioBitrate = audio?.bitrateBps() ?: 0L
         val current = _state.value
         if (current.videoWidth != width || current.videoHeight != height ||
             current.videoCodec != videoCodec || current.audioCodec != audioCodec ||
-            current.videoDynamicRange != videoDynamicRange || current.audioChannels != audioChannels
+            current.videoDynamicRange != videoDynamicRange || current.audioChannels != audioChannels ||
+            current.videoBitrateBps != videoBitrate || current.audioBitrateBps != audioBitrate
         ) {
             _state.update {
                 it.copy(
@@ -464,6 +518,8 @@ class Media3PlayerEngine(
                     audioCodec = audioCodec,
                     videoDynamicRange = videoDynamicRange,
                     audioChannels = audioChannels,
+                    videoBitrateBps = videoBitrate,
+                    audioBitrateBps = audioBitrate,
                 )
             }
         }
@@ -548,6 +604,7 @@ class Media3PlayerEngine(
             nightCompressor?.release()
             nightCompressor = null
         }
+        player.removeAnalyticsListener(analyticsListener)
         player.removeListener(listener)
         player.release()
     }
@@ -734,5 +791,6 @@ class Media3PlayerEngine(
     private companion object {
         const val TAG = "Media3"
         const val PROGRESS_POLL_INTERVAL_MS = 500L
+        const val MAX_DECODER_NAME_LENGTH = 120
     }
 }

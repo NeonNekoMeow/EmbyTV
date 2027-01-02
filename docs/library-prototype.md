@@ -67,6 +67,7 @@
 - `LibraryUiState` 追加 `kind / kindGenre / genre / sort / genres / queryVersion / serverName` 与派生 `query`。
 - `LibraryViewModel`：新增 `selectKind / selectGenre / selectSort`（服务端重新分页）、`refresh()`（3s 冷却 + in-flight 忽略，仅 `invalidateLibraryCache(userId, libraryId)` 清本库分页前缀与类型聚合，`MonotonicClock` 可测）；`LibraryRepository.invalidateLibraryCache` 用 epoch 阻止刷新前发起的在途请求在失效后回写缓存；分页守卫改为单一 `pageJob` 活跃判断 + `loadedIndices` + `loadSeq`。
 - `LibraryRoute` 追加 `onOpenHome / onOpenRecent / onOpenSettings / onOpenServers`（NavHost 接线：回首页 `popBackStack(HOME, false)`、最近播放页、设置页、服务器切换页）。
+- **记住页签与筛选**：设置 `rememberLibraryTab=true`（默认）时，经独立 `emby_library_view_state` DataStore 按 `userId|serverUrl|libraryId` 保存 `kind/kindGenre/genre/sort`，下次进入媒体库在首个页请求前同步恢复；关闭后不读不写，0 网络。
 
 ## 5. 与原型的有意差异
 

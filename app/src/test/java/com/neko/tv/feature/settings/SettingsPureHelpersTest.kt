@@ -157,4 +157,20 @@ class SettingsPureHelpersTest {
         assertEquals(false, toggleRow(base, "playback/skip_outro").skipOutro)
         assertEquals(R.string.settings_hint_skip_mode, settingsRowHintRes("playback/skip_mode", false))
     }
+
+    @Test
+    fun playbackQoSSettings_validateOptions_andTogglesPersist() {
+        val base = AppSettings()
+        assertEquals(true, base.mergeContinueWatching)
+        assertEquals(true, base.rememberLibraryTab)
+        assertEquals(false, toggleRow(base, "interface/merge_resume").mergeContinueWatching)
+        assertEquals(false, toggleRow(base, "interface/remember_library_tab").rememberLibraryTab)
+
+        assertEquals(10, applyOption(base, "playback/resume_rewind", "10").resumeRewindSeconds)
+        assertEquals(0, applyOption(base, "playback/resume_rewind", "7").resumeRewindSeconds)
+        assertEquals(120, applyOption(base, "playback/passout", "120").passoutProtectionMinutes)
+        assertEquals(0, applyOption(base, "playback/passout", "90").passoutProtectionMinutes)
+        assertEquals(30, applyOption(base, "playback/next_countdown", "30").nextEpisodeCountdownSeconds)
+        assertEquals(10, applyOption(base, "playback/next_countdown", "7").nextEpisodeCountdownSeconds)
+    }
 }

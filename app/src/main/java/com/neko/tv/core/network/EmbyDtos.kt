@@ -116,6 +116,19 @@ data class MediaItemDto(
     @SerialName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
 )
 
+/** Emby 4.9 preview thumbnail set metadata (`Items/{id}/ThumbnailSet`). */
+@Serializable
+data class ThumbnailSetDto(
+    @SerialName("AspectRatio") val aspectRatio: Double = 0.0,
+    @SerialName("Thumbnails") val thumbnails: List<ThumbnailInfoDto> = emptyList(),
+)
+
+@Serializable
+data class ThumbnailInfoDto(
+    @SerialName("PositionTicks") val positionTicks: Long = 0L,
+    @SerialName("ImageTag") val imageTag: String = "",
+)
+
 @Serializable
 data class ChapterDto(
     @SerialName("StartPositionTicks") val startPositionTicks: Long = 0L,

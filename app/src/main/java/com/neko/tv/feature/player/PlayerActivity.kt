@@ -55,6 +55,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        viewModel.noteUserInteraction()
         val state = viewModel.uiState.value
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             // BACK with a hidden HUD exits playback (BackHandler only sees the key when no
