@@ -651,6 +651,34 @@ class WatchHubViewModelTest {
     }
 
     @Test
+    fun refreshOnTraktTab_forcesSnapshotBypass_andHonorsCooldown() = startTest(
+        configure = { trakt.connected = true },
+    ) {
+        pages = mapOf(0 to listOf("item-1")); totalRecordCount = 1
+        trakt.watchlistEntries = listOf(movieEntry(42, "旧想看"))
+        viewModel.loadInitial()
+        runCurrent()
+        viewModel.selectTab(WatchTab.WATCHLIST)
+        runCurrent()
+        assertEquals(1, trakt.watchlistFetchCalls)
+        assertEquals(0, trakt.watchlistForceRefreshCalls)
+
+        trakt.watchlistEntries = listOf(movieEntry(43, "新想看"))
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(2, trakt.watchlistFetchCalls)
+        assertEquals(1, trakt.watchlistForceRefreshCalls)
+        assertEquals(
+            "新想看",
+            viewModel.uiState.value.tabState(WatchTab.WATCHLIST).traktEntries.single().media.title,
+        )
+
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(2, trakt.watchlistFetchCalls)
+    }
+
+    @Test
     fun openTraktEntry_resolvesToEmbyItem_andConsumesOpenItem() = startTest(
         configure = { trakt.connected = true },
     ) {

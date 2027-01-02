@@ -1,15 +1,17 @@
 package com.neko.tv.core.player
 
 import com.neko.tv.core.settings.AppSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
  * Owns the current per-series/per-movie preference scope and persists snapshots of the session's
- * track/picture/quality choices. Saves are immediate (cancelling any older in-flight save) so the
- * newest selection always wins without adding any debounce delay.
+ * track/picture/quality choices. Saves are submitted immediately (cancelling any older in-flight
+ * save) so the newest selection always wins; the DataStore-backed store coalesces persistence.
  */
 internal class PlaybackPreferencesWriter(
     private val scope: CoroutineScope,
@@ -24,6 +26,8 @@ internal class PlaybackPreferencesWriter(
     private var savedPlaybackPreferences: StoredPlaybackPreferences? = null
     private var preferenceSaveJob: Job? = null
     private var preferenceSavePending: Boolean = false
+    private val snapshotLock = Any()
+    private val pendingSnapshots = mutableMapOf<String, StoredPlaybackPreferences>()
 
     val currentKey: String?
         get() = currentPreferenceKey
@@ -37,6 +41,7 @@ internal class PlaybackPreferencesWriter(
         currentPreferenceKey = null
         savedPlaybackPreferences = null
         preferenceSavePending = false
+        synchronized(snapshotLock) { pendingSnapshots.clear() }
     }
 
     fun beginScope(key: String, stored: StoredPlaybackPreferences?) {
@@ -55,21 +60,81 @@ internal class PlaybackPreferencesWriter(
         }
     }
 
-    suspend fun load(key: String): StoredPlaybackPreferences? =
-        runCatching { store.get(key) }.getOrNull()
+    suspend fun load(key: String): StoredPlaybackPreferences? = try {
+        store.get(key)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Throwable) {
+        null
+    }
 
     fun saveLanguageMemory(key: String, stored: StoredPlaybackPreferences) {
-        scope.launch { runCatching { store.save(key, stored) } }
+        synchronized(snapshotLock) { pendingSnapshots[key] = stored }
+        scope.launch {
+            try {
+                store.save(key, stored)
+                synchronized(snapshotLock) {
+                    if (pendingSnapshots[key] == stored) pendingSnapshots.remove(key)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Keep the pending snapshot so a later save or flush retries.
+            }
+        }
     }
 
     fun scheduleSave() {
         val key = currentPreferenceKey ?: return
         val preferences = buildCurrentPreferences()
         savedPlaybackPreferences = preferences
+        synchronized(snapshotLock) { pendingSnapshots[key] = preferences }
         preferenceSaveJob?.cancel()
         preferenceSaveJob = scope.launch {
-            runCatching { store.save(key, preferences) }
+            try {
+                store.save(key, preferences)
+                synchronized(snapshotLock) {
+                    if (pendingSnapshots[key] == preferences) pendingSnapshots.remove(key)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Keep the pending snapshot so a later save or flush retries.
+            }
         }
+    }
+
+    /** Submits the newest in-memory snapshot first, then asks the store to persist it. */
+    suspend fun flush(): Boolean {
+        val job = preferenceSaveJob
+        preferenceSaveJob = null
+        job?.cancelAndJoin()
+        val snapshots = synchronized(snapshotLock) {
+            val copy = pendingSnapshots.toMap()
+            pendingSnapshots.clear()
+            copy
+        }
+        var committed = true
+        for ((key, preferences) in snapshots) {
+            try {
+                store.save(key, preferences)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                committed = false
+                synchronized(snapshotLock) {
+                    if (!pendingSnapshots.containsKey(key)) pendingSnapshots[key] = preferences
+                }
+            }
+        }
+        val flushed = try {
+            store.flush()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        return committed && flushed
     }
 
     private fun isLocalDownloadedSubtitle(track: PlayerTrack): Boolean {

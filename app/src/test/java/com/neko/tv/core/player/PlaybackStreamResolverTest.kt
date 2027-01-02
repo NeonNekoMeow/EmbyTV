@@ -78,6 +78,34 @@ class PlaybackStreamResolverTest {
     }
 
     @Test
+    fun crossOriginExternalSubtitleDeliveryUrl_isDroppedWhileSameOriginIsKept() {
+        val base = response.mediaSources.single()
+        val crossOrigin = base.mediaStreams[1].copy(
+            deliveryUrl = "https://cdn.example.net/Subs/1/Stream.srt?api_key=secret",
+        )
+        val source = base.copy(mediaStreams = listOf(base.mediaStreams[0], crossOrigin))
+        val plan = PlaybackStreamResolver.resolve(
+            serverUrl = "https://emby.example.com/emby",
+            userId = "user-1",
+            itemId = "item-1",
+            response = response.copy(mediaSources = listOf(source)),
+        )
+        assertNull(plan.subtitleStreams.single().deliveryUrl)
+        assertTrue(plan.externalSubtitles.isEmpty())
+
+        val relative = PlaybackStreamResolver.resolve(
+            serverUrl = "https://emby.example.com/emby",
+            userId = "user-1",
+            itemId = "item-1",
+            response = response,
+        )
+        assertEquals(
+            "https://emby.example.com/emby/Videos/item-1/Subtitles/1/Stream.srt",
+            relative.externalSubtitles.single().deliveryUrl,
+        )
+    }
+
+    @Test
     fun noDirectStreamUrl_buildsStaticStreamUrlWithExactQueryOrder() {
         val source = response.mediaSources.single().copy(directStreamUrl = null)
         val plan = PlaybackStreamResolver.resolve(
@@ -104,7 +132,6 @@ class PlaybackStreamResolverTest {
         )
         assertTrue(plan.isDirectPlay)
         assertEquals("DirectPlay", plan.playMethod)
-        assertNull(plan.transcodingUrl)
         assertEquals(
             "https://emby.example.com/emby/Videos/item-1/stream.mkv?Static=true",
             plan.streamUrl,
@@ -223,6 +250,43 @@ class PlaybackStreamResolverTest {
         assertFalse(plan.availableSources[2].streamUrl.contains("master.m3u8"))
         assertFalse(PlaybackStreamResolver.hasSensitiveQuery(plan.availableSources[1].streamUrl))
         assertEquals(0, plan.availableSources[1].defaultAudioStream?.embyIndex)
+    }
+
+    @Test
+    fun availableSources_carryEachVersionSourceMetadata() {
+        val base = response.mediaSources.single()
+        val dvSource = base.copy(
+            id = "source-dv",
+            name = "4K DV",
+            mediaStreams = listOf(
+                com.neko.tv.core.network.MediaStreamDto(
+                    index = 2, type = "Video", codec = "hevc", videoRangeType = "DOVI",
+                    videoRange = "HDR", colorTransfer = "SMPTE2084", profile = "Main 10",
+                    bitDepth = 10,
+                ),
+                com.neko.tv.core.network.MediaStreamDto(
+                    index = 3, type = "Audio", codec = "eac3", isDefault = true,
+                    profile = "Dolby Digital Plus + Dolby Atmos", channels = 6,
+                    channelLayout = "5.1",
+                ),
+            ),
+            defaultAudioStreamIndex = 3,
+        )
+        val plan = PlaybackStreamResolver.resolve(
+            serverUrl = "https://emby.example.com/emby",
+            userId = "user-1",
+            itemId = "item-1",
+            response = response.copy(mediaSources = listOf(base, dvSource)),
+        )
+        val version = plan.availableSources.single { it.mediaSourceId == "source-dv" }
+        assertEquals("DOVI", version.videoRangeType)
+        assertEquals("HDR", version.videoRange)
+        assertEquals("SMPTE2084", version.colorTransfer)
+        assertEquals("Main 10", version.videoProfile)
+        assertEquals(10, version.videoBitDepth)
+        assertEquals("Dolby Digital Plus + Dolby Atmos", version.audioProfile)
+        assertEquals(6, version.audioChannels)
+        assertEquals("5.1", version.audioChannelLayout)
     }
 
     @Test

@@ -12,12 +12,15 @@ import com.neko.tv.core.network.EmbyUnauthorizedInterceptor
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.SessionExpiryEvents
 import com.neko.tv.core.network.cache.TtlCache
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -594,6 +597,47 @@ class SessionManagerTest {
     }
 
     @Test
+    fun login_savedServerPersistenceFailure_stillAuthenticates() = runBlocking {
+        server.enqueue(loginJson())
+        val failingStore = RecordingSavedServerStore(failRecord = true, failAutoLogin = true)
+        val failingManager = SessionManager(
+            repository = repository,
+            sessionStore = store,
+            cache = cache,
+            savedServerStore = failingStore,
+            sessionExpiryEvents = expiryEvents,
+            imageMemoryCleaner = imageMemoryCleaner,
+        )
+
+        assertEquals(
+            LoginResult.Success,
+            failingManager.login(serverUrl, "alice", "secret-password", "Living Room"),
+        )
+        val authenticated = failingManager.authState.value as AuthState.Authenticated
+        assertEquals("access-token-123", authenticated.session.accessToken)
+        assertEquals(authenticated.session, store.session)
+    }
+
+    @Test
+    fun connectServer_savedServerPersistenceFailure_stillReportsSuccess() = runBlocking {
+        server.enqueue(publicInfoJson(serverName = "Living Room", version = "4.8.0.0"))
+        val failingStore = RecordingSavedServerStore(failRecord = true)
+        val failingManager = SessionManager(
+            repository = repository,
+            sessionStore = store,
+            cache = cache,
+            savedServerStore = failingStore,
+            sessionExpiryEvents = expiryEvents,
+            imageMemoryCleaner = imageMemoryCleaner,
+        )
+
+        val result = failingManager.connectServer(serverUrl)
+
+        assertTrue(result is ServerConnectResult.Success)
+        assertEquals("Living Room", (result as ServerConnectResult.Success).info.serverName)
+    }
+
+    @Test
     fun logout_waitsAtMostConfiguredTimeoutThenClearsLocally() = runBlocking {
         server.enqueue(loginJson())
         assertEquals(LoginResult.Success, manager.login(serverUrl, "alice", "secret-password", "Living Room"))
@@ -666,6 +710,62 @@ class SessionManagerTest {
         assertEquals("POST", logout.method)
         assertEquals("/Sessions/Logout", logout.path)
     }
+
+    @Test
+    fun localSessionCleanup_disablesAutoLoginOnColdStart401AndLogout_butNotOnServerChange() =
+        runBlocking {
+            // Server-change clearing keeps the saved auto-login flag untouched.
+            val changeStore = RecordingSavedServerStore()
+            val changeManager = SessionManager(
+                repository = repository,
+                sessionStore = store,
+                cache = cache,
+                savedServerStore = changeStore,
+                sessionExpiryEvents = expiryEvents,
+                imageMemoryCleaner = imageMemoryCleaner,
+            )
+            store.session = savedSession(serverUrl = "$serverUrl/old", accessToken = "token-a")
+            server.enqueue(publicInfoJson(serverName = "Other", version = "4.9.0.0"))
+            val newUrl = server.url("/new").toString().trimEnd('/')
+            assertTrue(changeManager.connectServer(newUrl) is ServerConnectResult.Success)
+            assertTrue(changeStore.autoLoginCalls.isEmpty())
+
+            // Cold-start 401 disables auto-login once.
+            val coldStore = RecordingSavedServerStore()
+            val coldManager = SessionManager(
+                repository = repository,
+                sessionStore = store,
+                cache = cache,
+                savedServerStore = coldStore,
+                sessionExpiryEvents = expiryEvents,
+                imageMemoryCleaner = imageMemoryCleaner,
+            )
+            store.session = savedSession(serverUrl = newUrl)
+            server.enqueue(MockResponse().setResponseCode(401))
+            coldManager.start()
+            withTimeout(5_000L) {
+                coldManager.restoreState.first { it == SessionRestoreState.Idle }
+            }
+            assertEquals(listOf(false to ""), coldStore.autoLoginCalls)
+            assertTrue(coldManager.launchExpired.value)
+            assertEquals(AuthState.Unauthenticated, coldManager.authState.value)
+
+            // Manual logout disables auto-login with the same shape.
+            val logoutStore = RecordingSavedServerStore()
+            val logoutManager = SessionManager(
+                repository = repository,
+                sessionStore = store,
+                cache = cache,
+                savedServerStore = logoutStore,
+                sessionExpiryEvents = expiryEvents,
+                imageMemoryCleaner = imageMemoryCleaner,
+            )
+            store.session = savedSession(serverUrl = newUrl)
+            server.enqueue(MockResponse().setResponseCode(200))
+            assertTrue(logoutManager.logout())
+            assertEquals(listOf(false to ""), logoutStore.autoLoginCalls)
+            assertNull(store.session)
+        }
 
     @Test
     fun logout_clearsStalePendingSwitchTarget() = runBlocking {
@@ -764,6 +864,32 @@ class SessionManagerTest {
         override fun clearMemory() {
             clearCalls += 1
         }
+    }
+
+    private class RecordingSavedServerStore(
+        private val failRecord: Boolean = false,
+        private val failAutoLogin: Boolean = false,
+    ) : SavedServerStore {
+        val autoLoginCalls = mutableListOf<Pair<Boolean, String>>()
+
+        override val savedServers: Flow<List<SavedServer>> = flowOf(emptyList())
+
+        override val autoLoginPreference: Flow<AutoLoginPreference> = flowOf(AutoLoginPreference())
+
+        override suspend fun recordConnectedServer(
+            serverUrl: String,
+            name: String,
+            connectedAtEpochMs: Long,
+        ) {
+            if (failRecord) throw IOException("saved server write failed")
+        }
+
+        override suspend fun setAutoLogin(enabled: Boolean, userId: String) {
+            if (failAutoLogin) throw IOException("auto login write failed")
+            autoLoginCalls += enabled to userId
+        }
+
+        override suspend fun autoLoginPreferenceSnapshot(): AutoLoginPreference = AutoLoginPreference()
     }
 
     private companion object {

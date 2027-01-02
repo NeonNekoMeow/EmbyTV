@@ -88,6 +88,59 @@ class MpvEngineSupportTest {
     }
 
     @Test
+    fun authPolicy_forwardsRemoteUrlsOnlyWhenHeadersAreInactiveOrSameOrigin() {
+        assertTrue(
+            MpvAuthPolicy.canForwardUrlToMpv(
+                "https://cdn.example.net/sub.srt",
+                "https://emby.example.com",
+                credentialsActive = false,
+            ),
+        )
+        assertFalse(
+            MpvAuthPolicy.canForwardUrlToMpv(
+                "https://cdn.example.net/sub.srt",
+                "https://emby.example.com",
+                credentialsActive = true,
+            ),
+        )
+        assertTrue(
+            MpvAuthPolicy.canForwardUrlToMpv(
+                "https://emby.example.com/sub.srt",
+                "https://emby.example.com",
+                credentialsActive = true,
+            ),
+        )
+        assertTrue(
+            MpvAuthPolicy.canForwardUrlToMpv(
+                "file:///sdcard/sub.srt",
+                "https://emby.example.com",
+                credentialsActive = true,
+            ),
+        )
+        assertFalse(MpvAuthPolicy.isHttpUrl("file:///sdcard/sub.srt"))
+        assertTrue(MpvAuthPolicy.isHttpUrl("https://emby.example.com/sub.srt"))
+    }
+
+    @Test
+    fun optionReadback_matchesEscapedAndUnescapedStringListSerialization() {
+        val spec = MpvHeaderFormatter.format(token = "tok,en", deviceId = "dev,1")
+        assertTrue(MpvOptionReadback.matches(spec.encoded, spec.encoded))
+        // mpv may serialize the list with spaces after separators and/or with raw headers.
+        assertTrue(MpvOptionReadback.matches(spec.encoded, spec.entries.joinToString(", ")))
+        assertFalse(MpvOptionReadback.matches(spec.encoded, "X-Emby-Token: old"))
+        assertFalse(MpvOptionReadback.matches(spec.encoded, null))
+
+        // Clearing headers succeeds only when the read-back is actually empty.
+        assertTrue(MpvOptionReadback.matches("", null))
+        assertTrue(MpvOptionReadback.matches("", ""))
+        assertTrue(MpvOptionReadback.matches("", "\"\""))
+        assertTrue(MpvOptionReadback.matches("", "[]"))
+        assertFalse(MpvOptionReadback.matches("", spec.encoded))
+        assertTrue(MpvOptionReadback.matches("yes", "yes"))
+        assertFalse(MpvOptionReadback.matches("yes", "no"))
+    }
+
+    @Test
     fun initOptions_fixVoToGpuNext_withIdleKeepOpenAndExternalSurfaceDefaults() {
         val options = MpvInitOptions.build(EnginePlaybackConfig.DEFAULT).associateBy { it.name }
         assertEquals("gpu-next", options.getValue("vo").value)

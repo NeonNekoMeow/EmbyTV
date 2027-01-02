@@ -75,8 +75,11 @@ class EmbyImageFailureState internal constructor() {
 
     private var failures by mutableStateOf<Map<String, Long>>(emptyMap())
 
-    fun isFailed(url: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
-        EmbyImageFailureCache.isFailed(url, nowMillis)
+    fun isFailed(url: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val localExpiresAt = failures[url]
+        return EmbyImageFailureCache.isFailed(url, nowMillis) &&
+            (localExpiresAt == null || localExpiresAt > nowMillis)
+    }
 
     fun recordFailure(
         url: String,

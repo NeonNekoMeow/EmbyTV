@@ -177,7 +177,8 @@ data class PlayerUiState(
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
-        get() = openMenu != PlayerMenu.NONE || nextEpisodePrompt != null || skipPrompt != null
+        get() = openMenu != PlayerMenu.NONE || nextEpisodePrompt != null || skipPrompt != null ||
+            subtitleSearch.open
 
     val isBusyReloading: Boolean
         get() = isPreparing || isReloadingStream || isTrackSwitching || isEpisodeSwitching ||

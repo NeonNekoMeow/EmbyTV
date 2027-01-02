@@ -15,16 +15,26 @@ import com.neko.tv.core.settings.HwDecMode
 import com.neko.tv.core.settings.MpvScaleAlgorithm
 import com.neko.tv.core.settings.MpvTonemapMode
 import com.neko.tv.core.settings.ResolutionCap
-import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.IOException
-import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -122,6 +132,9 @@ fun trackLanguageMemoryKey(userId: String, serverUrl: String): String {
 interface PlaybackPreferenceStore {
     suspend fun get(key: String): StoredPlaybackPreferences?
     suspend fun save(key: String, preferences: StoredPlaybackPreferences)
+
+    /** Persists any debounced pending writes immediately; false when the write failed. */
+    suspend fun flush(): Boolean = true
 }
 
 enum class AddExternalSubtitleResult {
@@ -137,40 +150,202 @@ class InMemoryPlaybackPreferenceStore : PlaybackPreferenceStore {
     override suspend fun save(key: String, preferences: StoredPlaybackPreferences) {
         entries[key] = preferences
     }
+    override suspend fun flush(): Boolean = true
 }
 
 private val Context.playbackPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "emby_playback_preferences",
 )
 
-/** DataStore-backed store in its own file; settings reset/logout never erases series/movie prefs. */
-@Singleton
-class DataStorePlaybackPreferenceStore @Inject constructor(
-    @ApplicationContext context: Context,
+/**
+ * DataStore-backed store in its own file; settings reset/logout never erases series/movie prefs.
+ *
+ * The whole decoded table is cached in memory on first access, so subsequent [get] calls read
+ * memory directly. Each store instance owns one long-lived writer coroutine: [save] updates the
+ * in-memory table and pending operations immediately, then signals the writer without touching
+ * DataStore; the writer coalesces a burst of saves with a trailing [debounceMillis] window into
+ * one DataStore edit. [flush] asks that writer to persist pending operations right away and waits
+ * for the attempt. Every edit decodes the latest persisted map before applying pending keys, so a
+ * save before the first read, a read failure or concurrent saves never clobber other entries.
+ */
+class DataStorePlaybackPreferenceStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val scope: CoroutineScope,
+    private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
 ) : PlaybackPreferenceStore {
-    private val dataStore: DataStore<Preferences> = context.playbackPreferencesDataStore
+    constructor(context: Context) : this(
+        dataStore = context.playbackPreferencesDataStore,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    )
+
+    private data class PendingOp(
+        val value: StoredPlaybackPreferences?,
+        val seq: Long,
+    )
+
+    private sealed interface WriterCommand {
+        data object Save : WriterCommand
+        class Flush(val done: CompletableDeferred<Boolean>) : WriterCommand
+    }
+
+    private data class RawLoad(val success: Boolean, val raw: String?)
+
+    private data class PersistSnapshot(
+        val ops: Map<String, StoredPlaybackPreferences?>,
+        val maxSeq: Long,
+    )
+
+    private val stateMutex = Mutex()
+    private val loadMutex = Mutex()
+    private var loaded = false
+    private val cachedEntries = mutableMapOf<String, StoredPlaybackPreferences>()
+
+    /** Key -> newest pending value (null removes the entry) plus its mutation sequence. */
+    private val pendingOps = mutableMapOf<String, PendingOp>()
+    private var nextSeq = 0L
+
+    private val commands = Channel<WriterCommand>(Channel.UNLIMITED)
+    private val writerJob: Job = scope.launch { writerLoop() }
 
     override suspend fun get(key: String): StoredPlaybackPreferences? {
-        val raw = readRaw() ?: return null
-        return decodeMap(raw)[key]
+        ensureLoaded()
+        return stateMutex.withLock { cachedEntries[key] }
     }
 
     override suspend fun save(key: String, preferences: StoredPlaybackPreferences) {
-        dataStore.edit { prefs ->
-            val map = decodeMap(prefs[KEY_PLAYBACK_PREFERENCES]).toMutableMap()
-            if (preferences.isEmpty) map.remove(key) else map[key] = preferences
-            prefs[KEY_PLAYBACK_PREFERENCES] = json.encodeToString(MAP_SERIALIZER, map)
+        stateMutex.withLock {
+            val stored = preferences.takeUnless { it.isEmpty }
+            if (stored == null) cachedEntries.remove(key) else cachedEntries[key] = stored
+            pendingOps[key] = PendingOp(stored, ++nextSeq)
+        }
+        commands.trySend(WriterCommand.Save)
+    }
+
+    override suspend fun flush(): Boolean {
+        if (!writerJob.isActive) return false
+        val waiter = CompletableDeferred<Boolean>()
+        if (commands.trySend(WriterCommand.Flush(waiter)).isFailure) return false
+        val handle = writerJob.invokeOnCompletion { waiter.complete(false) }
+        try {
+            return waiter.await()
+        } finally {
+            handle.dispose()
         }
     }
 
-    private suspend fun readRaw(): String? = try {
-        dataStore.data
+    private suspend fun ensureLoaded() {
+        if (stateMutex.withLock { loaded }) return
+        loadMutex.withLock {
+            if (stateMutex.withLock { loaded }) return@withLock
+            val outcome = readPersistedRaw()
+            if (outcome.success) {
+                stateMutex.withLock {
+                    if (!loaded) {
+                        val merged = decodeMap(outcome.raw).toMutableMap()
+                        pendingOps.forEach { (key, op) ->
+                            val value = op.value
+                            if (value == null) merged.remove(key) else merged[key] = value
+                        }
+                        cachedEntries.clear()
+                        cachedEntries.putAll(merged)
+                        loaded = true
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun readPersistedRaw(): RawLoad = try {
+        val raw = dataStore.data
             .catch { exception ->
                 if (exception is IOException) emit(emptyPreferences()) else throw exception
             }
             .first()[KEY_PLAYBACK_PREFERENCES]
+        RawLoad(success = true, raw = raw)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
     } catch (_: Throwable) {
-        null
+        // Leave loaded=false and keep any locally saved entries; the next access retries.
+        RawLoad(success = false, raw = null)
+    }
+
+    private suspend fun hasPendingOps(): Boolean = stateMutex.withLock { pendingOps.isNotEmpty() }
+
+    private suspend fun writerLoop() {
+        try {
+            while (true) {
+                val first = commands.receive()
+                val flushWaiters = mutableListOf<CompletableDeferred<Boolean>>()
+                when (first) {
+                    WriterCommand.Save -> Unit
+                    is WriterCommand.Flush -> flushWaiters += first.done
+                }
+                val hadPending = hasPendingOps()
+                var flushNow = flushWaiters.isNotEmpty()
+                if (!flushNow && hadPending && debounceMillis > 0L) {
+                    while (!flushNow) {
+                        val next = withTimeoutOrNull(debounceMillis) { commands.receive() }
+                        if (next == null) break
+                        when (next) {
+                            WriterCommand.Save -> Unit
+                            is WriterCommand.Flush -> {
+                                flushWaiters += next.done
+                                flushNow = true
+                            }
+                        }
+                    }
+                }
+                if (flushNow || hadPending) {
+                    val persisted = if (hasPendingOps()) persistPending() else true
+                    flushWaiters.forEach { it.complete(persisted) }
+                }
+            }
+        } finally {
+            commands.close()
+            while (true) {
+                val command = commands.tryReceive().getOrNull() ?: break
+                if (command is WriterCommand.Flush) command.done.complete(false)
+            }
+        }
+    }
+
+    private suspend fun persistPending(): Boolean {
+        val snapshot = stateMutex.withLock {
+            if (pendingOps.isEmpty()) return@withLock null
+            PersistSnapshot(
+                ops = pendingOps.mapValues { (_, op) -> op.value },
+                maxSeq = pendingOps.values.maxOf { it.seq },
+            )
+        } ?: return true
+        val updated = try {
+            dataStore.edit { prefs ->
+                val merged = decodeMap(prefs[KEY_PLAYBACK_PREFERENCES]).toMutableMap()
+                snapshot.ops.forEach { (key, value) ->
+                    if (value == null) merged.remove(key) else merged[key] = value
+                }
+                prefs[KEY_PLAYBACK_PREFERENCES] = json.encodeToString(MAP_SERIALIZER, merged)
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // Keep pending operations so the next save or flush retries without clobbering.
+            return false
+        }
+        stateMutex.withLock {
+            val iterator = pendingOps.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value.seq <= snapshot.maxSeq) iterator.remove()
+            }
+            val merged = decodeMap(updated[KEY_PLAYBACK_PREFERENCES]).toMutableMap()
+            pendingOps.forEach { (key, op) ->
+                val value = op.value
+                if (value == null) merged.remove(key) else merged[key] = value
+            }
+            cachedEntries.clear()
+            cachedEntries.putAll(merged)
+            loaded = true
+        }
+        return true
     }
 
     internal fun decodeMap(raw: String?): Map<String, StoredPlaybackPreferences> {
@@ -179,10 +354,11 @@ class DataStorePlaybackPreferenceStore @Inject constructor(
             .getOrDefault(emptyMap())
     }
 
-    private companion object {
-        val KEY_PLAYBACK_PREFERENCES = stringPreferencesKey("playback_preferences_json")
-        val MAP_SERIALIZER = MapSerializer(String.serializer(), StoredPlaybackPreferences.serializer())
-        val json = Json {
+    companion object {
+        internal const val DEFAULT_DEBOUNCE_MILLIS: Long = 300L
+        private val KEY_PLAYBACK_PREFERENCES = stringPreferencesKey("playback_preferences_json")
+        private val MAP_SERIALIZER = MapSerializer(String.serializer(), StoredPlaybackPreferences.serializer())
+        private val json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
         }
@@ -191,10 +367,10 @@ class DataStorePlaybackPreferenceStore @Inject constructor(
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class PlaybackPreferenceModule {
-    @Binds
+object PlaybackPreferenceModule {
+    @Provides
     @Singleton
-    abstract fun bindPlaybackPreferenceStore(
-        impl: DataStorePlaybackPreferenceStore,
-    ): PlaybackPreferenceStore
+    fun providePlaybackPreferenceStore(
+        @ApplicationContext context: Context,
+    ): PlaybackPreferenceStore = DataStorePlaybackPreferenceStore(context)
 }

@@ -27,6 +27,8 @@ class FakeTraktDataSource(
     var watchlistEntries: List<TraktEntry>? = null
     var playbackFetchCalls = 0
     var watchlistFetchCalls = 0
+    var playbackForceRefreshCalls = 0
+    var watchlistForceRefreshCalls = 0
     var trendingEntries: List<TraktEntry>? = null
     var recommendedEntries: List<TraktEntry>? = null
     var trendingCalls = 0
@@ -87,38 +89,43 @@ class FakeTraktDataSource(
         enabledState.value = enabled
     }
 
-    override suspend fun fetchAccount(): TraktAccount? {
+    override suspend fun fetchAccount(forceRefresh: Boolean): TraktAccount? {
         accountCalls += 1
         return accountResult
     }
 
-    override suspend fun fetchStats(): TraktStats? = statsResult
+    override suspend fun fetchStats(forceRefresh: Boolean): TraktStats? = statsResult
 
-    override suspend fun fetchPlaybackEntries(): List<TraktEntry>? {
+    override suspend fun fetchPlaybackEntries(forceRefresh: Boolean): List<TraktEntry>? {
         playbackFetchCalls += 1
+        if (forceRefresh) playbackForceRefreshCalls += 1
         return playbackEntries
     }
 
-    override suspend fun fetchWatchlistEntries(): List<TraktEntry>? {
+    override suspend fun fetchWatchlistEntries(forceRefresh: Boolean): List<TraktEntry>? {
         watchlistFetchCalls += 1
+        if (forceRefresh) watchlistForceRefreshCalls += 1
         return watchlistEntries
     }
 
-    override suspend fun fetchTrendingEntries(): List<TraktEntry>? {
+    override suspend fun fetchTrendingEntries(forceRefresh: Boolean): List<TraktEntry>? {
         trendingCalls += 1
         return trendingEntries
     }
 
-    override suspend fun fetchRecommendedEntries(): List<TraktEntry>? {
+    override suspend fun fetchRecommendedEntries(forceRefresh: Boolean): List<TraktEntry>? {
         recommendedCalls += 1
         return recommendedEntries
     }
 
-    override suspend fun fetchCalendarEntries(): List<TraktEntry>? = calendarEntries
+    override suspend fun fetchCalendarEntries(forceRefresh: Boolean): List<TraktEntry>? = calendarEntries
 
-    override suspend fun fetchLists(): List<TraktListSummary>? = listsResult
+    override suspend fun fetchLists(forceRefresh: Boolean): List<TraktListSummary>? = listsResult
 
-    override suspend fun fetchListItems(listSlug: String): List<TraktEntry>? = listItemsResult
+    override suspend fun fetchListItems(
+        listSlug: String,
+        forceRefresh: Boolean,
+    ): List<TraktEntry>? = listItemsResult
 
     override suspend fun fetchDetailData(target: TraktDetailTarget): TraktDetailData? = detailData
 

@@ -39,16 +39,16 @@ sealed interface LeaderboardResolveResult {
 }
 
 interface LeaderboardRepository {
-    suspend fun loadDouban(forceRefresh: Boolean = false): List<LeaderboardItem>? = null
+    suspend fun loadDoubanMovies(forceRefresh: Boolean = false): List<LeaderboardItem>? = null
 
-    suspend fun loadTrakt(forceRefresh: Boolean = false): List<LeaderboardItem>? = null
+    suspend fun loadDoubanSeries(forceRefresh: Boolean = false): List<LeaderboardItem>? = null
+
+    suspend fun loadTraktMovies(forceRefresh: Boolean = false): List<LeaderboardItem>? = null
+
+    suspend fun loadTraktSeries(forceRefresh: Boolean = false): List<LeaderboardItem>? = null
 }
 
-object NoOpLeaderboardRepository : LeaderboardRepository {
-    override suspend fun loadDouban(forceRefresh: Boolean): List<LeaderboardItem>? = null
-
-    override suspend fun loadTrakt(forceRefresh: Boolean): List<LeaderboardItem>? = null
-}
+object NoOpLeaderboardRepository : LeaderboardRepository
 
 interface LeaderboardItemResolver {
     suspend fun resolve(userId: String, item: LeaderboardItem): LeaderboardResolveResult =

@@ -9,13 +9,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.IOException
-import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -329,15 +328,21 @@ object SettingsPreferencesMapping {
 }
 
 /** DataStore-backed settings store; defaults are applied when keys are absent. */
-@Singleton
-class PreferencesSettingsStore @Inject constructor(
-    @ApplicationContext context: Context,
+class PreferencesSettingsStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val scope: CoroutineScope,
 ) : SettingsStore {
-    private val dataStore: DataStore<Preferences> = context.embySettingsDataStore
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    constructor(context: Context) : this(
+        dataStore = context.embySettingsDataStore,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    )
 
     private val _settings = MutableStateFlow(AppSettings())
     override val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    /** Set once a full snapshot is published, so [snapshot] can use the memory value directly. */
+    @Volatile
+    private var loaded = false
 
     private val safeData: Flow<Preferences> = dataStore.data.catch { exception ->
         if (exception is IOException) emit(emptyPreferences()) else throw exception
@@ -347,13 +352,16 @@ class PreferencesSettingsStore @Inject constructor(
         scope.launch {
             safeData.collect { preferences ->
                 _settings.value = SettingsPreferencesMapping.toAppSettings(preferences)
+                loaded = true
             }
         }
     }
 
     override suspend fun snapshot(): AppSettings {
+        if (loaded) return _settings.value
         val fresh = safeData.first().let(SettingsPreferencesMapping::toAppSettings)
         _settings.value = fresh
+        loaded = true
         return fresh
     }
 
@@ -382,11 +390,13 @@ class PreferencesSettingsStore @Inject constructor(
         // `edit` already returns the resulting Preferences, so publish directly without a
         // second DataStore read on every toggle/slider step.
         _settings.value = SettingsPreferencesMapping.toAppSettings(updated)
+        loaded = true
     }
 
     override suspend fun resetToDefaults() {
         dataStore.edit { it.clear() }
         _settings.value = AppSettings()
+        loaded = true
         // clear() only wipes the emby_settings preferences file; session tokens, device id,
         // saved servers and search history live in other files and are never touched.
     }
@@ -394,8 +404,10 @@ class PreferencesSettingsStore @Inject constructor(
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class SettingsModule {
-    @Binds
+object SettingsModule {
+    @Provides
     @Singleton
-    abstract fun bindSettingsStore(impl: PreferencesSettingsStore): SettingsStore
+    fun provideSettingsStore(
+        @ApplicationContext context: Context,
+    ): SettingsStore = PreferencesSettingsStore(context)
 }

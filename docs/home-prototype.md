@@ -70,7 +70,7 @@
   - 分辨率徽标（4K 等）不显示：首页接口不返回 `MediaSources`，保持诚实隐藏。
   - 原型 Hero 候选为演示数据；真实实现优先使用 Trakt 个性化推荐混杂热门（解析为库内条目），未连接 Trakt 或没有可用条目时回退为所有行条目按 id 去重；刷新后保留当前索引并夹紧。
   - 原型主按钮点击「开始播放」只弹 Toast；本应用 Hero 播放拉起播放器（`PlayerActivity.newIntent`，无 mediaSourceId，由播放器解析默认版本），详情与卡片进入详情页。电影与分集映射出的剧集候选直接以 `playItemId` 起播；`needsEpisodeResolution` 为真（Series 且 `playItemId` 仍是剧集自身 id）时由 `HomeViewModel.playHero` 经 `DetailRepository.getSeriesEpisodes`（共享 60s 分集缓存）按 `pickHeroPlayEpisode`（进行中 → 首个未看 → 首集，正片季优先于特别篇）解析出分集 id 再起播；解析失败/无分集时回退打开详情页。解析中防连点（atomic in-flight 锁）。
-  - 顶栏「关于」入口从旧首页按钮移入服务器胶囊（见上），旧「退出登录」继续在设置页「关于/账户」中提供。
+  - 顶栏「关于」入口不在首页顶栏；打开服务器胶囊进入服务器切换页 `servers` 后，经页内「关于服务器」按钮进入 `AboutRoute`（见上）；「退出登录」继续在设置页「账户」分组中提供。
   - 原型 `backdrop-filter` 用半透明深色近似；无 `mask-image` 行边缘淡出；无按键提示条。
 - 旧首页的「查看全部」卡片随原型移除（行尾不再追加）；媒体库入口改由顶栏「媒体库」承担。
 

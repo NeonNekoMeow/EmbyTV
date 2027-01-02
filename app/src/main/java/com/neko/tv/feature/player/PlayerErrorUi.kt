@@ -37,27 +37,26 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 
 private object PlayerErrorColors {
     val BG = Color(0xFF07070A)
@@ -67,9 +66,8 @@ private object PlayerErrorColors {
     val BADGE_BG = Color(0x24FF5A52)
     val BADGE_RING = Color(0x80FF5A52)
     val TEXT_2 = Color(0xB8FFFFFF)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
-    val FOCUS_RING = Color(0x6BFFFFFF)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val BTN_PRIMARY = Color(0x3DFFFFFF)
     val BTN_SECONDARY = Color(0x24FFFFFF)
     val BTN_LINE = Color(0x1AFFFFFF)
@@ -111,12 +109,12 @@ internal fun PlayerErrorState(
     }
     val enterAlpha = animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(if (motion) 320 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 320 else 0, easing = ProtoMotion.StandardEase),
         label = "playerErrorIn",
     )
     val enterShift = animateDpAsState(
         targetValue = if (appeared) 0.dp else metrics.d(18f),
-        animationSpec = tween(if (motion) 320 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 320 else 0, easing = ProtoMotion.StandardEase),
         label = "playerErrorShift",
     )
 
@@ -275,7 +273,7 @@ private fun PlayerErrorActionButton(
             primary -> if (enabled) PlayerErrorColors.BTN_PRIMARY else PlayerErrorColors.BTN_SECONDARY
             else -> PlayerErrorColors.BTN_SECONDARY
         },
-        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "playerErrorBtnBg",
     )
     val contentColor by animateColorAsState(
@@ -284,23 +282,23 @@ private fun PlayerErrorActionButton(
             enabled -> Color.White
             else -> PlayerErrorColors.BUSY_TEXT
         },
-        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "playerErrorBtnContent",
     )
     val borderColor by animateColorAsState(
         targetValue = if (focused) Color.Transparent else PlayerErrorColors.BTN_LINE,
-        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "playerErrorBtnBorder",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "playerErrorBtnScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -316,7 +314,6 @@ private fun PlayerErrorActionButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .playerErrorRing(focused, metrics.d(42f), metrics.d(4f))
             .shadow(
                 elevation = elevation,
                 shape = shape,
@@ -324,6 +321,7 @@ private fun PlayerErrorActionButton(
                 ambientColor = Color.Black,
                 spotColor = Color.Black,
             )
+            .protoOuterRing(focused, metrics.d(42f), metrics.d(4f))
             .clip(shape)
             .background(bg, shape)
             .border(metrics.d(1f), borderColor, shape)
@@ -357,25 +355,5 @@ private fun PlayerErrorActionButton(
                 maxLines = 1,
             )
         }
-    }
-}
-
-private fun Modifier.playerErrorRing(
-    visible: Boolean,
-    cornerRadius: Dp,
-    ringWidth: Dp,
-): Modifier = if (!visible) {
-    this
-} else {
-    drawBehind {
-        val width = ringWidth.toPx()
-        val radius = cornerRadius.toPx() + width / 2f
-        drawRoundRect(
-            color = PlayerErrorColors.FOCUS_RING,
-            topLeft = Offset(-width / 2f, -width / 2f),
-            size = Size(size.width + width, size.height + width),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = width),
-        )
     }
 }

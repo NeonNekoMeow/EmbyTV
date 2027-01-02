@@ -100,6 +100,7 @@ class SessionManager @Inject constructor(
             _launchExpired.value = false
             _restoreState.value = SessionRestoreState.Checking
             try {
+                ensureSessionStoreReady()
                 val saved = sessionStore.loadSession()
                 _launchSession.value = if (saved == null) {
                     LaunchSessionState.None
@@ -142,6 +143,7 @@ class SessionManager @Inject constructor(
 
         scope.launch {
             try {
+                ensureSessionStoreReady()
                 val saved = sessionStore.loadSession()
                 if (saved == null) {
                     verifying.set(false)
@@ -172,17 +174,15 @@ class SessionManager @Inject constructor(
         DiagnosticLog.i(TAG, "Server probe start")
 
         return try {
+            ensureSessionStoreReady()
             val previous = activeServerUrl ?: sessionStore.loadSession()?.serverUrl
             if (previous != null && previous != normalized) {
                 DiagnosticLog.i(TAG, "Server changed; clearing old session and cache")
-                sessionStore.clearSession()
-                clearAllCaches()
-                clearImageState()
-                if (_authState.value is AuthState.Authenticated) {
-                    _authState.value = AuthState.Unauthenticated
-                    _loginEpoch.update { it + 1 }
-                }
-                _restoreState.value = SessionRestoreState.Idle
+                clearLocalSession(
+                    disableAutoLogin = false,
+                    clearActiveServerUrl = false,
+                    onlyWhenAuthenticated = true,
+                )
             }
             activeServerUrl = normalized
 
@@ -190,10 +190,9 @@ class SessionManager @Inject constructor(
                 is ServerProbeResult.Success -> {
                     DiagnosticLog.i(TAG, "Server probe succeeded: ${result.info.serverName} ${result.info.version}")
                     // Only a successful probe records a saved-server row; failures never do.
-                    savedServerStore?.recordConnectedServer(
+                    recordConnectedServerBestEffort(
                         serverUrl = normalized,
                         name = result.info.serverName.trim().ifBlank { normalized },
-                        connectedAtEpochMs = System.currentTimeMillis(),
                     )
                     ServerConnectResult.Success(result.info)
                 }
@@ -244,6 +243,7 @@ class SessionManager @Inject constructor(
 
         _authState.value = AuthState.Authenticating
         return try {
+            ensureSessionStoreReady()
             val previous = activeServerUrl ?: sessionStore.loadSession()?.serverUrl
             if (previous != null && previous != normalized) {
                 DiagnosticLog.i(TAG, "Login server changed; clearing old session and cache")
@@ -281,12 +281,11 @@ class SessionManager @Inject constructor(
                         } else {
                             sessionStore.saveSessionInMemory(session)
                         }
-                        savedServerStore?.recordConnectedServer(
+                        recordConnectedServerBestEffort(
                             serverUrl = normalized,
                             name = serverName.trim().ifBlank { normalized },
-                            connectedAtEpochMs = System.currentTimeMillis(),
                         )
-                        savedServerStore?.setAutoLogin(enabled = autoLogin, userId = session.userId)
+                        setAutoLoginBestEffort(enabled = autoLogin, userId = session.userId)
                     }
                     _restoreState.value = SessionRestoreState.Idle
                     _authState.value = AuthState.Authenticated(session)
@@ -354,26 +353,10 @@ class SessionManager @Inject constructor(
                 // Cleanup must finish even if the caller's coroutine (for example viewModelScope)
                 // is cancelled while the logout request is in flight.
                 withContext(NonCancellable) {
-                    try {
-                        sessionStore.clearSession()
-                    } catch (_: Throwable) {
-                        // State and cache are still cleared below.
-                    }
-                    // A manual logout must never be followed by an automatic token login on restart;
-                    // the saved server list and device id are intentionally kept.
-                    try {
-                        savedServerStore?.setAutoLogin(enabled = false, userId = "")
-                    } catch (_: Throwable) {
-                        // Session state is still cleared below.
-                    }
-                    clearAllCaches()
-                    clearImageState()
-                    activeServerUrl = null
-                    _restoreState.value = SessionRestoreState.Idle
-                    // Publish the epoch before leaving Authenticated so the login screen's first
-                    // composition after logout already resets to step A.
-                    _loginEpoch.update { it + 1 }
-                    _authState.value = AuthState.Unauthenticated
+                    clearLocalSession(
+                        disableAutoLogin = true,
+                        suppressCleanupErrors = true,
+                    )
                     DiagnosticLog.i(TAG, "Logout completed; local session and cache cleared")
                 }
             } finally {
@@ -399,22 +382,10 @@ class SessionManager @Inject constructor(
                 val latest = _authState.value as? AuthState.Authenticated ?: return@withContext
                 if (latest.session.accessToken != rejectedToken) return@withContext
                 DiagnosticLog.w(TAG, "Session rejected by server (401); clearing local session")
-                try {
-                    sessionStore.clearSession()
-                } catch (_: Throwable) {
-                    // State and cache are still cleared below.
-                }
-                try {
-                    savedServerStore?.setAutoLogin(enabled = false, userId = "")
-                } catch (_: Throwable) {
-                    // Session state is still cleared below.
-                }
-                clearAllCaches()
-                clearImageState()
-                activeServerUrl = null
-                _restoreState.value = SessionRestoreState.Idle
-                _loginEpoch.update { it + 1 }
-                _authState.value = AuthState.Unauthenticated
+                clearLocalSession(
+                    disableAutoLogin = true,
+                    suppressCleanupErrors = true,
+                )
             }
         } finally {
             expiringSession.set(false)
@@ -438,17 +409,13 @@ class SessionManager @Inject constructor(
             }
             SessionVerificationResult.Unauthorized -> {
                 DiagnosticLog.w(TAG, "Session restore unauthorized; local session cleared")
-                sessionStore.clearSession()
-                // A rejected token must not be retried automatically on the next start either.
-                savedServerStore?.setAutoLogin(enabled = false, userId = "")
-                clearAllCaches()
-                clearImageState()
-                activeServerUrl = null
-                verifying.set(false)
-                _launchExpired.value = true
-                _restoreState.value = SessionRestoreState.Idle
-                _loginEpoch.update { it + 1 }
-                _authState.value = AuthState.Unauthenticated
+                clearLocalSession(
+                    disableAutoLogin = true,
+                    beforeStatePublish = {
+                        verifying.set(false)
+                        _launchExpired.value = true
+                    },
+                )
             }
             is SessionVerificationResult.Failure -> {
                 DiagnosticLog.w(TAG, "Session restore failed: ${result.error.logName()}")
@@ -456,6 +423,94 @@ class SessionManager @Inject constructor(
                 _authState.value = AuthState.Unauthenticated
                 _restoreState.value = SessionRestoreState.Failed(result.error)
             }
+        }
+    }
+
+    /**
+     * Shared local-session cleanup used by server change, logout, rejected-token and cold-start
+     * unauthorized paths:
+     * - [disableAutoLogin] clears the persisted auto-login flag (logout/401/cold-start; not the
+     *   pre-login server-change path).
+     * - [clearActiveServerUrl] clears the in-memory active server (server-change keeps it until
+     *   the new normalized URL is published immediately afterwards).
+     * - [onlyWhenAuthenticated] preserves the server-change path's conditional auth/epoch reset.
+     * - [suppressCleanupErrors] swallows clearSession/setAutoLogin failures on logout/401 paths.
+     * - [beforeStatePublish] runs after aux cleanup but before restore/loginEpoch/auth transitions
+     *   so the cold-start path can publish verifying=false and launchExpired=true in order.
+     * Callers remain responsible for NonCancellable wrapping and their own log messages.
+     */
+    private suspend fun clearLocalSession(
+        disableAutoLogin: Boolean,
+        clearActiveServerUrl: Boolean = true,
+        onlyWhenAuthenticated: Boolean = false,
+        suppressCleanupErrors: Boolean = false,
+        beforeStatePublish: () -> Unit = {},
+    ) {
+        if (suppressCleanupErrors) {
+            try {
+                sessionStore.clearSession()
+            } catch (_: Throwable) {
+                // State and cache are still cleared below.
+            }
+        } else {
+            sessionStore.clearSession()
+        }
+        if (disableAutoLogin) {
+            if (suppressCleanupErrors) {
+                try {
+                    savedServerStore?.setAutoLogin(enabled = false, userId = "")
+                } catch (_: Throwable) {
+                    // Session state is still cleared below.
+                }
+            } else {
+                // A rejected token or manual logout must not be retried automatically on restart;
+                // the saved server list and device id are intentionally kept.
+                savedServerStore?.setAutoLogin(enabled = false, userId = "")
+            }
+        }
+        clearAllCaches()
+        clearImageState()
+        if (clearActiveServerUrl) {
+            activeServerUrl = null
+        }
+        if (onlyWhenAuthenticated) {
+            if (_authState.value is AuthState.Authenticated) {
+                _authState.value = AuthState.Unauthenticated
+                _loginEpoch.update { it + 1 }
+            }
+            _restoreState.value = SessionRestoreState.Idle
+        } else {
+            beforeStatePublish()
+            _restoreState.value = SessionRestoreState.Idle
+            // Publish the epoch before leaving Authenticated so the login screen's first
+            // composition after logout already resets to step A.
+            _loginEpoch.update { it + 1 }
+            _authState.value = AuthState.Unauthenticated
+        }
+    }
+
+    private suspend fun ensureSessionStoreReady() {
+        sessionStore.loadSnapshot()
+        sessionStore.getOrCreateDeviceId()
+    }
+
+    private suspend fun recordConnectedServerBestEffort(serverUrl: String, name: String) {
+        try {
+            savedServerStore?.recordConnectedServer(
+                serverUrl = serverUrl,
+                name = name,
+                connectedAtEpochMs = System.currentTimeMillis(),
+            )
+        } catch (error: Throwable) {
+            DiagnosticLog.w(TAG, "Saved server update failed: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun setAutoLoginBestEffort(enabled: Boolean, userId: String) {
+        try {
+            savedServerStore?.setAutoLogin(enabled = enabled, userId = userId)
+        } catch (error: Throwable) {
+            DiagnosticLog.w(TAG, "Auto-login preference update failed: ${error.javaClass.simpleName}")
         }
     }
 

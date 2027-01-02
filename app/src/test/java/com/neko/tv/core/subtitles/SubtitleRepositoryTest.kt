@@ -2,6 +2,9 @@ package com.neko.tv.core.subtitles
 
 import com.neko.tv.core.network.ExternalRequestLimiter
 import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -257,6 +260,20 @@ class SubtitleRepositoryTest {
         )
         assertEquals(SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED), result)
         assertTrue(cacheDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun classifyNetworkError_mapsInterruptedIoTimeoutToTimeout() {
+        assertEquals(SubtitleError.TIMEOUT, classifySubtitleNetworkError(SocketTimeoutException("t")))
+        assertEquals(
+            SubtitleError.TIMEOUT,
+            classifySubtitleNetworkError(InterruptedIOException("timeout")),
+        )
+        assertEquals(
+            SubtitleError.NETWORK,
+            classifySubtitleNetworkError(InterruptedIOException("interrupted")),
+        )
+        assertEquals(SubtitleError.NETWORK, classifySubtitleNetworkError(IOException("io")))
     }
 
     @Test

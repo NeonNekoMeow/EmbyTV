@@ -1,5 +1,7 @@
 package com.neko.tv.core.network.cache
 
+import java.util.concurrent.atomic.AtomicLong
+
 /**
  * Thread-safe, bounded, in-memory TTL cache used to protect the Emby server from redundant
  * requests (home rows, library views, detail pages, server info, ...).
@@ -30,8 +32,14 @@ class TtlCache<K : Any, V : Any>(
 
     private val lock = Any()
 
+    private val clearGeneration = AtomicLong(0L)
+
     // accessOrder = true keeps the least-recently-used entry at the head for capacity eviction.
     private val entries = LinkedHashMap<K, CacheEntry<V>>(16, 0.75f, true)
+
+    /** Monotonic counter bumped on every [clear] so in-flight writers can reject stale puts. */
+    val generation: Long
+        get() = clearGeneration.get()
 
     /** Number of live (non-expired) entries currently held. */
     val size: Int
@@ -58,18 +66,40 @@ class TtlCache<K : Any, V : Any>(
     fun put(key: K, value: V, ttlMillis: Long) {
         require(ttlMillis > 0L) { "ttlMillis must be > 0, was $ttlMillis" }
         synchronized(lock) {
-            val now = clock()
-            purgeExpiredLocked(now)
-            entries[key] = CacheEntry(
-                value = value,
-                expiresAtMillis = saturatedExpiry(now, ttlMillis),
-            )
-            while (entries.size > maxEntries) {
-                val iterator = entries.entries.iterator()
-                if (!iterator.hasNext()) break
-                iterator.next()
-                iterator.remove()
-            }
+            putLocked(key, value, ttlMillis)
+        }
+    }
+
+    /**
+     * Stores [value] only when no [clear] happened after [expectedGeneration] was captured.
+     * Returns true when the entry was written, false when it was rejected as stale.
+     */
+    fun putIfGeneration(
+        key: K,
+        value: V,
+        ttlMillis: Long,
+        expectedGeneration: Long,
+    ): Boolean {
+        require(ttlMillis > 0L) { "ttlMillis must be > 0, was $ttlMillis" }
+        return synchronized(lock) {
+            if (clearGeneration.get() != expectedGeneration) return@synchronized false
+            putLocked(key, value, ttlMillis)
+            true
+        }
+    }
+
+    private fun putLocked(key: K, value: V, ttlMillis: Long) {
+        val now = clock()
+        purgeExpiredLocked(now)
+        entries[key] = CacheEntry(
+            value = value,
+            expiresAtMillis = saturatedExpiry(now, ttlMillis),
+        )
+        while (entries.size > maxEntries) {
+            val iterator = entries.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
         }
     }
 
@@ -107,8 +137,9 @@ class TtlCache<K : Any, V : Any>(
         purgeExpiredLocked(clock())
     }
 
-    /** Removes every entry. */
+    /** Removes every entry and bumps [generation]. */
     fun clear() = synchronized(lock) {
+        clearGeneration.incrementAndGet()
         entries.clear()
     }
 

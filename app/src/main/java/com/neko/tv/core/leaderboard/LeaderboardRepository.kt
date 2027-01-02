@@ -20,12 +20,12 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /**
- * Loads the two search-page leaderboards through their own external clients.
- * - Douban: three weekly collections merged in rank order; partial success is shown but only a
- *   fully successful merged list is cached.
- * - Trakt: public movies/shows trending using the build-time Client ID only; blank key is a
- *   zero-request no-op and never reads the cache.
+ * Loads the four search-page leaderboard rows through their own external clients:
+ * - Douban movies: `movie_weekly_best`.
+ * - Douban series: `tv_chinese_best_weekly` + `tv_global_best_weekly` merged in rank order.
+ * - Trakt trending movies / shows: public endpoints using the build-time Client ID only.
  * Failures and empty results are never cached and never surfaced as fabricated rows.
+ * Blank Trakt Client ID is a zero-request no-op and never reads the cache.
  */
 @Singleton
 class HttpLeaderboardRepository @Inject constructor(
@@ -36,59 +36,74 @@ class HttpLeaderboardRepository @Inject constructor(
     private val credentialsProvider: TraktCredentialsProvider,
 ) : LeaderboardRepository {
 
-    override suspend fun loadDouban(forceRefresh: Boolean): List<LeaderboardItem>? {
+    override suspend fun loadDoubanMovies(forceRefresh: Boolean): List<LeaderboardItem>? {
         if (!forceRefresh) {
-            cache.get(LeaderboardCacheStore.KEY_DOUBAN)?.let { return it }
+            cache.get(LeaderboardCacheStore.KEY_DOUBAN_MOVIES)?.let { return it }
         }
-        val (movies, chineseTv, globalTv) = coroutineScope {
-            val movieDeferred = async {
-                fetchDouban(DOUBAN_MOVIE_WEEKLY, LeaderboardTag.DOUBAN_MOVIE)
-            }
+        val movies = fetchDouban(DOUBAN_MOVIE_WEEKLY, LeaderboardTag.DOUBAN_MOVIE) ?: return null
+        val ranked = rerankLeaderboard(movies)
+        if (ranked.isEmpty()) return null
+        cache.put(LeaderboardCacheStore.KEY_DOUBAN_MOVIES, ranked)
+        return ranked
+    }
+
+    override suspend fun loadDoubanSeries(forceRefresh: Boolean): List<LeaderboardItem>? {
+        if (!forceRefresh) {
+            cache.get(LeaderboardCacheStore.KEY_DOUBAN_SERIES)?.let { return it }
+        }
+        val (chineseTv, globalTv) = coroutineScope {
             val chineseDeferred = async {
                 fetchDouban(DOUBAN_TV_CHINESE_WEEKLY, LeaderboardTag.DOUBAN_TV_CHINESE)
             }
             val globalDeferred = async {
                 fetchDouban(DOUBAN_TV_GLOBAL_WEEKLY, LeaderboardTag.DOUBAN_TV_GLOBAL)
             }
-            Triple(movieDeferred.await(), chineseDeferred.await(), globalDeferred.await())
+            chineseDeferred.await() to globalDeferred.await()
         }
-        if (movies == null && chineseTv == null && globalTv == null) return null
-        val merged = mergeDoubanWeekly(
-            movies = movies.orEmpty(),
+        if (chineseTv == null && globalTv == null) return null
+        val merged = mergeDoubanSeries(
             chineseTv = chineseTv.orEmpty(),
             globalTv = globalTv.orEmpty(),
         )
         if (merged.isEmpty()) return null
-        if (movies != null && chineseTv != null && globalTv != null) {
-            cache.put(LeaderboardCacheStore.KEY_DOUBAN, merged)
+        if (chineseTv != null && globalTv != null) {
+            cache.put(LeaderboardCacheStore.KEY_DOUBAN_SERIES, merged)
         }
         return merged
     }
 
-    override suspend fun loadTrakt(forceRefresh: Boolean): List<LeaderboardItem>? {
-        val apiKey = try {
-            credentialsProvider.credentials().clientId.trim()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            ""
-        }
-        if (apiKey.isEmpty()) return null
+    override suspend fun loadTraktMovies(forceRefresh: Boolean): List<LeaderboardItem>? {
+        val apiKey = traktApiKey() ?: return null
         if (!forceRefresh) {
-            cache.get(LeaderboardCacheStore.KEY_TRAKT)?.let { return it }
+            cache.get(LeaderboardCacheStore.KEY_TRAKT_MOVIES)?.let { return it }
         }
-        val (movies, shows) = coroutineScope {
-            val moviesDeferred = async { fetchTrakt { traktApi.getTrendingMovies(apiKey, TRAKT_API_VERSION) } }
-            val showsDeferred = async { fetchTrakt { traktApi.getTrendingShows(apiKey, TRAKT_API_VERSION) } }
-            moviesDeferred.await() to showsDeferred.await()
+        val movies = fetchTrakt { traktApi.getTrendingMovies(apiKey, TRAKT_API_VERSION) }
+            ?: return null
+        val mapped = mapTraktTrendingMovies(movies)
+        if (mapped.isEmpty()) return null
+        cache.put(LeaderboardCacheStore.KEY_TRAKT_MOVIES, mapped)
+        return mapped
+    }
+
+    override suspend fun loadTraktSeries(forceRefresh: Boolean): List<LeaderboardItem>? {
+        val apiKey = traktApiKey() ?: return null
+        if (!forceRefresh) {
+            cache.get(LeaderboardCacheStore.KEY_TRAKT_SERIES)?.let { return it }
         }
-        if (movies == null && shows == null) return null
-        val merged = mapTraktTrending(movies.orEmpty(), shows.orEmpty())
-        if (merged.isEmpty()) return null
-        if (movies != null && shows != null) {
-            cache.put(LeaderboardCacheStore.KEY_TRAKT, merged)
-        }
-        return merged
+        val shows = fetchTrakt { traktApi.getTrendingShows(apiKey, TRAKT_API_VERSION) }
+            ?: return null
+        val mapped = mapTraktTrendingSeries(shows)
+        if (mapped.isEmpty()) return null
+        cache.put(LeaderboardCacheStore.KEY_TRAKT_SERIES, mapped)
+        return mapped
+    }
+
+    private suspend fun traktApiKey(): String? = try {
+        credentialsProvider.credentials().clientId.trim().takeIf { it.isNotEmpty() }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Throwable) {
+        null
     }
 
     private suspend fun fetchDouban(

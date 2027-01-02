@@ -29,17 +29,17 @@ class LeaderboardCacheStoreTest {
         val start = 1_700_000_000_000L
         val clock = FakeWallClock(start)
         val store = LeaderboardCacheStore(file, clock)
-        store.put(LeaderboardCacheStore.KEY_DOUBAN, listOf(item("1"), item("2", 2)))
+        store.put(LeaderboardCacheStore.KEY_DOUBAN_MOVIES, listOf(item("1"), item("2", 2)))
 
         clock.now = start + LeaderboardCacheStore.TTL_MILLIS - 1_000L
         val reloaded = LeaderboardCacheStore(file, clock)
-        assertEquals(listOf("1", "2"), reloaded.get(LeaderboardCacheStore.KEY_DOUBAN)?.map { it.sourceId })
+        assertEquals(listOf("1", "2"), reloaded.get(LeaderboardCacheStore.KEY_DOUBAN_MOVIES)?.map { it.sourceId })
 
         // Reading at mid-life does not extend the original 24h window.
         clock.now = start + LeaderboardCacheStore.TTL_MILLIS / 2
-        assertEquals(2, reloaded.get(LeaderboardCacheStore.KEY_DOUBAN)?.size)
+        assertEquals(2, reloaded.get(LeaderboardCacheStore.KEY_DOUBAN_MOVIES)?.size)
         clock.now = start + LeaderboardCacheStore.TTL_MILLIS
-        assertNull(LeaderboardCacheStore(file, clock).get(LeaderboardCacheStore.KEY_DOUBAN))
+        assertNull(LeaderboardCacheStore(file, clock).get(LeaderboardCacheStore.KEY_DOUBAN_MOVIES))
     }
 
     @Test

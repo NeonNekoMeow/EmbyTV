@@ -81,6 +81,7 @@ class DetailPrototypeModelsTest {
                 hasCast = true,
                 hasRecommendations = true,
                 hasInfo = true,
+                hasSeasons = true,
             ),
         )
         assertEquals(
@@ -97,6 +98,7 @@ class DetailPrototypeModelsTest {
                 hasCast = false,
                 hasRecommendations = false,
                 hasInfo = true,
+                hasSeasons = false,
             ),
         )
         assertEquals(
@@ -125,8 +127,42 @@ class DetailPrototypeModelsTest {
     }
 
     @Test
+    fun focusAreas_omitSeasonRowWhenSeriesHasNoSeasons() {
+        val areas = detailFocusAreas(
+            isSeries = true,
+            hasEpisodes = true,
+            hasVersions = false,
+            hasCast = true,
+            hasRecommendations = false,
+            hasInfo = true,
+            hasSeasons = false,
+        )
+        assertEquals(
+            listOf(
+                DetailFocusArea.TOP,
+                DetailFocusArea.ACTIONS,
+                DetailFocusArea.EPISODES,
+                DetailFocusArea.CAST,
+                DetailFocusArea.INFO,
+            ),
+            areas,
+        )
+        assertEquals(
+            DetailFocusPosition(DetailFocusArea.EPISODES, 0),
+            moveDetailFocus(
+                DetailFocusPosition(DetailFocusArea.ACTIONS, 0),
+                DetailDirection.DOWN,
+                areas,
+                mapOf(DetailFocusArea.EPISODES to 4, DetailFocusArea.CAST to 2),
+                0,
+                0,
+            ),
+        )
+    }
+
+    @Test
     fun focusMovement_doesNotWrapAndRestoresTopActionIndices() {
-        val areas = detailFocusAreas(true, true, false, true, false, true)
+        val areas = detailFocusAreas(true, true, false, true, false, true, true)
         val counts = mapOf(DetailFocusArea.EPISODES to 10, DetailFocusArea.CAST to 8)
         // Up at TOP clamps.
         assertEquals(
@@ -857,6 +893,7 @@ class DetailPrototypeModelsTest {
             hasCast = true,
             hasRecommendations = true,
             hasInfo = true,
+            hasSeasons = false,
         )
         val counts = mapOf(
             DetailFocusArea.CAST to 3,

@@ -153,12 +153,16 @@ class TmdbRepository @Inject constructor(
                 }
             }
             var metadata = TmdbMappers.toMetadata(dto, mediaType)
+            var cacheable = true
             if (metadata.recommendations.isEmpty() && tmdbId > 0) {
-                metadata = metadata.copy(
-                    recommendations = fetchSimilarRecommendations(auth, mediaType, tmdbId),
-                )
+                val similar = fetchSimilarRecommendations(auth, mediaType, tmdbId)
+                if (similar == null) {
+                    cacheable = false
+                } else {
+                    metadata = metadata.copy(recommendations = similar)
+                }
             }
-            cache.putMetadata(key, metadata)
+            if (cacheable) cache.putMetadata(key, metadata)
             metadata
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -260,12 +264,15 @@ class TmdbRepository @Inject constructor(
         imagePathsMemory[key] = paths
     }
 
-    /** One `/similar` fallback request when appended recommendations are empty; failures stay hidden. */
+    /**
+     * One `/similar` fallback request when appended recommendations are empty. Returns null on
+     * failure so the caller can distinguish a failed lookup from a genuinely empty result.
+     */
     private suspend fun fetchSimilarRecommendations(
         auth: TmdbAuth,
         mediaType: String,
         tmdbId: Int,
-    ): List<TmdbRecommendation> {
+    ): List<TmdbRecommendation>? {
         return try {
             val dto = limiter.withPermit {
                 if (mediaType == "tv") {
@@ -282,7 +289,7 @@ class TmdbRepository @Inject constructor(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
-            emptyList()
+            null
         }
     }
 
@@ -298,7 +305,9 @@ class TmdbRepository @Inject constructor(
             val episodes = dto.episodes
                 .mapNotNull(TmdbMappers::toEpisode)
                 .associateBy { it.episodeNumber }
-            cache.putSeason(key, episodes)
+            if (episodes.isNotEmpty()) {
+                cache.putSeason(key, episodes)
+            }
             episodes
         } catch (cancellation: CancellationException) {
             throw cancellation

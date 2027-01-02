@@ -1,6 +1,6 @@
 # Stage 6 P0/P1 缺陷修复说明
 
-本文件记录 Stage 6 收尾阶段针对 P0/P1 缺陷的修复内容、涉及文件与验收方式。
+本文件记录 Stage 6 收尾阶段针对 P0/P1 缺陷的修复内容、涉及文件与验收方式。**属于历史修复记录**：后续演进（多语言移除、播放器底部 HUD 数值调节器、IntroDB 片头片尾跳过、弹幕、Trakt、榜单、预告片、日志上传、画面调节、ASS→mpv 等）以根目录 `AGENTS.md` 与 `docs/` 专题文档为准。
 构建与单元测试只在 GitHub Actions 上运行（`.github/workflows/ci.yml`），本地不执行 Gradle。
 
 ## P0 修复
@@ -36,20 +36,17 @@
   （`about/check_update`、`about/licenses`，确认类弹窗同理），并更新 `lastRowKeyBySection`。
 - `SettingsScreen` 移除未使用的 `onRetrySystemInfo` 幽灵参数。
 
-### 4. 应用内语言全量生效
-- （已移除）原新增 `core/settings/AppLocale.kt`：`@Volatile` 内存 holder，`wrap(base)` 只读 holder，
-  不 `runBlocking`；`EmbyTvApplication`/`MainActivity`/`PlayerActivity` 的 `attachBaseContext`
-  统一包裹。`MainActivity` 观察 `settings.appLanguage`，不一致时 `AppLocale.apply` 并单次
-  `recreate()`，不触发缓存清空或网络请求。
-- `values/`、`values-en/`、`values-zh-rTW/`、`values-ja/` 四套 `strings.xml` 键集合与占位符
-  完全一致（537 键），补齐所有 `login_*`/`settings_*` 等缺失翻译。
-- 设置页 toast 文本经 `feature/settings/SettingsTextProvider.kt` 从资源解析：
+### 4. 应用内语言（后续已改为仅简体中文）
+- 原多语言实现（`values-en/`、`values-zh-rTW/`、`values-ja/` 翻译资源，`AppLocale`、`AppLanguage`、
+  `appLanguage` 设置与 `MainActivity` `recreate()`）已整体移除：应用仅提供简体中文，唯一字符串资源为
+  `values/strings.xml`。
+- 设置页 toast 文本仍经 `feature/settings/SettingsTextProvider.kt` 从资源解析：
   `settings_toast_clear_search_history`、`settings_toast_clear_history`、
   `settings_toast_clear_history_truncated`、`settings_toast_clear_history_partial`、
   `settings_toast_clear_history_all_failed`、`settings_toast_reset_settings`、
   `settings_clear_image_cache_cleared`（均由 `AndroidSettingsTextProvider` 注入）。
-- 测试：`core/settings/ResourceStringsCompletenessTest.kt` 校验 XML 合法、键集合一致、
-  占位符一致、英文无残留 CJK（语言名称除外）。
+- 测试：`core/settings/ResourceStringsCompletenessTest.kt` 校验仅存在 `values/strings.xml`（无
+  `values-*` 本地化目录）、无 `settings_language_*` 语言切换键、键唯一；占位符与代码调用一致性由静态检查补充。
 
 ### 5. 死设置处置
 - 真实接线：
@@ -71,7 +68,7 @@
     `selectDisplayModeForPreference` 已接入播放页面刷新率选择。
 - 明确标注“仅保存偏好 / 系统限制 / 仅 mpv 生效”，不伪造生效：
   - Media3 下 `audioDelayMs`、`hdrOutput`、`tunnelEnabled`、`allowNonSecureDecoder`。
-  - 标题、`settingsRowHintRes`、`settingsRowParam` 同步标注（英文/繁体/日文均已翻译）。
+  - 标题、`settingsRowHintRes`、`settingsRowParam` 同步标注（文案仅在 `values/strings.xml`）。
   - `mpvVideoOutput` 仍不提供不可用的 `sdl` 选项。
 - 测试：`core/player/EnginePlaybackConfigTest.kt` 覆盖 `EnginePlaybackConfig.from` 按内核
   解析直通、全部纯映射器、字幕延迟/cue 调度、画面容器尺寸、显示模式选择、解码器过滤回退。
@@ -114,7 +111,7 @@
 
 ## 其他增量单测
 - `core/settings/IdleSaverControllerTest.kt`：屏保超时触发、交互重置、0 分钟禁用、
-  onStop/onStart、AppLocale 标签映射。
+  onStop/onStart。
 - `SettingsTest` 新增 `updateCheckAndLicenseDialogs_canBeDismissed`、账户用户加载缓存测试。
 
 ## CI
@@ -138,7 +135,7 @@
 ## 焦点卡片阴影残影修复（设置/登录/播放页）
 
 - 设置页 `settingsHtmlFocusCard`（`SettingsHtmlComponents.kt` `settingsHtmlElev`）、登录页 `loginHtmlFocusCard`（`LoginHtmlStyle.kt` `loginHtmlElev`）与播放页原型 `PlayerRoundButton`/`PlayerControlButton`/`PanelOptionRow` 的 elevation 统一规则：仅聚焦时用 240ms tween 升起；**失焦当帧 `snap()` 到 `0.dp`**，不再与 200ms 背景淡出同时动画，避免透明/玻璃背景透出 Android 硬件阴影的深色圆角填充（失焦后 100–240ms 的按钮内深色圆角矩形残影）。
-- `LocalTvMotionEnabled=false` 时聚焦升起同样 0ms 立即到位；背景 200ms、缩放 240/200ms、边框/文字颜色、`clip = false`、shape 与 modifier 顺序均保持不变；`PlayerSkipIntroButton` 仍为瞬时 `if (focused) 18dp else 0.dp`。
+- `LocalTvMotionEnabled=false` 时聚焦升起同样 0ms 立即到位；背景 200ms、缩放 240/200ms、边框/文字颜色、`clip = false`、shape 与 modifier 顺序均保持不变；旧 `PlayerSkipIntroButton` 已随后续 IntroDB 跳过重做移除（现为 `SkipSegmentCard`，见 `docs/skip-segments.md`）。
 - 播放页原型同名规则同样记录于 `docs/player-prototype.md` 的动画/焦点约定章节。
 
 ## 焦点阴影失焦归零与焦点环绘制顺序统一（首页/媒体库/片单/搜索/详情/启动页/全局焦点）

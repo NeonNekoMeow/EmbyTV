@@ -5,7 +5,6 @@ package com.neko.tv.feature.library
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -55,14 +54,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -91,8 +87,11 @@ import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.icon.errorIconFor
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.LibraryKind
 import com.neko.tv.core.library.LibraryLoadError
@@ -104,12 +103,10 @@ import com.neko.tv.core.tmdb.tmdbArtworkKey
 import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import kotlinx.coroutines.delay
 
-internal val LibraryEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
-
 internal object LibraryColors {
     val STAGE_BG = Color(0xFF060608)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val TEXT_2 = Color(0xC7FFFFFF)
     val TEXT_3 = Color(0x61FFFFFF)
     val GLASS = Color(0x61000000)
@@ -118,15 +115,14 @@ internal object LibraryColors {
     val CHIP_BG = Color(0x1FFFFFFF)
     val TOOL_BG = Color(0x1AFFFFFF)
     val ROW_BG = Color(0x12FFFFFF)
-    val FOCUS_RING = Color(0x6BFFFFFF)
     val GREEN = Color(0xFF36C95A)
     val GREEN_ON_LIGHT = Color(0xFF16A13A)
     val GREEN_BADGE = Color(0xE636C95A)
     val GREEN_BADGE_TEXT = Color(0xFF06210D)
     val SERVER_DOT = Color(0xFF52B54B)
     val STAR = Color(0xFFFFB020)
-    val TOAST_BG = Color(0xF0F0F0F5)
-    val TOAST_TEXT = Color(0xFF101014)
+    val TOAST_BG = ProtoFocusColors.ToastBackground
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
     val SHEET_BG = Color(0xC726262B)
     val SHEET_LINE = Color(0x1FFFFFFF)
     val SKELETON = Color(0xFF1D1D24)
@@ -145,6 +141,8 @@ internal data class LibraryMetrics(val scale: Float) {
     val safeX: Dp get() = maxOf(48.dp, d(LIBRARY_SAFE_X))
     val topInset: Dp get() = maxOf(32.dp, d(LIBRARY_TOP_INSET))
 }
+
+private data class LibraryToast(val id: Int, val text: String)
 
 private val LibraryFocusStateSaver = listSaver<LibraryFocusState, Int>(
     save = { state ->
@@ -271,13 +269,15 @@ fun LibraryScreen(
     var statusFocus by remember { mutableStateOf(initialLibraryStatusFocus()) }
     var viewMode by rememberSaveable { mutableStateOf(LibraryViewMode.GRID) }
     var sheet by remember { mutableStateOf<LibrarySheet?>(null) }
-    var toast by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<LibraryToast?>(null) }
+    var toastSeq by remember { mutableIntStateOf(0) }
     var lastToastText by remember { mutableStateOf("") }
     var lastRestoredToken by rememberSaveable { mutableIntStateOf(-1) }
     var lastResetQueryVersion by rememberSaveable { mutableIntStateOf(-1) }
 
     fun postToast(message: String) {
-        toast = message
+        toastSeq += 1
+        toast = LibraryToast(toastSeq, message)
     }
 
     fun kindLabel(kind: LibraryKind): String = context.getString(
@@ -449,10 +449,10 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(toast) {
+    LaunchedEffect(toast?.id) {
         val pending = toast ?: return@LaunchedEffect
         delay(LIBRARY_TOAST_MILLIS)
-        if (toast == pending) toast = null
+        if (toast?.id == pending.id) toast = null
     }
 
     // Report the focused card upstream so the ViewModel remembers it across page visits.
@@ -556,7 +556,7 @@ fun LibraryScreen(
 
     val scrollOffset = animateFloatAsState(
         targetValue = if (hasContent) libraryScrollOffset(activeFocus, viewMode, gridCount) else 0f,
-        animationSpec = tween(if (motion) 500 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 500 else 0, easing = ProtoMotion.StandardEase),
         label = "libraryScroll",
     )
     val scrolled by remember(hasContent) {
@@ -567,12 +567,12 @@ fun LibraryScreen(
     }
     val topScrimAlpha = animateFloatAsState(
         targetValue = if (scrolled) 1f else 0f,
-        animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 400 else 0, easing = ProtoMotion.StandardEase),
         label = "libraryScrim",
     )
     val bottomEdgeAlpha = animateFloatAsState(
         targetValue = if (canScroll) 1f else 0f,
-        animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 400 else 0, easing = ProtoMotion.StandardEase),
         label = "libraryBottomEdge",
     )
 
@@ -696,12 +696,12 @@ fun LibraryScreen(
                 val sheetVisible = sheet != null
                 val maskAlpha = animateFloatAsState(
                     targetValue = if (sheetVisible) 1f else 0f,
-                    animationSpec = tween(if (motion) 250 else 0, easing = LibraryEase),
+                    animationSpec = tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase),
                     label = "sheetMask",
                 )
                 val sheetScale = animateFloatAsState(
                     targetValue = if (sheetVisible) 1f else 0.9f,
-                    animationSpec = tween(if (motion) 300 else 0, easing = LibraryEase),
+                    animationSpec = tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
                     label = "sheetScale",
                 )
                 Box(
@@ -725,7 +725,7 @@ fun LibraryScreen(
                 // Toast (top-right pill, 1.6s). Keep the last text so the exit fade never flashes
                 // an empty pill.
                 val liveToast = toast
-                if (!liveToast.isNullOrBlank()) lastToastText = liveToast
+                if (!liveToast?.text.isNullOrBlank()) lastToastText = liveToast?.text.orEmpty()
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -734,13 +734,13 @@ fun LibraryScreen(
                 ) {
                     AnimatedVisibility(
                         visible = liveToast != null,
-                        enter = fadeIn(tween(if (motion) 250 else 0, easing = LibraryEase)) +
+                        enter = fadeIn(tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase)) +
                             slideInVertically(
-                                tween(if (motion) 300 else 0, easing = LibraryEase),
+                                tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
                             ) { -it / 3 },
-                        exit = fadeOut(tween(if (motion) 200 else 0, easing = LibraryEase)) +
+                        exit = fadeOut(tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase)) +
                             slideOutVertically(
-                                tween(if (motion) 200 else 0, easing = LibraryEase),
+                                tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
                             ) { -it / 3 },
                     ) {
                         val shape = RoundedCornerShape(999.dp)
@@ -774,27 +774,6 @@ internal fun tryRequestLibraryFocus(requester: FocusRequester): Boolean =
 internal fun Modifier.libraryClickable(onClick: () -> Unit): Modifier {
     val current by rememberUpdatedState(onClick)
     return pointerInput(Unit) { detectTapGestures(onTap = { current() }) }
-}
-
-internal fun Modifier.libraryRing(
-    visible: Boolean,
-    cornerRadius: Dp,
-    ringWidth: Dp,
-    color: Color = LibraryColors.FOCUS_RING,
-): Modifier = if (!visible) {
-    this
-} else {
-    drawBehind {
-        val width = ringWidth.toPx()
-        val radius = cornerRadius.toPx() + width / 2f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(-width / 2f, -width / 2f),
-            size = Size(size.width + width, size.height + width),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = width),
-        )
-    }
 }
 
 @Composable
@@ -935,22 +914,22 @@ private fun LibraryServerPill(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_BG else LibraryColors.GLASS,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillBg",
     )
     val content by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "serverPillShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -959,7 +938,7 @@ private fun LibraryServerPill(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.GLASS_LINE, shape)
@@ -1025,22 +1004,22 @@ private fun LibraryTabChip(
     }
     val bg by animateColorAsState(
         targetValue = bgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "tabBg",
     )
     val fg by animateColorAsState(
         targetValue = fgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "tabFg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "tabScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "tabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1049,7 +1028,7 @@ private fun LibraryTabChip(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .libraryClickable(onClick)
@@ -1078,22 +1057,22 @@ private fun LibraryRoundButton(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_BG else LibraryColors.GLASS,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "roundBg",
     )
     val content by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "roundContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "roundScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "roundShadow",
     )
     val shape = CircleShape
@@ -1102,7 +1081,7 @@ private fun LibraryRoundButton(
             .size(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.GLASS_LINE, shape)
@@ -1320,22 +1299,22 @@ private fun LibraryKindChip(
     }
     val bg by animateColorAsState(
         targetValue = bgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "chipBg",
     )
     val fg by animateColorAsState(
         targetValue = fgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "chipFg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "chipScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "chipShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1344,7 +1323,7 @@ private fun LibraryKindChip(
             .height(metrics.d(LIBRARY_CHIPS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(30f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(30f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -1374,27 +1353,27 @@ private fun LibraryToolButton(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_BG else LibraryColors.TOOL_BG,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "toolBg",
     )
     val fg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_TEXT else Color(0xDBFFFFFF),
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "toolFg",
     )
     val iconTint by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_TEXT else Color(0xB8FFFFFF),
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "toolIcon",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "toolScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "toolShadow",
     )
     val shape = RoundedCornerShape(metrics.d(16f))
@@ -1403,7 +1382,7 @@ private fun LibraryToolButton(
             .height(metrics.d(LIBRARY_TOOLS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(16f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(16f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -1460,22 +1439,22 @@ private fun LibraryViewButton(
     }
     val bg by animateColorAsState(
         targetValue = bgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "viewBg",
     )
     val iconTint by animateColorAsState(
         targetValue = iconTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "viewIcon",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "viewScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "viewShadow",
     )
     val shape = RoundedCornerShape(metrics.d(16f))
@@ -1485,7 +1464,7 @@ private fun LibraryViewButton(
             .height(metrics.d(LIBRARY_TOOLS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(16f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(16f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -1528,17 +1507,17 @@ internal fun LibraryPosterCard(
     val context = LocalContext.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "cardScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "cardShadow",
     )
     val subtitleColor by animateColorAsState(
         targetValue = if (focused) Color.White else Color(0xB8FFFFFF),
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "cardSubtitle",
     )
     val shape = RoundedCornerShape(metrics.d(LIBRARY_CARD_RADIUS))
@@ -1576,7 +1555,7 @@ internal fun LibraryPosterCard(
             .zIndex(if (focused) 3f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
+            .protoOuterRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
             .clip(shape)
             .background(Brush.linearGradient(listOf(LibraryColors.PLACEHOLDER, Color(0xFF0B0B0E))))
             .libraryClickable(onClick),
@@ -1711,27 +1690,27 @@ private fun LibraryListRow(
     val context = LocalContext.current
     val bg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_BG else LibraryColors.ROW_BG,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "rowBg",
     )
     val titleColor by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "rowTitle",
     )
     val subColor by animateColorAsState(
         targetValue = if (focused) Color(0x99101014) else Color(0xA8FFFFFF),
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "rowSub",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.014f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "rowScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(30f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "rowShadow",
     )
     val shape = RoundedCornerShape(metrics.d(LIBRARY_LIST_RADIUS))
@@ -2110,19 +2089,20 @@ private fun LibrarySheetOption(
     focused: Boolean,
     selected: Boolean,
 ) {
+    val motion = LocalTvMotionEnabled.current
     val bg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_BG else Color.Transparent,
-        animationSpec = tween(200, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "optionBg",
     )
     val fg by animateColorAsState(
         targetValue = if (focused) LibraryColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(200, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "optionFg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.02f else 1f,
-        animationSpec = tween(240, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "optionScale",
     )
     val shape = RoundedCornerShape(metrics.d(24f))
@@ -2274,12 +2254,12 @@ private fun LibraryPrimaryButton(
 ) {
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "primaryScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "primaryShadow",
     )
     val shape = RoundedCornerShape(metrics.d(18f))
@@ -2288,7 +2268,7 @@ private fun LibraryPrimaryButton(
             .height(metrics.d(76f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(18f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(18f), metrics.d(4f))
             .clip(shape)
             .background(LibraryColors.FOCUS_BG)
             .libraryClickable(onClick)

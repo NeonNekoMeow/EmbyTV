@@ -7,25 +7,31 @@ import com.neko.tv.core.logging.DiagnosticLogFormatter
 import com.neko.tv.core.logging.appendLatestCrashLog
 import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.NetworkModule
+import com.neko.tv.core.network.TransportErrorCategory
+import com.neko.tv.core.network.TransportErrorClassifier
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.IOException
-import java.net.SocketTimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 data class LogReport(
     val fileName: String,
@@ -171,16 +177,38 @@ internal suspend fun performLogUpload(
             requestBuilder.header("X-Upload-Token", uploadToken)
         }
         val attempt = limiter.withPermit {
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withPermit HttpAttempt.HttpError
-                }
-                HttpAttempt.Body(response.body?.string().orEmpty())
+            val call = client.newCall(requestBuilder.build())
+            suspendCancellableCoroutine<HttpAttempt> { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!continuation.isActive) return
+                        continuation.resume(HttpAttempt.Failure(e))
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val outcome = try {
+                            response.use { result ->
+                                if (!result.isSuccessful) {
+                                    HttpAttempt.HttpError
+                                } else {
+                                    HttpAttempt.Body(result.body?.string().orEmpty())
+                                }
+                            }
+                        } catch (error: Throwable) {
+                            HttpAttempt.Failure(error)
+                        }
+                        if (!continuation.isActive) return
+                        continuation.resume(outcome)
+                    }
+                })
             }
         }
         when (attempt) {
             HttpAttempt.HttpError ->
                 Result.failure(LogUploadException(LogUploadError.HTTP))
+            is HttpAttempt.Failure ->
+                Result.failure(LogUploadException(classifyUploadError(attempt.error)))
             is HttpAttempt.Body -> {
                 val parsed = runCatching {
                     json.decodeFromString(LogUploadResponseDto.serializer(), attempt.body)
@@ -207,17 +235,19 @@ internal suspend fun performLogUpload(
     }
 }
 
-internal fun classifyUploadError(error: Throwable): LogUploadError = when (error) {
-    is LogUploadException -> error.kind
-    is SocketTimeoutException -> LogUploadError.TIMEOUT
-    is javax.net.ssl.SSLException -> LogUploadError.TLS
-    is IOException -> LogUploadError.NETWORK
+internal fun classifyUploadError(error: Throwable): LogUploadError = when {
+    error is LogUploadException -> error.kind
+    error is javax.net.ssl.SSLException -> LogUploadError.TLS
+    TransportErrorClassifier.classify(error) == TransportErrorCategory.TIMEOUT ->
+        LogUploadError.TIMEOUT
+    error is IOException -> LogUploadError.NETWORK
     else -> LogUploadError.UNKNOWN
 }
 
 private sealed interface HttpAttempt {
     data object HttpError : HttpAttempt
     data class Body(val body: String) : HttpAttempt
+    data class Failure(val error: Throwable) : HttpAttempt
 }
 
 @Module

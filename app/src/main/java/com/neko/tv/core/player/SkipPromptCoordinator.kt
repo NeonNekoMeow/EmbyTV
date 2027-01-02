@@ -120,17 +120,17 @@ internal class SkipPromptCoordinator(
     /** Pure-memory trigger check driven by engine updates and by late-arriving segment data. */
     fun reconcile() {
         val current = state.value
-        if (current.error != null) return
         val prompt = current.skipPrompt
         val duration = current.durationMs
         val kinds = enabledSkipKinds()
         if (prompt != null) {
-            // Buffering/loading must not keep a skip card actionable; dismiss it without marking
-            // the segment handled so it can reappear once playback is ready again.
-            if (!isSkipPromptStateReady(current)) {
-                dismissSkipPromptInternal(prompt.segmentId, markHandled = false)
+            // Error/end are terminal: close the card for good. Buffering, pausing, background,
+            // reloads, track/episode/engine switches freeze both the card and its countdown.
+            if (current.error != null || current.isEnded) {
+                dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
                 return
             }
+            if (!isSkipPromptStateReady(current)) return
             val segment = SkipSegmentPolicy.effectiveSegments(skipSegments, duration, kinds)
                 .firstOrNull { it.id == prompt.segmentId }
             if (duration <= 0L || segment == null ||
@@ -140,6 +140,7 @@ internal class SkipPromptCoordinator(
             }
             return
         }
+        if (current.error != null || current.isEnded) return
         if (settings().skipMode == SkipModeSetting.OFF) return
         if (skipSegments.isEmpty() || !canTriggerSkipPrompt(current, kinds)) return
         val segment = SkipSegmentPolicy.eligibleSegment(
@@ -255,6 +256,10 @@ internal class SkipPromptCoordinator(
                 val current = state.value
                 val prompt = current.skipPrompt ?: return@launch
                 if (prompt.segmentId != segmentId) return@launch
+                if (current.error != null || current.isEnded) {
+                    dismissSkipPromptInternal(segmentId, markHandled = true)
+                    return@launch
+                }
                 if (!canSkipCountdownTick(current, prompt)) continue
                 val next = remaining - 1
                 if (next <= 0) {

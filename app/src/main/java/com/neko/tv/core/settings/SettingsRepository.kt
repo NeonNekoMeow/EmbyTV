@@ -44,9 +44,10 @@ class SettingsRepository @Inject constructor(
         val serverUrl = sessionProvider.loadSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
         val key = cacheKey(serverUrl)
         (cache.get(key) as? SystemInfoDto)?.let { return Result.success(it) }
+        val generation = cache.generation
         return try {
             val dto = limiter.withPermit { api.getSystemInfo() }
-            cache.put(key, dto, EmbyCacheTtls.SYSTEM_INFO_MILLIS)
+            cache.putIfGeneration(key, dto, EmbyCacheTtls.SYSTEM_INFO_MILLIS, generation)
             Result.success(dto)
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -65,9 +66,10 @@ class SettingsRepository @Inject constructor(
         val serverUrl = sessionProvider.loadSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
         val key = userCacheKey(serverUrl, userId)
         (cache.get(key) as? UserDto)?.let { return Result.success(it) }
+        val generation = cache.generation
         return try {
             val dto = limiter.withPermit { api.getUserInfo(userId) }
-            cache.put(key, dto, USER_INFO_MILLIS)
+            cache.putIfGeneration(key, dto, USER_INFO_MILLIS, generation)
             Result.success(dto)
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -86,11 +88,16 @@ class SettingsRepository @Inject constructor(
         val latency = limiter.withPermit {
             val startedAt = clock.nowMillis()
             val response = api.pingServer()
-            val elapsed = clock.nowMillis() - startedAt
-            if (response.isSuccessful) {
-                elapsed
-            } else {
-                throw IOException("HTTP ${response.code()}")
+            try {
+                val elapsed = clock.nowMillis() - startedAt
+                if (response.isSuccessful) {
+                    elapsed
+                } else {
+                    throw IOException("HTTP ${response.code()}")
+                }
+            } finally {
+                response.body()?.close()
+                response.errorBody()?.close()
             }
         }
         Result.success(latency)

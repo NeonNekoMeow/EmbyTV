@@ -15,7 +15,7 @@ filesDir/
 ├── external_cache/
 │   ├── tmdb_v1.json              # TmdbCacheStore，最多 500 条 LRU
 │   ├── mdblist_v1.json           # MdblistCacheStore，最多 500 条 LRU
-│   ├── leaderboards_v1.json      # LeaderboardCacheStore，douban/trakt 两个 key，最多 20 条 LRU
+│   ├── leaderboards_v1.json      # LeaderboardCacheStore，douban_movies/douban_series/trakt_movies/trakt_series 四个 key，最多 20 条 LRU
 │   └── image_freshness_v1.json   # ImageCacheFreshnessIndex，sha256(url)->fetchedAt，最多 5000 条 LRU
 └── emby_image_cache/             # Coil DiskCache，256 MiB
 ```
@@ -25,9 +25,11 @@ filesDir/
 - 过期条目在加载时校验：`storedAt <= now`、`now < expiresAt`、`expiresAt - storedAt <= 24h`、
   `now - storedAt < 24h`；回拨时钟导致的未来条目丢弃。
 - 保存/清除 TMDB 或 MDBList Key 时 `invalidateCache()` 清空对应内存并删除磁盘文件。
-- `leaderboards_v1.json` 只缓存搜索页榜单展示数据（`douban`、`trakt` 两个 key），写入起 24h 失效、读取不续期；
-  豆瓣三个集合或 Trakt 两个端点只要有一个失败，虽仍展示已成功的部分，但不写缓存；全部失败/空结果不缓存；
-  Trakt Client ID 为空时不读缓存、不发请求；缓存不随换服/登出/重置设置清除。
+- `leaderboards_v1.json` 当前 `version=2`（榜单按电影/剧集拆成四行后旧缓存整体失效重建），只缓存搜索页榜单展示数据
+  （`douban_movies`、`douban_series`、`trakt_movies`、`trakt_series` 四个 key），写入起 24h 失效、读取不续期；
+  每行独立写入：豆瓣电影单集合成功即写，豆瓣剧集需华语+全球两集合都成功才写（单边成功仍展示但不写缓存），
+  Trakt 电影/剧集各自端点成功分别写入对应 key；失败/空结果不缓存；Trakt Client ID 为空时不读缓存、不发请求；
+  缓存不随换服/登出/重置设置清除。
 
 ## 图片策略
 

@@ -174,6 +174,46 @@ fun normalizeHomeFocus(
 }
 
 /**
+ * Focus restored from the remembered row/item when content first becomes available or refreshes
+ * from an empty page. Falls back to the first card of the first row when the remembered row or
+ * item no longer exists.
+ */
+fun restoreHomeFocus(
+    current: HomeFocusState,
+    rows: List<HomeRow>,
+    rememberedRowKey: String?,
+    rememberedItemId: String?,
+    rememberedItemIndex: Int,
+): HomeFocusState {
+    if (rows.isEmpty()) return current
+    val rowIndex = rows.indexOfFirst { row ->
+        row.key == rememberedRowKey && !row.isPlaceholder && row.items.isNotEmpty()
+    }
+    val itemIndex = if (rowIndex >= 0) {
+        val items = rows[rowIndex].items
+        val byId = rememberedItemId?.let { id -> items.indexOfFirst { it.id == id } } ?: -1
+        when {
+            byId >= 0 -> byId
+            rememberedItemId.isNullOrBlank() -> rememberedItemIndex.coerceIn(0, items.lastIndex)
+            else -> -1
+        }
+    } else {
+        -1
+    }
+    return if (itemIndex >= 0) {
+        current.copy(
+            position = HomeFocusPosition(HomeArea.ROWS, itemIndex, rowIndex),
+            rememberedCardIndex = itemIndex,
+        )
+    } else {
+        current.copy(
+            position = HomeFocusPosition(HomeArea.ROWS, 0, 0),
+            rememberedCardIndex = 0,
+        )
+    }
+}
+
+/**
  * D-pad transition for the home page:
  * - UP: rows (row > 0) move up one row keeping the column clamped; rows row 0 -> hero play;
  *   hero -> top bar at the remembered top index; top stays.

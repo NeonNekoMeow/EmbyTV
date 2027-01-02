@@ -24,6 +24,14 @@ data class PlaybackMediaVersion(
     val subtitleStreams: List<PlaybackStream> = emptyList(),
     val defaultAudioStream: PlaybackStream? = null,
     val defaultSubtitleStream: PlaybackStream? = null,
+    val videoRangeType: String? = null,
+    val videoRange: String? = null,
+    val colorTransfer: String? = null,
+    val videoProfile: String? = null,
+    val videoBitDepth: Int? = null,
+    val audioProfile: String? = null,
+    val audioChannels: Int? = null,
+    val audioChannelLayout: String? = null,
 )
 
 /**
@@ -43,7 +51,6 @@ data class PlaybackSessionPlan(
     val playSessionId: String,
     val mediaSourceId: String,
     val container: String = "",
-    val transcodingUrl: String? = null,
     val audioStreams: List<PlaybackStream> = emptyList(),
     val subtitleStreams: List<PlaybackStream> = emptyList(),
     val defaultAudioStream: PlaybackStream? = null,

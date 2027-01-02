@@ -345,6 +345,23 @@ fun SettingsScreen(
         lastOpenDialog = uiState.dialog
     }
 
+    // Drop the highlighted row while the local select sheet is open and return focus to the row
+    // that opened it once the sheet closes (same content restore mechanism as local dialogs).
+    var lastOpenSheetRowKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(sheet?.rowKey) {
+        val currentRowKey = sheet?.rowKey
+        if (currentRowKey != null) {
+            focusManager.clearFocus(force = true)
+        }
+        val previousRowKey = lastOpenSheetRowKey
+        if (previousRowKey != null && currentRowKey == null) {
+            lastRowKeyBySection[selectedSection] = previousRowKey
+            contentFocusSection = selectedSection
+            contentFocusTick++
+        }
+        lastOpenSheetRowKey = currentRowKey
+    }
+
     // BACK priority: close sheet -> right column back to sidebar -> leave page.
     BackHandler(enabled = uiState.showLogoutConfirm) {
         if (!uiState.isLoggingOut) onDismissLogout()
@@ -1155,6 +1172,7 @@ private fun SettingsRowItem(
             onFocused = onFocused,
             onClick = onSelect,
             onLeft = onLeft,
+            onRight = onSelect,
         )
         is SettingsRow.Slider -> SliderRowInternal(
             rowKey = row.key,
@@ -1254,6 +1272,7 @@ private fun SettingsActionRowBase(
     busyTextRes: Int = R.string.settings_testing,
     onClick: () -> Unit,
     onLeft: () -> Unit,
+    onRight: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -1275,6 +1294,14 @@ private fun SettingsActionRowBase(
                 enabled = enabled,
                 onClick = if (enabled) onClick else null,
             )
+            .onPreviewKeyEvent { event ->
+                if (enabled && onRight != null && event.key == Key.DirectionRight) {
+                    if (event.type == KeyEventType.KeyDown) onRight()
+                    true
+                } else {
+                    false
+                }
+            }
             .onKeyEvent { event ->
                 if (event.key == Key.DirectionLeft) {
                     // Consume KeyDown so default focus traversal cannot jump to an arbitrary

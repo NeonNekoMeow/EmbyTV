@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,12 +42,15 @@ import androidx.tv.material3.Text
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.modifier.tvFocusable
+import com.neko.tv.core.designsystem.theme.LocalTvPalette
 import com.neko.tv.core.trakt.TraktContentType
 import com.neko.tv.core.trakt.TraktEntry
 import com.neko.tv.core.trakt.TraktListSummary
 import com.neko.tv.core.trakt.TraktStats
 import java.util.Locale
 import kotlinx.coroutines.delay
+
+private data class TraktToast(val id: Int, val text: String)
 
 @Composable
 fun TraktHubRoute(
@@ -85,6 +90,7 @@ fun TraktHubScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val palette = LocalTvPalette.current
     val backFocus = remember { FocusRequester() }
     val firstEntryFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
@@ -92,7 +98,8 @@ fun TraktHubScreen(
         uiState.lists.associate { it.slug to FocusRequester() }
     }
     var returningListSlug by remember { mutableStateOf<String?>(null) }
-    var toast by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<TraktToast?>(null) }
+    var toastSeq by remember { mutableIntStateOf(0) }
 
     val closeOpenList = {
         returningListSlug = uiState.openList?.slug
@@ -147,15 +154,13 @@ fun TraktHubScreen(
     LaunchedEffect(uiState.messageSeq) {
         if (uiState.messageSeq == 0) return@LaunchedEffect
         val messageRes = uiState.messageRes ?: return@LaunchedEffect
-        toast = context.getString(messageRes)
-        delay(1_600L)
-        toast = null
+        toastSeq += 1
+        toast = TraktToast(toastSeq, context.getString(messageRes))
     }
-    LaunchedEffect(toast) {
-        if (toast != null) {
-            delay(1_600L)
-            toast = null
-        }
+    LaunchedEffect(toast?.id) {
+        val pending = toast ?: return@LaunchedEffect
+        delay(1_600L)
+        if (toast?.id == pending.id) toast = null
     }
 
     TvScreen(modifier = modifier) {
@@ -177,7 +182,7 @@ fun TraktHubScreen(
                 )
                 Text(
                     text = stringResource(R.string.trakt_hub_title),
-                    color = Color(0xFFF5F5F7),
+                    color = palette.onBackground,
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -187,7 +192,7 @@ fun TraktHubScreen(
             if (!uiState.connected) {
                 Text(
                     text = stringResource(R.string.trakt_hub_not_connected),
-                    color = Color(0xFFB8BCC6),
+                    color = palette.onSurfaceMuted,
                     fontSize = 18.sp,
                 )
                 return@Column
@@ -212,7 +217,7 @@ fun TraktHubScreen(
             if (openList != null) {
                 Text(
                     text = openList.name,
-                    color = Color(0xFFF5F5F7),
+                    color = palette.onBackground,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -257,12 +262,12 @@ fun TraktHubScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.trakt_hub_resolving),
-                    color = Color(0xFFB8BCC6),
+                    color = palette.onSurfaceMuted,
                     fontSize = 14.sp,
                 )
             }
         }
-        toast?.let { message ->
+        toast?.let { current ->
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -271,7 +276,7 @@ fun TraktHubScreen(
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = message,
+                    text = current.text,
                     color = Color(0xFF101014),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -334,19 +339,25 @@ private fun TraktChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val palette = LocalTvPalette.current
+    val selectedColor = if (palette.background.luminance() < 0.5f) {
+        Color(0xFF36C95A)
+    } else {
+        Color(0xFF16A13A)
+    }
     Box(
         modifier = modifier
             .tvFocusable(
                 shape = RoundedCornerShape(999.dp),
                 onClick = onClick,
-                containerColor = if (selected) Color(0xFF23262D) else Color(0xFF16181D),
-                focusedContainerColor = Color(0xFF2E323B),
+                containerColor = if (selected) palette.surfaceHighest else palette.surface,
+                focusedContainerColor = palette.buttonContainerFocused,
             )
             .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Text(
             text = text,
-            color = if (selected) Color(0xFF36C95A) else Color(0xFFE6E8EC),
+            color = if (selected) selectedColor else palette.onBackground.copy(alpha = 0.9f),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -358,7 +369,7 @@ private fun TraktChip(
 private fun TraktStateText(text: String) {
     Text(
         text = text,
-        color = Color(0xFFB8BCC6),
+        color = LocalTvPalette.current.onSurfaceMuted,
         fontSize = 18.sp,
         modifier = Modifier.padding(vertical = 24.dp),
     )
@@ -369,7 +380,7 @@ private fun TraktRetryState(onRetry: () -> Unit, focusRequester: FocusRequester)
     Column(modifier = Modifier.padding(vertical = 16.dp)) {
         Text(
             text = stringResource(R.string.trakt_hub_load_failed),
-            color = Color(0xFFB8BCC6),
+            color = LocalTvPalette.current.onSurfaceMuted,
             fontSize = 18.sp,
         )
         Spacer(Modifier.height(12.dp))
@@ -421,6 +432,7 @@ private fun ColumnScope.TraktLists(
         TraktStateText(stringResource(emptyRes))
         return
     }
+    val palette = LocalTvPalette.current
     TvLazyColumn(
         modifier = Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -435,8 +447,8 @@ private fun ColumnScope.TraktLists(
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         onClick = { onOpenList(list) },
-                        containerColor = Color(0xFF15171C),
-                        focusedContainerColor = Color(0xFF2A2D34),
+                        containerColor = palette.surface,
+                        focusedContainerColor = palette.surfaceHighest,
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
@@ -446,7 +458,7 @@ private fun ColumnScope.TraktLists(
                 ) {
                     Text(
                         text = list.name,
-                        color = Color(0xFFF5F5F7),
+                        color = palette.onBackground,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -455,7 +467,7 @@ private fun ColumnScope.TraktLists(
                     )
                     Text(
                         text = stringResource(R.string.trakt_hub_list_count, list.itemCount),
-                        color = Color(0xFFB8BCC6),
+                        color = palette.onSurfaceMuted,
                         fontSize = 14.sp,
                     )
                 }
@@ -463,7 +475,7 @@ private fun ColumnScope.TraktLists(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = list.description,
-                        color = Color(0xFF9BA0AA),
+                        color = palette.onSurfaceMuted.copy(alpha = 0.78f),
                         fontSize = 13.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -529,20 +541,21 @@ private fun TraktEntryRow(
         ratingLabel?.let(::add)
         extraLabel?.let(::add)
     }
+    val palette = LocalTvPalette.current
     Column(
         modifier = modifier
             .fillMaxWidth()
             .tvFocusable(
                 shape = RoundedCornerShape(12.dp),
                 onClick = onClick,
-                containerColor = Color(0xFF15171C),
-                focusedContainerColor = Color(0xFF2A2D34),
+                containerColor = palette.surface,
+                focusedContainerColor = palette.surfaceHighest,
             )
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Text(
             text = title,
-            color = Color(0xFFF5F5F7),
+            color = palette.onBackground,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -552,7 +565,7 @@ private fun TraktEntryRow(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = details.joinToString(" · "),
-                color = Color(0xFF9BA0AA),
+                color = palette.onSurfaceMuted,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -567,36 +580,38 @@ private fun TraktStatsContent(stats: TraktStats?) {
         TraktStateText(stringResource(R.string.trakt_hub_empty_stats))
         return
     }
+    val palette = LocalTvPalette.current
+    val detailColor = palette.onBackground.copy(alpha = 0.88f)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             text = stringResource(R.string.trakt_hub_stats_total_minutes, stats.totalMinutes),
-            color = Color(0xFFF5F5F7),
+            color = palette.onBackground,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Text(
             text = stringResource(R.string.trakt_hub_stats_total_plays, stats.totalPlays),
-            color = Color(0xFFD7DAE0),
+            color = detailColor,
             fontSize = 16.sp,
         )
         Text(
             text = stringResource(R.string.trakt_hub_stats_movies, stats.moviesWatched),
-            color = Color(0xFFD7DAE0),
+            color = detailColor,
             fontSize = 16.sp,
         )
         Text(
             text = stringResource(R.string.trakt_hub_stats_shows, stats.showsWatched),
-            color = Color(0xFFD7DAE0),
+            color = detailColor,
             fontSize = 16.sp,
         )
         Text(
             text = stringResource(R.string.trakt_hub_stats_episodes, stats.episodesWatched),
-            color = Color(0xFFD7DAE0),
+            color = detailColor,
             fontSize = 16.sp,
         )
         Text(
             text = stringResource(R.string.trakt_hub_stats_lists, stats.lists),
-            color = Color(0xFFD7DAE0),
+            color = detailColor,
             fontSize = 16.sp,
         )
     }

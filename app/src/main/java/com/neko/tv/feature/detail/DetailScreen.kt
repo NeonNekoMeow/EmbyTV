@@ -4,10 +4,14 @@ package com.neko.tv.feature.detail
 
 import android.content.ClipData
 import android.content.Context
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -21,6 +25,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +61,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -69,7 +75,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -81,12 +86,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -101,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,10 +119,14 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.common.TrackModalDialog
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.icon.LucideIcons
+import com.neko.tv.core.designsystem.motion.ProtoMotion
+import com.neko.tv.core.designsystem.motion.protoMotionMillis
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.MediaSourceInfo
 import com.neko.tv.core.network.EmbyImageUrlBuilder
@@ -253,9 +265,8 @@ fun DetailScreen(
 
 // --- Prototype constants & helpers ---
 
-private val DetailProtoEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
-private val DetailFocusBg = Color(0xFFF5F5F7)
-private val DetailFocusText = Color(0xFF101014)
+private val DetailFocusBg = ProtoFocusColors.FocusBackground
+private val DetailFocusText = ProtoFocusColors.FocusForeground
 private val DetailText2 = Color(0x9EFFFFFF)
 private val DetailText3 = Color(0x61FFFFFF)
 private val DetailGlass = Color(0x61000000)
@@ -263,8 +274,7 @@ private val DetailGlassBorder = Color(0x1AFFFFFF)
 private val DetailGreen = Color(0xFF36C95A)
 private val DetailGreenFocus = Color(0xFF16A13A)
 private val DetailBelowBg = Color(0xFF0A0A0D)
-private val DetailRing = Color(0x6BFFFFFF)
-private val DetailToastBg = Color(0xF0F0F0F5)
+private val DetailToastBg = ProtoFocusColors.ToastBackground
 
 private val DetailTnumStyle = TextStyle(
     fontFamily = HarmonyOsFontFamily,
@@ -281,9 +291,6 @@ private data class DetailMetrics(val scale: Float) {
 private data class DetailToast(val id: Long, val text: String)
 
 @Composable
-private fun detailMotion(millis: Int): Int = if (LocalTvMotionEnabled.current) millis else 0
-
-@Composable
 private fun detailAnimatedColor(
     base: Color,
     focused: Color,
@@ -291,26 +298,9 @@ private fun detailAnimatedColor(
     durationMillis: Int = 200,
 ): Color = animateColorAsState(
     targetValue = if (isFocused) focused else base,
-    animationSpec = tween(detailMotion(durationMillis), easing = DetailProtoEase),
+    animationSpec = tween(protoMotionMillis(durationMillis), easing = ProtoMotion.StandardEase),
     label = "detailColor",
 ).value
-
-private fun Modifier.detailOuterRing(
-    focused: Boolean,
-    radius: Dp,
-    ringWidth: Dp,
-    color: Color = DetailRing,
-): Modifier = drawBehind {
-    if (!focused) return@drawBehind
-    val ring = ringWidth.toPx()
-    drawRoundRect(
-        color = color,
-        topLeft = Offset(-ring / 2f, -ring / 2f),
-        size = Size(size.width + ring, size.height + ring),
-        cornerRadius = CornerRadius(radius.toPx() + ring / 2f, radius.toPx() + ring / 2f),
-        style = Stroke(width = ring),
-    )
-}
 
 @Composable
 private fun Modifier.detailFocusTarget(
@@ -327,6 +317,55 @@ private fun Modifier.detailFocusTarget(
     return this
         .focusRequester(requester)
         .focusable(interactionSource = interaction, enabled = enabled)
+}
+
+@Composable
+private fun Modifier.detailPointerClick(
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier {
+    val currentOnClick by rememberUpdatedState(onClick)
+    return pointerInput(enabled) {
+        if (enabled) {
+            detectTapGestures(onTap = { currentOnClick() })
+        }
+    }
+}
+
+private val DetailDialogProperties = DialogProperties(
+    usePlatformDefaultWidth = false,
+    decorFitsSystemWindows = false,
+)
+
+@Composable
+private fun ConfigureDetailDialogWindow() {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow) {
+        if (dialogWindow != null) {
+            runCatching {
+                dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                dialogWindow.decorView.setPadding(0, 0, 0, 0)
+                dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                dialogWindow.setDimAmount(0f)
+                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    dialogWindow.setDecorFitsSystemWindows(false)
+                } else {
+                    @Suppress("DEPRECATION")
+                    dialogWindow.decorView.systemUiVisibility =
+                        dialogWindow.decorView.systemUiVisibility or
+                            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                }
+                dialogWindow.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+        }
+        onDispose { }
+    }
 }
 
 private fun formatRuntimeMinutes(context: Context, minutes: Int): String =
@@ -478,6 +517,9 @@ private fun DetailStage(
     var sheetOpen by remember { mutableStateOf(false) }
     var sheetIndex by remember { mutableIntStateOf(0) }
     var infoEpisodeIndex by remember { mutableIntStateOf(0) }
+    var episodesSeeded by remember { mutableStateOf(false) }
+    var lastEpisodeItemId by remember { mutableStateOf<String?>(null) }
+    var lastEpisodeSeasonKey by remember { mutableStateOf<String?>(null) }
     var selectedVersionId by remember { mutableStateOf<String?>(null) }
     var playEpisodeId by remember { mutableStateOf<String?>(null) }
     var panelSwapping by remember { mutableStateOf(false) }
@@ -499,8 +541,7 @@ private fun DetailStage(
 
     val selectedVersion = versions.firstOrNull { it.id == selectedVersionId } ?: versions.firstOrNull()
     val infoEpisode = episodesUi.getOrNull(infoEpisodeIndex.coerceIn(0, (episodesUi.size - 1).coerceAtLeast(0)))
-    val playEpisode = episodesUi.firstOrNull { it.id == playEpisodeId }
-        ?: episodesUi.getOrNull(defaultEpisodeIndex(episodesUi))
+    val playEpisode = episodesUi.firstOrNull { it.id == playEpisodeId } ?: infoEpisode
     val infoMediaSource = if (isSeries) {
         infoEpisode?.mediaSource ?: selectedVersion
     } else {
@@ -558,6 +599,7 @@ private fun DetailStage(
         hasCast = castUi.isNotEmpty(),
         hasRecommendations = recommendations.isNotEmpty(),
         hasInfo = infoHasContent,
+        hasSeasons = seasonsUi.isNotEmpty(),
     )
     val counts = mapOf(
         DetailFocusArea.EPISODES to episodesUi.size,
@@ -599,17 +641,17 @@ private fun DetailStage(
     val scrollTarget = detailScrollOffsetPx(focus.area, effectiveRows, effectiveBelowHeight)
     val belowOffset = animateDpAsState(
         targetValue = metrics.d(scrollTarget),
-        animationSpec = tween(detailMotion(500), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(500), easing = ProtoMotion.StandardEase),
         label = "detailBelowOffset",
     )
     val deepProgress = animateFloatAsState(
         targetValue = if (deep) 1f else 0f,
-        animationSpec = tween(detailMotion(400), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(400), easing = ProtoMotion.StandardEase),
         label = "detailDeep",
     )
     val heroOffset = animateDpAsState(
         targetValue = if (deep) metrics.d(-30f) else 0.dp,
-        animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(450), easing = ProtoMotion.StandardEase),
         label = "detailHeroOffset",
     )
     val settingsText = stringResource(R.string.detail_top_settings)
@@ -626,7 +668,9 @@ private fun DetailStage(
         if (next.area == DetailFocusArea.ACTIONS) lastActionsIndex = next.index
         when (next.area) {
             DetailFocusArea.EPISODES -> {
-                infoEpisodeIndex = next.index.coerceIn(0, (episodesUi.size - 1).coerceAtLeast(0))
+                val clampedIndex = next.index.coerceIn(0, (episodesUi.size - 1).coerceAtLeast(0))
+                infoEpisodeIndex = clampedIndex
+                playEpisodeId = episodesUi.getOrNull(clampedIndex)?.id
                 rowShifts["EPISODES"] = updateRowShiftPx(
                     currentShiftPx = rowShifts["EPISODES"] ?: 0f,
                     focusIndex = next.index,
@@ -664,15 +708,11 @@ private fun DetailStage(
     }
 
     fun openSeasonSheet() {
+        if (seasonsUi.isEmpty()) return
         val selected = seasonsUi.indexOfFirst { it.id == uiState.selectedSeasonId }
         sheetIndex = if (selected >= 0) selected else 0
         sheetOpen = true
         focusTick++
-    }
-
-    fun closeSeasonSheet() {
-        sheetOpen = false
-        applyFocus(DetailFocusPosition(DetailFocusArea.SEASON, 0))
     }
 
     fun commitSeasonSheet() {
@@ -775,6 +815,12 @@ private fun DetailStage(
         }
     }
 
+    fun pointerActivate(area: DetailFocusArea, index: Int) {
+        if (sheetOpen) return
+        applyFocus(DetailFocusPosition(area, index))
+        activate(area, index)
+    }
+
     LaunchedEffect(panelSwapping) {
         if (panelSwapping) {
             delay(160L)
@@ -790,30 +836,48 @@ private fun DetailStage(
         focusTick++
     }
 
-    LaunchedEffect(item.id) {
-        selectedVersionId = item.primaryMediaSourceId
-        rowShifts.clear()
-        infoEpisodeIndex = 0
-        playEpisodeId = null
-    }
-
-    LaunchedEffect(uiState.selectedSeasonId, episodesUi.size) {
-        rowShifts["EPISODES"] = 0f
-        val defaultIndex = defaultEpisodeIndex(episodesUi)
-        infoEpisodeIndex = defaultIndex
-        playEpisodeId = episodesUi.getOrNull(defaultIndex)?.id
-        if (focus.area == DetailFocusArea.EPISODES && episodesUi.isNotEmpty()) {
-            val clamped = focus.index.coerceIn(0, episodesUi.lastIndex)
-            if (clamped != focus.index) {
-                focus = focus.copy(index = clamped)
+    LaunchedEffect(item.id, uiState.selectedSeasonId, episodesUi.size) {
+        if (item.id != lastEpisodeItemId) {
+            lastEpisodeItemId = item.id
+            selectedVersionId = item.primaryMediaSourceId
+            rowShifts.clear()
+        }
+        val seasonKey = "${item.id}|${uiState.selectedSeasonId.orEmpty()}"
+        val seasonChanged = seasonKey != lastEpisodeSeasonKey
+        if (seasonChanged) {
+            lastEpisodeSeasonKey = seasonKey
+            episodesSeeded = false
+            rowShifts["EPISODES"] = 0f
+            infoEpisodeIndex = 0
+            playEpisodeId = null
+        }
+        if (episodesUi.isEmpty()) {
+            infoEpisodeIndex = 0
+            playEpisodeId = null
+            return@LaunchedEffect
+        }
+        val clampedInfo = infoEpisodeIndex.coerceIn(0, episodesUi.lastIndex)
+        if (!episodesSeeded) {
+            episodesSeeded = true
+            val defaultIndex = defaultEpisodeIndex(episodesUi)
+            infoEpisodeIndex = defaultIndex
+            playEpisodeId = episodesUi.getOrNull(defaultIndex)?.id
+        } else {
+            if (clampedInfo != infoEpisodeIndex) infoEpisodeIndex = clampedInfo
+            playEpisodeId = episodesUi.getOrNull(infoEpisodeIndex)?.id
+        }
+        if (focus.area == DetailFocusArea.EPISODES) {
+            val clampedFocus = focus.index.coerceIn(0, episodesUi.lastIndex)
+            if (seasonChanged || clampedFocus != focus.index) {
+                applyFocus(focus.copy(index = clampedFocus))
+            } else {
+                rowShifts["EPISODES"] = updateRowShiftPx(
+                    currentShiftPx = rowShifts["EPISODES"] ?: 0f,
+                    focusIndex = clampedFocus,
+                    itemCount = episodesUi.size,
+                    spec = EpisodeRowScrollSpec,
+                )
             }
-            rowShifts["EPISODES"] = updateRowShiftPx(
-                currentShiftPx = 0f,
-                focusIndex = clamped,
-                itemCount = episodesUi.size,
-                spec = EpisodeRowScrollSpec,
-            )
-            focusTick++
         }
     }
 
@@ -1031,20 +1095,7 @@ private fun DetailStage(
                                 rowShifts = rowShifts,
                                 focusRequesters = focusRequesters,
                                 sheetOpen = sheetOpen,
-                                onPlayEpisode = { episode ->
-                                    onPlay(episode.id, episode.mediaSourceId)
-                                },
-                                onSelectVersion = { index, version ->
-                                    val name = versionDisplayName(version, context, index)
-                                    if (version.id == selectedVersion?.id) {
-                                        showToast(String.format(versionInUseFmt, name))
-                                    } else {
-                                        selectedVersionId = version.id
-                                        panelSwapping = true
-                                        showToast(String.format(versionSwitchedFmt, name))
-                                    }
-                                },
-                                onOpenSheet = ::openSeasonSheet,
+                                onActivate = { area, index -> pointerActivate(area, index) },
                                 panelSwapping = panelSwapping,
                                 onRowTop = { area, topPx ->
                                     val previous = measuredRowTops[area]
@@ -1095,8 +1146,8 @@ private fun DetailStage(
                     focus = focus,
                     sheetOpen = sheetOpen,
                     focusRequesters = focusRequesters,
-                    onBack = onBack,
-                    onSettings = onOpenSettings,
+                    onBack = { pointerActivate(DetailFocusArea.TOP, 0) },
+                    onSettings = { pointerActivate(DetailFocusArea.TOP, 1) },
                 )
 
                 DetailHero(
@@ -1125,18 +1176,8 @@ private fun DetailStage(
                     traktMetaText = traktMetaText,
                     traktConnected = uiState.traktConnected,
                     traktDetail = traktDetail,
-                    onPlayClick = {
-                        if (isSeries && !item.isEpisode) {
-                            val episode = playEpisode
-                            if (episode != null) {
-                                onPlay(episode.id, episode.mediaSourceId)
-                            } else {
-                                onPlay(item.id, item.primaryMediaSourceId)
-                            }
-                        } else {
-                            onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
-                        }
-                    },
+                    onPlayClick = { pointerActivate(DetailFocusArea.ACTIONS, 0) },
+                    onActionClick = { index -> pointerActivate(DetailFocusArea.ACTIONS, index) },
                 )
 
                 DetailCredits(
@@ -1160,8 +1201,10 @@ private fun DetailStage(
                     selectedSeasonId = uiState.selectedSeasonId,
                     sheetIndex = sheetIndex,
                     focusRequesters = focusRequesters,
-                    onClose = { closeSeasonSheet() },
-                    onCommit = { commitSeasonSheet() },
+                    onCommit = { index ->
+                        sheetIndex = index
+                        commitSeasonSheet()
+                    },
                 )
             }
 
@@ -1297,7 +1340,7 @@ private fun DetailTopBar(
             focusRequesters = focusRequesters,
             enabled = !sheetOpen,
             modifier = Modifier.align(Alignment.CenterStart),
-            onClickRequesterUnused = onBack,
+            onClick = onBack,
         ) {
             Icon(
                 imageVector = LucideIcons.ArrowLeft,
@@ -1329,6 +1372,7 @@ private fun DetailTopBar(
                 description = settingsText,
                 icon = LucideIcons.Settings,
                 idleTint = Color.White,
+                onClick = onSettings,
             )
         }
     }
@@ -1342,19 +1386,17 @@ private fun DetailTopPill(
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
     modifier: Modifier = Modifier,
-    onClickRequesterUnused: () -> Unit,
+    onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val ignored = onClickRequesterUnused
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
         label = "detailTopPillScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused) tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase) else snap(),
         label = "detailTopPillElevation",
     )
     val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
@@ -1369,10 +1411,11 @@ private fun DetailTopPill(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(32f), ringWidth = metrics.d(4f))
+            .protoOuterRing(focused, cornerRadius = metrics.d(32f), ringWidth = metrics.d(4f))
             .background(bg, shape)
             .border(1.dp, Color(0x1AFFFFFF), shape)
             .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick)
             .padding(start = metrics.d(18f), end = metrics.d(26f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1390,15 +1433,16 @@ private fun DetailTopRound(
     description: String,
     icon: ImageVector,
     idleTint: Color,
+    onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
         label = "detailTopRoundScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused) tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase) else snap(),
         label = "detailTopRoundElevation",
     )
     val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
@@ -1413,10 +1457,11 @@ private fun DetailTopRound(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(32f), ringWidth = metrics.d(4f))
+            .protoOuterRing(focused, cornerRadius = metrics.d(32f), ringWidth = metrics.d(4f))
             .background(bg, CircleShape)
             .border(1.dp, Color(0x1AFFFFFF), CircleShape)
-            .detailFocusTarget(key, focusRequesters, enabled),
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -1453,6 +1498,7 @@ private fun DetailHero(
     traktConnected: Boolean,
     traktDetail: TraktDetailData?,
     onPlayClick: () -> Unit,
+    onActionClick: (Int) -> Unit,
 ) {
     val metaParts = buildList {
         hero.year?.let { add(it.toString()) }
@@ -1620,7 +1666,7 @@ private fun DetailHero(
                     key = "ACTIONS:0",
                     focusRequesters = focusRequesters,
                     enabled = !sheetOpen && !deep,
-                    onClickRequesterUnused = onPlayClick,
+                    onClick = onPlayClick,
                 )
                 val actionsEnabled = !sheetOpen && !deep
                 val watchlisted = traktDetail?.watchlisted == true
@@ -1641,6 +1687,7 @@ private fun DetailHero(
                     key = "ACTIONS:1",
                     focusRequesters = focusRequesters,
                     enabled = actionsEnabled,
+                    onClick = { onActionClick(1) },
                 )
                 DetailActionChip(
                     metrics = metrics,
@@ -1656,6 +1703,7 @@ private fun DetailHero(
                     key = "ACTIONS:2",
                     focusRequesters = focusRequesters,
                     enabled = actionsEnabled,
+                    onClick = { onActionClick(2) },
                 )
                 DetailActionChip(
                     metrics = metrics,
@@ -1671,6 +1719,7 @@ private fun DetailHero(
                     key = "ACTIONS:3",
                     focusRequesters = focusRequesters,
                     enabled = actionsEnabled,
+                    onClick = { onActionClick(3) },
                 )
                 DetailActionChip(
                     metrics = metrics,
@@ -1687,6 +1736,7 @@ private fun DetailHero(
                     key = "ACTIONS:4",
                     focusRequesters = focusRequesters,
                     enabled = actionsEnabled,
+                    onClick = { onActionClick(4) },
                 )
                 DetailActionChip(
                     metrics = metrics,
@@ -1699,6 +1749,7 @@ private fun DetailHero(
                     key = "ACTIONS:5",
                     focusRequesters = focusRequesters,
                     enabled = actionsEnabled,
+                    onClick = { onActionClick(5) },
                 )
             }
         }
@@ -1777,18 +1828,16 @@ private fun DetailPlayButton(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
-    onClickRequesterUnused: () -> Unit,
+    onClick: () -> Unit,
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val ignored = onClickRequesterUnused
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
         label = "detailPlayScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(24f) else 0.dp,
-        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused) tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase) else snap(),
         label = "detailPlayElevation",
     )
     val playLabel = buildPlayButtonLabel(
@@ -1828,10 +1877,11 @@ private fun DetailPlayButton(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
+            .protoOuterRing(focused, cornerRadius = metrics.d(20f), ringWidth = metrics.d(4f), color = ProtoFocusColors.PrimaryRing)
             .background(DetailFocusBg, shape)
             .clip(shape)
-            .detailFocusTarget(key, focusRequesters, enabled),
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -1889,10 +1939,11 @@ private fun DetailActionChip(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
         label = "detailActionScale",
     )
     val shape = RoundedCornerShape(metrics.d(20f))
@@ -1918,10 +1969,11 @@ private fun DetailActionChip(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
+            .protoOuterRing(focused, cornerRadius = metrics.d(20f), ringWidth = metrics.d(4f), color = ProtoFocusColors.PrimaryRing)
             .background(chipBackground, shape)
             .clip(shape)
             .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick)
             .padding(horizontal = metrics.d(20f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1970,8 +2022,9 @@ private fun DetailTrailerDialog(
     }
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DetailDialogProperties,
     ) {
+        ConfigureDetailDialogWindow()
         TrackModalDialog()
         Box(
             modifier = Modifier
@@ -2243,8 +2296,9 @@ private fun TraktRatingDialog(
     }
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DetailDialogProperties,
     ) {
+        ConfigureDetailDialogWindow()
         TrackModalDialog()
         Box(
             modifier = Modifier
@@ -2429,9 +2483,7 @@ private fun DetailBelowContent(
     rowShifts: MutableMap<String, Float>,
     focusRequesters: MutableMap<String, FocusRequester>,
     sheetOpen: Boolean,
-    onPlayEpisode: (DetailEpisodeUi) -> Unit,
-    onSelectVersion: (Int, MediaSourceInfo) -> Unit,
-    onOpenSheet: () -> Unit,
+    onActivate: (DetailFocusArea, Int) -> Unit,
     panelSwapping: Boolean,
     onRowTop: (DetailFocusArea, Float) -> Unit,
 ) {
@@ -2465,7 +2517,7 @@ private fun DetailBelowContent(
                 )
                 val countAlpha = animateFloatAsState(
                     targetValue = if (activeArea == DetailFocusArea.EPISODES) 1f else 0f,
-                    animationSpec = tween(detailMotion(250)),
+                    animationSpec = tween(protoMotionMillis(250)),
                     label = "epCountAlpha",
                 )
                 Text(
@@ -2476,19 +2528,21 @@ private fun DetailBelowContent(
                     modifier = Modifier.graphicsLayer { alpha = countAlpha.value },
                 )
                 Spacer(Modifier.weight(1f))
-                val selectedSeason = seasonsUi.firstOrNull { it.id == uiState.selectedSeasonId }
-                    ?: seasonsUi.firstOrNull()
-                val seasonNumber = selectedSeason?.seasonNumber ?: 1
-                val seasonName = selectedSeason?.name?.takeIf { it.isNotBlank() }
-                    ?: context.getString(R.string.detail_season_number, seasonNumber)
-                DetailSeasonPill(
-                    metrics = metrics,
-                    text = seasonName,
-                    focused = !sheetOpen && focus.area == DetailFocusArea.SEASON,
-                    key = "SEASON:0",
-                    focusRequesters = focusRequesters,
-                    enabled = !sheetOpen,
-                )
+                if (seasonsUi.isNotEmpty()) {
+                    val selectedSeason = seasonsUi.firstOrNull { it.id == uiState.selectedSeasonId }
+                        ?: seasonsUi.first()
+                    val seasonName = selectedSeason.name.takeIf { it.isNotBlank() }
+                        ?: context.getString(R.string.detail_season_number, selectedSeason.seasonNumber)
+                    DetailSeasonPill(
+                        metrics = metrics,
+                        text = seasonName,
+                        focused = !sheetOpen && focus.area == DetailFocusArea.SEASON,
+                        key = "SEASON:0",
+                        focusRequesters = focusRequesters,
+                        enabled = !sheetOpen,
+                        onClick = { onActivate(DetailFocusArea.SEASON, 0) },
+                    )
+                }
             }
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
             val epShift = rowShifts["EPISODES"] ?: 0f
@@ -2510,6 +2564,7 @@ private fun DetailBelowContent(
                             key = "EPISODES:$index",
                             focusRequesters = focusRequesters,
                             enabled = !sheetOpen,
+                            onClick = { onActivate(DetailFocusArea.EPISODES, index) },
                         )
                     }
                 }
@@ -2551,7 +2606,7 @@ private fun DetailBelowContent(
                 )
                 val countAlpha = animateFloatAsState(
                     targetValue = if (activeArea == DetailFocusArea.VERSIONS) 1f else 0f,
-                    animationSpec = tween(detailMotion(250)),
+                    animationSpec = tween(protoMotionMillis(250)),
                     label = "verCountAlpha",
                 )
                 Text(
@@ -2582,6 +2637,7 @@ private fun DetailBelowContent(
                             key = "VERSIONS:$index",
                             focusRequesters = focusRequesters,
                             enabled = !sheetOpen,
+                            onClick = { onActivate(DetailFocusArea.VERSIONS, index) },
                         )
                     }
                 }
@@ -2638,6 +2694,7 @@ private fun DetailBelowContent(
                             key = "CAST:$index",
                             focusRequesters = focusRequesters,
                             enabled = !sheetOpen,
+                            onClick = { onActivate(DetailFocusArea.CAST, index) },
                         )
                     }
                 }
@@ -2668,7 +2725,7 @@ private fun DetailBelowContent(
                 )
                 val countAlpha = animateFloatAsState(
                     targetValue = if (activeArea == DetailFocusArea.RECOMMENDATIONS) 1f else 0f,
-                    animationSpec = tween(detailMotion(250)),
+                    animationSpec = tween(protoMotionMillis(250)),
                     label = "recCountAlpha",
                 )
                 Text(
@@ -2698,6 +2755,7 @@ private fun DetailBelowContent(
                             key = "RECOMMENDATIONS:$index",
                             focusRequesters = focusRequesters,
                             enabled = !sheetOpen,
+                            onClick = { onActivate(DetailFocusArea.RECOMMENDATIONS, index) },
                         )
                     }
                 }
@@ -2749,6 +2807,7 @@ private fun DetailBelowContent(
                 focusRequesters = focusRequesters,
                 enabled = !sheetOpen,
                 panelSwapping = panelSwapping,
+                onClick = { onActivate(DetailFocusArea.INFO, 0) },
             )
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_BOTTOM)))
         }
@@ -2793,7 +2852,7 @@ private fun DetailScrollRow(
 ) {
     val shift = animateDpAsState(
         targetValue = metrics.d(shiftPx),
-        animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(450), easing = ProtoMotion.StandardEase),
         label = "detailRowShift",
     )
     Box(
@@ -2856,10 +2915,11 @@ private fun DetailSeasonPill(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
         label = "seasonPillScale",
     )
     val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
@@ -2874,10 +2934,11 @@ private fun DetailSeasonPill(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailOuterRing(focused, radius = metrics.d(28f), ringWidth = metrics.d(4f))
+            .protoOuterRing(focused, cornerRadius = metrics.d(28f), ringWidth = metrics.d(4f))
             .background(bg, shape)
             .border(1.dp, Color(0x1AFFFFFF), shape)
             .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick)
             .padding(start = metrics.d(24f), end = metrics.d(22f)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
@@ -2910,16 +2971,17 @@ private fun DetailEpisodeCard(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "epCardScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "epCardElev",
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
@@ -2954,7 +3016,8 @@ private fun DetailEpisodeCard(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailFocusTarget(key, focusRequesters, enabled),
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick),
     ) {
         val thumbShape = RoundedCornerShape(metrics.d(16f))
         Box(
@@ -2962,7 +3025,7 @@ private fun DetailEpisodeCard(
                 .width(metrics.d(DetailLayoutPx.EPISODE_CARD_WIDTH))
                 .height(metrics.d(236f))
                 .shadow(elevation, thumbShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(focused, radius = metrics.d(16f), ringWidth = metrics.d(4f))
+                .protoOuterRing(focused, cornerRadius = metrics.d(16f), ringWidth = metrics.d(4f))
                 .clip(thumbShape)
                 .background(Color(0xFF15161B)),
         ) {
@@ -3085,16 +3148,17 @@ private fun DetailRecommendationCard(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "recCardScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "recCardElev",
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
@@ -3124,7 +3188,8 @@ private fun DetailRecommendationCard(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailFocusTarget(key, focusRequesters, enabled),
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick),
     ) {
         val thumbShape = RoundedCornerShape(metrics.d(16f))
         Box(
@@ -3132,7 +3197,7 @@ private fun DetailRecommendationCard(
                 .width(metrics.d(DetailLayoutPx.RECOMMENDATION_CARD_WIDTH))
                 .height(metrics.d(236f))
                 .shadow(elevation, thumbShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(focused, radius = metrics.d(16f), ringWidth = metrics.d(4f))
+                .protoOuterRing(focused, cornerRadius = metrics.d(16f), ringWidth = metrics.d(4f))
                 .clip(thumbShape)
                 .background(Color(0xFF15161B)),
         ) {
@@ -3234,16 +3299,17 @@ private fun DetailVersionCard(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.05f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "verCardScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "verCardElev",
     )
     val bg = detailAnimatedColor(Color(0x14FFFFFF), DetailFocusBg, focused)
@@ -3277,7 +3343,7 @@ private fun DetailVersionCard(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f))
+            .protoOuterRing(focused, cornerRadius = metrics.d(20f), ringWidth = metrics.d(4f))
             .background(bg, shape)
             .border(
                 width = if (current && !focused) 2.dp else 1.dp,
@@ -3285,6 +3351,7 @@ private fun DetailVersionCard(
                 shape = shape,
             )
             .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick)
             .padding(horizontal = metrics.d(24f), vertical = metrics.d(18f)),
     ) {
         Row(
@@ -3370,16 +3437,17 @@ private fun DetailCastCard(
     key: String,
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "castCardScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "castCardElev",
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
@@ -3415,14 +3483,15 @@ private fun DetailCastCard(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailFocusTarget(key, focusRequesters, enabled),
+            .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .size(metrics.d(176f))
                 .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(focused, radius = metrics.d(88f), ringWidth = metrics.d(4f))
+                .protoOuterRing(focused, cornerRadius = metrics.d(88f), ringWidth = metrics.d(4f))
                 .clip(CircleShape)
                 .background(Color(0xFF1B1D22)),
             contentAlignment = Alignment.Center,
@@ -3483,16 +3552,17 @@ private fun DetailInfoPanel(
     focusRequesters: MutableMap<String, FocusRequester>,
     enabled: Boolean,
     panelSwapping: Boolean,
+    onClick: () -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.004f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "infoPanelScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "infoPanelElev",
     )
     val swapAlpha by animateFloatAsState(
@@ -3514,10 +3584,11 @@ private fun DetailInfoPanel(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(28f), ringWidth = metrics.d(4f), color = Color(0x6BFFFFFF))
+            .protoOuterRing(focused, cornerRadius = metrics.d(28f), ringWidth = metrics.d(4f), color = ProtoFocusColors.FocusRing)
             .background(Color(0x0FFFFFFF), shape)
             .border(1.dp, Color(0x14FFFFFF), shape)
             .detailFocusTarget(key, focusRequesters, enabled)
+            .detailPointerClick(enabled = enabled, onClick = onClick)
             .padding(horizontal = metrics.d(40f), vertical = metrics.d(34f)),
     ) {
         Row(
@@ -3676,8 +3747,7 @@ private fun DetailSeasonSheet(
     selectedSeasonId: String?,
     sheetIndex: Int,
     focusRequesters: MutableMap<String, FocusRequester>,
-    onClose: () -> Unit,
-    onCommit: () -> Unit,
+    onCommit: (Int) -> Unit,
 ) {
     val motion = LocalTvMotionEnabled.current
     val density = LocalDensity.current
@@ -3743,7 +3813,7 @@ private fun DetailSeasonSheet(
                     val isCurrent = season.id == selectedSeasonId
                     val scale by animateFloatAsState(
                         targetValue = if (focused) 1.02f else 1f,
-                        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+                        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
                         label = "sheetOptScale",
                     )
                     val bg = detailAnimatedColor(Color.Transparent, DetailFocusBg, focused)
@@ -3764,6 +3834,7 @@ private fun DetailSeasonSheet(
                             }
                             .background(bg, RoundedCornerShape(metrics.d(24f)))
                             .detailFocusTarget("SHEET:$index", focusRequesters, enabled = true)
+                            .detailPointerClick(onClick = { onCommit(index) })
                             .padding(horizontal = metrics.d(26f)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3818,10 +3889,6 @@ private fun DetailSeasonSheet(
             }
         }
     }
-    @Suppress("UNUSED_VARIABLE")
-    val unusedClose = onClose
-    @Suppress("UNUSED_VARIABLE")
-    val unusedCommit = onCommit
 }
 
 // --- Toast ---
@@ -3833,12 +3900,12 @@ private fun DetailToastPill(metrics: DetailMetrics, toast: DetailToast) {
     LaunchedEffect(toast.id) { appeared = true }
     val alpha by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(if (motion) 250 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase),
         label = "detailToastAlpha",
     )
     val offsetY by animateDpAsState(
         targetValue = if (appeared) 0.dp else metrics.d(12f),
-        animationSpec = tween(if (motion) 300 else 0, easing = DetailProtoEase),
+        animationSpec = tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
         label = "detailToastOffset",
     )
     Box(modifier = Modifier.fillMaxSize().zIndex(60f)) {
@@ -4010,12 +4077,12 @@ private fun DetailStatusTopBar(
     ) {
         val scale by animateFloatAsState(
             targetValue = if (backFocused) 1.08f else 1f,
-            animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+            animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
             label = "detailStatusBackScale",
         )
         val elevation by animateDpAsState(
             targetValue = if (backFocused) metrics.d(20f) else 0.dp,
-            animationSpec = if (backFocused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
+            animationSpec = if (backFocused) tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase) else snap(),
             label = "detailStatusBackElevation",
         )
         val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, backFocused)
@@ -4032,7 +4099,7 @@ private fun DetailStatusTopBar(
                 }
                 .zIndex(if (backFocused) 3f else 0f)
                 .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(backFocused, radius = metrics.d(32f), ringWidth = metrics.d(4f))
+                .protoOuterRing(backFocused, cornerRadius = metrics.d(32f), ringWidth = metrics.d(4f))
                 .background(bg, shape)
                 .border(metrics.d(1f), DetailGlassBorder, shape)
                 .detailStatusFocusable(backFocus, onBackFocusChange, onBack)
@@ -4280,12 +4347,12 @@ private fun DetailStatusRetryPill(
 ) {
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase),
         label = "detailStatusRetryScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
+        animationSpec = if (focused) tween(protoMotionMillis(240), easing = ProtoMotion.StandardEase) else snap(),
         label = "detailStatusRetryElevation",
     )
     val bg = detailAnimatedColor(Color(0x29FFFFFF), DetailFocusBg, focused, 200)
@@ -4301,7 +4368,7 @@ private fun DetailStatusRetryPill(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
+            .protoOuterRing(focused, cornerRadius = metrics.d(20f), ringWidth = metrics.d(4f), color = ProtoFocusColors.PrimaryRing)
             .background(bg, shape)
             .border(metrics.d(1f), DetailGlassBorder, shape)
             .detailStatusFocusable(focusRequester, onFocusChange, onClick)

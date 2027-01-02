@@ -36,7 +36,6 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -177,8 +176,6 @@ class StoreIntegrationTest {
             api = api,
             limiter = limiter,
             sessionProvider = store,
-            settingsStore = settingsStore,
-            networkTypeProvider = com.neko.tv.core.network.NetworkTypeProvider.NONE,
         )
 
         val plan = repository.fetchPlan(

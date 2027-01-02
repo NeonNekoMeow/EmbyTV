@@ -10,8 +10,6 @@ import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyDefaults
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.PlaybackInfoRequestDto
-import com.neko.tv.core.settings.InMemorySettingsStore
-import com.neko.tv.core.settings.SettingsStore
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -338,8 +336,6 @@ fun createPlaybackStack(
             api = api,
             limiter = limiter,
             sessionProvider = provider,
-            settingsStore = InMemorySettingsStore(),
-            networkTypeProvider = com.neko.tv.core.network.NetworkTypeProvider.NONE,
         ),
         api,
         limiter,

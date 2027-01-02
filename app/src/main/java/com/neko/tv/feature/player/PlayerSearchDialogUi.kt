@@ -1,8 +1,12 @@
 package com.neko.tv.feature.player
 
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -35,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -54,6 +59,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -62,9 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
 import com.neko.tv.core.common.TrackModalDialog
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 
@@ -90,12 +98,39 @@ internal object AppleDialogColors {
     val RedOnFocus = PlayerProtoColors.RedOnFocus
 }
 
-private val AppleSheetEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
-private val ApplePopEase = CubicBezierEasing(0.3f, 1.35f, 0.5f, 1f)
-
 private const val SHEET_WIDTH_PX = 1010f
 private const val SHEET_PADDING_X_PX = 64f
 private const val LIST_MAX_HEIGHT_PX = 440f
+
+@Composable
+private fun ConfigureAppleSearchDialogWindow() {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow) {
+        if (dialogWindow != null) {
+            runCatching {
+                dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                dialogWindow.decorView.setPadding(0, 0, 0, 0)
+                dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                dialogWindow.setDimAmount(0f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    dialogWindow.setDecorFitsSystemWindows(false)
+                } else {
+                    @Suppress("DEPRECATION")
+                    dialogWindow.decorView.systemUiVisibility =
+                        dialogWindow.decorView.systemUiVisibility or
+                            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                }
+                dialogWindow.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+        }
+        onDispose { }
+    }
+}
 
 @Composable
 internal fun AppleTvSearchDialog(
@@ -111,6 +146,7 @@ internal fun AppleTvSearchDialog(
         ),
     ) {
         TrackModalDialog()
+        ConfigureAppleSearchDialogWindow()
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val scale = minOf(maxWidth.value / 1920f, maxHeight.value / 1080f).coerceAtLeast(0.1f)
             val metrics = PlayerMetrics(scale)
@@ -119,7 +155,7 @@ internal fun AppleTvSearchDialog(
             val appear = remember { Animatable(if (motion) 0f else 1f) }
             LaunchedEffect(Unit) {
                 if (motion) {
-                    appear.animateTo(1f, tween(550, easing = AppleSheetEase))
+                    appear.animateTo(1f, tween(550, easing = ProtoMotion.AppleSheetEase))
                 }
             }
             Box(
@@ -275,28 +311,28 @@ internal fun AppleDialogTextField(
     val shape = RoundedCornerShape(metrics.d(30f))
     val bg by animateColorAsState(
         targetValue = if (focused) AppleDialogColors.FocusBg else AppleDialogColors.Fill,
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "appleFieldBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (focused) AppleDialogColors.FocusText else Color.White,
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "appleFieldText",
     )
     val placeholderColor by animateColorAsState(
         targetValue = if (focused) Color(0x66101014) else AppleDialogColors.Placeholder,
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "appleFieldPlaceholder",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.02f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "appleFieldScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -398,7 +434,7 @@ internal fun AppleDialogPill(
             selected -> AppleDialogColors.FillStrong
             else -> AppleDialogColors.Fill
         },
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "applePillBg",
     )
     val contentColor by animateColorAsState(
@@ -408,18 +444,18 @@ internal fun AppleDialogPill(
             danger -> AppleDialogColors.Red
             else -> Color.White
         },
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "applePillContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.13f else 1f,
-        animationSpec = tween(if (motion) 340 else 0, easing = ApplePopEase),
+        animationSpec = tween(if (motion) 340 else 0, easing = ProtoMotion.ApplePopEase),
         label = "applePillScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(28f) else 0.dp,
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -511,18 +547,18 @@ internal fun AppleDialogRow(
             selected -> AppleDialogColors.FillStrong
             else -> AppleDialogColors.Fill
         },
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "appleRowBg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.13f else 1f,
-        animationSpec = tween(if (motion) 340 else 0, easing = ApplePopEase),
+        animationSpec = tween(if (motion) 340 else 0, easing = ProtoMotion.ApplePopEase),
         label = "appleRowScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(28f) else 0.dp,
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },

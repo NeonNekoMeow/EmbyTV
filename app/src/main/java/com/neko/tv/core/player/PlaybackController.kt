@@ -4,6 +4,7 @@ import android.view.Surface
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.detail.ChapterInfo
 import com.neko.tv.core.logging.DiagnosticLog
+import com.neko.tv.core.network.TransportErrorClassifier
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.AspectSetting
 import com.neko.tv.core.settings.AssOverrideMode
@@ -28,9 +29,11 @@ import com.neko.tv.core.trakt.TraktScrobbleSession
 import com.neko.tv.core.trakt.traktMediaFromItem
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Coarse, localizable error kinds; UI maps them to strings.xml. */
 enum class PlayerErrorKind {
@@ -56,10 +60,6 @@ enum class PlayerErrorKind {
 /** Active in-player panel; only one modal panel is open at a time. */
 enum class PlayerMenu {
     NONE,
-    // Legacy combined track/speed panels kept for compatibility; the prototype HUD opens the
-    // dedicated panels below instead.
-    TRACKS,
-    SPEED_RESIZE,
     EPISODES,
     CHAPTERS,
     SUBTITLES,
@@ -232,6 +232,11 @@ class PlaybackController(
     internal var seekDebounceEnabled: Boolean = true
     private var prepareJob: Job? = null
     private var trackSwitchJob: Job? = null
+    private var engineSwitchJob: Job? = null
+    private var retryJob: Job? = null
+    private var episodeSwitchJob: Job? = null
+    private var playingReportJob: Job? = null
+    private val engineSwitchInFlight = AtomicBoolean(false)
     private val episodeSwitchInFlight = AtomicBoolean(false)
     private val retryInFlight = AtomicBoolean(false)
     private var currentUserId: String = ""
@@ -239,7 +244,10 @@ class PlaybackController(
     private var currentRequest: PlaybackRequest? = null
     private var playingRequested: Boolean = false
     private var wasPlayingBeforeBackground: Boolean = false
+    private var markPlayingStartedPending: Boolean = false
+    @Volatile
     private var destroyed: Boolean = false
+    private var engineItemId: String? = null
     private var preparingFreshSession: Boolean = false
 
     // One-shot per-item / per-session guards (never reset by seek or ordinary panel actions).
@@ -269,12 +277,12 @@ class PlaybackController(
     private val engineCoordinator = PlaybackEngineCoordinator(
         scope = scope,
         createEngine = { type ->
-            engineFactory.create(type, EnginePlaybackConfig.from(settingsCache, type))
+            engineFactory.create(type, EnginePlaybackConfig.from(effectiveSettingsForEngine(type), type))
         },
         onState = { created, previous, snapshot ->
             onEngineStateChanged(created, previous, snapshot)
         },
-        onError = { _, error -> onEngineError(error) },
+        onError = { created, error -> onEngineError(created, error) },
     )
 
     private val seekPreviewCoordinator = SeekPreviewCoordinator(
@@ -329,6 +337,7 @@ class PlaybackController(
     private var resumePlayAfterSurfaceAttach: Boolean = false
     private var autoMpvFallbackUsed: Boolean = false
     private var localAudioDownmixFallbackUsed: Boolean = false
+    private var localAudioDownmixFallbackActive: Boolean = false
 
     // Pending local selection applied as soon as the engine publishes its track list.
     private var pendingAudioEmbyIndex: Int? = null
@@ -380,7 +389,11 @@ class PlaybackController(
         currentRequest = request
         if (userId.isNotBlank()) currentUserId = userId
         destroyed = false
+        engineItemId = null
         playingRequested = false
+        wasPlayingBeforeBackground = false
+        markPlayingStartedPending = false
+        localAudioDownmixFallbackActive = false
         traktNotifyStopped(ended = false)
         resetPerItemPlaybackState()
         skipPromptCoordinator.resetForNewItem()
@@ -468,6 +481,7 @@ class PlaybackController(
         subtitlePreference: SubtitlePreference? = null,
         autoPlayNext: Boolean? = null,
     ) {
+        if (destroyed) return
         val request = currentRequest ?: return
         if (userId != null) currentUserId = userId
         if (subtitlePreference != null) initialSubtitlePreference = subtitlePreference
@@ -475,7 +489,10 @@ class PlaybackController(
             _state.update { it.copy(autoPlayNextEnabled = autoPlayNext) }
         }
         prepareJob?.cancel()
-        if (newSession) localAudioDownmixFallbackUsed = false
+        if (newSession) {
+            localAudioDownmixFallbackUsed = false
+            localAudioDownmixFallbackActive = false
+        }
         val seq = prepareSeq.incrementAndGet()
         val isReload = !newSession && _state.value.plan != null
         // Reloads (transcode track reload, local config rebuild) preserve the paused state;
@@ -495,9 +512,10 @@ class PlaybackController(
             try {
                 // One-shot settings snapshot for this new session; never observed mid-stream.
                 if (!isReload && !settingsSnapshotForSession) {
-                    settingsCache = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                    settingsCache = snapshotSettings()
                     settingsSnapshotForSession = true
                 }
+                if (isStalePrepare(seq)) return@launch
                 val engineType = _state.value.engineType
                 // Item detail and PlaybackInfo are independent; load them concurrently and await
                 // both before computing the preference key/snapshot and creating the engine.
@@ -529,7 +547,7 @@ class PlaybackController(
                     contextJob?.cancel()
                     throw fetchError
                 }
-                if (seq != prepareSeq.get() || destroyed) {
+                if (isStalePrepare(seq)) {
                     contextJob?.cancel()
                     return@launch
                 }
@@ -540,7 +558,7 @@ class PlaybackController(
                 )
                 if (!isReload) {
                     val context = contextJob?.await()
-                    if (seq != prepareSeq.get() || destroyed) return@launch
+                    if (isStalePrepare(seq)) return@launch
                     preloadedContextItemId = request.itemId
                     preloadedContext = context
                     val contextSeriesId = context?.seriesId
@@ -556,9 +574,11 @@ class PlaybackController(
                     )
                     currentServerUrlForLanguageMemory = plan.serverUrl
                     val stored = preferencesWriter.load(scopeKey)
+                    if (isStalePrepare(seq)) return@launch
                     preferencesWriter.beginScope(scopeKey, stored)
                     val memoryKey = trackLanguageMemoryKey(currentUserId, plan.serverUrl)
                     val memoryEntry = preferencesWriter.load(memoryKey)
+                    if (isStalePrepare(seq)) return@launch
                     trackLanguageMemory = TrackLanguageMemory(
                         audioLanguage = memoryEntry?.lastAudioLanguage,
                         subtitleLanguage = memoryEntry?.lastSubtitleLanguage,
@@ -572,6 +592,7 @@ class PlaybackController(
                         )
                     }
                 }
+                if (isStalePrepare(seq)) return@launch
 
                 if (isReload) {
                     // Same play session: reuse Playing/Stopped guards and the single reporting loop.
@@ -591,6 +612,12 @@ class PlaybackController(
                 }
                 _state.update {
                     it.copy(
+                        itemId = if (isReload) it.itemId else plan.itemId,
+                        title = if (!isReload && request.title.isNotBlank()) {
+                            request.title
+                        } else {
+                            it.title
+                        },
                         plan = plan,
                         isPreparing = false,
                         isReloadingStream = isReload,
@@ -613,28 +640,29 @@ class PlaybackController(
                 } else {
                     applyInitialTrackPreferences(plan)
                 }
+                if (isStalePrepare(seq)) return@launch
 
                 val targetEngine = ensureEngine(engineType)
-                if (seq != prepareSeq.get() || destroyed) return@launch
+                engineItemId = request.itemId
+                if (isStalePrepare(seq)) return@launch
                 targetEngine.prepare(plan, resumePositionMs)
                 targetEngine.setVolumePercent(_state.value.volumePercent, _state.value.muted)
-                if (shouldPlayAfterPrepare) {
-                    playingRequested = true
-                    targetEngine.play()
-                } else {
+                if (_state.value.error != null) {
                     playingRequested = false
                     targetEngine.pause()
+                } else {
+                    startEnginePlayback(targetEngine, shouldPlayAfterPrepare)
                 }
                 if (!isReload) {
-                    progressReporter.markPlayingStarted()
-                    onNewItemPlanReady(request.itemId)
                     retryInFlight.set(false)
+                    onNewItemPlanReady(request.itemId)
                     finalizeFreshSession()
+                    if (playingRequested) launchPlayingReport()
                 }
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
-                if (seq != prepareSeq.get() || destroyed) return@launch
+                if (isStalePrepare(seq)) return@launch
                 // Sanitized single-line message; never contains the URL, headers or token.
                 DiagnosticLog.e(
                     TAG,
@@ -643,11 +671,15 @@ class PlaybackController(
                 )
                 preparingFreshSession = false
                 retryInFlight.set(false)
+                playingRequested = false
+                wasPlayingBeforeBackground = false
+                markPlayingStartedPending = false
                 progressReporter.cancelLoop()
                 _state.update {
                     it.copy(
                         isPreparing = false,
                         isReloadingStream = false,
+                        plan = if (isReload) it.plan else null,
                         error = errorKindFor(error),
                     )
                 }
@@ -660,6 +692,7 @@ class PlaybackController(
      * the message never carries tokens or headers (resolver messages are static strings).
      */
     private fun errorKindFor(error: Throwable): PlayerErrorKind = when {
+        TransportErrorClassifier.isTlsCertificateFailure(error) -> PlayerErrorKind.TLS_CERTIFICATE
         error.message?.contains("no media sources", ignoreCase = true) == true ->
             PlayerErrorKind.NO_MEDIA_SOURCE
         error is IllegalArgumentException ||
@@ -668,6 +701,58 @@ class PlaybackController(
             error is kotlinx.serialization.SerializationException ->
             PlayerErrorKind.PLAYBACK_FAILED
         else -> PlayerErrorKind.NETWORK
+    }
+
+    private suspend fun snapshotSettings(): AppSettings = try {
+        settingsSnapshot()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Throwable) {
+        AppSettings()
+    }
+
+    private fun isStalePrepare(seq: Int): Boolean = seq != prepareSeq.get() || destroyed
+
+    private fun effectiveSettingsForEngine(type: PlayerEngineType): AppSettings {
+        if (localAudioDownmixFallbackActive && type == PlayerEngineType.MPV) {
+            return settingsCache.copy(
+                audioOutputChannels = AudioOutputChannels.STEREO,
+                mpvAudioPassthrough = false,
+            )
+        }
+        return settingsCache
+    }
+
+    private fun startEnginePlayback(targetEngine: PlayerEngine, shouldPlay: Boolean) {
+        if (!shouldPlay) {
+            playingRequested = false
+            targetEngine.pause()
+            return
+        }
+        if (isForeground) {
+            playingRequested = true
+            markPlayingStartedPending = false
+            targetEngine.play()
+        } else {
+            playingRequested = false
+            wasPlayingBeforeBackground = true
+            markPlayingStartedPending = true
+            targetEngine.pause()
+        }
+    }
+
+    private fun launchPlayingReport() {
+        if (destroyed) return
+        if (playingReportJob?.isActive == true) return
+        playingReportJob = scope.launch {
+            progressReporter.markPlayingStarted()
+        }
+    }
+
+    private fun activePlanForCurrentRequest(): PlaybackSessionPlan? {
+        val plan = _state.value.plan ?: return null
+        val request = currentRequest ?: return plan
+        return plan.takeIf { it.itemId == request.itemId }
     }
 
     private fun pickSubtitleByLanguageMemory(plan: PlaybackSessionPlan): PlaybackStream? {
@@ -703,8 +788,9 @@ class PlaybackController(
         }
         pendingSubtitleApply = true
         pendingSubtitleEmbyIndex = targetIndex
-        if (!hasPreferredSubtitleSelection) {
-            preferredSubtitleEmbyIndex = targetIndex
+        if (!hasPreferredSubtitleSelection && targetIndex == null) {
+            hasPreferredSubtitleSelection = true
+            preferredSubtitleEmbyIndex = null
         }
     }
 
@@ -752,6 +838,7 @@ class PlaybackController(
     }
 
     private fun persistLanguageMemory() {
+        if (!settingsCache.rememberTrackLanguage) return
         val serverUrl = currentServerUrlForLanguageMemory.ifBlank {
             _state.value.plan?.serverUrl.orEmpty()
         }
@@ -911,6 +998,7 @@ class PlaybackController(
         previousSnapshot: PlayerEngineState,
         snapshot: PlayerEngineState,
     ) {
+        PlaybackStateFlowMetrics.recordEngineToControllerUpdate()
         val becamePlaying = !previousSnapshot.isPlaying && snapshot.isPlaying
         val stoppedPlaying = previousSnapshot.isPlaying && !snapshot.isPlaying
         _state.update {
@@ -1024,6 +1112,9 @@ class PlaybackController(
             engine?.setResizeMode(state.resizeMode)
         }
         if (snapshot.ended && !previous.ended) {
+            playingRequested = false
+            wasPlayingBeforeBackground = false
+            markPlayingStartedPending = false
             traktNotifyStoppedWith(snapshot.positionMs, snapshot.durationMs, ended = true)
             nextEpisodeCoordinator.onPlaybackEnded()
         }
@@ -1073,11 +1164,17 @@ class PlaybackController(
         if (userId.isBlank()) return
         itemContextLoadingFor = itemId
         scope.launch {
-            val context = runCatching { extrasSource.loadItemContext(userId, itemId) }.getOrNull()
-                ?: run {
-                    if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
-                    return@launch
-                }
+            val context = try {
+                extrasSource.loadItemContext(userId, itemId)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
+            }
+            if (context == null) {
+                if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
+                return@launch
+            }
             if (_state.value.itemId != itemId) {
                 if (itemContextLoadingFor == itemId) itemContextLoadingFor = null
                 return@launch
@@ -1140,9 +1237,19 @@ class PlaybackController(
      * AUTO-kernel local switch to mpv remains (reuses the same DirectPlay plan, 0 extra
      * PlaybackInfo/Playing); everything else goes straight to the terminal error state.
      */
-    private fun onEngineError(error: PlayerEngineError? = null) {
+    private fun onEngineError(
+        source: PlayerEngine? = null,
+        error: PlayerEngineError? = null,
+    ) {
+        if (source != null) {
+            if (source !== engine) return
+            val expectedItemId = currentRequest?.itemId
+            if (engineItemId == null || (expectedItemId != null && engineItemId != expectedItemId)) {
+                return
+            }
+        }
         val state = _state.value
-        if (state.isEpisodeSwitching || state.isPreparing) return
+        if (state.isPreparing) return
         val errorReason = (error as? PlayerEngineError.Playback)?.reason
         // Errors reported while a stream reload/track switch is in progress are real failures of
         // the new stream: clear the guard instead of swallowing the failure forever.
@@ -1160,10 +1267,7 @@ class PlaybackController(
             !current.isSwitchingEngine
         ) {
             localAudioDownmixFallbackUsed = true
-            settingsCache = settingsCache.copy(
-                audioOutputChannels = com.neko.tv.core.settings.AudioOutputChannels.STEREO,
-                mpvAudioPassthrough = false,
-            )
+            localAudioDownmixFallbackActive = true
             applyStateFieldsFromSettings()
             val resumeFrom = current.positionMs.coerceAtLeast(0L)
             DiagnosticLog.w(TAG, "mpv audio output failed: local stereo PCM fallback at ${resumeFrom}ms")
@@ -1185,6 +1289,11 @@ class PlaybackController(
         }
         DiagnosticLog.e(TAG, "Playback failed; showing error state")
         retryInFlight.set(false)
+        playingRequested = false
+        wasPlayingBeforeBackground = false
+        markPlayingStartedPending = false
+        playingReportJob?.cancel()
+        playingReportJob = null
         traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
         val errorKind = error?.let { engineError ->
@@ -1193,6 +1302,8 @@ class PlaybackController(
         _state.update {
             it.copy(
                 isPlaying = false,
+                isPreparing = false,
+                isEpisodeSwitching = false,
                 isReloadingStream = false,
                 isTrackSwitching = false,
                 error = errorKind,
@@ -1208,90 +1319,143 @@ class PlaybackController(
     /**
      * Shared switch implementation for both the manual toggle and the one-shot AUTO kernel mpv
      * rebuild: reuses the current plan (0 PlaybackInfo) and position; [resumePositionMs] `null`
-     * means "read the live engine position". Never sends Playing/Stopped.
+     * means "read the live engine position". Stays in the current session: Stopped is never sent
+     * and the one-shot Playing report is only ensured if the session has not sent it yet.
      */
     private fun switchToEngineType(target: PlayerEngineType, resumePositionMs: Long?) {
-        scope.launch {
-            engineCoordinator.withExclusive {
-                if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return@withExclusive
-                val plan = _state.value.plan
-                if (plan == null) {
-                    _state.update { it.copy(engineType = target) }
+        if (destroyed) return
+        val initial = _state.value
+        if (initial.isSwitchingEngine || initial.isEpisodeSwitching) return
+        if (!engineSwitchInFlight.compareAndSet(false, true)) return
+        _state.update { it.copy(isSwitchingEngine = true) }
+        engineSwitchJob?.cancel()
+        engineSwitchJob = scope.launch {
+            try {
+                var waitedForPrepare = false
+                if (activePlanForCurrentRequest() == null &&
+                    (prepareJob?.isActive == true || retryJob?.isActive == true)
+                ) {
+                    waitedForPrepare = true
+                    awaitInFlightPrepare()
+                }
+                if (destroyed) return@launch
+                val planBeforeSwitch = activePlanForCurrentRequest()
+                if (planBeforeSwitch == null) {
+                    _state.update { it.copy(engineType = target, isSwitchingEngine = false) }
+                    if (currentRequest == null) return@launch
+                    if (waitedForPrepare && _state.value.error != null) return@launch
                     prepare(enableDirectPlay = true, newSession = true)
-                    return@withExclusive
+                    return@launch
                 }
 
-                _state.update { it.copy(isSwitchingEngine = true, error = null) }
-                prepareJob?.cancel()
-                val savedPosition = resumePositionMs?.coerceAtLeast(0L) ?: currentPositionMs()
-                val wasPlaying = _state.value.isPlaying || playingRequested
-                val speed = _state.value.playbackSpeed
-                val resize = _state.value.resizeMode
-                val savedAudio = _state.value.selectedAudioTrack?.embyIndex
-                val savedSubtitle = selectedSubtitleEmbyIndex(_state.value)
-                DiagnosticLog.i(
-                    TAG,
-                    "Switch engine ${_state.value.engineType} -> $target position=${savedPosition}ms",
-                )
-
-                try {
-                    engineCoordinator.replaceExclusive(
-                        type = target,
-                        configure = { created ->
-                            created.setPlaybackSpeed(speed)
-                            created.setResizeMode(resize)
-                            created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
-                        },
-                        block = { created ->
-                            progressReporter.updateSources(
-                                positionSupplier = { currentPositionMs() },
-                                tracksSupplier = { currentTrackIndexes() },
-                            )
-                            pendingAudioEmbyIndex = savedAudio
-                            pendingSubtitleApply = true
-                            pendingSubtitleEmbyIndex = savedSubtitle
-                            created.prepare(plan, savedPosition)
-                            if (wasPlaying) {
-                                created.play()
-                                playingRequested = true
-                            } else {
-                                created.pause()
-                                playingRequested = false
-                            }
-                            val targetConfig = EnginePlaybackConfig.from(settingsCache, target)
-                            _state.update {
-                                it.copy(
-                                    engineType = target,
-                                    isSwitchingEngine = false,
-                                    seekPreviewMs = null,
-                                    seekPreviewImageUrl = null,
-                                    // Keep a terminal error emitted by the new engine during the switch;
-                                    // the previous error was already cleared when the switch began.
-                                    error = it.error,
-                                    passthroughEnabled = targetConfig.passthroughEnabled,
-                                    unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
-                                        engineType = target,
-                                        subtitleStreams = plan.subtitleStreams,
-                                    ),
-                                )
-                            }
-                            DiagnosticLog.i(TAG, "Engine switch completed: $target")
-                        },
+                prepareSeq.incrementAndGet()
+                val pendingPrepare = prepareJob
+                prepareJob = null
+                pendingPrepare?.cancel()
+                pendingPrepare?.join()
+                if (destroyed) return@launch
+                engineCoordinator.withExclusive {
+                    if (destroyed) return@withExclusive
+                    if (_state.value.isEpisodeSwitching) return@withExclusive
+                    val plan = activePlanForCurrentRequest() ?: return@withExclusive
+                    _state.update { it.copy(error = null) }
+                    val savedPosition = resumePositionMs?.coerceAtLeast(0L) ?: currentPositionMs()
+                    val wasPlaying = _state.value.isPlaying || playingRequested
+                    val speed = _state.value.playbackSpeed
+                    val resize = _state.value.resizeMode
+                    val savedAudio = _state.value.selectedAudioTrack?.embyIndex
+                    val savedSubtitle = selectedSubtitleEmbyIndex(_state.value)
+                    DiagnosticLog.i(
+                        TAG,
+                        "Switch engine ${_state.value.engineType} -> $target position=${savedPosition}ms",
                     )
-                } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                    throw cancellation
-                } catch (error: Throwable) {
-                    DiagnosticLog.e(TAG, "Engine switch failed: ${error.javaClass.simpleName}")
-                    engineCoordinator.release()
-                    _state.update {
-                        it.copy(
-                            isSwitchingEngine = false,
-                            isPlaying = false,
-                            error = errorKindFor(error),
+
+                    try {
+                        engineCoordinator.replaceExclusive(
+                            type = target,
+                            configure = { created ->
+                                created.setPlaybackSpeed(speed)
+                                created.setResizeMode(resize)
+                                created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
+                            },
+                            block = { created ->
+                                if (destroyed) return@replaceExclusive
+                                engineItemId = plan.itemId
+                                progressReporter.updateSources(
+                                    positionSupplier = { currentPositionMs() },
+                                    tracksSupplier = { currentTrackIndexes() },
+                                )
+                                pendingAudioEmbyIndex = savedAudio
+                                pendingSubtitleApply = true
+                                pendingSubtitleEmbyIndex = savedSubtitle
+                                created.prepare(plan, savedPosition)
+                                if (_state.value.error != null) {
+                                    playingRequested = false
+                                    created.pause()
+                                } else {
+                                    startEnginePlayback(created, wasPlaying)
+                                }
+                                val targetConfig = EnginePlaybackConfig.from(
+                                    effectiveSettingsForEngine(target),
+                                    target,
+                                )
+                                _state.update {
+                                    it.copy(
+                                        engineType = target,
+                                        seekPreviewMs = null,
+                                        seekPreviewImageUrl = null,
+                                        // Keep a terminal error emitted by the new engine during the switch;
+                                        // the previous error was already cleared when the switch began.
+                                        error = it.error,
+                                        passthroughEnabled = targetConfig.passthroughEnabled,
+                                        unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                                            engineType = target,
+                                            subtitleStreams = plan.subtitleStreams,
+                                        ),
+                                    )
+                                }
+                                DiagnosticLog.i(TAG, "Engine switch completed: $target")
+                            },
                         )
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (error: Throwable) {
+                        DiagnosticLog.e(TAG, "Engine switch failed: ${error.javaClass.simpleName}")
+                        engineCoordinator.release()
+                        playingRequested = false
+                        _state.update {
+                            it.copy(
+                                isPlaying = false,
+                                error = errorKindFor(error),
+                            )
+                        }
+                    }
+                }
+                if (playingRequested) launchPlayingReport()
+            } finally {
+                engineSwitchInFlight.set(false)
+                if (!destroyed) {
+                    _state.update {
+                        if (it.isSwitchingEngine) it.copy(isSwitchingEngine = false) else it
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun awaitInFlightPrepare() {
+        while (!destroyed) {
+            val retry = retryJob
+            if (retry != null && retry.isActive) {
+                retry.join()
+                continue
+            }
+            val preparing = prepareJob
+            if (preparing != null && preparing.isActive) {
+                preparing.join()
+                continue
+            }
+            break
         }
     }
 
@@ -1647,12 +1811,14 @@ class PlaybackController(
     }
 
     fun cycleAudioChannels() {
+        localAudioDownmixFallbackActive = false
         val modes = AudioOutputChannels.entries
         val next = modes[(modes.indexOf(settingsCache.audioOutputChannels) + 1) % modes.size]
         applyLocalConfig(rebuildEngine = false) { it.copy(audioOutputChannels = next) }
     }
 
     fun togglePassthrough() {
+        localAudioDownmixFallbackActive = false
         val engineType = _state.value.engineType
         applyLocalConfig(rebuildEngine = false) { settings ->
             when (engineType) {
@@ -1672,13 +1838,17 @@ class PlaybackController(
     }
 
     private fun applyEngineConfigLive() {
-        val cfg = EnginePlaybackConfig.from(settingsCache, _state.value.engineType)
+        val engineType = _state.value.engineType
+        val cfg = EnginePlaybackConfig.from(effectiveSettingsForEngine(engineType), engineType)
         engine?.applyPlaybackConfig(cfg)
     }
 
     private fun applyStateFieldsFromSettings() {
         _state.update { current ->
-            PlaybackStateProjector.applyLiveSettings(current, settingsCache)
+            PlaybackStateProjector.applyLiveSettings(
+                current,
+                effectiveSettingsForEngine(current.engineType),
+            )
         }
     }
 
@@ -1768,7 +1938,7 @@ class PlaybackController(
     fun selectMediaSource(mediaSourceId: String) {
         val state = _state.value
         if (state.isSwitchingEngine || state.isEpisodeSwitching || state.isPreparing ||
-            state.isReloadingStream || state.isTrackSwitching || state.isTrackSwitching
+            state.isReloadingStream || state.isTrackSwitching
         ) {
             return
         }
@@ -1780,11 +1950,18 @@ class PlaybackController(
             streamUrl = version.streamUrl,
             isDirectPlay = true,
             container = version.container.ifBlank { plan.container },
-            transcodingUrl = null,
             audioStreams = version.audioStreams,
             subtitleStreams = version.subtitleStreams,
             defaultAudioStream = version.defaultAudioStream,
             defaultSubtitleStream = version.defaultSubtitleStream,
+            videoRangeType = version.videoRangeType,
+            videoRange = version.videoRange,
+            colorTransfer = version.colorTransfer,
+            videoProfile = version.videoProfile,
+            videoBitDepth = version.videoBitDepth,
+            audioProfile = version.audioProfile,
+            audioChannels = version.audioChannels,
+            audioChannelLayout = version.audioChannelLayout,
         )
         val resumeFrom = currentPositionMs().coerceAtLeast(0L)
         val wasPlaying = state.isPlaying || playingRequested
@@ -1834,7 +2011,7 @@ class PlaybackController(
                 active.pause()
                 playingRequested = false
             }
-        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+        } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
             DiagnosticLog.e(
@@ -1843,6 +2020,7 @@ class PlaybackController(
                     DiagnosticLog.sanitize(error.message.orEmpty()),
             )
             retryInFlight.set(false)
+            playingRequested = false
             progressReporter.cancelLoop()
             _state.update {
                 it.copy(
@@ -1905,6 +2083,9 @@ class PlaybackController(
         if (state.isSwitchingEngine || state.isEpisodeSwitching) return
         DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (local)")
         engine?.selectAudioTrack(track)
+        if (state.isReloadingStream || pendingAudioEmbyIndex != null) {
+            pendingAudioEmbyIndex = track.embyIndex
+        }
         _state.update { it.copy(selectedAudioTrack = track) }
         rememberTrackLanguage(track.language, subtitle = false)
         preferencesWriter.scheduleSave()
@@ -1918,6 +2099,10 @@ class PlaybackController(
         preferredSubtitleEmbyIndex = track?.embyIndex
         DiagnosticLog.i(TAG, "Select subtitle index=${track?.embyIndex ?: "off"} (local)")
         engine?.selectSubtitleTrack(track)
+        if (state.isReloadingStream || pendingSubtitleApply) {
+            pendingSubtitleApply = true
+            pendingSubtitleEmbyIndex = track?.embyIndex
+        }
         _state.update { it.copy(selectedSubtitleTrack = track) }
         if (track != null) {
             rememberTrackLanguage(track.language, subtitle = true)
@@ -1939,6 +2124,7 @@ class PlaybackController(
     }
 
     private fun rememberTrackLanguage(language: String?, subtitle: Boolean) {
+        if (!settingsCache.rememberTrackLanguage) return
         val normalized = TrackSelectionPolicy.normalizeLanguage(language) ?: return
         val next = if (subtitle) {
             if (trackLanguageMemory.subtitleLanguage == normalized) return
@@ -1960,21 +2146,31 @@ class PlaybackController(
      * cancel current loop → old Stopped once → release engine → new PlaybackInfo → Playing.
      */
     fun playEpisode(episodeId: String, episodeName: String = "") {
-        if (episodeId.isBlank()) return
-        if (_state.value.isEpisodeSwitching) return
+        if (episodeId.isBlank() || destroyed) return
+        val initialState = _state.value
+        if (initialState.isEpisodeSwitching || initialState.isSwitchingEngine ||
+            initialState.isPreparing || initialState.isReloadingStream
+        ) {
+            return
+        }
         if (!episodeSwitchInFlight.compareAndSet(false, true)) return
-        if (_state.value.itemId == episodeId) {
+        if (initialState.itemId == episodeId) {
             episodeSwitchInFlight.set(false)
             return
         }
         DiagnosticLog.i(TAG, "Switch episode to ${episodeId.take(64)}")
         pausedByUser = false
+        playingRequested = false
+        wasPlayingBeforeBackground = false
+        markPlayingStartedPending = false
+        playingReportJob?.cancel()
+        playingReportJob = null
         repeatedSeekTracker.reset()
         fastForwardSpeedBeforeHold = null
         preferencesWriter.clearPendingSave()
         val previousPreferenceKey = preferencesWriter.currentKey
         val previousPreferences = preferencesWriter.saved
-        val knownSeriesId = _state.value.seriesId
+        val knownSeriesId = initialState.seriesId
 
         // Cancel any in-flight prefetch and take a completed prefetched plan for this episode.
         val prefetchedPlan = nextEpisodeCoordinator.consumePrefetchedPlan(episodeId)
@@ -1982,7 +2178,9 @@ class PlaybackController(
         // Snapshot fresh settings for the new episode (not a Flow observer).
         nextEpisodeCoordinator.freezeCountdown()
         trackSwitchJob?.cancel()
+        trackSwitchJob = null
         prepareJob?.cancel()
+        prepareJob = null
         val switchSeq = prepareSeq.incrementAndGet()
         trackSwitchSeq.incrementAndGet()
         seekDebouncer?.cancel()
@@ -1994,23 +2192,31 @@ class PlaybackController(
                 isEpisodeSwitching = true,
                 nextEpisodePrompt = null,
                 skipPrompt = null,
+                skipNotice = null,
                 openMenu = PlayerMenu.NONE,
                 error = null,
                 isTrackSwitching = false,
                 isReloadingStream = false,
                 isPreparing = true,
+                plan = null,
             )
         }
 
-        scope.launch {
+        episodeSwitchJob = scope.launch {
             try {
                 // 1. Cancel the old periodic loop (already done) and send old Stopped once.
                 progressReporter.stop()
+                if (destroyed) return@launch
                 traktNotifyStopped(ended = false)
                 traktSession.begin(null)
 
                 // 2. Release and clear current engine/state.
-                engineCoordinator.release()
+                engineCoordinator.withExclusive {
+                    if (destroyed) return@withExclusive
+                    engineCoordinator.release()
+                    engineItemId = null
+                }
+                if (destroyed) return@launch
                 playingRequested = false
                 resetPerItemPlaybackState()
                 _state.update {
@@ -2044,9 +2250,11 @@ class PlaybackController(
                     )
                 }
 
-                val settings = runCatching { settingsSnapshot() }.getOrDefault(AppSettings())
+                val settings = snapshotSettings()
+                if (switchSeq != prepareSeq.get() || destroyed) return@launch
                 autoMpvFallbackUsed = false
                 localAudioDownmixFallbackUsed = false
+                localAudioDownmixFallbackActive = false
                 val request = PlaybackRequest(episodeId, null, episodeName)
                 currentRequest = request
 
@@ -2075,6 +2283,7 @@ class PlaybackController(
                 } else {
                     preferencesWriter.load(scopeKey)
                 }
+                if (switchSeq != prepareSeq.get() || destroyed) return@launch
                 preferencesWriter.beginScope(scopeKey, prefs)
                 settingsCache = prefs?.applyToSettings(settings) ?: settings
                 settingsSnapshotForSession = true
@@ -2110,18 +2319,51 @@ class PlaybackController(
                         ),
                     )
                 }
-
-                val targetEngine = ensureEngine(_state.value.engineType)
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
-                targetEngine.prepare(plan, 0L)
-                targetEngine.setVolumePercent(_state.value.volumePercent, _state.value.muted)
-                playingRequested = true
-                targetEngine.play()
-                progressReporter.markPlayingStarted()
+
+                var prepared = false
+                engineCoordinator.withExclusive {
+                    if (destroyed || switchSeq != prepareSeq.get()) return@withExclusive
+                    engineCoordinator.replaceExclusive(
+                        type = _state.value.engineType,
+                        configure = { created -> configureNewEngine(created) },
+                        block = { created ->
+                            if (destroyed || switchSeq != prepareSeq.get()) return@replaceExclusive
+                            engineItemId = episodeId
+                            created.prepare(plan, 0L)
+                            created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
+                            if (_state.value.error != null) {
+                                playingRequested = false
+                                created.pause()
+                            } else {
+                                startEnginePlayback(created, shouldPlay = true)
+                            }
+                            val engineType = _state.value.engineType
+                            val targetConfig = EnginePlaybackConfig.from(
+                                effectiveSettingsForEngine(engineType),
+                                engineType,
+                            )
+                            _state.update {
+                                it.copy(
+                                    engineType = engineType,
+                                    passthroughEnabled = targetConfig.passthroughEnabled,
+                                    unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                                        engineType = engineType,
+                                        subtitleStreams = plan.subtitleStreams,
+                                    ),
+                                )
+                            }
+                            prepared = true
+                        },
+                    )
+                }
+                if (!prepared) return@launch
                 retryInFlight.set(false)
+                _state.update { it.copy(isEpisodeSwitching = false) }
                 onNewItemPlanReady(episodeId)
                 finalizeFreshSession()
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                if (playingRequested) launchPlayingReport()
+            } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
@@ -2130,10 +2372,19 @@ class PlaybackController(
                     "Episode switch failed: ${error.javaClass.simpleName}: " +
                         DiagnosticLog.sanitize(error.message.orEmpty()),
                 )
+                playingRequested = false
+                wasPlayingBeforeBackground = false
+                markPlayingStartedPending = false
                 progressReporter.cancelLoop()
                 _state.update {
                     it.copy(
+                        itemId = episodeId,
+                        mediaSourceId = null,
+                        currentEpisodeId = episodeId,
+                        title = episodeName.ifBlank { it.title },
                         isPreparing = false,
+                        isPlaying = false,
+                        plan = null,
                         error = errorKindFor(error),
                     )
                 }
@@ -2174,7 +2425,13 @@ class PlaybackController(
     fun onStop() {
         DiagnosticLog.d(TAG, "App backgrounded; pausing playback")
         isForeground = false
-        val wasPlaying = if (pausedByUser) false else (_state.value.isPlaying || playingRequested)
+        val state = _state.value
+        val preparingForPlayback = state.isPreparing || state.isEpisodeSwitching
+        val wasPlaying = if (pausedByUser) {
+            false
+        } else {
+            state.isPlaying || playingRequested || preparingForPlayback
+        }
         wasPlayingBeforeBackground = wasPlaying
         if (wasPlaying) {
             traktNotifyPaused()
@@ -2192,11 +2449,18 @@ class PlaybackController(
         // can report pause again, even after a paused/background/foreground cycle.
         progressReporter.resumeFromBackground()
         if (wasPlayingBeforeBackground) {
-            DiagnosticLog.i(TAG, "App foregrounded; resuming playback")
             wasPlayingBeforeBackground = false
-            engine?.play()
-            playingRequested = true
-            traktNotifyPlaying()
+            val active = engine
+            if (active != null) {
+                DiagnosticLog.i(TAG, "App foregrounded; resuming playback")
+                active.play()
+                playingRequested = true
+                traktNotifyPlaying()
+                if (markPlayingStartedPending) {
+                    markPlayingStartedPending = false
+                    launchPlayingReport()
+                }
+            }
         }
         nextEpisodeCoordinator.resumeCountdownIfNeeded()
     }
@@ -2206,14 +2470,24 @@ class PlaybackController(
      * Guarded by an in-flight lock; repeated OK presses while a retry is running are ignored.
      */
     fun retry() {
+        if (destroyed) return
         val request = currentRequest ?: return
-        if (_state.value.isEpisodeSwitching || _state.value.isPreparing) return
+        val state = _state.value
+        if (state.isEpisodeSwitching || state.isPreparing || state.isSwitchingEngine) return
         if (!retryInFlight.compareAndSet(false, true)) return
         DiagnosticLog.i(TAG, "Manual retry item=${request.itemId.take(64)}")
+        pausedByUser = false
+        playingRequested = false
+        wasPlayingBeforeBackground = false
+        markPlayingStartedPending = false
+        playingReportJob?.cancel()
+        playingReportJob = null
         prepareJob?.cancel()
+        prepareJob = null
         nextEpisodeCoordinator.freezeCountdown()
         seekDebouncer?.cancel()
         seekDebouncer = null
+        skipPromptCoordinator.resetForNewItem()
         traktNotifyStopped(ended = false)
         _state.update {
             it.copy(
@@ -2232,21 +2506,34 @@ class PlaybackController(
                 seekPreviewImageUrl = null,
                 nextEpisodePrompt = null,
                 openMenu = PlayerMenu.NONE,
+                skipPrompt = null,
+                skipNotice = null,
+                skipMarkerSegments = emptyList(),
             )
         }
-        scope.launch {
+        retryJob?.cancel()
+        retryJob = scope.launch {
             try {
                 // End the previous play session once, then start a clean fresh session; rapid
                 // retry presses hit the isPreparing guard above.
                 progressReporter.stop()
-                engineCoordinator.release()
+                if (destroyed) return@launch
+                engineCoordinator.withExclusive {
+                    if (!destroyed) {
+                        engineCoordinator.release()
+                        engineItemId = null
+                    }
+                }
+                if (destroyed) return@launch
                 resetPerItemPlaybackState()
                 currentRequest = request
                 prepare(enableDirectPlay = true, newSession = true)
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
-                _state.update { it.copy(isPreparing = false, error = errorKindFor(error)) }
+                if (!destroyed) {
+                    _state.update { it.copy(isPreparing = false, error = errorKindFor(error)) }
+                }
             } finally {
                 retryInFlight.set(false)
             }
@@ -2257,8 +2544,13 @@ class PlaybackController(
     fun stopAndRelease() {
         if (destroyed) return
         destroyed = true
+        prepareSeq.incrementAndGet()
+        trackSwitchSeq.incrementAndGet()
         seekPreviewCoordinator.reset()
         pausedByUser = false
+        playingRequested = false
+        wasPlayingBeforeBackground = false
+        markPlayingStartedPending = false
         repeatedSeekTracker.reset()
         DiagnosticLog.i(TAG, "Stop and release playback (item=${_state.value.itemId.take(64)})")
         fastForwardSpeedBeforeHold = null
@@ -2267,13 +2559,36 @@ class PlaybackController(
         trackSwitchJob = null
         nextEpisodeCoordinator.cancelPrefetch()
         prepareJob?.cancel()
+        prepareJob = null
+        engineSwitchJob?.cancel()
+        engineSwitchJob = null
+        retryJob?.cancel()
+        retryJob = null
+        episodeSwitchJob?.cancel()
+        episodeSwitchJob = null
+        playingReportJob?.cancel()
+        playingReportJob = null
         seekDebouncer?.cancel()
         seekDebouncer = null
+        skipPromptCoordinator.resetForNewItem()
         traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
+        engineItemId = null
         cleanupScope.launch { progressReporter.stop() }
-        engineCoordinator.release()
-        engineCoordinator.clearSurface()
+        cleanupScope.launch {
+            withContext(NonCancellable) {
+                val flushed = preferencesWriter.flush()
+                if (!flushed) DiagnosticLog.w(TAG, "Playback preference flush failed")
+            }
+        }
+        cleanupScope.launch {
+            withContext(NonCancellable) {
+                engineCoordinator.withExclusive {
+                    engineCoordinator.release()
+                    engineCoordinator.clearSurface()
+                }
+            }
+        }
     }
 
     /** For tests: number of active engines (must never exceed 1). */
@@ -2281,6 +2596,7 @@ class PlaybackController(
 
     /** True only while the current engine is READY and no reload/switch/switch-episode is active. */
     fun isReadyForProgress(): Boolean {
+        if (!isForeground) return false
         val state = _state.value
         if (state.isPreparing || state.isReloadingStream || state.isEpisodeSwitching ||
             state.isTrackSwitching || state.isSwitchingEngine

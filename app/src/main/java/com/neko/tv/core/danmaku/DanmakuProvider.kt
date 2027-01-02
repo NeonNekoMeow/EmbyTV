@@ -181,7 +181,9 @@ class HttpDanmakuProvider(
             .build()
         return when (val response = execute(endpoint, url)) {
             is BodyResult.Success -> {
-                val candidates = runCatching { DanmakuParser.parseSearch(response.body) }.getOrNull()
+                val candidates = parseOrLogFailure("search", response.body) {
+                    DanmakuParser.parseSearch(response.body)
+                }
                 if (candidates == null) {
                     DanmakuResult.Failure(DanmakuError.INVALID_RESPONSE)
                 } else if (candidates.isEmpty()) {
@@ -238,7 +240,9 @@ class HttpDanmakuProvider(
             .build()
         return when (val response = execute(endpoint, url)) {
             is BodyResult.Success -> {
-                val comments = runCatching { DanmakuParser.parseComments(response.body) }.getOrNull()
+                val comments = parseOrLogFailure("comments", response.body) {
+                    DanmakuParser.parseComments(response.body)
+                }
                 if (comments == null) {
                     DanmakuResult.Failure(DanmakuError.INVALID_RESPONSE)
                 } else if (comments.isEmpty()) {
@@ -312,6 +316,17 @@ class HttpDanmakuProvider(
                 DiagnosticLog.w(TAG, "$operation failed error=${result.error.name} ms=$elapsedMs")
         }
     }
+
+    private fun <T> parseOrLogFailure(kind: String, body: String, parse: () -> T): T? =
+        try {
+            parse()
+        } catch (error: Throwable) {
+            DiagnosticLog.w(
+                TAG,
+                "$kind parse failed ${DanmakuParser.describeBody(body)} error=${error.javaClass.simpleName}",
+            )
+            null
+        }
 
     private fun shouldTryDanmuApi(failure: BodyResult.Failure, endpoint: DanmakuEndpoint): Boolean {
         return when (failure.statusCode) {
@@ -447,7 +462,9 @@ class HttpDanmakuProvider(
             .build()
         return when (val response = execute(endpoint, url)) {
             is BodyResult.Success -> {
-                val comments = runCatching { DanmakuParser.parseComments(response.body) }.getOrNull()
+                val comments = parseOrLogFailure("comments", response.body) {
+                    DanmakuParser.parseComments(response.body)
+                }
                 if (comments == null) {
                     DanmakuResult.Failure(DanmakuError.INVALID_RESPONSE)
                 } else if (comments.isEmpty()) {

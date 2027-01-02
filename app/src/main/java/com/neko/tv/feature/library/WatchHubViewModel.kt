@@ -8,6 +8,8 @@ import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.common.FocusMemoryStore
 import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.common.paging.PagedListGuard
+import com.neko.tv.core.common.paging.RefreshCooldown
 import com.neko.tv.core.detail.DetailLoadError
 import com.neko.tv.core.detail.DetailRepository
 import com.neko.tv.core.detail.DetailResult
@@ -16,7 +18,7 @@ import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
-import com.neko.tv.core.tmdb.TmdbArtworkLoader
+import com.neko.tv.core.tmdb.TmdbArtworkBinder
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.trakt.NoOpTraktDataSource
@@ -26,7 +28,6 @@ import com.neko.tv.core.trakt.TraktEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,22 +56,24 @@ class WatchHubViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(WatchHubUiState())
     val uiState: StateFlow<WatchHubUiState> = _uiState.asStateFlow()
 
-    private val artworkLoader by lazy {
-        TmdbArtworkLoader(tmdb, viewModelScope) { artwork ->
-            _uiState.update {
-                it.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
-            }
-        }
+    private val artworkBinder = TmdbArtworkBinder(tmdb, viewModelScope, _uiState) { current, artwork ->
+        current.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
     }
 
-    private val loadedIndices = mutableMapOf<WatchTab, MutableSet<Int>>()
-    private val nextStartIndex = mutableMapOf<WatchTab, Int>()
-    private val canLoadMore = mutableMapOf<WatchTab, Boolean>()
-    private val loadSeq = mutableMapOf<WatchTab, Int>()
-    private var pageJob: Job? = null
-    private var pageJobTab: WatchTab? = null
-    private var pageJobStartIndex: Int? = null
-    private var lastRefreshAcceptedAt: Long? = null
+    private val refreshCooldown = RefreshCooldown(clock, REFRESH_COOLDOWN_MILLIS)
+    private val pageGuards: Map<WatchTab, PagedListGuard> = WatchTab.entries.associateWith {
+        PagedListGuard(
+            clock = clock,
+            refreshCooldownMillis = REFRESH_COOLDOWN_MILLIS,
+            refreshCooldown = refreshCooldown,
+        )
+    }
+    private var activePageTab: WatchTab? = null
+    private var activePageStartIndex: Int? = null
+
+    private fun guardFor(tab: WatchTab): PagedListGuard = pageGuards.getValue(tab)
+
+    private fun isPageInFlight(): Boolean = pageGuards.values.any { it.isInFlight }
 
     /**
      * Loads the current tab on entry. Re-checks the Trakt connection every time so connecting
@@ -102,7 +105,7 @@ class WatchHubViewModel @Inject constructor(
                 )
             }
             val tabState = _uiState.value.tabState(selectedTab)
-            if (!tabState.hasLoaded && pageJob?.isActive != true) {
+            if (!tabState.hasLoaded && !isPageInFlight()) {
                 requestTab(selectedTab, userId)
             }
             if (_uiState.value.libraries.isEmpty()) loadLibraries(userId)
@@ -126,9 +129,10 @@ class WatchHubViewModel @Inject constructor(
         val tabState = state.tabState(tab)
         if (state.userId.isBlank() || !tabState.hasLoaded || !tabState.canLoadMore) return
         if (tabState.error != null || tabState.isLoading || tabState.isLoadingMore) return
-        if (pageJob?.isActive == true) return
-        val next = nextStartIndex[tab] ?: return
-        if (loadedIndices[tab]?.contains(next) == true) return
+        if (isPageInFlight()) return
+        val guard = guardFor(tab)
+        val next = guard.nextStartIndex
+        if (guard.isLoaded(next)) return
         requestPage(tab, state.userId, next)
     }
 
@@ -137,20 +141,20 @@ class WatchHubViewModel @Inject constructor(
         val state = _uiState.value
         val tab = state.tab
         if (state.userId.isBlank()) return
-        if (pageJob?.isActive == true) return
+        if (isPageInFlight()) return
         if (tab.isTrakt) {
             if (state.tabState(tab).traktFailed) requestTraktTab(tab)
             return
         }
         val tabState = state.tabState(tab)
+        val guard = guardFor(tab)
         if (tabState.error != null) {
             resetPaging(tab)
             updateTab(tab) { it.copy(error = null, canLoadMore = true, hasLoaded = false) }
             requestPage(tab, state.userId, 0)
         } else if (tabState.loadMoreError != null) {
-            val next = nextStartIndex[tab] ?: return
-            loadedIndices[tab]?.remove(next)
-            canLoadMore[tab] = true
+            guard.unmarkLoaded(guard.nextStartIndex)
+            guard.setCanLoadMore(true)
             updateTab(tab) { it.copy(loadMoreError = null, canLoadMore = true) }
             loadMore()
         }
@@ -162,10 +166,7 @@ class WatchHubViewModel @Inject constructor(
      */
     fun refresh() {
         val session = currentSession() ?: return
-        val now = clock.nowMillis()
-        val lastAccepted = lastRefreshAcceptedAt
-        if (lastAccepted != null && now - lastAccepted < REFRESH_COOLDOWN_MILLIS) return
-        lastRefreshAcceptedAt = now
+        if (!refreshCooldown.tryAccept()) return
 
         val state = _uiState.value
         val tab = state.tab
@@ -200,7 +201,7 @@ class WatchHubViewModel @Inject constructor(
                     hasLoaded = false,
                 )
             }
-            requestTraktTab(tab)
+            requestTraktTab(tab, forceRefresh = true)
         }
     }
 
@@ -215,7 +216,7 @@ class WatchHubViewModel @Inject constructor(
 
     /** Called by a visible Trakt card; resolves TMDB artwork once per title. */
     fun onTraktCardVisible(mediaType: String, tmdbId: Int) {
-        artworkLoader.request(mediaType, tmdbId)
+        artworkBinder.request(mediaType, tmdbId)
     }
 
     /** Resolves a Trakt watchlist/playback entry to an Emby item on demand and opens it. */
@@ -303,11 +304,11 @@ class WatchHubViewModel @Inject constructor(
     }
 
     private fun requestPage(tab: WatchTab, userId: String, startIndex: Int) {
-        if (pageJob?.isActive == true) return
-        val loaded = loadedIndices.getOrPut(tab) { HashSet() }
-        if (startIndex in loaded) return
-        loaded += startIndex
-        val seq = nextSeq(tab)
+        if (isPageInFlight()) return
+        val guard = guardFor(tab)
+        if (guard.isLoaded(startIndex)) return
+        guard.markLoaded(startIndex)
+        val seq = guard.nextSequence()
         val remembered = focusMemoryStore.gridItemId(focusKey(tab))
         updateTab(tab) {
             it.copy(
@@ -317,9 +318,9 @@ class WatchHubViewModel @Inject constructor(
                 focusedItemId = it.focusedItemId ?: remembered,
             )
         }
-        pageJobTab = tab
-        pageJobStartIndex = startIndex
-        pageJob = viewModelScope.launch {
+        activePageTab = tab
+        activePageStartIndex = startIndex
+        guard.launch(viewModelScope) {
             val result = when (tab) {
                 WatchTab.RECENT -> libraryRepository.getHistoryPage(
                     userId = userId,
@@ -331,7 +332,7 @@ class WatchHubViewModel @Inject constructor(
                 )
                 else -> return@launch
             }
-            if (seq != loadSeq[tab]) return@launch
+            if (!guard.isCurrent(seq)) return@launch
             when (result) {
                 is LibraryResult.Success -> {
                     val page = result.value
@@ -340,8 +341,7 @@ class WatchHubViewModel @Inject constructor(
                     val reachedTotal = page.totalRecordCount > 0 &&
                         startIndex + rawCount >= page.totalRecordCount
                     val stop = rawExhausted || reachedTotal
-                    canLoadMore[tab] = !stop
-                    nextStartIndex[tab] = startIndex + rawCount
+                    guard.onPageLoaded(startIndex, rawCount, stop)
                     updateTab(tab) { current ->
                         val combined = if (startIndex == 0) {
                             page.items.distinctBy { it.id }
@@ -352,7 +352,7 @@ class WatchHubViewModel @Inject constructor(
                             items = combined,
                             isLoading = false,
                             isLoadingMore = false,
-                            canLoadMore = !stop,
+                            canLoadMore = guard.canLoadMore,
                             error = null,
                             loadMoreError = null,
                             hasLoaded = true,
@@ -365,7 +365,7 @@ class WatchHubViewModel @Inject constructor(
                     }
                 }
                 is LibraryResult.Failure -> {
-                    canLoadMore[tab] = false
+                    guard.setCanLoadMore(false)
                     updateTab(tab) { current ->
                         if (startIndex == 0) {
                             current.copy(
@@ -387,18 +387,19 @@ class WatchHubViewModel @Inject constructor(
         }
     }
 
-    private fun requestTraktTab(tab: WatchTab) {
+    private fun requestTraktTab(tab: WatchTab, forceRefresh: Boolean = false) {
         val state = _uiState.value
         if (!state.traktConnected || !tab.isTrakt) return
-        val seq = nextSeq(tab)
+        val guard = guardFor(tab)
+        val seq = guard.nextSequence()
         updateTab(tab) { it.copy(isLoading = true, traktFailed = false) }
-        pageJobTab = tab
-        pageJobStartIndex = null
-        pageJob = viewModelScope.launch {
+        activePageTab = tab
+        activePageStartIndex = null
+        guard.launch(viewModelScope) {
             val entries = try {
                 when (tab) {
-                    WatchTab.WATCHLIST -> trakt.fetchWatchlistEntries()
-                    WatchTab.WATCHING -> trakt.fetchPlaybackEntries()
+                    WatchTab.WATCHLIST -> trakt.fetchWatchlistEntries(forceRefresh = forceRefresh)
+                    WatchTab.WATCHING -> trakt.fetchPlaybackEntries(forceRefresh = forceRefresh)
                     else -> null
                 }
             } catch (cancellation: CancellationException) {
@@ -406,7 +407,7 @@ class WatchHubViewModel @Inject constructor(
             } catch (_: Throwable) {
                 null
             }
-            if (seq != loadSeq[tab]) return@launch
+            if (!guard.isCurrent(seq)) return@launch
             updateTab(tab) {
                 it.copy(
                     isLoading = false,
@@ -426,18 +427,13 @@ class WatchHubViewModel @Inject constructor(
     }
 
     private fun resetPaging(tab: WatchTab) {
-        loadedIndices.remove(tab)
-        nextStartIndex.remove(tab)
-        canLoadMore.remove(tab)
+        guardFor(tab).resetCursor()
     }
 
     private fun resetUserState() {
         cancelPageJob()
-        loadedIndices.clear()
-        nextStartIndex.clear()
-        canLoadMore.clear()
-        loadSeq.clear()
-        lastRefreshAcceptedAt = null
+        pageGuards.values.forEach { it.resetCursor() }
+        refreshCooldown.reset()
         _uiState.update {
             it.copy(
                 tab = WatchTab.RECENT,
@@ -448,29 +444,19 @@ class WatchHubViewModel @Inject constructor(
     }
 
     private fun cancelPageJob() {
-        val activeJob = pageJob
-        val activeTab = pageJobTab
-        val activeStart = pageJobStartIndex
-        pageJob = null
-        pageJobTab = null
-        pageJobStartIndex = null
-        val wasActive = activeJob?.isActive == true
-        activeJob?.cancel()
+        val activeTab = activePageTab
+        val activeStart = activePageStartIndex
+        activePageTab = null
+        activePageStartIndex = null
+        val activeGuard = activeTab?.let { pageGuards[it] }
+        val wasActive = activeGuard?.cancelInFlight() == true
         if (wasActive && activeTab != null) {
             if (!activeTab.isTrakt && activeStart != null) {
-                loadedIndices[activeTab]?.remove(activeStart)
+                activeGuard?.unmarkLoaded(activeStart)
             }
             updateTab(activeTab) { it.copy(isLoading = false, isLoadingMore = false) }
         }
-        for (tab in WatchTab.entries) {
-            loadSeq[tab] = (loadSeq[tab] ?: 0) + 1
-        }
-    }
-
-    private fun nextSeq(tab: WatchTab): Int {
-        val next = (loadSeq[tab] ?: 0) + 1
-        loadSeq[tab] = next
-        return next
+        pageGuards.values.forEach { it.invalidateSequence() }
     }
 
     private fun postMessage(@StringRes res: Int) {

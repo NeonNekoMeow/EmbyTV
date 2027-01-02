@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.neko.tv.R
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
+import com.neko.tv.core.common.paging.PagedListGuard
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.leaderboard.LeaderboardItem
@@ -19,6 +20,7 @@ import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.SearchFilter
 import com.neko.tv.core.library.SearchPage
+import com.neko.tv.core.tmdb.TmdbArtworkBinder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -62,19 +64,6 @@ class SearchViewModel @Inject constructor(
     private val leaderboardResolver: LeaderboardItemResolver = NoOpLeaderboardItemResolver,
 ) : ViewModel() {
 
-    private val artworkLoader by lazy {
-        com.neko.tv.core.tmdb.TmdbArtworkLoader(tmdb, viewModelScope) { artwork ->
-            _uiState.update {
-                it.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
-            }
-        }
-    }
-
-    /** Called by a visible search result card; resolves TMDB artwork once, fallback stays Emby. */
-    fun onCardVisible(mediaType: String, tmdbId: Int) {
-        artworkLoader.request(mediaType, tmdbId)
-    }
-
     private val queryInput = MutableStateFlow("")
     private val filterInput = MutableStateFlow(SearchFilter.ALL)
     private val retryTick = MutableStateFlow(0)
@@ -82,17 +71,24 @@ class SearchViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
-    private var searchJob: Job? = null
-    private var loadMoreJob: Job? = null
+    private val artworkBinder = TmdbArtworkBinder(tmdb, viewModelScope, _uiState) { current, artwork ->
+        current.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
+    }
+
+    /** Called by a visible search result card; resolves TMDB artwork once, fallback stays Emby. */
+    fun onCardVisible(mediaType: String, tmdbId: Int) {
+        artworkBinder.request(mediaType, tmdbId)
+    }
+
+    private val resultsGuard = PagedListGuard()
+    private val searchFlowGuard = PagedListGuard()
     private var leaderboardRefreshJob: Job? = null
     private var resolveLeaderboardJob: Job? = null
-    private var nextStartIndex: Int = 0
-    private val searchSeq = AtomicInteger(0)
     private val leaderboardLoadSeq = AtomicInteger(0)
 
     fun start() {
         val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
-        if (searchJob?.isActive == true) return
+        if (searchFlowGuard.isInFlight) return
         _uiState.update {
             it.copy(
                 serverUrl = session.serverUrl,
@@ -110,7 +106,7 @@ class SearchViewModel @Inject constructor(
             }
         }
 
-        searchJob = viewModelScope.launch {
+        searchFlowGuard.launch(viewModelScope) {
             combine(queryInput, filterInput, retryTick) { rawQuery, filter, retry ->
                 SearchKey(rawQuery.trim(), filter, retry)
             }
@@ -118,8 +114,8 @@ class SearchViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .flatMapLatest { key ->
                     if (key.query.isBlank()) {
-                        loadMoreJob?.cancel()
-                        nextStartIndex = 0
+                        resultsGuard.cancelInFlight()
+                        resultsGuard.setNextStartIndex(0)
                         _uiState.update {
                             it.copy(
                                 results = emptyList(),
@@ -137,7 +133,7 @@ class SearchViewModel @Inject constructor(
                             .filter { it.query.isNotBlank() }
                             .flatMapLatest { valid ->
                                 flow {
-                                    val seq = searchSeq.incrementAndGet()
+                                    val seq = resultsGuard.nextSequence()
                                     emit(SearchOutcome.Loading(seq))
                                     when (
                                         val result = libraryRepository.search(
@@ -161,14 +157,14 @@ class SearchViewModel @Inject constructor(
                 }
                 .collect { outcome ->
                     val state = _uiState.value
-                    if (outcome.seq != searchSeq.get()) return@collect
+                    if (!resultsGuard.isCurrent(outcome.seq)) return@collect
                     if (outcome is SearchOutcome.Loading && state.query.isBlank()) return@collect
                     if (outcome is SearchOutcome.Loading) {
-                        loadMoreJob?.cancel()
-                        nextStartIndex = 0
+                        resultsGuard.cancelInFlight()
+                        resultsGuard.setNextStartIndex(0)
                     }
                     if (outcome is SearchOutcome.Loaded) {
-                        nextStartIndex = outcome.page.items.size
+                        resultsGuard.setNextStartIndex(outcome.page.items.size)
                     }
                     _uiState.update {
                         when (outcome) {
@@ -213,14 +209,14 @@ class SearchViewModel @Inject constructor(
     fun loadMore() {
         val state = _uiState.value
         if (!state.hasMore || state.isSearching || state.isLoadingMore || state.loadMoreFailed) return
-        if (loadMoreJob?.isActive == true) return
+        if (resultsGuard.isInFlight) return
         val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
         val query = state.query.trim()
         if (query.isEmpty()) return
         val filter = filterInput.value
-        val startIndex = nextStartIndex
-        val seqAtRequest = searchSeq.get()
-        loadMoreJob = viewModelScope.launch {
+        val startIndex = resultsGuard.nextStartIndex
+        val seqAtRequest = resultsGuard.currentSequence
+        resultsGuard.launch(viewModelScope) {
             _uiState.update { it.copy(isLoadingMore = true) }
             val result = libraryRepository.search(
                 userId = session.userId,
@@ -229,13 +225,13 @@ class SearchViewModel @Inject constructor(
                 startIndex = startIndex,
                 limit = LibraryRepository.SEARCH_LIMIT,
             )
-            if (seqAtRequest != searchSeq.get()) return@launch
+            if (!resultsGuard.isCurrent(seqAtRequest)) return@launch
             when (result) {
                 is LibraryResult.Success -> {
                     val page = result.value
                     val current = _uiState.value
                     if (current.query.trim() != query || current.filter != filter) return@launch
-                    nextStartIndex = startIndex + page.items.size
+                    resultsGuard.setNextStartIndex(startIndex + page.items.size)
                     _uiState.update { latest ->
                         if (latest.query.trim() != query || latest.filter != filter) {
                             latest.copy(isLoadingMore = false)
@@ -337,17 +333,41 @@ class SearchViewModel @Inject constructor(
         if (forceRefresh) {
             leaderboardRefreshJob = viewModelScope.launch {
                 supervisorScope {
-                    launch { loadDoubanLeaderboard(userId, serverUrl, generation, forceRefresh = true) }
-                    launch { loadTraktLeaderboard(userId, serverUrl, generation, forceRefresh = true) }
+                    launch { loadDoubanLeaderboard(userId, serverUrl, generation, true, LeaderboardKind.MOVIE) }
+                    launch { loadDoubanLeaderboard(userId, serverUrl, generation, true, LeaderboardKind.SERIES) }
+                    launch { loadTraktLeaderboard(userId, serverUrl, generation, true, LeaderboardKind.MOVIE) }
+                    launch { loadTraktLeaderboard(userId, serverUrl, generation, true, LeaderboardKind.SERIES) }
                 }
             }
         } else {
-            viewModelScope.launch {
-                loadDoubanLeaderboard(userId, serverUrl, generation, forceRefresh = false)
-            }
-            viewModelScope.launch {
-                loadTraktLeaderboard(userId, serverUrl, generation, forceRefresh = false)
-            }
+            loadDoubanLeaderboardAsync(userId, serverUrl, generation, LeaderboardKind.MOVIE)
+            loadDoubanLeaderboardAsync(userId, serverUrl, generation, LeaderboardKind.SERIES)
+            loadTraktLeaderboardAsync(userId, serverUrl, generation, LeaderboardKind.MOVIE)
+            loadTraktLeaderboardAsync(userId, serverUrl, generation, LeaderboardKind.SERIES)
+        }
+    }
+
+    private enum class LeaderboardKind { MOVIE, SERIES }
+
+    private fun loadDoubanLeaderboardAsync(
+        userId: String,
+        serverUrl: String,
+        generation: Int,
+        kind: LeaderboardKind,
+    ) {
+        viewModelScope.launch {
+            loadDoubanLeaderboard(userId, serverUrl, generation, false, kind)
+        }
+    }
+
+    private fun loadTraktLeaderboardAsync(
+        userId: String,
+        serverUrl: String,
+        generation: Int,
+        kind: LeaderboardKind,
+    ) {
+        viewModelScope.launch {
+            loadTraktLeaderboard(userId, serverUrl, generation, false, kind)
         }
     }
 
@@ -356,9 +376,13 @@ class SearchViewModel @Inject constructor(
         serverUrl: String,
         generation: Int,
         forceRefresh: Boolean,
+        kind: LeaderboardKind,
     ) {
         val items = try {
-            leaderboardRepository.loadDouban(forceRefresh)
+            when (kind) {
+                LeaderboardKind.MOVIE -> leaderboardRepository.loadDoubanMovies(forceRefresh)
+                LeaderboardKind.SERIES -> leaderboardRepository.loadDoubanSeries(forceRefresh)
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
@@ -366,7 +390,12 @@ class SearchViewModel @Inject constructor(
         }
         if (items == null || generation != leaderboardLoadSeq.get()) return
         if (!isCurrentSession(userId, serverUrl)) return
-        _uiState.update { it.copy(doubanWeekly = items) }
+        _uiState.update {
+            when (kind) {
+                LeaderboardKind.MOVIE -> it.copy(doubanMovies = items)
+                LeaderboardKind.SERIES -> it.copy(doubanSeries = items)
+            }
+        }
     }
 
     private suspend fun loadTraktLeaderboard(
@@ -374,9 +403,13 @@ class SearchViewModel @Inject constructor(
         serverUrl: String,
         generation: Int,
         forceRefresh: Boolean,
+        kind: LeaderboardKind,
     ) {
         val items = try {
-            leaderboardRepository.loadTrakt(forceRefresh)
+            when (kind) {
+                LeaderboardKind.MOVIE -> leaderboardRepository.loadTraktMovies(forceRefresh)
+                LeaderboardKind.SERIES -> leaderboardRepository.loadTraktSeries(forceRefresh)
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
@@ -384,7 +417,12 @@ class SearchViewModel @Inject constructor(
         }
         if (items == null || generation != leaderboardLoadSeq.get()) return
         if (!isCurrentSession(userId, serverUrl)) return
-        _uiState.update { it.copy(traktTrending = items) }
+        _uiState.update {
+            when (kind) {
+                LeaderboardKind.MOVIE -> it.copy(traktMovies = items)
+                LeaderboardKind.SERIES -> it.copy(traktSeries = items)
+            }
+        }
     }
 
     private fun isCurrentSession(userId: String, serverUrl: String): Boolean {

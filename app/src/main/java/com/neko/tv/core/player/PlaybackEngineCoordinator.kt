@@ -1,11 +1,122 @@
 package com.neko.tv.core.player
 
 import android.view.Surface
+import com.neko.tv.core.logging.DiagnosticLog
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/**
+ * Lightweight counters for the 500ms playback state copy chain
+ * (Media3 position poll -> engine StateFlow -> coordinator/controller -> PlayerViewModel flows).
+ *
+ * Only atomic increments run on the hot path. A low-frequency summary log is emitted at most once
+ * per [SUMMARY_INTERVAL_MILLIS] from the ViewModel collect loop and contains counts only.
+ */
+internal object PlaybackStateFlowMetrics {
+    private val positionPolls = AtomicLong(0L)
+    private val positionRefreshes = AtomicLong(0L)
+    private val engineStateEmits = AtomicLong(0L)
+    private val engineToControllerUpdates = AtomicLong(0L)
+    private val viewModelCollects = AtomicLong(0L)
+    private val viewModelChromeUpdates = AtomicLong(0L)
+    private val viewModelProgressUpdates = AtomicLong(0L)
+    private val lastSummaryAtMillis = AtomicLong(Long.MIN_VALUE)
+
+    fun recordPositionPoll() {
+        positionPolls.incrementAndGet()
+    }
+
+    fun recordPositionRefresh() {
+        positionRefreshes.incrementAndGet()
+    }
+
+    fun recordEngineStateEmit() {
+        engineStateEmits.incrementAndGet()
+    }
+
+    fun recordEngineToControllerUpdate() {
+        engineToControllerUpdates.incrementAndGet()
+    }
+
+    fun recordViewModelCollect() {
+        viewModelCollects.incrementAndGet()
+    }
+
+    fun recordViewModelChromeUpdate() {
+        viewModelChromeUpdates.incrementAndGet()
+    }
+
+    fun recordViewModelProgressUpdate() {
+        viewModelProgressUpdates.incrementAndGet()
+    }
+
+    fun snapshot(): Snapshot = Snapshot(
+        positionPolls = positionPolls.get(),
+        positionRefreshes = positionRefreshes.get(),
+        engineStateEmits = engineStateEmits.get(),
+        engineToControllerUpdates = engineToControllerUpdates.get(),
+        viewModelCollects = viewModelCollects.get(),
+        viewModelChromeUpdates = viewModelChromeUpdates.get(),
+        viewModelProgressUpdates = viewModelProgressUpdates.get(),
+    )
+
+    /**
+     * Emits a counts-only summary at most once per interval. The first call only arms the sample
+     * window so a fresh session does not log before any traffic can be observed.
+     */
+    fun maybeLogSummary(nowMillis: Long): Boolean {
+        while (true) {
+            val last = lastSummaryAtMillis.get()
+            if (last != Long.MIN_VALUE && nowMillis - last < SUMMARY_INTERVAL_MILLIS) return false
+            if (last == Long.MIN_VALUE) {
+                if (lastSummaryAtMillis.compareAndSet(Long.MIN_VALUE, nowMillis)) return false
+                continue
+            }
+            if (!lastSummaryAtMillis.compareAndSet(last, nowMillis)) continue
+            val counts = snapshot()
+            DiagnosticLog.i(
+                TAG,
+                "State copy summary: polls=${counts.positionPolls} " +
+                    "refreshes=${counts.positionRefreshes} " +
+                    "engineEmits=${counts.engineStateEmits} " +
+                    "controllerUpdates=${counts.engineToControllerUpdates} " +
+                    "vmCollects=${counts.viewModelCollects} " +
+                    "chromeUpdates=${counts.viewModelChromeUpdates} " +
+                    "progressUpdates=${counts.viewModelProgressUpdates}",
+            )
+            return true
+        }
+    }
+
+    /** Test-only reset so throttle/counter assertions start from a clean baseline. */
+    fun resetForTests() {
+        positionPolls.set(0L)
+        positionRefreshes.set(0L)
+        engineStateEmits.set(0L)
+        engineToControllerUpdates.set(0L)
+        viewModelCollects.set(0L)
+        viewModelChromeUpdates.set(0L)
+        viewModelProgressUpdates.set(0L)
+        lastSummaryAtMillis.set(Long.MIN_VALUE)
+    }
+
+    data class Snapshot(
+        val positionPolls: Long,
+        val positionRefreshes: Long,
+        val engineStateEmits: Long,
+        val engineToControllerUpdates: Long,
+        val viewModelCollects: Long,
+        val viewModelChromeUpdates: Long,
+        val viewModelProgressUpdates: Long,
+    )
+
+    const val SUMMARY_INTERVAL_MILLIS: Long = 30_000L
+    private const val TAG: String = "PlaybackFlow"
+}
 
 /**
  * Owns the single active [PlayerEngine] and its lifecycle: creation, state/error collectors,
@@ -96,6 +207,7 @@ internal class PlaybackEngineCoordinator(
             var previousSnapshot = PlayerEngineState()
             created.state.collect { snapshot ->
                 if (engine !== created) return@collect
+                PlaybackStateFlowMetrics.recordEngineStateEmit()
                 onState(created, previousSnapshot, snapshot)
                 previousSnapshot = snapshot
             }

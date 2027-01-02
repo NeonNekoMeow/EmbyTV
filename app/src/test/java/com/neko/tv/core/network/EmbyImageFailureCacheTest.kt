@@ -93,6 +93,25 @@ class EmbyImageFailureCacheTest {
     }
 
     @Test
+    fun state_isFailed_tracksRecordedFailureAndExpiry() {
+        EmbyImageFailureCache.clear()
+        val state = EmbyImageFailureState()
+        val now = 5_000L
+        assertFalse(state.isFailed(url, now))
+
+        state.recordFailure(url, permanent = false, nowMillis = now)
+        assertTrue(state.isFailed(url, now + 1L))
+        assertFalse(state.isFailed(url, now + EmbyImageFailureCache.TRANSIENT_TTL_MILLIS))
+
+        EmbyImageFailureCache.clear()
+        assertFalse(state.isFailed("https://host/Items/1/Images/Primary?maxWidth=720", now + 1L))
+
+        val permanentState = EmbyImageFailureState()
+        permanentState.recordFailure(url, permanent = true, nowMillis = now)
+        assertTrue(permanentState.isFailed(url, now + EmbyImageFailureCache.TRANSIENT_TTL_MILLIS * 2))
+    }
+
+    @Test
     fun throwableClassification_only404IsPermanent() {
         assertTrue(embyImageFailureIsPermanent(HttpException(NetworkResponse(code = 404))))
         assertFalse(embyImageFailureIsPermanent(HttpException(NetworkResponse(code = 500))))

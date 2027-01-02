@@ -68,6 +68,86 @@ class HomePrototypeModelsTest {
     }
 
     @Test
+    fun restoreHomeFocus_usesRememberedRowAndItem_whenPresent() {
+        val rows = listOf(
+            HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(item("a"), item("b"))),
+            HomeRow(key = "latest:1", type = HomeRowType.LATEST, items = listOf(item("c"), item("d"), item("e"))),
+        )
+        val current = initialHomeFocusState().copy(
+            position = HomeFocusPosition(HomeArea.TOP, HOME_TOP_SETTINGS, 0),
+            lastTopIndex = HOME_TOP_SETTINGS,
+        )
+        val restored = restoreHomeFocus(
+            current = current,
+            rows = rows,
+            rememberedRowKey = "latest:1",
+            rememberedItemId = "e",
+            rememberedItemIndex = 0,
+        )
+        assertEquals(HomeArea.ROWS, restored.position.area)
+        assertEquals(1, restored.position.row)
+        assertEquals(2, restored.position.index)
+        assertEquals(2, restored.rememberedCardIndex)
+        assertEquals(HOME_TOP_SETTINGS, restored.lastTopIndex)
+    }
+
+    @Test
+    fun restoreHomeFocus_fallsBackToFirstCard_whenRememberedTargetMissing() {
+        val rows = listOf(
+            HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(item("a"), item("b"))),
+            HomeRow(key = "latest:1", type = HomeRowType.LATEST, items = listOf(item("c"))),
+        )
+        val fromMissingRow = restoreHomeFocus(
+            current = initialHomeFocusState(),
+            rows = rows,
+            rememberedRowKey = "latest:9",
+            rememberedItemId = "x",
+            rememberedItemIndex = 3,
+        )
+        assertEquals(HomeArea.ROWS, fromMissingRow.position.area)
+        assertEquals(0, fromMissingRow.position.row)
+        assertEquals(0, fromMissingRow.position.index)
+        assertEquals(0, fromMissingRow.rememberedCardIndex)
+
+        val fromMissingItem = restoreHomeFocus(
+            current = initialHomeFocusState(),
+            rows = rows,
+            rememberedRowKey = "latest:1",
+            rememberedItemId = "gone",
+            rememberedItemIndex = 0,
+        )
+        assertEquals(0, fromMissingItem.position.row)
+        assertEquals(0, fromMissingItem.position.index)
+    }
+
+    @Test
+    fun restoreHomeFocus_usesIndexWhenItemIdMissing_andIgnoresPlaceholderRows() {
+        val rows = listOf(
+            HomeRow(key = "latest:1", type = HomeRowType.LATEST, items = listOf(item("a"), item("b"), item("c"))),
+            HomeRow(key = "latest:2", type = HomeRowType.LATEST, isPlaceholder = true),
+        )
+        val restored = restoreHomeFocus(
+            current = initialHomeFocusState(),
+            rows = rows,
+            rememberedRowKey = "latest:1",
+            rememberedItemId = null,
+            rememberedItemIndex = 5,
+        )
+        assertEquals(0, restored.position.row)
+        assertEquals(2, restored.position.index)
+
+        val placeholder = restoreHomeFocus(
+            current = initialHomeFocusState(),
+            rows = rows,
+            rememberedRowKey = "latest:2",
+            rememberedItemId = null,
+            rememberedItemIndex = 0,
+        )
+        assertEquals(0, placeholder.position.row)
+        assertEquals(0, placeholder.position.index)
+    }
+
+    @Test
     fun verticalNavigation_movesBetweenTopHeroAndRows() {
         val counts = listOf(5, 4, 3)
         var state = initialHomeFocusState()

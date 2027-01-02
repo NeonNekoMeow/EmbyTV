@@ -483,10 +483,12 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun start_loadsDoubanAndTraktLeaderboardsIndependently() = runTest(mainRule.testDispatcher) {
+    fun start_loadsFourLeaderboardRowsIndependently() = runTest(mainRule.testDispatcher) {
         val repo = FakeLeaderboardRepository().apply {
-            douban = listOf(leaderboardItem("d1"))
-            trakt = listOf(leaderboardItem("t1", LeaderboardSource.TRAKT))
+            doubanMovies = listOf(leaderboardItem("dm1"))
+            doubanSeries = listOf(leaderboardItem("ds1"))
+            traktMovies = listOf(leaderboardItem("tm1", LeaderboardSource.TRAKT))
+            traktSeries = listOf(leaderboardItem("ts1", LeaderboardSource.TRAKT))
         }
         viewModel = SearchViewModel(
             manager,
@@ -496,17 +498,21 @@ class SearchViewModelTest {
         )
         viewModel.start()
         runCurrent()
-        assertEquals(listOf("d1"), viewModel.uiState.value.doubanWeekly.map { it.sourceId })
-        assertEquals(listOf("t1"), viewModel.uiState.value.traktTrending.map { it.sourceId })
-        assertEquals(1, repo.doubanCalls)
-        assertEquals(1, repo.traktCalls)
+        assertEquals(listOf("dm1"), viewModel.uiState.value.doubanMovies.map { it.sourceId })
+        assertEquals(listOf("ds1"), viewModel.uiState.value.doubanSeries.map { it.sourceId })
+        assertEquals(listOf("tm1"), viewModel.uiState.value.traktMovies.map { it.sourceId })
+        assertEquals(listOf("ts1"), viewModel.uiState.value.traktSeries.map { it.sourceId })
+        assertEquals(1, repo.doubanMovieCalls)
+        assertEquals(1, repo.doubanSeriesCalls)
+        assertEquals(1, repo.traktMovieCalls)
+        assertEquals(1, repo.traktSeriesCalls)
     }
 
     @Test
     fun leaderboardFailure_hidesOnlyFailedRow() = runTest(mainRule.testDispatcher) {
         val repo = FakeLeaderboardRepository().apply {
-            douban = null
-            trakt = listOf(leaderboardItem("t1", LeaderboardSource.TRAKT))
+            doubanMovies = null
+            traktSeries = listOf(leaderboardItem("ts1", LeaderboardSource.TRAKT))
         }
         viewModel = SearchViewModel(
             manager,
@@ -516,16 +522,20 @@ class SearchViewModelTest {
         )
         viewModel.start()
         runCurrent()
-        assertTrue(viewModel.uiState.value.doubanWeekly.isEmpty())
-        assertEquals(1, viewModel.uiState.value.traktTrending.size)
+        assertTrue(viewModel.uiState.value.doubanMovies.isEmpty())
+        assertTrue(viewModel.uiState.value.doubanSeries.isEmpty())
+        assertTrue(viewModel.uiState.value.traktMovies.isEmpty())
+        assertEquals(1, viewModel.uiState.value.traktSeries.size)
     }
 
     @Test
     fun refresh_forcesLeaderboardReload_andIgnoresConcurrentRefresh() = runTest(mainRule.testDispatcher) {
         val refreshGate = CompletableDeferred<Unit>()
         val repo = FakeLeaderboardRepository().apply {
-            douban = listOf(leaderboardItem("d1"))
-            trakt = listOf(leaderboardItem("t1", LeaderboardSource.TRAKT))
+            doubanMovies = listOf(leaderboardItem("dm1"))
+            doubanSeries = listOf(leaderboardItem("ds1"))
+            traktMovies = listOf(leaderboardItem("tm1", LeaderboardSource.TRAKT))
+            traktSeries = listOf(leaderboardItem("ts1", LeaderboardSource.TRAKT))
             this.refreshGate = refreshGate
         }
         viewModel = SearchViewModel(
@@ -536,30 +546,40 @@ class SearchViewModelTest {
         )
         viewModel.start()
         runCurrent()
-        assertEquals(1, repo.doubanCalls)
-        assertEquals(1, repo.traktCalls)
+        assertEquals(1, repo.doubanMovieCalls)
+        assertEquals(1, repo.doubanSeriesCalls)
+        assertEquals(1, repo.traktMovieCalls)
+        assertEquals(1, repo.traktSeriesCalls)
 
         viewModel.refresh()
         runCurrent()
-        assertEquals(1, repo.doubanForceCalls)
-        assertEquals(1, repo.traktForceCalls)
+        assertEquals(1, repo.doubanMovieForceCalls)
+        assertEquals(1, repo.doubanSeriesForceCalls)
+        assertEquals(1, repo.traktMovieForceCalls)
+        assertEquals(1, repo.traktSeriesForceCalls)
 
         // While the refresh job is still active, repeated refreshes are ignored.
         viewModel.refresh()
         runCurrent()
-        assertEquals(1, repo.doubanForceCalls)
-        assertEquals(1, repo.traktForceCalls)
+        assertEquals(1, repo.doubanMovieForceCalls)
+        assertEquals(1, repo.doubanSeriesForceCalls)
+        assertEquals(1, repo.traktMovieForceCalls)
+        assertEquals(1, repo.traktSeriesForceCalls)
 
         refreshGate.complete(Unit)
         runCurrent()
-        assertEquals(2, repo.doubanCalls)
-        assertEquals(2, repo.traktCalls)
+        assertEquals(2, repo.doubanMovieCalls)
+        assertEquals(2, repo.doubanSeriesCalls)
+        assertEquals(2, repo.traktMovieCalls)
+        assertEquals(2, repo.traktSeriesCalls)
     }
 
     @Test
     fun leaderboardClick_found_opensItem_andDoesNotRecordSearchHistory() = runTest(mainRule.testDispatcher) {
         val history = InMemorySearchHistoryStore()
-        val repo = FakeLeaderboardRepository().apply { douban = listOf(leaderboardItem("d1")) }
+        val repo = FakeLeaderboardRepository().apply {
+            doubanMovies = listOf(leaderboardItem("d1"))
+        }
         val resolver = FakeLeaderboardResolver().apply {
             result = LeaderboardResolveResult.Found("emby-1")
         }
@@ -573,7 +593,7 @@ class SearchViewModelTest {
         )
         viewModel.start()
         runCurrent()
-        viewModel.onLeaderboardItemClick(viewModel.uiState.value.doubanWeekly.single())
+        viewModel.onLeaderboardItemClick(viewModel.uiState.value.doubanMovies.single())
         runCurrent()
         assertEquals("emby-1", viewModel.uiState.value.pendingOpenItemId)
         assertEquals(null, viewModel.uiState.value.noticeRes)
@@ -719,30 +739,54 @@ class SearchViewModelTest {
     )
 
     private class FakeLeaderboardRepository : LeaderboardRepository {
-        var douban: List<LeaderboardItem>? = emptyList()
-        var trakt: List<LeaderboardItem>? = emptyList()
-        var doubanCalls = 0
-        var traktCalls = 0
-        var doubanForceCalls = 0
-        var traktForceCalls = 0
+        var doubanMovies: List<LeaderboardItem>? = emptyList()
+        var doubanSeries: List<LeaderboardItem>? = emptyList()
+        var traktMovies: List<LeaderboardItem>? = emptyList()
+        var traktSeries: List<LeaderboardItem>? = emptyList()
+        var doubanMovieCalls = 0
+        var doubanSeriesCalls = 0
+        var traktMovieCalls = 0
+        var traktSeriesCalls = 0
+        var doubanMovieForceCalls = 0
+        var doubanSeriesForceCalls = 0
+        var traktMovieForceCalls = 0
+        var traktSeriesForceCalls = 0
         var refreshGate: CompletableDeferred<Unit>? = null
 
-        override suspend fun loadDouban(forceRefresh: Boolean): List<LeaderboardItem>? {
-            doubanCalls++
+        override suspend fun loadDoubanMovies(forceRefresh: Boolean): List<LeaderboardItem>? {
+            doubanMovieCalls++
             if (forceRefresh) {
-                doubanForceCalls++
+                doubanMovieForceCalls++
                 refreshGate?.await()
             }
-            return douban
+            return doubanMovies
         }
 
-        override suspend fun loadTrakt(forceRefresh: Boolean): List<LeaderboardItem>? {
-            traktCalls++
+        override suspend fun loadDoubanSeries(forceRefresh: Boolean): List<LeaderboardItem>? {
+            doubanSeriesCalls++
             if (forceRefresh) {
-                traktForceCalls++
+                doubanSeriesForceCalls++
                 refreshGate?.await()
             }
-            return trakt
+            return doubanSeries
+        }
+
+        override suspend fun loadTraktMovies(forceRefresh: Boolean): List<LeaderboardItem>? {
+            traktMovieCalls++
+            if (forceRefresh) {
+                traktMovieForceCalls++
+                refreshGate?.await()
+            }
+            return traktMovies
+        }
+
+        override suspend fun loadTraktSeries(forceRefresh: Boolean): List<LeaderboardItem>? {
+            traktSeriesCalls++
+            if (forceRefresh) {
+                traktSeriesForceCalls++
+                refreshGate?.await()
+            }
+            return traktSeries
         }
     }
 

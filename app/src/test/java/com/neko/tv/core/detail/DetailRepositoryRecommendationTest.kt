@@ -186,6 +186,63 @@ class DetailRepositoryRecommendationTest {
     }
 
     @Test
+    fun excludedMiss_doesNotPoisonUnexcludedLookup() = runBlocking {
+        val api = FakeEmbyApi().apply {
+            onProviderIdItems = { ItemsResultDto(items = listOf(item("series-9"))) }
+            onSearchItems = { ItemsResultDto(items = listOf(item("series-9"))) }
+        }
+        val repo = repository(api)
+
+        assertEquals(
+            DetailResult.Success(null),
+            repo.findLibraryItemForRecommendation(
+                "user-1",
+                tvRecommendation,
+                excludeItemIds = setOf("series-9"),
+            ),
+        )
+        assertEquals(
+            DetailResult.Success("series-9"),
+            repo.findLibraryItemForRecommendation("user-1", tvRecommendation),
+        )
+    }
+
+    @Test
+    fun excludedPositiveMatch_doesNotChangeUnexcludedResult() = runBlocking {
+        val api = FakeEmbyApi().apply {
+            onProviderIdItems = {
+                ItemsResultDto(items = listOf(item("series-a"), item("series-b")))
+            }
+            onSearchItems = {
+                ItemsResultDto(items = listOf(item("series-a"), item("series-b")))
+            }
+        }
+        val repo = repository(api)
+
+        assertEquals(
+            DetailResult.Success("series-b"),
+            repo.findLibraryItemForRecommendation(
+                "user-1",
+                tvRecommendation,
+                excludeItemIds = setOf("series-a"),
+            ),
+        )
+        assertEquals(
+            DetailResult.Success("series-a"),
+            repo.findLibraryItemForRecommendation("user-1", tvRecommendation),
+        )
+        assertEquals(
+            DetailResult.Success("series-b"),
+            repo.findLibraryItemForRecommendation(
+                "user-1",
+                tvRecommendation,
+                excludeItemIds = setOf("series-a"),
+            ),
+        )
+        assertEquals(2, api.providerIdCalls.size)
+    }
+
+    @Test
     fun externalLookup_usesProviderIdWhenTmdbIdPresent() = runBlocking {
         val api = FakeEmbyApi().apply {
             onProviderIdItems = {

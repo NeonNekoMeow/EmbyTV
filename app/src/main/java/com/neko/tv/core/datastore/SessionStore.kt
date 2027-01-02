@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -81,15 +80,17 @@ class SessionStore @Inject constructor(
     }
 
     /**
-     * Synchronous snapshot for OkHttp interceptors and other non-suspend readers.
+     * Synchronous in-memory snapshot for OkHttp interceptors and other non-suspend readers.
      *
-     * On the very first call after process start this may block once until DataStore has been
-     * read. Call it from a background thread (OkHttp always does); subsequent calls are a
-     * single volatile read. Never perform per-request disk I/O here.
+     * Never performs disk I/O: returns the warmed empty snapshot until [warmUp]/[ensureLoaded]
+     * has completed. Startup prewarms the snapshot before requests need it.
      */
-    override fun currentSnapshot(): SessionSnapshot {
-        if (loaded) return _snapshot.value
-        return runBlocking { ensureLoaded() }
+    override fun currentSnapshot(): SessionSnapshot = _snapshot.value
+
+    /** Loads persisted state and creates the stable device id once without blocking callers. */
+    suspend fun warmUp() {
+        ensureLoaded()
+        getOrCreateDeviceId()
     }
 
     override suspend fun loadSnapshot(): SessionSnapshot {
@@ -258,4 +259,25 @@ class SessionStore @Inject constructor(
         val USER_NAME = stringPreferencesKey("user_name")
         val ACCESS_TOKEN = stringPreferencesKey("access_token")
     }
+}
+
+/** Session provider used by JVM tests that construct repositories without a real store. */
+internal object NoSessionSnapshotProvider : SessionSnapshotProvider {
+    override fun currentSnapshot(): SessionSnapshot = SessionSnapshot()
+
+    override suspend fun getOrCreateDeviceId(): String = ""
+}
+
+/**
+ * Scopes an in-memory cache key to the active session's server URL so values from a previous
+ * server can never be served after switching servers. Falls back to [rawKey] before the session
+ * snapshot is available or when no session is active.
+ */
+internal fun SessionSnapshotProvider.serverScopedCacheKey(rawKey: String): String {
+    val serverUrl = peekSnapshot()?.session?.serverUrl
+        ?.trim()
+        ?.trimEnd('/')
+        ?.takeIf { it.isNotEmpty() }
+        ?: return rawKey
+    return "$rawKey|server=$serverUrl"
 }

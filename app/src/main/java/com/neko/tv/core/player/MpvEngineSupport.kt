@@ -3,10 +3,13 @@ package com.neko.tv.core.player
 import com.neko.tv.core.network.EmbyAuthorization
 import com.neko.tv.core.network.EmbyDefaults
 import com.neko.tv.core.network.LogRedactor
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Formats Emby authentication headers for mpv's `http-header-fields` string-list option.
@@ -61,6 +64,161 @@ object MpvAuthPolicy {
         return stream.scheme == server.scheme &&
             stream.host.equals(server.host, ignoreCase = true) &&
             stream.port == server.port
+    }
+
+    fun isHttpUrl(url: String): Boolean {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return false
+        return parsed.scheme == "http" || parsed.scheme == "https"
+    }
+
+    /**
+     * A remote URL may be handed to mpv only when either no credential headers are active or it
+     * shares the Emby server origin. Local files never carry HTTP headers.
+     */
+    fun canForwardUrlToMpv(url: String, serverUrl: String?, credentialsActive: Boolean): Boolean {
+        if (!isHttpUrl(url)) return true
+        if (!credentialsActive) return true
+        return streamMatchesServer(url, serverUrl)
+    }
+
+    /** Cross-origin redirects followed on behalf of mpv must be stripped of credentials per hop. */
+    fun shouldAttachCredentials(url: String, serverUrl: String?): Boolean =
+        streamMatchesServer(url, serverUrl)
+}
+
+/** Compares option values with mpv's read-back serialization (string-list escaping/format). */
+object MpvOptionReadback {
+    fun matches(expected: String, readBack: String?): Boolean {
+        val expectedCanonical = canonical(expected)
+        if (expectedCanonical.isEmpty()) {
+            val trimmed = readBack?.trim().orEmpty()
+            return trimmed.isEmpty() || trimmed == "\"\"" || trimmed == "[]" ||
+                canonical(readBack).isEmpty()
+        }
+        return readBack != null && canonical(readBack) == expectedCanonical
+    }
+
+    internal fun canonical(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val items = parseStringList(raw)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return items.joinToString(",")
+            .replace(COMMA_SPACING, ",")
+            .trim()
+    }
+
+    private fun parseStringList(raw: String): List<String> {
+        val items = mutableListOf<String>()
+        val current = StringBuilder()
+        var escaped = false
+        for (ch in raw) {
+            when {
+                escaped -> {
+                    current.append(ch)
+                    escaped = false
+                }
+                ch == '\\' -> escaped = true
+                ch == ',' -> {
+                    items += current.toString()
+                    current.clear()
+                }
+                else -> current.append(ch)
+            }
+        }
+        if (escaped) current.append('\\')
+        items += current.toString()
+        return items
+    }
+
+    private val COMMA_SPACING = Regex("\\s*,\\s*")
+}
+
+/**
+ * Resolves HTTP redirects for mpv streams hop by hop before mpv opens them. mpv only supports
+ * global request headers, so credentials must never reach a different origin through a redirect.
+ */
+fun interface MpvRedirectResolver {
+    /** Returns the final http(s) URL, or null when a redirect target cannot be verified safely. */
+    fun resolve(url: String, serverUrl: String, token: String?, deviceId: String): String?
+}
+
+object NoOpMpvRedirectResolver : MpvRedirectResolver {
+    override fun resolve(url: String, serverUrl: String, token: String?, deviceId: String): String? = url
+}
+
+class OkHttpMpvRedirectResolver(
+    private val client: OkHttpClient = defaultRedirectClient(),
+) : MpvRedirectResolver {
+
+    override fun resolve(url: String, serverUrl: String, token: String?, deviceId: String): String? {
+        var current = url.trim().toHttpUrlOrNull() ?: return null
+        var hops = 0
+        while (true) {
+            val requestBuilder = Request.Builder()
+                .url(current)
+                .header("Range", RANGE_FIRST_BYTE)
+                .get()
+            if (MpvAuthPolicy.shouldAttachCredentials(current.toString(), serverUrl)) {
+                MpvHeaderFormatter.format(token, deviceId).entries.forEach { entry ->
+                    val separator = entry.indexOf(':')
+                    if (separator > 0) {
+                        requestBuilder.header(
+                            entry.substring(0, separator).trim(),
+                            entry.substring(separator + 1).trim(),
+                        )
+                    }
+                }
+            }
+            val response = try {
+                client.newCall(requestBuilder.build()).execute()
+            } catch (_: IOException) {
+                return null
+            }
+            val step = response.use { result ->
+                if (result.code !in REDIRECT_CODES) return@use Step.Final
+                val location = result.header("Location")?.trim().orEmpty()
+                if (location.isEmpty()) return@use Step.Final
+                val target = runCatching { result.request.url.resolve(location) }.getOrNull()
+                    ?: return@use Step.Unsafe
+                if (target.scheme != "http" && target.scheme != "https") {
+                    Step.Unsafe
+                } else {
+                    Step.Next(target)
+                }
+            }
+            when (step) {
+                Step.Final -> return current.toString()
+                Step.Unsafe -> return null
+                is Step.Next -> {
+                    hops += 1
+                    if (hops > MAX_REDIRECT_HOPS) return null
+                    current = step.url
+                }
+            }
+        }
+    }
+
+    private sealed interface Step {
+        data object Final : Step
+        data object Unsafe : Step
+        data class Next(val url: okhttp3.HttpUrl) : Step
+    }
+
+    companion object {
+        private const val MAX_REDIRECT_HOPS = 5
+        private const val RANGE_FIRST_BYTE = "bytes=0-0"
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+        private fun defaultRedirectClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
     }
 }
 

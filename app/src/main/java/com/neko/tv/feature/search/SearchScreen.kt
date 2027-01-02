@@ -6,7 +6,6 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -38,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,15 +66,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -112,8 +110,11 @@ import coil3.request.ImageRequest
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.icon.errorIconFor
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.leaderboard.DOUBAN_REFERER
 import com.neko.tv.core.leaderboard.LeaderboardItem
 import com.neko.tv.core.leaderboard.LeaderboardSource
@@ -128,7 +129,6 @@ import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-private val SearchEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
 private const val LONG_PRESS_MILLIS = 500L
 private const val RESULT_ROW_TOP_GAP = 56f
 
@@ -166,20 +166,27 @@ private object SearchColors {
     val TEXT_2 = Color(0xC7FFFFFF)
     val TEXT_3 = Color(0x61FFFFFF)
     val PLACEHOLDER = Color(0x57FFFFFF)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
-    val FOCUS_RING = Color(0x6BFFFFFF)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val CURRENT_FOCUS_BG = Color(0x75F5F5F7)
     val GLASS = Color(0x61000000)
     val GLASS_LINE = Color(0x1AFFFFFF)
     val SHEET_BG = Color(0xE626262B)
     val SHEET_LINE = Color(0x1AFFFFFF)
     val MASK = Color(0x8C000000)
-    val TOAST_BG = Color(0xF0F0F0F5)
-    val TOAST_TEXT = Color(0xFF101014)
+    val TOAST_BG = ProtoFocusColors.ToastBackground
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
     val CLEAR_BG = Color(0x29FFFFFF)
     val SERVER_DOT = Color(0xFF52B54B)
 }
+
+private data class SearchLeaderboardRow(
+    val area: SearchArea,
+    val titleRes: Int,
+    val items: List<LeaderboardItem>,
+)
+
+private data class SearchToast(val id: Long, val text: String)
 
 private data class SearchMetrics(val scale: Float) {
     fun d(px: Float): Dp = (px * scale).dp
@@ -293,8 +300,10 @@ fun SearchScreen(
     val trimmedQuery = uiState.query.trim()
     val queryActive = trimmedQuery.isNotEmpty()
     val recent = remember(uiState.recentSearches) { displayRecentSearches(uiState.recentSearches) }
-    val douban = uiState.doubanWeekly
-    val trakt = uiState.traktTrending
+    val doubanMovies = uiState.doubanMovies
+    val doubanSeries = uiState.doubanSeries
+    val traktMovies = uiState.traktMovies
+    val traktSeries = uiState.traktSeries
     val groups = remember(uiState.results, uiState.filter, trimmedQuery) {
         groupSearchResults(uiState.results, uiState.filter, trimmedQuery)
     }
@@ -304,7 +313,50 @@ fun SearchScreen(
     val showMessage = showErrorState || showEmptyState
     val showLoading = queryActive && uiState.error == null && groups.isEmpty &&
         (uiState.isSearching || !uiState.hasSearched)
-    val showHint = !queryActive && recent.isEmpty() && douban.isEmpty() && trakt.isEmpty()
+    val showHint = !queryActive && recent.isEmpty() && doubanMovies.isEmpty() &&
+        doubanSeries.isEmpty() && traktMovies.isEmpty() && traktSeries.isEmpty()
+    val leaderboardRows = if (queryActive) {
+        emptyList()
+    } else {
+        buildList {
+            if (doubanMovies.isNotEmpty()) {
+                add(
+                    SearchLeaderboardRow(
+                        SearchArea.DOUBAN_MOVIE,
+                        R.string.search_leaderboard_douban_movie_title,
+                        doubanMovies,
+                    ),
+                )
+            }
+            if (doubanSeries.isNotEmpty()) {
+                add(
+                    SearchLeaderboardRow(
+                        SearchArea.DOUBAN_SERIES,
+                        R.string.search_leaderboard_douban_series_title,
+                        doubanSeries,
+                    ),
+                )
+            }
+            if (traktMovies.isNotEmpty()) {
+                add(
+                    SearchLeaderboardRow(
+                        SearchArea.TRAKT_MOVIE,
+                        R.string.search_leaderboard_trakt_movie_title,
+                        traktMovies,
+                    ),
+                )
+            }
+            if (traktSeries.isNotEmpty()) {
+                add(
+                    SearchLeaderboardRow(
+                        SearchArea.TRAKT_SERIES,
+                        R.string.search_leaderboard_trakt_series_title,
+                        traktSeries,
+                    ),
+                )
+            }
+        }
+    }
 
     val order = buildList {
         add(SearchArea.TOP)
@@ -320,8 +372,10 @@ fun SearchScreen(
             }
         } else {
             if (recent.isNotEmpty()) add(SearchArea.RECENT)
-            if (douban.isNotEmpty()) add(SearchArea.DOUBAN)
-            if (trakt.isNotEmpty()) add(SearchArea.TRAKT)
+            if (doubanMovies.isNotEmpty()) add(SearchArea.DOUBAN_MOVIE)
+            if (doubanSeries.isNotEmpty()) add(SearchArea.DOUBAN_SERIES)
+            if (traktMovies.isNotEmpty()) add(SearchArea.TRAKT_MOVIE)
+            if (traktSeries.isNotEmpty()) add(SearchArea.TRAKT_SERIES)
         }
     }
     val clearVisible = uiState.query.isNotEmpty()
@@ -332,8 +386,10 @@ fun SearchScreen(
         SearchArea.SEARCH to if (clearVisible) 3 else 2,
         SearchArea.FILTER to SearchFilter.entries.size,
         SearchArea.RECENT to (recent.size + 1),
-        SearchArea.DOUBAN to douban.size,
-        SearchArea.TRAKT to trakt.size,
+        SearchArea.DOUBAN_MOVIE to doubanMovies.size,
+        SearchArea.DOUBAN_SERIES to doubanSeries.size,
+        SearchArea.TRAKT_MOVIE to traktMovies.size,
+        SearchArea.TRAKT_SERIES to traktSeries.size,
         SearchArea.BEST to if (groups.best != null) 1 else 0,
         SearchArea.MOVIE to groups.movies.size,
         SearchArea.SHOW to groups.shows.size,
@@ -344,7 +400,8 @@ fun SearchScreen(
         mutableStateOf(initialSearchFocusState())
     }
     var kb by remember { mutableStateOf<KbSheet?>(null) }
-    var toast by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<SearchToast?>(null) }
+    var toastSeq by remember { mutableLongStateOf(0L) }
     var lastToastText by remember { mutableStateOf("") }
     var centerDownAt by remember { mutableLongStateOf(0L) }
     val rootFocus = remember { FocusRequester() }
@@ -352,8 +409,10 @@ fun SearchScreen(
 
     val contentAreas = listOf(
         SearchArea.RECENT,
-        SearchArea.DOUBAN,
-        SearchArea.TRAKT,
+        SearchArea.DOUBAN_MOVIE,
+        SearchArea.DOUBAN_SERIES,
+        SearchArea.TRAKT_MOVIE,
+        SearchArea.TRAKT_SERIES,
         SearchArea.BEST,
         SearchArea.MOVIE,
         SearchArea.SHOW,
@@ -377,7 +436,8 @@ fun SearchScreen(
     val focusedIndex = focusPosition.index
 
     fun postToast(message: String) {
-        toast = message
+        toastSeq += 1
+        toast = SearchToast(toastSeq, message)
     }
 
     LaunchedEffect(uiState.pendingOpenItemId) {
@@ -404,10 +464,28 @@ fun SearchScreen(
         focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
     }
 
+    fun applyKbPress(sheetToPress: KbSheet) {
+        val outcome = pressKbKey(sheetToPress, uiState.query)
+        if (outcome.query != uiState.query) onQueryChange(outcome.query)
+        if (outcome.sheet == null) {
+            closeKeyboard()
+        } else {
+            kb = outcome.sheet
+        }
+    }
+
     fun rowItems(area: SearchArea): List<GridItem>? = when (area) {
         SearchArea.BEST -> groups.best?.let { listOf(it) }
         SearchArea.MOVIE -> groups.movies
         SearchArea.SHOW -> groups.shows
+        else -> null
+    }
+
+    fun leaderboardItems(area: SearchArea): List<LeaderboardItem>? = when (area) {
+        SearchArea.DOUBAN_MOVIE -> doubanMovies
+        SearchArea.DOUBAN_SERIES -> doubanSeries
+        SearchArea.TRAKT_MOVIE -> traktMovies
+        SearchArea.TRAKT_SERIES -> traktSeries
         else -> null
     }
 
@@ -435,45 +513,45 @@ fun SearchScreen(
         }
     }
 
-    fun activateCurrent() {
-        when (focusPosition.area) {
-            SearchArea.TOP -> activateTop(focusPosition.index)
+    fun activateAt(area: SearchArea, index: Int) {
+        when (area) {
+            SearchArea.TOP -> activateTop(index)
             SearchArea.SEARCH -> when {
-                focusPosition.index == voiceIndex ->
+                index == voiceIndex ->
                     postToast(context.getString(R.string.search_toast_voice_unavailable))
-                clearVisible && focusPosition.index == clearIndex -> {
+                clearVisible && index == clearIndex -> {
                     onQueryChange("")
                     focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
                 }
             }
             SearchArea.FILTER -> {
-                val filter = SearchFilter.entries.getOrNull(focusPosition.index) ?: return
+                val filter = SearchFilter.entries.getOrNull(index) ?: return
                 if (filter != uiState.filter) onFilterChange(filter)
             }
             SearchArea.RECENT -> {
-                if (focusPosition.index >= recent.size) {
+                if (index >= recent.size) {
                     onClearHistory { cleared ->
                         postToast(
                             context.getString(R.string.settings_toast_clear_search_history, cleared),
                         )
                     }
                 } else {
-                    val term = recent.getOrNull(focusPosition.index) ?: return
+                    val term = recent.getOrNull(index) ?: return
                     onRecentSearchClick(term)
                     focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
                     postToast(context.getString(R.string.search_toast_search_term, term))
                 }
             }
-            SearchArea.DOUBAN -> {
-                val item = douban.getOrNull(focusPosition.index) ?: return
-                onLeaderboardClick(item)
-            }
-            SearchArea.TRAKT -> {
-                val item = trakt.getOrNull(focusPosition.index) ?: return
+            SearchArea.DOUBAN_MOVIE,
+            SearchArea.DOUBAN_SERIES,
+            SearchArea.TRAKT_MOVIE,
+            SearchArea.TRAKT_SERIES,
+            -> {
+                val item = leaderboardItems(area)?.getOrNull(index) ?: return
                 onLeaderboardClick(item)
             }
             SearchArea.BEST, SearchArea.MOVIE, SearchArea.SHOW -> {
-                val item = rowItems(focusPosition.area)?.getOrNull(focusPosition.index) ?: return
+                val item = rowItems(area)?.getOrNull(index) ?: return
                 onOpenItem(item.id)
             }
             SearchArea.MESSAGE -> {
@@ -485,6 +563,16 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    fun activateCurrent() {
+        activateAt(focusPosition.area, focusPosition.index)
+    }
+
+    fun clickSearchTarget(area: SearchArea, index: Int) {
+        if (kb != null) return
+        focus = focusSearchArea(activeFocus, area, index, counts)
+        activateAt(area, index)
     }
 
     fun stepBackArea() {
@@ -520,10 +608,10 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(toast) {
+    LaunchedEffect(toast?.id) {
         val pending = toast ?: return@LaunchedEffect
         delay(1600L)
-        if (toast == pending) toast = null
+        if (toast?.id == pending.id) toast = null
     }
 
     Box(
@@ -545,6 +633,7 @@ fun SearchScreen(
             val viewWidth = metrics.viewWidthPx
 
             val rowTops = remember { mutableStateMapOf<SearchArea, Float>() }
+            val rowHeights = remember { mutableStateMapOf<SearchArea, Float>() }
             val rowTotals = remember { mutableStateMapOf<SearchArea, Float>() }
             val itemBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
             val rowShifts = remember { mutableStateMapOf<SearchArea, Float>() }
@@ -561,7 +650,7 @@ fun SearchScreen(
             // frame only invalidates the layer, not the whole search screen and its result cards.
             val animatedScrollState = animateFloatAsState(
                 targetValue = targetScroll,
-                animationSpec = tween(durationMillis = if (motion) 500 else 0, easing = SearchEase),
+                animationSpec = tween(durationMillis = if (motion) 500 else 0, easing = ProtoMotion.StandardEase),
                 label = "searchScroll",
             )
 
@@ -633,6 +722,23 @@ fun SearchScreen(
                 if (rowTops[area] != design) rowTops[area] = design
             }
 
+            fun recordRowHeight(area: SearchArea, heightPx: Float) {
+                val design = heightPx / unit
+                if (rowHeights[area] != design) rowHeights[area] = design
+            }
+
+            fun isCardVisible(area: SearchArea, index: Int): Boolean {
+                val bounds = itemBounds["${area.name}:$index"] ?: return false
+                return isSearchCardVisible(
+                    rowTopPx = rowTops[area],
+                    rowHeightPx = rowHeights[area],
+                    scrollPx = targetScroll,
+                    itemLeftPx = bounds.first,
+                    itemWidthPx = bounds.second,
+                    rowShiftPx = rowShifts[area] ?: 0f,
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .size(metrics.d(SEARCH_CANVAS_WIDTH), metrics.d(SEARCH_CANVAS_HEIGHT))
@@ -663,13 +769,7 @@ fun SearchScreen(
                             if (direction != null) {
                                 if (down) kb = moveKbFocus(sheet, direction)
                             } else if (down) {
-                                val outcome = pressKbKey(sheet, uiState.query)
-                                if (outcome.query != uiState.query) onQueryChange(outcome.query)
-                                if (outcome.sheet == null) {
-                                    closeKeyboard()
-                                } else {
-                                    kb = outcome.sheet
-                                }
+                                applyKbPress(sheet)
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -710,6 +810,7 @@ fun SearchScreen(
                         .align(Alignment.TopStart)
                         .offset(y = metrics.d(SEARCH_CONTENT_TOP))
                         .fillMaxWidth()
+                        .wrapContentHeight(Alignment.Top, unbounded = true)
                         .graphicsLayer { translationY = -animatedScrollState.value * unit }
                         .onGloballyPositioned { coordinates ->
                             val height = coordinates.size.height / unit
@@ -727,6 +828,7 @@ fun SearchScreen(
                             unit = unit,
                             isFirst = firstBlock,
                             onTopMeasured = { top -> recordRowTop(SearchArea.RECENT, top) },
+                            onHeightMeasured = { height -> recordRowHeight(SearchArea.RECENT, height) },
                             onTotalMeasured = { width -> recordRowTotal(SearchArea.RECENT, width) },
                         ) {
                             recent.forEachIndexed { index, term ->
@@ -737,6 +839,7 @@ fun SearchScreen(
                                     focused = focusedArea == SearchArea.RECENT &&
                                         focusedIndex == index,
                                     motion = motion,
+                                    onClick = { clickSearchTarget(SearchArea.RECENT, index) },
                                     modifier = Modifier.onGloballyPositioned { coordinates ->
                                         recordItem(
                                             SearchArea.RECENT,
@@ -754,6 +857,7 @@ fun SearchScreen(
                                 focused = focusedArea == SearchArea.RECENT &&
                                     focusedIndex == recent.size,
                                 motion = motion,
+                                onClick = { clickSearchTarget(SearchArea.RECENT, recent.size) },
                                 modifier = Modifier.onGloballyPositioned { coordinates ->
                                     recordItem(
                                         SearchArea.RECENT,
@@ -767,67 +871,34 @@ fun SearchScreen(
                         firstBlock = false
                     }
 
-                    if (!queryActive && douban.isNotEmpty()) {
+                    leaderboardRows.forEach { row ->
                         SearchRowBlock(
                             metrics = metrics,
-                            title = stringResource(R.string.search_leaderboard_douban_title),
-                            countText = stringResource(R.string.search_count_items, douban.size),
-                            active = focusedArea == SearchArea.DOUBAN,
-                            shiftPx = rowShifts[SearchArea.DOUBAN] ?: 0f,
+                            title = stringResource(row.titleRes),
+                            countText = stringResource(R.string.search_count_items, row.items.size),
+                            active = focusedArea == row.area,
+                            shiftPx = rowShifts[row.area] ?: 0f,
                             unit = unit,
                             isFirst = firstBlock,
-                            onTopMeasured = { top -> recordRowTop(SearchArea.DOUBAN, top) },
-                            onTotalMeasured = { width -> recordRowTotal(SearchArea.DOUBAN, width) },
+                            onTopMeasured = { top -> recordRowTop(row.area, top) },
+                            onHeightMeasured = { height -> recordRowHeight(row.area, height) },
+                            onTotalMeasured = { width -> recordRowTotal(row.area, width) },
                         ) {
-                            douban.forEachIndexed { index, item ->
+                            row.items.forEachIndexed { index, item ->
                                 SearchLeaderboardCard(
                                     metrics = metrics,
                                     item = item,
                                     tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
                                     tmdbImages = uiState.tmdbImages,
                                     onCardVisible = onCardVisible,
-                                    focused = focusedArea == SearchArea.DOUBAN &&
+                                    focused = focusedArea == row.area &&
                                         focusedIndex == index,
                                     motion = motion,
+                                    visible = isCardVisible(row.area, index),
+                                    onClick = { clickSearchTarget(row.area, index) },
                                     modifier = Modifier.onGloballyPositioned { coordinates ->
                                         recordItem(
-                                            SearchArea.DOUBAN,
-                                            index,
-                                            coordinates.positionInParent().x,
-                                            coordinates.size.width.toFloat(),
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                        firstBlock = false
-                    }
-
-                    if (!queryActive && trakt.isNotEmpty()) {
-                        SearchRowBlock(
-                            metrics = metrics,
-                            title = stringResource(R.string.search_leaderboard_trakt_title),
-                            countText = stringResource(R.string.search_count_items, trakt.size),
-                            active = focusedArea == SearchArea.TRAKT,
-                            shiftPx = rowShifts[SearchArea.TRAKT] ?: 0f,
-                            unit = unit,
-                            isFirst = firstBlock,
-                            onTopMeasured = { top -> recordRowTop(SearchArea.TRAKT, top) },
-                            onTotalMeasured = { width -> recordRowTotal(SearchArea.TRAKT, width) },
-                        ) {
-                            trakt.forEachIndexed { index, item ->
-                                SearchLeaderboardCard(
-                                    metrics = metrics,
-                                    item = item,
-                                    tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
-                                    tmdbImages = uiState.tmdbImages,
-                                    onCardVisible = onCardVisible,
-                                    focused = focusedArea == SearchArea.TRAKT &&
-                                        focusedIndex == index,
-                                    motion = motion,
-                                    modifier = Modifier.onGloballyPositioned { coordinates ->
-                                        recordItem(
-                                            SearchArea.TRAKT,
+                                            row.area,
                                             index,
                                             coordinates.positionInParent().x,
                                             coordinates.size.width.toFloat(),
@@ -850,6 +921,7 @@ fun SearchScreen(
                                 unit = unit,
                                 isFirst = firstBlock,
                                 onTopMeasured = { top -> recordRowTop(SearchArea.BEST, top) },
+                                onHeightMeasured = { height -> recordRowHeight(SearchArea.BEST, height) },
                                 onTotalMeasured = { width -> recordRowTotal(SearchArea.BEST, width) },
                             ) {
                                 SearchResultCard(
@@ -866,6 +938,8 @@ fun SearchScreen(
                                     subtitlePx = 22f,
                                     focused = focusedArea == SearchArea.BEST && focusedIndex == 0,
                                     motion = motion,
+                                    visible = isCardVisible(SearchArea.BEST, 0),
+                                    onClick = { clickSearchTarget(SearchArea.BEST, 0) },
                                     modifier = Modifier.onGloballyPositioned { coordinates ->
                                         recordItem(
                                             SearchArea.BEST,
@@ -892,6 +966,7 @@ fun SearchScreen(
                                 unit = unit,
                                 isFirst = firstBlock,
                                 onTopMeasured = { top -> recordRowTop(SearchArea.MOVIE, top) },
+                                onHeightMeasured = { height -> recordRowHeight(SearchArea.MOVIE, height) },
                                 onTotalMeasured = { width -> recordRowTotal(SearchArea.MOVIE, width) },
                             ) {
                                 groups.movies.forEachIndexed { index, item ->
@@ -910,6 +985,8 @@ fun SearchScreen(
                                         focused = focusedArea == SearchArea.MOVIE &&
                                             focusedIndex == index,
                                         motion = motion,
+                                        visible = isCardVisible(SearchArea.MOVIE, index),
+                                        onClick = { clickSearchTarget(SearchArea.MOVIE, index) },
                                         modifier = Modifier.onGloballyPositioned { coordinates ->
                                             recordItem(
                                                 SearchArea.MOVIE,
@@ -937,6 +1014,7 @@ fun SearchScreen(
                                 unit = unit,
                                 isFirst = firstBlock,
                                 onTopMeasured = { top -> recordRowTop(SearchArea.SHOW, top) },
+                                onHeightMeasured = { height -> recordRowHeight(SearchArea.SHOW, height) },
                                 onTotalMeasured = { width -> recordRowTotal(SearchArea.SHOW, width) },
                             ) {
                                 groups.shows.forEachIndexed { index, item ->
@@ -955,6 +1033,8 @@ fun SearchScreen(
                                         focused = focusedArea == SearchArea.SHOW &&
                                             focusedIndex == index,
                                         motion = motion,
+                                        visible = isCardVisible(SearchArea.SHOW, index),
+                                        onClick = { clickSearchTarget(SearchArea.SHOW, index) },
                                         modifier = Modifier.onGloballyPositioned { coordinates ->
                                             recordItem(
                                                 SearchArea.SHOW,
@@ -980,6 +1060,7 @@ fun SearchScreen(
                             actionLabel = stringResource(R.string.search_retry),
                             actionFocused = focusedArea == SearchArea.MESSAGE,
                             motion = motion,
+                            onClick = { clickSearchTarget(SearchArea.MESSAGE, 0) },
                         )
                     } else if (showEmptyState) {
                         SearchMessageBlock(
@@ -990,6 +1071,7 @@ fun SearchScreen(
                             actionLabel = stringResource(R.string.search_action_clear_query),
                             actionFocused = focusedArea == SearchArea.MESSAGE,
                             motion = motion,
+                            onClick = { clickSearchTarget(SearchArea.MESSAGE, 0) },
                         )
                     } else if (showLoading) {
                         Text(
@@ -1093,6 +1175,7 @@ fun SearchScreen(
                                 current = uiState.filter == filter,
                                 focused = focusedArea == SearchArea.FILTER && focusedIndex == index,
                                 motion = motion,
+                                onClick = { clickSearchTarget(SearchArea.FILTER, index) },
                             )
                         }
                     }
@@ -1147,6 +1230,11 @@ fun SearchScreen(
                                                 focused = sheet.row == rowIndex &&
                                                     sheet.col == colIndex,
                                                 motion = motion,
+                                                onClick = {
+                                                    applyKbPress(
+                                                        sheet.copy(row = rowIndex, col = colIndex),
+                                                    )
+                                                },
                                             )
                                         }
                                     }
@@ -1159,7 +1247,7 @@ fun SearchScreen(
                 // Toast (bottom right). Cache the last text so the exit fade never flashes an
                 // empty pill while the message is cleared.
                 val liveToast = toast
-                if (!liveToast.isNullOrBlank()) lastToastText = liveToast
+                if (liveToast != null && liveToast.text.isNotBlank()) lastToastText = liveToast.text
                 AnimatedVisibility(
                     visible = liveToast != null,
                     enter = fadeIn(tween(if (motion) 250 else 0)) +
@@ -1193,24 +1281,11 @@ fun SearchScreen(
 private fun tryRequestSearchFocus(requester: FocusRequester): Boolean =
     runCatching { requester.requestFocus() }.isSuccess
 
-private fun Modifier.searchRing(
-    visible: Boolean,
-    cornerRadius: Dp,
-    ringWidth: Dp,
-    color: Color = SearchColors.FOCUS_RING,
-): Modifier = if (!visible) {
-    this
-} else {
-    drawBehind {
-        val width = ringWidth.toPx()
-        val radius = cornerRadius.toPx() + width / 2f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(-width / 2f, -width / 2f),
-            size = Size(size.width + width, size.height + width),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = width),
-        )
+@Composable
+private fun Modifier.searchPointerClick(onClick: () -> Unit): Modifier {
+    val currentOnClick by rememberUpdatedState(onClick)
+    return pointerInput(Unit) {
+        detectTapGestures(onTap = { currentOnClick() })
     }
 }
 
@@ -1355,22 +1430,22 @@ private fun SearchServerPill(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillBg",
     )
     val content by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1379,11 +1454,11 @@ private fun SearchServerPill(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .searchRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
-            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
+            .searchPointerClick(onClick)
             .padding(start = metrics.d(14f), end = metrics.d(22f)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.d(14f)),
@@ -1445,22 +1520,22 @@ private fun SearchTopTabChip(
     }
     val bg by animateColorAsState(
         targetValue = bgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "topTabBg",
     )
     val fg by animateColorAsState(
         targetValue = fgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "topTabFg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "topTabScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "topTabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1469,10 +1544,10 @@ private fun SearchTopTabChip(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .searchRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
-            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
+            .searchPointerClick(onClick)
             .padding(horizontal = metrics.d(30f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -1501,22 +1576,22 @@ private fun SearchRoundButton(
     val duration = if (motion) 200 else 0
     val bg by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "roundBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "roundContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "roundScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "roundShadow",
     )
     Box(
@@ -1524,12 +1599,12 @@ private fun SearchRoundButton(
             .size(metrics.d(diameterPx))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, CircleShape, clip = false)
-            .searchRing(focused, metrics.d(diameterPx / 2f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(diameterPx / 2f), metrics.d(4f))
             .clip(CircleShape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, CircleShape)
             .semantics { this.contentDescription = contentDescription }
-            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) },
+            .searchPointerClick(onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -1548,6 +1623,7 @@ private fun SearchFilterChip(
     current: Boolean,
     focused: Boolean,
     motion: Boolean,
+    onClick: () -> Unit,
 ) {
     val duration = if (motion) 200 else 0
     val targetBg = when {
@@ -1557,7 +1633,7 @@ private fun SearchFilterChip(
     }
     val bg by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "chipBg",
     )
     val contentColor by animateColorAsState(
@@ -1566,17 +1642,17 @@ private fun SearchFilterChip(
         } else {
             Color.White
         },
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "chipContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "chipScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "chipShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1585,10 +1661,11 @@ private fun SearchFilterChip(
             .height(metrics.d(60f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .searchRing(focused, metrics.d(30f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(30f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+            .searchPointerClick(onClick)
             .padding(horizontal = metrics.d(26f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -1620,17 +1697,17 @@ private fun SearchInputBox(
     val duration = if (motion) 200 else 0
     val bg by animateColorAsState(
         targetValue = if (focused) Color(0x29FFFFFF) else SearchColors.GLASS,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "inputBg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.015f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "inputScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "inputShadow",
     )
     val shape = RoundedCornerShape(metrics.d(24f))
@@ -1649,7 +1726,7 @@ private fun SearchInputBox(
             .size(metrics.d(1200f), metrics.d(88f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .searchRing(focused, metrics.d(24f), metrics.d(4f), color = Color.White)
+            .protoOuterRing(focused, metrics.d(24f), metrics.d(4f), color = Color.White)
             .clip(shape)
             .background(bg)
             .border(
@@ -1657,7 +1734,7 @@ private fun SearchInputBox(
                 color = if (focused) Color.Transparent else SearchColors.GLASS_LINE,
                 shape = shape,
             )
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) },
+            .searchPointerClick(onTap),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -1749,9 +1826,7 @@ private fun SearchInputBox(
                             color = if (clearFocused) Color.White else Color.Transparent,
                             shape = CircleShape,
                         )
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = { onClear() })
-                        },
+                        .searchPointerClick(onClear),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1777,6 +1852,7 @@ private fun SearchRowBlock(
     isFirst: Boolean,
     onTopMeasured: (Float) -> Unit,
     onTotalMeasured: (Float) -> Unit,
+    onHeightMeasured: (Float) -> Unit = {},
     content: @Composable RowScope.() -> Unit,
 ) {
     Column(
@@ -1785,6 +1861,7 @@ private fun SearchRowBlock(
             .padding(top = if (isFirst) 0.dp else metrics.d(RESULT_ROW_TOP_GAP))
             .onGloballyPositioned { coordinates ->
                 onTopMeasured(coordinates.positionInParent().y)
+                onHeightMeasured(coordinates.size.height.toFloat())
             },
     ) {
         Row(
@@ -1843,27 +1920,28 @@ private fun SearchRecentChip(
     icon: ImageVector,
     focused: Boolean,
     motion: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val duration = if (motion) 200 else 0
     val bg by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_BG else SearchColors.GLASS,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "recentBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "recentContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "recentScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 240 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "recentShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1872,10 +1950,11 @@ private fun SearchRecentChip(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .searchRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+            .searchPointerClick(onClick)
             .padding(horizontal = metrics.d(28f)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.d(12f)),
@@ -1906,6 +1985,8 @@ private fun SearchLeaderboardCard(
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit,
     focused: Boolean,
     motion: Boolean,
+    visible: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1917,30 +1998,30 @@ private fun SearchLeaderboardCard(
             tmdbArtworkKey(item.mediaType, tmdbId)
         }
     }
-    LaunchedEffect(tmdbKey) {
+    LaunchedEffect(tmdbKey, visible) {
         val tmdbId = item.tmdbId
-        if (tmdbKey != null && tmdbId != null && tmdbId > 0) {
+        if (visible && tmdbKey != null && tmdbId != null && tmdbId > 0) {
             onCardVisible(item.mediaType, tmdbId)
         }
     }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "leaderboardCardScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 260 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "leaderboardCardShadow",
     )
     val titleColor by animateColorAsState(
         targetValue = if (focused) Color.White else Color(0xDBFFFFFF),
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "leaderboardCardTitle",
     )
     val subtitleColor by animateColorAsState(
         targetValue = if (focused) Color(0xDBFFFFFF) else SearchColors.TEXT_2,
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "leaderboardCardSubtitle",
     )
     val tagLabel = when (item.tag) {
@@ -2012,14 +2093,15 @@ private fun SearchLeaderboardCard(
                 scaleX = scale
                 scaleY = scale
                 transformOrigin = TransformOrigin.Center
-            },
+            }
+            .searchPointerClick(onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(metrics.d(214f))
                 .shadow(shadow, shape, clip = false)
-                .searchRing(focused, metrics.d(16f), metrics.d(4f), color = Color.White)
+                .protoOuterRing(focused, metrics.d(16f), metrics.d(4f), color = Color.White)
                 .clip(shape)
                 .background(placeholder)
                 .border(metrics.d(1f), Color(0x14FFFFFF), shape),
@@ -2098,6 +2180,8 @@ private fun SearchResultCard(
     tmdbArtworkBaseUrl: String? = null,
     tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
+    visible: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tmdbKey = remember(item.tmdbMediaType, item.tmdbId) {
@@ -2106,29 +2190,31 @@ private fun SearchResultCard(
         if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
         else tmdbArtworkKey(mediaType, tmdbId)
     }
-    LaunchedEffect(tmdbKey) {
-        if (tmdbKey != null && item.tmdbMediaType != null && item.tmdbId != null) {
-            onCardVisible(item.tmdbMediaType, item.tmdbId)
+    LaunchedEffect(tmdbKey, visible) {
+        val mediaType = item.tmdbMediaType
+        val tmdbId = item.tmdbId
+        if (visible && tmdbKey != null && mediaType != null && tmdbId != null) {
+            onCardVisible(mediaType, tmdbId)
         }
     }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "cardScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 260 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "cardShadow",
     )
     val titleColor by animateColorAsState(
         targetValue = if (focused) Color.White else Color(0xDBFFFFFF),
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "cardTitle",
     )
     val subtitleColor by animateColorAsState(
         targetValue = if (focused) Color(0xDBFFFFFF) else SearchColors.TEXT_2,
-        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "cardSubtitle",
     )
     val shape = RoundedCornerShape(metrics.d(radiusPx))
@@ -2140,14 +2226,15 @@ private fun SearchResultCard(
                 scaleX = scale
                 scaleY = scale
                 transformOrigin = TransformOrigin.Center
-            },
+            }
+            .searchPointerClick(onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(metrics.d(thumbHeightPx))
                 .shadow(shadow, shape, clip = false)
-                .searchRing(focused, metrics.d(radiusPx), metrics.d(4f), color = Color.White)
+                .protoOuterRing(focused, metrics.d(radiusPx), metrics.d(4f), color = Color.White)
                 .clip(shape)
                 .background(placeholder)
                 .border(metrics.d(1f), Color(0x14FFFFFF), shape),
@@ -2226,6 +2313,7 @@ private fun SearchMessageBlock(
     actionLabel: String,
     actionFocused: Boolean,
     motion: Boolean,
+    onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -2270,22 +2358,22 @@ private fun SearchMessageBlock(
         val duration = if (motion) 200 else 0
         val bg by animateColorAsState(
             targetValue = if (actionFocused) SearchColors.FOCUS_BG else SearchColors.GLASS,
-            animationSpec = tween(duration, easing = SearchEase),
+            animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
             label = "messageActionBg",
         )
         val contentColor by animateColorAsState(
             targetValue = if (actionFocused) SearchColors.FOCUS_TEXT else Color.White,
-            animationSpec = tween(duration, easing = SearchEase),
+            animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
             label = "messageActionContent",
         )
         val scale by animateFloatAsState(
             targetValue = if (actionFocused) 1.06f else 1f,
-            animationSpec = tween(if (motion) 240 else 0, easing = SearchEase),
+            animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
             label = "messageActionScale",
         )
         val shadow by animateDpAsState(
             targetValue = if (actionFocused) metrics.d(20f) else 0.dp,
-            animationSpec = tween(if (motion && actionFocused) 240 else 0, easing = SearchEase),
+            animationSpec = tween(if (motion && actionFocused) 240 else 0, easing = ProtoMotion.StandardEase),
             label = "messageActionShadow",
         )
         val shape = RoundedCornerShape(999.dp)
@@ -2294,10 +2382,11 @@ private fun SearchMessageBlock(
                 .height(metrics.d(76f))
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .shadow(shadow, shape, clip = false)
-                .searchRing(actionFocused, metrics.d(38f), metrics.d(4f))
+                .protoOuterRing(actionFocused, metrics.d(38f), metrics.d(4f))
                 .clip(shape)
                 .background(bg)
                 .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
+                .searchPointerClick(onClick)
                 .padding(horizontal = metrics.d(40f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -2378,27 +2467,28 @@ private fun SearchKeyboardKey(
     doneKey: Boolean,
     focused: Boolean,
     motion: Boolean,
+    onClick: () -> Unit,
 ) {
     val duration = if (motion) 180 else 0
     val baseColor = if (doneKey) Color(0x33FFFFFF) else Color(0x1FFFFFFF)
     val bg by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_BG else baseColor,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "keyBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (focused) SearchColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(duration, easing = SearchEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "keyContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 220 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "keyScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(18f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 220 else 0, easing = SearchEase),
+        animationSpec = tween(if (motion && focused) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "keyShadow",
     )
     val shape = RoundedCornerShape(metrics.d(18f))
@@ -2414,10 +2504,11 @@ private fun SearchKeyboardKey(
             .height(metrics.d(76f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .searchRing(focused, metrics.d(18f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(18f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), Color(0x14FFFFFF), shape)
+            .searchPointerClick(onClick)
             .padding(horizontal = if (functionKey) metrics.d(28f) else 0.dp),
         contentAlignment = Alignment.Center,
     ) {

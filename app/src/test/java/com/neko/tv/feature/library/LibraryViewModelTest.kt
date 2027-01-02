@@ -249,6 +249,48 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun duplicateIdsAcrossPages_areDeduplicatedPreservingFirstSeenOrder() = startTest {
+        pages = mapOf(
+            0 to (1..50).map { "item-$it" },
+            50 to listOf("item-50") + (51..99).map { "item-$it" },
+        )
+        totalRecordCount = 100
+        viewModel.loadInitial()
+        runCurrent()
+        viewModel.loadMore()
+        runCurrent()
+
+        assertEquals(
+            (1..99).map { "item-$it" },
+            viewModel.uiState.value.items.map { it.id },
+        )
+        assertFalse(viewModel.uiState.value.canLoadMore)
+        assertEquals(listOf(0, 50), calls().map { it.startIndex })
+    }
+
+    @Test
+    fun duplicateIdsAcrossPages_advanceByRawCountNotDistinctCount() = startTest {
+        pages = mapOf(
+            0 to (1..50).map { "item-$it" },
+            50 to listOf("item-50") + (51..99).map { "item-$it" },
+            100 to (101..105).map { "item-$it" },
+        )
+        totalRecordCount = 150
+        viewModel.loadInitial()
+        runCurrent()
+        viewModel.loadMore()
+        runCurrent()
+        assertEquals(99, viewModel.uiState.value.items.size)
+        assertTrue(viewModel.uiState.value.canLoadMore)
+
+        viewModel.loadMore()
+        runCurrent()
+        assertEquals(listOf(0, 50, 100), calls().map { it.startIndex })
+        assertEquals(104, viewModel.uiState.value.items.size)
+        assertFalse(viewModel.uiState.value.canLoadMore)
+    }
+
+    @Test
     fun loadMore_gatedInFlightPage_ignoresDuplicateStartIndexUntilFirstCompletes() = startTest {
         pages = mapOf(
             0 to (1..50).map { "item-$it" },

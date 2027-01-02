@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -61,12 +60,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -94,8 +89,11 @@ import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.icon.errorIconFor
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.network.EmbyImageUrlBuilder
@@ -105,8 +103,6 @@ import com.neko.tv.core.tmdb.tmdbArtworkKey
 import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import kotlinx.coroutines.delay
 
-private val HomeEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
-
 /** Slightly longer than the 500ms rowsShift animation so the old window stays until it settles. */
 private const val HOME_ROW_TRAIL_MILLIS = 550L
 
@@ -114,21 +110,20 @@ private const val HOME_ROW_TRAIL_MILLIS = 550L
 private const val HOME_BACKDROP_BLUR_PX = 28f
 
 private object HomeColors {
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val TEXT_2 = Color(0xC7FFFFFF)
     val TEXT_3 = Color(0x61FFFFFF)
     val GLASS = Color(0x61000000)
     val GLASS_LINE = Color(0x1AFFFFFF)
     val CTA_GLASS = Color(0x29FFFFFF)
     val CTA_LINE = Color(0x24FFFFFF)
-    val FOCUS_RING = Color(0x6BFFFFFF)
-    val PRIMARY_RING = Color(0x66FFFFFF)
+    val PRIMARY_RING = ProtoFocusColors.PrimaryRing
     val GREEN = Color(0xFF36C95A)
     val SERVER_DOT = Color(0xFF52B54B)
     val STAR = Color(0xFFFFB020)
-    val TOAST_BG = Color(0xF0F0F0F5)
-    val TOAST_TEXT = Color(0xFF101014)
+    val TOAST_BG = ProtoFocusColors.ToastBackground
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
     val SEPARATOR = Color(0x66FFFFFF)
     val PLACEHOLDER = Color(0xFF15151B)
     val SKELETON = Color(0xFF1D1D24)
@@ -153,6 +148,8 @@ private class HomeRowShiftMemory {
         shifts[key] = shift
     }
 }
+
+private data class HomeToast(val id: Int, val text: String)
 
 private val HomeFocusStateSaver = listSaver<HomeFocusState, Int>(
     save = { state ->
@@ -288,17 +285,37 @@ fun HomeScreen(
     val activeFocus = remember(focus, counts) { normalizeHomeFocus(focus, counts) }
     var statusFocus by remember { mutableStateOf(initialHomeStatusFocus()) }
     var heroIndex by rememberSaveable { mutableIntStateOf(0) }
-    var toast by remember { mutableStateOf<String?>(null) }
+    var restoredDataVersion by rememberSaveable { mutableIntStateOf(-1) }
+    var toast by remember { mutableStateOf<HomeToast?>(null) }
+    var toastSeq by remember { mutableIntStateOf(0) }
     var lastToastText by remember { mutableStateOf("") }
 
     fun postToast(message: String) {
-        toast = message
+        toastSeq += 1
+        toast = HomeToast(toastSeq, message)
     }
 
     // Keep the stored focus valid when rows shrink (hide watched / refresh).
     LaunchedEffect(counts) {
         val normalized = normalizeHomeFocus(focus, counts)
         if (normalized != focus) focus = normalized
+    }
+
+    // Restore the remembered card once per fresh content snapshot (initial load / refresh from
+    // empty). Lazy loads and updates over existing content keep the same data version, so focus is
+    // never stolen again after the first restore.
+    LaunchedEffect(hasContent, uiState.dataVersionForFocus) {
+        if (!hasContent) return@LaunchedEffect
+        val version = uiState.dataVersionForFocus
+        if (restoredDataVersion == version) return@LaunchedEffect
+        restoredDataVersion = version
+        focus = restoreHomeFocus(
+            current = focus,
+            rows = rows,
+            rememberedRowKey = uiState.focusedRowKey,
+            rememberedItemId = uiState.focusedItemId,
+            rememberedItemIndex = uiState.focusedItemIndex,
+        )
     }
 
     // Hero selection stays in range when the candidate list changes.
@@ -321,10 +338,10 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(toast) {
+    LaunchedEffect(toast?.id) {
         val pending = toast ?: return@LaunchedEffect
         delay(HOME_TOAST_MILLIS)
-        if (toast == pending) toast = null
+        if (toast?.id == pending.id) toast = null
     }
 
     LaunchedEffect(uiState.notice) {
@@ -395,17 +412,17 @@ fun HomeScreen(
     // lambdas instead of recomposing the hero/backdrop/rows on every frame.
     val deepProgress = animateFloatAsState(
         targetValue = if (isDeep) 1f else 0f,
-        animationSpec = tween(if (motion) 450 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 450 else 0, easing = ProtoMotion.StandardEase),
         label = "homeDeep",
     )
     val backdropDim = animateFloatAsState(
         targetValue = if (isDeep) 1f else 0f,
-        animationSpec = tween(if (motion) 500 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 500 else 0, easing = ProtoMotion.StandardEase),
         label = "homeDim",
     )
     val rowsShiftState = animateFloatAsState(
         targetValue = if (hasContent) rowsTranslateY(activeFocus) else 0f,
-        animationSpec = tween(if (motion) 500 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 500 else 0, easing = ProtoMotion.StandardEase),
         label = "homeRowsShift",
     )
 
@@ -731,7 +748,7 @@ fun HomeScreen(
                 // Toast (top-right pill, 1.6s). Keep the last text so the exit fade never flashes
                 // an empty pill.
                 val liveToast = toast
-                if (!liveToast.isNullOrBlank()) lastToastText = liveToast
+                if (!liveToast?.text.isNullOrBlank()) lastToastText = liveToast?.text.orEmpty()
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -740,13 +757,13 @@ fun HomeScreen(
                 ) {
                     AnimatedVisibility(
                         visible = liveToast != null,
-                        enter = fadeIn(tween(if (motion) 250 else 0, easing = HomeEase)) +
+                        enter = fadeIn(tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase)) +
                             slideInVertically(
-                                tween(if (motion) 300 else 0, easing = HomeEase),
+                                tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
                             ) { -it / 3 },
-                        exit = fadeOut(tween(if (motion) 200 else 0, easing = HomeEase)) +
+                        exit = fadeOut(tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase)) +
                             slideOutVertically(
-                                tween(if (motion) 200 else 0, easing = HomeEase),
+                                tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
                             ) { -it / 3 },
                     ) {
                         val shape = RoundedCornerShape(999.dp)
@@ -782,27 +799,6 @@ private fun Modifier.homeClickable(onClick: () -> Unit): Modifier {
     return pointerInput(Unit) { detectTapGestures(onTap = { current() }) }
 }
 
-private fun Modifier.homeRing(
-    visible: Boolean,
-    cornerRadius: Dp,
-    ringWidth: Dp,
-    color: Color = HomeColors.FOCUS_RING,
-): Modifier = if (!visible) {
-    this
-} else {
-    drawBehind {
-        val width = ringWidth.toPx()
-        val radius = cornerRadius.toPx() + width / 2f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(-width / 2f, -width / 2f),
-            size = Size(size.width + width, size.height + width),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = width),
-        )
-    }
-}
-
 @Composable
 private fun HomeBackdropLayer(
     item: HomeItem?,
@@ -832,7 +828,7 @@ private fun HomeBackdropLayer(
             BackdropBlurLayer(progress = dim, maxRadius = blurRadius) {
                 Crossfade(
                     targetState = item,
-                    animationSpec = tween(if (motion) 600 else 0, easing = HomeEase),
+                    animationSpec = tween(if (motion) 600 else 0, easing = ProtoMotion.StandardEase),
                     label = "homeBackdrop",
                 ) { target ->
                     val targetTmdbKey = remember(target.tmdbMediaType, target.tmdbId) {
@@ -1040,22 +1036,22 @@ private fun HomeServerPill(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) HomeColors.FOCUS_BG else HomeColors.GLASS,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillBg",
     )
     val content by animateColorAsState(
         targetValue = if (focused) HomeColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "serverPillScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "serverPillShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1064,7 +1060,7 @@ private fun HomeServerPill(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .homeRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), HomeColors.GLASS_LINE, shape)
@@ -1130,22 +1126,22 @@ private fun HomeTabChip(
     }
     val bg by animateColorAsState(
         targetValue = bgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "tabBg",
     )
     val fg by animateColorAsState(
         targetValue = fgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "tabFg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "tabScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "tabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1154,7 +1150,7 @@ private fun HomeTabChip(
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .homeRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .homeClickable(onClick)
@@ -1183,22 +1179,22 @@ private fun HomeRoundButton(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) HomeColors.FOCUS_BG else HomeColors.GLASS,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "roundBg",
     )
     val content by animateColorAsState(
         targetValue = if (focused) HomeColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "roundContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "roundScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "roundShadow",
     )
     Box(
@@ -1206,7 +1202,7 @@ private fun HomeRoundButton(
             .size(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, CircleShape, clip = false)
-            .homeRing(focused, metrics.d(32f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(CircleShape)
             .background(bg)
             .border(metrics.d(1f), HomeColors.GLASS_LINE, CircleShape)
@@ -1489,22 +1485,22 @@ private fun HomeHeroCta(
             focused -> HomeColors.FOCUS_BG
             else -> HomeColors.CTA_GLASS
         },
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "ctaBg",
     )
     val content by animateColorAsState(
         targetValue = if (primary || focused) HomeColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "ctaContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "ctaScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(24f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "ctaShadow",
     )
     val shape = RoundedCornerShape(metrics.d(18f))
@@ -1513,7 +1509,7 @@ private fun HomeHeroCta(
             .height(metrics.d(76f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .homeRing(focused && primary, metrics.d(18f), metrics.d(4f), HomeColors.PRIMARY_RING)
+            .protoOuterRing(focused && primary, metrics.d(18f), metrics.d(4f), HomeColors.PRIMARY_RING)
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), if (primary) Color.Transparent else HomeColors.CTA_LINE, shape)
@@ -1550,22 +1546,22 @@ private fun HomeHeroArrow(
 ) {
     val bg by animateColorAsState(
         targetValue = if (focused) HomeColors.FOCUS_BG else Color(0x47000000),
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "arrowBg",
     )
     val content by animateColorAsState(
         targetValue = if (focused) HomeColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(if (motion) 200 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "arrowContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.1f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "arrowScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "arrowShadow",
     )
     val x = if (left) {
@@ -1635,12 +1631,12 @@ private fun HomeRowBlock(
     }
     val animatedShift = animateFloatAsState(
         targetValue = shiftState.floatValue,
-        animationSpec = tween(if (motion) 450 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 450 else 0, easing = ProtoMotion.StandardEase),
         label = "rowShift-${row.key}",
     )
     val countAlpha = animateFloatAsState(
         targetValue = if (rowActive) 1f else 0f,
-        animationSpec = tween(if (motion) 250 else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase),
         label = "rowCount",
     )
     val countText = if (row.isPlaceholder) "" else stringResource(R.string.home_row_count, row.items.size)
@@ -1741,20 +1737,8 @@ private fun rowTitle(row: HomeRow): String = when (row.type) {
     )
 }
 
-private val CardPlaceholderPalette: List<Pair<Color, Color>> = listOf(
-    Color(0xFFC8642A) to Color(0xFF2A1208),
-    Color(0xFF1F3F8A) to Color(0xFF070A12),
-    Color(0xFF3A475C) to Color(0xFF10141C),
-    Color(0xFFB6301A) to Color(0xFF220B06),
-    Color(0xFF2E4E52) to Color(0xFF0A1214),
-    Color(0xFF7A5A36) to Color(0xFF1C140C),
-    Color(0xFF4A3A66) to Color(0xFF120D1A),
-)
-
-private fun cardPlaceholderColors(id: String): Pair<Color, Color> {
-    val index = (id.hashCode() and 0x7fffffff) % CardPlaceholderPalette.size
-    return CardPlaceholderPalette[index]
-}
+private val CardPlaceholderGradient: List<Color> =
+    listOf(HomeColors.SKELETON, HomeColors.PLACEHOLDER)
 
 @Composable
 private fun HomeCard(
@@ -1786,16 +1770,15 @@ private fun HomeCard(
     }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = ProtoMotion.StandardEase),
         label = "cardScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "cardShadow",
     )
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
-    val palette = remember(item.id) { cardPlaceholderColors(item.id) }
 
     val tmdbImageUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
         tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
@@ -1832,9 +1815,9 @@ private fun HomeCard(
             .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
+            .protoOuterRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(palette.first, palette.second)))
+            .background(Brush.verticalGradient(CardPlaceholderGradient))
             .homeClickable(onClick),
     ) {
         if (imageUrl != null) {
@@ -1947,12 +1930,12 @@ private fun HomePlaceholderCard(
 ) {
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = ProtoMotion.StandardEase),
         label = "placeholderScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = HomeEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "placeholderShadow",
     )
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
@@ -1961,7 +1944,7 @@ private fun HomePlaceholderCard(
             .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
+            .protoOuterRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
             .clip(shape)
             .background(HomeColors.PLACEHOLDER)
             .homeClickable(onClick),

@@ -152,12 +152,14 @@ class LeaderboardCacheStore internal constructor(
 
     companion object {
         const val FILE_RELATIVE_PATH = "external_cache/leaderboards_v1.json"
-        const val VERSION = 1
+        const val VERSION = 2
         const val TTL_MILLIS: Long = 24L * 60L * 60L * 1000L
         const val MAX_ENTRIES = 20
 
-        const val KEY_DOUBAN = "douban"
-        const val KEY_TRAKT = "trakt"
+        const val KEY_DOUBAN_MOVIES = "douban_movies"
+        const val KEY_DOUBAN_SERIES = "douban_series"
+        const val KEY_TRAKT_MOVIES = "trakt_movies"
+        const val KEY_TRAKT_SERIES = "trakt_series"
     }
 }
 

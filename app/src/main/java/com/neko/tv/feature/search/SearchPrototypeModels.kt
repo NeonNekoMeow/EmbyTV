@@ -15,8 +15,10 @@ enum class SearchArea {
     SEARCH,
     FILTER,
     RECENT,
-    DOUBAN,
-    TRAKT,
+    DOUBAN_MOVIE,
+    DOUBAN_SERIES,
+    TRAKT_MOVIE,
+    TRAKT_SERIES,
     BEST,
     MOVIE,
     SHOW,
@@ -404,6 +406,33 @@ fun contentScrollOffset(
     if (focusRowTop == null) return 0f
     val maxOffset = (contentTop + contentHeight - viewport + bottomPad).coerceAtLeast(0f)
     return (contentTop + focusRowTop - deepRowTop).coerceIn(0f, maxOffset)
+}
+
+/**
+ * Whether a card at the measured horizontal [itemLeftPx]/[itemWidthPx] inside a row at
+ * [rowTopPx]/[rowHeightPx] intersects the visible canvas after vertical [scrollPx] and the row's
+ * horizontal [rowShiftPx]. Coordinates are relative to the content column / row start.
+ */
+fun isSearchCardVisible(
+    rowTopPx: Float?,
+    rowHeightPx: Float?,
+    scrollPx: Float,
+    itemLeftPx: Float?,
+    itemWidthPx: Float?,
+    rowShiftPx: Float,
+    viewportWidthPx: Float = SEARCH_CANVAS_WIDTH - SEARCH_SAFE_X,
+    viewportHeightPx: Float = SEARCH_CANVAS_HEIGHT,
+    contentTopPx: Float = SEARCH_CONTENT_TOP,
+): Boolean {
+    if (rowTopPx == null || rowHeightPx == null || itemLeftPx == null || itemWidthPx == null) {
+        return false
+    }
+    val top = contentTopPx + rowTopPx - scrollPx
+    val bottom = top + rowHeightPx
+    if (bottom <= 0f || top >= viewportHeightPx) return false
+    val left = itemLeftPx - rowShiftPx
+    val right = left + itemWidthPx
+    return right > 0f && left < viewportWidthPx
 }
 
 /** Horizontal shift for one row: focused card keeps [focusPad] on both sides when possible. */

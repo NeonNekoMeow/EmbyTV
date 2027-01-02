@@ -4,6 +4,7 @@ import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.trakt.TraktClientCredentials
 import com.neko.tv.core.trakt.TraktCredentialsProvider
+import com.neko.tv.core.trakt.TraktIdsDto
 import com.neko.tv.core.trakt.TraktMediaItemDto
 import com.neko.tv.core.trakt.TraktTrendingItemDto
 import java.io.File
@@ -17,7 +18,6 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -34,12 +34,21 @@ class LeaderboardRepositoryTest {
         cardSubtitle = "2024 / 中国大陆 / 剧情",
     )
 
-    private fun traktItem(title: String, watchers: Int, traktId: Long) = TraktTrendingItemDto(
+    private fun traktMovie(title: String, watchers: Int, traktId: Long) = TraktTrendingItemDto(
         watchers = watchers,
         movie = TraktMediaItemDto(
             title = title,
             year = 2024,
-            ids = com.neko.tv.core.trakt.TraktIdsDto(trakt = traktId, tmdb = 603),
+            ids = TraktIdsDto(trakt = traktId, tmdb = 603),
+        ),
+    )
+
+    private fun traktShow(title: String, watchers: Int, traktId: Long) = TraktTrendingItemDto(
+        watchers = watchers,
+        show = TraktMediaItemDto(
+            title = title,
+            year = 2023,
+            ids = TraktIdsDto(trakt = traktId),
         ),
     )
 
@@ -47,9 +56,9 @@ class LeaderboardRepositoryTest {
         LeaderboardCacheStore(file, clock)
 
     private fun repository(
-        doubanApi: FakeDoubanApi,
-        traktApi: FakeTraktApi,
-        cache: LeaderboardCacheStore,
+        doubanApi: FakeDoubanApi = FakeDoubanApi(),
+        traktApi: FakeTraktApi = FakeTraktApi(),
+        cache: LeaderboardCacheStore = cacheStore(FakeWallClock(1_700_000_000_000L)),
         clientId: String = "trakt-id",
     ) = HttpLeaderboardRepository(
         doubanApi = doubanApi,
@@ -60,180 +69,197 @@ class LeaderboardRepositoryTest {
     )
 
     @Test
-    fun douban_mergesThreeCollections_cachesOnlyFullSuccess_andSupportsForceRefresh() = runBlocking {
+    fun doubanMovies_loadsSingleCollection_ranksCachesAndForceRefreshes() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
-        val file = tempFile()
-        val api = FakeDoubanApi().apply {
-            failCollections += "tv_global_best_weekly"
-        }
-        val repo = repository(api, FakeTraktApi(), cacheStore(clock, file))
+        val api = FakeDoubanApi()
+        val repo = repository(doubanApi = api, cache = cacheStore(clock))
 
-        val partial = repo.loadDouban()
-        assertNotNull(partial)
-        assertEquals(
-            listOf("douban:1", "douban:4", "douban:2"),
-            partial!!.map { it.lookupKey },
-        )
-        assertEquals(3, api.calls.size)
-        // Partial success must not be cached: the next load retries every collection.
-        val partialAgain = repo.loadDouban()
-        assertEquals(partial, partialAgain)
-        assertEquals(6, api.calls.size)
+        val first = repo.loadDoubanMovies()
+        assertNotNull(first)
+        assertEquals(listOf("douban:1", "douban:2"), first!!.map { it.lookupKey })
+        assertEquals(listOf(1, 2), first.map { it.rank })
+        assertEquals(listOf(HttpLeaderboardRepository.DOUBAN_MOVIE_WEEKLY), api.calls)
 
-        api.failCollections.clear()
-        val full = repo.loadDouban()
-        assertNotNull(full)
-        assertEquals(4, full!!.size)
-        assertEquals(9, api.calls.size)
+        assertEquals(first, repo.loadDoubanMovies())
+        assertEquals(1, api.calls.size)
 
-        val cached = repo.loadDouban()
-        assertEquals(full, cached)
-        assertEquals(9, api.calls.size)
-
-        // Force refresh bypasses the fresh cache and rewrites it.
-        val forced = repo.loadDouban(forceRefresh = true)
-        assertEquals(full, forced)
-        assertEquals(12, api.calls.size)
-        assertEquals(full, repo.loadDouban())
-        assertEquals(12, api.calls.size)
+        assertEquals(first, repo.loadDoubanMovies(forceRefresh = true))
+        assertEquals(2, api.calls.size)
+        assertEquals(first, repo.loadDoubanMovies())
+        assertEquals(2, api.calls.size)
     }
 
     @Test
-    fun douban_allCollectionsFail_returnsNullAndNeverCaches() = runBlocking {
+    fun doubanMovies_failure_returnsNullAndNeverCaches() = runBlocking {
+        val clock = FakeWallClock(1_700_000_000_000L)
+        val api = FakeDoubanApi().apply {
+            failCollections += HttpLeaderboardRepository.DOUBAN_MOVIE_WEEKLY
+        }
+        val repo = repository(doubanApi = api, cache = cacheStore(clock))
+        assertNull(repo.loadDoubanMovies())
+        assertNull(repo.loadDoubanMovies())
+        assertEquals(2, api.calls.size)
+    }
+
+    @Test
+    fun doubanSeries_mergesChinesAndGlobal_partialShownButNotCached_cachesOnlyFullSuccess() = runBlocking {
+        val clock = FakeWallClock(1_700_000_000_000L)
+        val file = tempFile()
+        val api = FakeDoubanApi().apply {
+            failCollections += HttpLeaderboardRepository.DOUBAN_TV_GLOBAL_WEEKLY
+        }
+        val repo = repository(doubanApi = api, cache = cacheStore(clock, file))
+
+        val partial = repo.loadDoubanSeries()
+        assertNotNull(partial)
+        assertEquals(listOf("douban:4"), partial!!.map { it.lookupKey })
+        assertEquals(1, partial.single().rank)
+        assertEquals(2, api.calls.size)
+        // Partial success must not be cached: the next load retries both collections.
+        assertEquals(partial, repo.loadDoubanSeries())
+        assertEquals(4, api.calls.size)
+
+        api.failCollections.clear()
+        val full = repo.loadDoubanSeries()
+        assertNotNull(full)
+        assertEquals(listOf("douban:4", "douban:5"), full!!.map { it.lookupKey })
+        assertEquals(listOf(1, 2), full.map { it.rank })
+        assertEquals(6, api.calls.size)
+
+        assertEquals(full, repo.loadDoubanSeries())
+        assertEquals(6, api.calls.size)
+
+        assertEquals(full, repo.loadDoubanSeries(forceRefresh = true))
+        assertEquals(8, api.calls.size)
+        assertEquals(full, repo.loadDoubanSeries())
+        assertEquals(8, api.calls.size)
+    }
+
+    @Test
+    fun doubanSeries_allCollectionsFail_returnsNullAndNeverCaches() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
         val api = FakeDoubanApi().apply {
             failCollections += listOf(
-                HttpLeaderboardRepository.DOUBAN_MOVIE_WEEKLY,
                 HttpLeaderboardRepository.DOUBAN_TV_CHINESE_WEEKLY,
                 HttpLeaderboardRepository.DOUBAN_TV_GLOBAL_WEEKLY,
             )
         }
-        val repo = repository(api, FakeTraktApi(), cacheStore(clock))
-        assertNull(repo.loadDouban())
-        assertNull(repo.loadDouban())
-        assertEquals(6, api.calls.size)
+        val repo = repository(doubanApi = api, cache = cacheStore(clock))
+        assertNull(repo.loadDoubanSeries())
+        assertNull(repo.loadDoubanSeries())
+        assertEquals(4, api.calls.size)
     }
 
     @Test
-    fun trakt_blankClientId_isZeroRequest_andNeverReadsCache() = runBlocking {
+    fun trakt_rows_blankClientId_zeroRequest_andNeverReadCache() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
         val file = tempFile()
         val seedApi = FakeTraktApi().apply {
-            movies = listOf(traktItem("电影甲", 10, 100L))
-            shows = listOf(
-                TraktTrendingItemDto(
-                    watchers = 5,
-                    show = TraktMediaItemDto(
-                        title = "剧集甲",
-                        year = 2023,
-                        ids = com.neko.tv.core.trakt.TraktIdsDto(trakt = 200L),
-                    ),
-                ),
-            )
+            movies = listOf(traktMovie("电影甲", 10, 100L))
+            shows = listOf(traktShow("剧集甲", 5, 200L))
         }
         val seedRepo = repository(
-            FakeDoubanApi(),
-            seedApi,
-            cacheStore(clock, file),
+            traktApi = seedApi,
+            cache = cacheStore(clock, file),
             clientId = "configured",
         )
-        assertNotNull(seedRepo.loadTrakt())
+        assertNotNull(seedRepo.loadTraktMovies())
+        assertNotNull(seedRepo.loadTraktSeries())
         val seededCache = cacheStore(clock, file)
-        assertNotNull(seededCache.get(LeaderboardCacheStore.KEY_TRAKT))
+        assertNotNull(seededCache.get(LeaderboardCacheStore.KEY_TRAKT_MOVIES))
+        assertNotNull(seededCache.get(LeaderboardCacheStore.KEY_TRAKT_SERIES))
 
         val api = FakeTraktApi()
-        val noKeyRepo = repository(FakeDoubanApi(), api, cacheStore(clock, file), clientId = "   ")
-        assertNull(noKeyRepo.loadTrakt(forceRefresh = true))
+        val noKeyRepo = repository(traktApi = api, cache = cacheStore(clock, file), clientId = "   ")
+        assertNull(noKeyRepo.loadTraktMovies(forceRefresh = true))
+        assertNull(noKeyRepo.loadTraktSeries(forceRefresh = true))
         assertEquals(0, api.movieCalls + api.showCalls)
         // Even the existing fresh cache is ignored when no Trakt client id is configured.
-        assertNull(noKeyRepo.loadTrakt())
+        assertNull(noKeyRepo.loadTraktMovies())
+        assertNull(noKeyRepo.loadTraktSeries())
         assertEquals(0, api.movieCalls + api.showCalls)
     }
 
     @Test
-    fun trakt_mergesSortsCachesOnlyFullSuccess_andSupportsForceRefresh() = runBlocking {
+    fun traktMovies_usesOnlyMoviesEndpoint_cachesAndForceRefreshes() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
         val file = tempFile()
         val api = FakeTraktApi().apply {
-            movies = listOf(traktItem("电影甲", 10, 100L))
-            shows = listOf(
-                TraktTrendingItemDto(
-                    watchers = 50,
-                    show = TraktMediaItemDto(
-                        title = "剧集甲",
-                        year = 2023,
-                        ids = com.neko.tv.core.trakt.TraktIdsDto(trakt = 200L),
-                    ),
-                ),
+            movies = listOf(
+                traktMovie("电影甲", 10, 100L),
+                traktMovie("电影乙", 30, 200L),
             )
+            shows = listOf(traktShow("剧集甲", 50, 300L))
         }
-        val repo = repository(FakeDoubanApi(), api, cacheStore(clock, file))
+        val repo = repository(traktApi = api, cache = cacheStore(clock, file))
 
-        val first = repo.loadTrakt()
-        assertEquals(listOf("trakt:tv:trakt:200", "trakt:movie:trakt:100"), first?.map { it.lookupKey })
-        assertEquals(2, api.movieCalls + api.showCalls)
+        val first = repo.loadTraktMovies()
+        assertEquals(listOf("trakt:movie:trakt:200", "trakt:movie:trakt:100"), first?.map { it.lookupKey })
+        assertEquals(listOf(1, 2), first?.map { it.rank })
+        assertEquals(1, api.movieCalls)
+        assertEquals(0, api.showCalls)
         assertEquals("trakt-id", api.lastKey)
         assertEquals("2", api.lastVersion)
 
-        val cached = repo.loadTrakt()
-        assertEquals(first, cached)
-        assertEquals(2, api.movieCalls + api.showCalls)
+        assertEquals(first, repo.loadTraktMovies())
+        assertEquals(1, api.movieCalls)
 
-        // Force refresh with one endpoint failing returns partial but keeps the old full cache.
-        api.failShows = true
-        val partial = repo.loadTrakt(forceRefresh = true)
-        assertEquals(listOf("trakt:movie:trakt:100"), partial?.map { it.lookupKey })
-        assertEquals(4, api.movieCalls + api.showCalls)
-        assertEquals(first, repo.loadTrakt())
-        assertEquals(4, api.movieCalls + api.showCalls)
+        // A movie failure returns null and keeps the previous fresh cache untouched.
+        api.failMovies = true
+        assertNull(repo.loadTraktMovies(forceRefresh = true))
+        assertEquals(2, api.movieCalls)
+        assertEquals(first, repo.loadTraktMovies())
+        assertEquals(2, api.movieCalls)
 
-        api.failShows = false
-        val forced = repo.loadTrakt(forceRefresh = true)
-        assertEquals(2, forced?.size)
-        assertEquals(6, api.movieCalls + api.showCalls)
-        assertEquals(forced, repo.loadTrakt())
-        assertEquals(6, api.movieCalls + api.showCalls)
+        api.failMovies = false
+        val forced = repo.loadTraktMovies(forceRefresh = true)
+        assertEquals(first, forced)
+        assertEquals(3, api.movieCalls)
     }
 
     @Test
-    fun trakt_partialSuccess_isShownButNotCached() = runBlocking {
+    fun traktSeries_usesOnlyShowsEndpoint_andCachesIndependently() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
+        val file = tempFile()
         val api = FakeTraktApi().apply {
-            movies = listOf(traktItem("电影甲", 10, 100L))
+            movies = listOf(traktMovie("电影甲", 10, 100L))
+            shows = listOf(
+                traktShow("剧集甲", 50, 300L),
+                traktShow("剧集乙", 5, 400L),
+            )
             failShows = true
         }
-        val repo = repository(FakeDoubanApi(), api, cacheStore(clock))
-        val partial = repo.loadTrakt()
-        assertEquals(listOf("trakt:movie:trakt:100"), partial?.map { it.lookupKey })
-        assertEquals(2, api.movieCalls + api.showCalls)
+        val repo = repository(traktApi = api, cache = cacheStore(clock, file))
+
+        assertNull(repo.loadTraktSeries())
+        assertEquals(1, api.showCalls)
+        assertEquals(0, api.movieCalls)
 
         api.failShows = false
-        api.shows = listOf(
-            TraktTrendingItemDto(
-                watchers = 50,
-                show = TraktMediaItemDto(
-                    title = "剧集甲",
-                    year = 2023,
-                    ids = com.neko.tv.core.trakt.TraktIdsDto(trakt = 200L),
-                ),
-            ),
-        )
-        val full = repo.loadTrakt()
-        assertEquals(2, full?.size)
-        assertEquals(4, api.movieCalls + api.showCalls)
-        assertEquals(full, repo.loadTrakt())
-        assertEquals(4, api.movieCalls + api.showCalls)
+        val series = repo.loadTraktSeries()
+        assertEquals(listOf("trakt:tv:trakt:300", "trakt:tv:trakt:400"), series?.map { it.lookupKey })
+        assertEquals(2, api.showCalls)
+
+        // Cached series stays independent from the movies row.
+        assertEquals(series, repo.loadTraktSeries())
+        assertEquals(2, api.showCalls)
+        val movies = repo.loadTraktMovies()
+        assertEquals(listOf("trakt:movie:trakt:100"), movies?.map { it.lookupKey })
+        assertEquals(1, api.movieCalls)
+        assertEquals(series, repo.loadTraktSeries())
+        assertEquals(2, api.showCalls)
     }
 
     @Test
-    fun trakt_bothEndpointsFail_returnsNull() = runBlocking {
+    fun trakt_bothEndpointsFail_bothRowsReturnNull() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
         val api = FakeTraktApi().apply {
             failMovies = true
             failShows = true
         }
-        val repo = repository(FakeDoubanApi(), api, cacheStore(clock))
-        assertNull(repo.loadTrakt())
+        val repo = repository(traktApi = api, cache = cacheStore(clock))
+        assertNull(repo.loadTraktMovies())
+        assertNull(repo.loadTraktSeries())
         assertEquals(2, api.movieCalls + api.showCalls)
     }
 

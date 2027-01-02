@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,6 +75,30 @@ class DanmakuSessionControllerTest {
         seasonNumber = 1,
         episodeNumber = 2,
     )
+
+    private class DelayedConfigStore(
+        initial: DanmakuConfig = DanmakuConfig(),
+        private var persisted: DanmakuConfig,
+    ) : DanmakuConfigStore {
+        private val _config = MutableStateFlow(initial)
+        private val _loaded = MutableStateFlow(false)
+        override val config = _config.asStateFlow()
+        override val loaded = _loaded.asStateFlow()
+
+        override suspend fun snapshot(): DanmakuConfig = persisted
+
+        override suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig) {
+            val next = transform(_config.value)
+            persisted = next
+            _config.value = next
+            _loaded.value = true
+        }
+
+        fun completeInitialLoad() {
+            _config.value = persisted
+            _loaded.value = true
+        }
+    }
 
     @Test
     fun singleResult_autoLoadsComments() = runTest {
@@ -238,6 +264,51 @@ class DanmakuSessionControllerTest {
         assertEquals("http://server-b", controller.state.value.config.serverUrl)
         assertEquals(2, provider.searchCalls.size)
         assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
+        controllerScope.cancel()
+    }
+
+    @Test
+    fun coldStartDelayedConfigLoad_doesNotClearCacheUntilUserChangesServer() = runTest {
+        var clearCalls = 0
+        val cacheStore = object : DanmakuCacheStore {
+            override suspend fun get(
+                itemId: String,
+                candidateId: String,
+                serverUrl: String,
+                source: String?,
+            ): List<DanmakuComment>? = null
+
+            override suspend fun put(
+                itemId: String,
+                candidateId: String,
+                comments: List<DanmakuComment>,
+                serverUrl: String,
+                source: String?,
+            ) = Unit
+
+            override suspend fun clear() {
+                clearCalls += 1
+            }
+        }
+        val provider = FakeProvider()
+        val store = DelayedConfigStore(
+            persisted = DanmakuConfig(enabled = true, serverUrl = "http://server-a", apiToken = "tok-a"),
+        )
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val repository = DanmakuRepository(provider, cacheStore, store)
+        val controller = DanmakuSessionController(repository, store, controllerScope)
+        advanceUntilIdle()
+        assertEquals(0, clearCalls)
+
+        store.completeInitialLoad()
+        advanceUntilIdle()
+        assertEquals("http://server-a", controller.state.value.config.serverUrl)
+        assertEquals(0, clearCalls)
+
+        store.update { it.copy(serverUrl = "http://server-b") }
+        advanceUntilIdle()
+        assertEquals(1, clearCalls)
+        assertEquals("http://server-b", controller.state.value.config.serverUrl)
         controllerScope.cancel()
     }
 

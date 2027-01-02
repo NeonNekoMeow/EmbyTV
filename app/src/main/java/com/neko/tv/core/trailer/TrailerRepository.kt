@@ -2,12 +2,13 @@ package com.neko.tv.core.trailer
 
 import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.NetworkModule
+import com.neko.tv.core.network.TransportErrorCategory
+import com.neko.tv.core.network.TransportErrorClassifier
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import java.io.IOException
-import java.net.SocketTimeoutException
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
@@ -70,6 +71,13 @@ internal fun parseStreamHeight(raw: String?): Int {
 
 private val STREAM_HEIGHT_REGEX = Regex("\\d{3,4}")
 private const val MAX_TRAILER_HEIGHT = 1080
+
+internal fun classifyTrailerNetworkError(error: Throwable): TrailerError =
+    if (TransportErrorClassifier.classify(error) == TransportErrorCategory.TIMEOUT) {
+        TrailerError.TIMEOUT
+    } else {
+        TrailerError.NETWORK
+    }
 
 /** Public YouTube client profile (same technique as yt-dlp; never a user-configured key). */
 data class InnerTubeClient(
@@ -472,9 +480,7 @@ class YoutubeTrailerRepository(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     continuation.resume(
-                        TrailerResult.Failure(
-                            if (e is SocketTimeoutException) TrailerError.TIMEOUT else TrailerError.NETWORK,
-                        ),
+                        TrailerResult.Failure(classifyTrailerNetworkError(e)),
                     )
                 }
 
@@ -499,10 +505,8 @@ class YoutubeTrailerRepository(
                                 else -> TrailerResult.Failure(TrailerError.NETWORK)
                             }
                         }
-                    } catch (_: SocketTimeoutException) {
-                        TrailerResult.Failure(TrailerError.TIMEOUT)
-                    } catch (_: IOException) {
-                        TrailerResult.Failure(TrailerError.NETWORK)
+                    } catch (error: IOException) {
+                        TrailerResult.Failure(classifyTrailerNetworkError(error))
                     } catch (_: Throwable) {
                         TrailerResult.Failure(TrailerError.INVALID_RESPONSE)
                     }

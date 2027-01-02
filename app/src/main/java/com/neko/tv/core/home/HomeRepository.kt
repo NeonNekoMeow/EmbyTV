@@ -1,5 +1,8 @@
 package com.neko.tv.core.home
 
+import com.neko.tv.core.datastore.NoSessionSnapshotProvider
+import com.neko.tv.core.datastore.SessionSnapshotProvider
+import com.neko.tv.core.datastore.serverScopedCacheKey
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
@@ -23,7 +26,9 @@ import retrofit2.HttpException
 /**
  * Cached read-only repository for the Stage 3 home rows.
  *
- * Every call first checks the process-wide home cache partition [TtlCache] and only touches the network on a miss.
+ * Every call first checks the process-wide home cache partition [TtlCache] and only touches the
+ * network on a miss. Keys are scoped by the active server URL and writes are rejected after a
+ * cache clear so in-flight requests from a previous session can never repopulate stale rows.
  * Actual HTTP calls are wrapped in [NetworkRequestLimiter] (Semaphore(4)); this repository
  * never retries failures, never caches failures, and never logs tokens or response bodies.
  */
@@ -32,10 +37,13 @@ class HomeRepository @Inject constructor(
     private val api: EmbyApi,
     @param:EmbyHomeCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
+    private val sessionProvider: SessionSnapshotProvider = NoSessionSnapshotProvider,
 ) {
 
+    private fun scopedKey(rawKey: String): String = sessionProvider.serverScopedCacheKey(rawKey)
+
     suspend fun getLibraryViews(userId: String): HomeResult<List<LibraryView>> {
-        val key = HomeCacheKeys.views(userId)
+        val key = scopedKey(HomeCacheKeys.views(userId))
         cachedList<LibraryView>(key)?.let { return HomeResult.Success(it) }
         return fetchAndCache(key, EmbyCacheTtls.LIBRARY_VIEWS_MILLIS) {
             val response = limiter.withPermit { api.getLibraryViews(userId) }
@@ -46,7 +54,7 @@ class HomeRepository @Inject constructor(
     }
 
     suspend fun getResumeItems(userId: String): HomeResult<List<HomeItem>> {
-        val key = HomeCacheKeys.resume(userId)
+        val key = scopedKey(HomeCacheKeys.resume(userId))
         cachedList<HomeItem>(key)?.let { return HomeResult.Success(it) }
         return fetchAndCache(key, EmbyCacheTtls.HOME_ROWS_MILLIS) {
             val response = limiter.withPermit { api.getResumeItems(userId) }
@@ -57,7 +65,7 @@ class HomeRepository @Inject constructor(
     }
 
     suspend fun getNextUp(userId: String): HomeResult<List<HomeItem>> {
-        val key = HomeCacheKeys.nextUp(userId)
+        val key = scopedKey(HomeCacheKeys.nextUp(userId))
         cachedList<HomeItem>(key)?.let { return HomeResult.Success(it) }
         return fetchAndCache(key, EmbyCacheTtls.HOME_ROWS_MILLIS) {
             val response = limiter.withPermit { api.getNextUp(userId) }
@@ -68,7 +76,7 @@ class HomeRepository @Inject constructor(
     }
 
     suspend fun getLatestItems(userId: String, libraryId: String): HomeResult<List<HomeItem>> {
-        val key = HomeCacheKeys.latest(userId, libraryId)
+        val key = scopedKey(HomeCacheKeys.latest(userId, libraryId))
         cachedList<HomeItem>(key)?.let { return HomeResult.Success(it) }
         return fetchAndCache(key, EmbyCacheTtls.HOME_ROWS_MILLIS) {
             val response = limiter.withPermit { api.getLatestItems(userId, libraryId) }
@@ -84,13 +92,13 @@ class HomeRepository @Inject constructor(
      * a Loading state or issuing any request.
      */
     fun hasFirstScreenCache(userId: String): Boolean {
-        if (cache.get(HomeCacheKeys.views(userId)) == null) return false
-        if (cache.get(HomeCacheKeys.resume(userId)) == null) return false
-        if (cache.get(HomeCacheKeys.nextUp(userId)) == null) return false
-        val views = cache.get(HomeCacheKeys.views(userId)) as? List<*>
+        if (cache.get(scopedKey(HomeCacheKeys.views(userId))) == null) return false
+        if (cache.get(scopedKey(HomeCacheKeys.resume(userId))) == null) return false
+        if (cache.get(scopedKey(HomeCacheKeys.nextUp(userId))) == null) return false
+        val views = cache.get(scopedKey(HomeCacheKeys.views(userId))) as? List<*>
         return views.orEmpty().take(5).all { entry ->
             val libraryId = (entry as? LibraryView)?.id
-            libraryId != null && cache.get(HomeCacheKeys.latest(userId, libraryId)) != null
+            libraryId != null && cache.get(scopedKey(HomeCacheKeys.latest(userId, libraryId))) != null
         }
     }
 
@@ -104,9 +112,9 @@ class HomeRepository @Inject constructor(
      */
     fun invalidateHomeCache(userId: String) {
         homeInvalidationEpoch.incrementAndGet()
-        cache.invalidate(HomeCacheKeys.views(userId))
-        cache.invalidate(HomeCacheKeys.resume(userId))
-        cache.invalidate(HomeCacheKeys.nextUp(userId))
+        cache.invalidate(scopedKey(HomeCacheKeys.views(userId)))
+        cache.invalidate(scopedKey(HomeCacheKeys.resume(userId)))
+        cache.invalidate(scopedKey(HomeCacheKeys.nextUp(userId)))
         cache.invalidateByPrefix(HomeCacheKeys.latestPrefix(userId))
     }
 
@@ -119,10 +127,11 @@ class HomeRepository @Inject constructor(
         request: suspend () -> T,
     ): HomeResult<T> {
         val epoch = homeInvalidationEpoch.get()
+        val generation = cache.generation
         return try {
             val value = request()
             if (epoch == homeInvalidationEpoch.get()) {
-                cache.put(key, value, ttlMillis)
+                cache.putIfGeneration(key, value, ttlMillis, generation)
             }
             HomeResult.Success(value)
         } catch (cancellation: CancellationException) {

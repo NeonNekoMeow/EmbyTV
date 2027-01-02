@@ -57,30 +57,40 @@ class LeaderboardMappersTest {
     }
 
     @Test
-    fun mergeDoubanWeekly_roundRobinsDedupesAndReassignsContiguousRanks() {
-        val movies = listOf(
-            doubanSubject("m1", "电影1", rank = 1),
-            doubanSubject("m2", "电影2", rank = 2),
-            doubanSubject("m3", "电影3", rank = 3),
-        ).map { it -> mapDoubanCollection(LeaderboardTag.DOUBAN_MOVIE, listOf(it)).single() }
+    fun rerankLeaderboard_assignsContiguousRanksAndClampsToLimit() {
+        val items = listOf(
+            doubanSubject("1", "电影1", rank = 7),
+            doubanSubject("2", "电影2", rank = 2),
+            doubanSubject("3", "电影3", rank = 9),
+        )
+        val mapped = mapDoubanCollection(LeaderboardTag.DOUBAN_MOVIE, items)
+        val ranked = rerankLeaderboard(mapped, limit = 2)
+        assertEquals(listOf("1", "2"), ranked.map { it.sourceId })
+        assertEquals(listOf(1, 2), ranked.map { it.rank })
+    }
+
+    @Test
+    fun mergeDoubanSeries_roundRobinsDedupesAndReassignsContiguousRanks() {
         val chinese = listOf(
             doubanSubject("c1", "华语1", type = "tv", rank = 1),
-            doubanSubject("m2", "重复", rank = 2),
-        ).map { it -> mapDoubanCollection(LeaderboardTag.DOUBAN_TV_CHINESE, listOf(it)).single() }
+            doubanSubject("c2", "华语2", type = "tv", rank = 2),
+            doubanSubject("c3", "华语3", type = "tv", rank = 3),
+        ).map { mapDoubanCollection(LeaderboardTag.DOUBAN_TV_CHINESE, listOf(it)).single() }
         val global = listOf(
             doubanSubject("g1", "全球1", type = "tv", rank = 1),
-            doubanSubject("g2", "全球2", type = "tv", rank = 2),
-        ).map { it -> mapDoubanCollection(LeaderboardTag.DOUBAN_TV_GLOBAL, listOf(it)).single() }
+            doubanSubject("c2", "重复", type = "tv", rank = 2),
+            doubanSubject("g2", "全球2", type = "tv", rank = 3),
+        ).map { mapDoubanCollection(LeaderboardTag.DOUBAN_TV_GLOBAL, listOf(it)).single() }
 
-        val merged = mergeDoubanWeekly(movies, chinese, global, limit = 5)
-        assertEquals(listOf("m1", "c1", "g1", "m2", "g2"), merged.map { it.sourceId })
+        val merged = mergeDoubanSeries(chinese, global, limit = 5)
+        assertEquals(listOf("c1", "g1", "c2", "c3", "g2"), merged.map { it.sourceId })
         assertEquals(listOf(1, 2, 3, 4, 5), merged.map { it.rank })
         assertEquals(
             listOf(
-                LeaderboardTag.DOUBAN_MOVIE,
                 LeaderboardTag.DOUBAN_TV_CHINESE,
                 LeaderboardTag.DOUBAN_TV_GLOBAL,
-                LeaderboardTag.DOUBAN_MOVIE,
+                LeaderboardTag.DOUBAN_TV_CHINESE,
+                LeaderboardTag.DOUBAN_TV_CHINESE,
                 LeaderboardTag.DOUBAN_TV_GLOBAL,
             ),
             merged.map { it.tag },
@@ -88,7 +98,7 @@ class LeaderboardMappersTest {
     }
 
     @Test
-    fun traktMapping_sortsByWatchers_movieFirstTieBreak_andMapsIds() {
+    fun traktMovies_sortsByWatchers_mapsIds_andDropsInvalidEntries() {
         fun movie(watchers: Int, title: String, traktId: Long?, tmdb: Int? = null, imdb: String? = null) =
             TraktTrendingItemDto(
                 watchers = watchers,
@@ -100,6 +110,30 @@ class LeaderboardMappersTest {
                 ),
             )
 
+        val mapped = mapTraktTrendingMovies(
+            movies = listOf(
+                movie(10, "电影甲", traktId = 100L, tmdb = 603, imdb = "tt1"),
+                movie(30, "电影乙", traktId = 200L),
+                movie(20, "无 id", traktId = null),
+                movie(20, "  ", traktId = 300L),
+            ),
+            limit = 2,
+        )
+        assertEquals(listOf("trakt:movie:trakt:200", "trakt:movie:trakt:100"), mapped.map { it.lookupKey })
+        assertEquals(listOf(1, 2), mapped.map { it.rank })
+        assertEquals(listOf("trakt:200", "trakt:100"), mapped.map { it.sourceId })
+        assertEquals(listOf("30", "10"), mapped.map { it.extra })
+        val movieA = mapped.last()
+        assertEquals("movie", movieA.mediaType)
+        assertEquals(603, movieA.tmdbId)
+        assertEquals("tt1", movieA.imdbId)
+        assertEquals(8.1, movieA.rating!!, 0.0001)
+        assertEquals(2024, movieA.year)
+        assertEquals(false, mapped.any { it.title == "无 id" })
+    }
+
+    @Test
+    fun traktSeries_sortsByWatchers_andUsesTvLookupKeys() {
         fun show(watchers: Int, title: String, traktId: Long?) = TraktTrendingItemDto(
             watchers = watchers,
             show = TraktMediaItemDto(
@@ -109,31 +143,16 @@ class LeaderboardMappersTest {
             ),
         )
 
-        val mapped = mapTraktTrending(
-            movies = listOf(
-                movie(10, "电影甲", traktId = 100L, tmdb = 603, imdb = "tt1"),
-                movie(30, "电影乙", traktId = 200L),
-                movie(20, "无 id", traktId = null),
-                movie(20, "  ", traktId = 300L),
-            ),
+        val mapped = mapTraktTrendingSeries(
             shows = listOf(
-                show(30, "剧集甲", traktId = 400L),
                 show(5, "剧集乙", traktId = 500L),
+                show(30, "剧集甲", traktId = 400L),
             ),
             limit = 3,
         )
-        assertEquals(listOf("trakt:movie:trakt:200", "trakt:tv:trakt:400", "trakt:movie:trakt:100"), mapped.map { it.lookupKey })
-        assertEquals(listOf(1, 2, 3), mapped.map { it.rank })
-        assertEquals(listOf("trakt:200", "trakt:400", "trakt:100"), mapped.map { it.sourceId })
-        assertEquals(listOf("30", "30", "10"), mapped.map { it.extra })
-        val movieA = mapped.last()
-        assertEquals("movie", movieA.mediaType)
-        assertEquals(603, movieA.tmdbId)
-        assertEquals("tt1", movieA.imdbId)
-        assertEquals(8.1, movieA.rating!!, 0.0001)
-        assertEquals(2024, movieA.year)
-        assertEquals(null, mapped[1].tmdbId)
-        assertEquals(2023, mapped[1].year)
-        assertEquals(false, mapped.any { it.title == "无 id" })
+        assertEquals(listOf("trakt:tv:trakt:400", "trakt:tv:trakt:500"), mapped.map { it.lookupKey })
+        assertEquals(listOf(1, 2), mapped.map { it.rank })
+        assertEquals(listOf("tv", "tv"), mapped.map { it.mediaType })
+        assertEquals(2023, mapped.first().year)
     }
 }

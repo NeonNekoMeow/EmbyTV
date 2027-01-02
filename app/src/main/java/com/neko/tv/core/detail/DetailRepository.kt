@@ -1,5 +1,8 @@
 package com.neko.tv.core.detail
 
+import com.neko.tv.core.datastore.NoSessionSnapshotProvider
+import com.neko.tv.core.datastore.SessionSnapshotProvider
+import com.neko.tv.core.datastore.serverScopedCacheKey
 import com.neko.tv.core.home.HomeCacheKeys
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.MediaItemDto
@@ -12,26 +15,22 @@ import com.neko.tv.core.network.cache.EmbyLibraryCache
 import com.neko.tv.core.network.cache.TtlCache
 import com.neko.tv.core.tmdb.TmdbRecommendation
 import java.io.IOException
-import java.io.InterruptedIOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
-import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
+import retrofit2.Response
 
 /**
  * Cached detail/season/episode reads and user-data writes.
  *
  * All reads go through the detail cache partition [TtlCache] (60s) and [NetworkRequestLimiter]
  * (Semaphore(4)). Failures are never cached and never auto-retried. Successful writes invalidate
- * only the exact affected detail keys plus the user's home Resume row and library history/favorite
- * pages (through the injected home/library partitions); they never trigger a page reload.
+ * only the exact affected detail keys plus the user's home Resume/NextUp rows and library
+ * history/favorite pages (through the injected home/library partitions); they never trigger a
+ * page reload.
  */
 @Singleton
 class DetailRepository @Inject constructor(
@@ -40,12 +39,15 @@ class DetailRepository @Inject constructor(
     private val limiter: NetworkRequestLimiter,
     @param:EmbyHomeCache private val homeCache: TtlCache<String, Any> = cache,
     @param:EmbyLibraryCache private val libraryCache: TtlCache<String, Any> = cache,
+    private val sessionProvider: SessionSnapshotProvider = NoSessionSnapshotProvider,
 ) {
 
     private val invalidationEpoch = AtomicLong(0L)
 
+    private fun scopedKey(rawKey: String): String = sessionProvider.serverScopedCacheKey(rawKey)
+
     suspend fun getItem(userId: String, itemId: String): DetailResult<DetailItem> {
-        val key = DetailCacheKeys.item(userId, itemId)
+        val key = scopedKey(DetailCacheKeys.item(userId, itemId))
         (cache.get(key) as? DetailItem)?.let { return DetailResult.Success(it) }
         return fetchAndCache(key) {
             val dto = limiter.withPermit { api.getItemDetail(userId, itemId) }
@@ -54,7 +56,7 @@ class DetailRepository @Inject constructor(
     }
 
     suspend fun getSeasons(userId: String, seriesId: String): DetailResult<List<SeasonInfo>> {
-        val key = DetailCacheKeys.seasons(userId, seriesId)
+        val key = scopedKey(DetailCacheKeys.seasons(userId, seriesId))
         (cache.get(key) as? List<*>)?.filterIsInstance<SeasonInfo>()?.let {
             return DetailResult.Success(it)
         }
@@ -71,7 +73,7 @@ class DetailRepository @Inject constructor(
         seriesId: String,
         seasonId: String,
     ): DetailResult<List<EpisodeInfo>> {
-        val key = DetailCacheKeys.episodes(userId, seriesId, seasonId)
+        val key = scopedKey(DetailCacheKeys.episodes(userId, seriesId, seasonId))
         (cache.get(key) as? List<*>)?.filterIsInstance<EpisodeInfo>()?.let {
             return DetailResult.Success(it)
         }
@@ -83,16 +85,12 @@ class DetailRepository @Inject constructor(
         }
     }
 
-    /** Non-suspend cache peek for playback chapter data; never issues a network request. */
-    fun cachedItem(userId: String, itemId: String): DetailItem? =
-        cache.get(DetailCacheKeys.item(userId, itemId)) as? DetailItem
-
     /**
      * All episodes of a series across seasons, cached by seriesId for 60s. Used by the player's
      * episode picker and one-shot next-episode lookup; repeated menu opens within TTL are free.
      */
     suspend fun getSeriesEpisodes(userId: String, seriesId: String): DetailResult<List<EpisodeInfo>> {
-        val key = DetailCacheKeys.seriesEpisodes(userId, seriesId)
+        val key = scopedKey(DetailCacheKeys.seriesEpisodes(userId, seriesId))
         (cache.get(key) as? List<*>)?.filterIsInstance<EpisodeInfo>()?.let {
             return DetailResult.Success(it)
         }
@@ -104,60 +102,11 @@ class DetailRepository @Inject constructor(
         }
     }
 
-    /** Tab-separated list lookup is never needed; the map above is populated at mapping time. */
-
-    /** Non-suspend cache peek for the series episode list; returns null when not yet cached. */
-    fun cachedSeriesEpisodes(userId: String, seriesId: String): List<EpisodeInfo>? =
-        (cache.get(DetailCacheKeys.seriesEpisodes(userId, seriesId)) as? List<*>)
-            ?.filterIsInstance<EpisodeInfo>()
-
-    fun hasCachedSeriesEpisodes(userId: String, seriesId: String): Boolean =
-        cache.get(DetailCacheKeys.seriesEpisodes(userId, seriesId)) != null
-
     fun hasCachedItem(userId: String, itemId: String): Boolean =
-        cache.get(DetailCacheKeys.item(userId, itemId)) != null
-
-    /** EpisodeId -> seriesId learned from any cached series/episode list (never network). */
-    private val episodeSeriesMemory = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    fun rememberEpisodeSeries(episodeId: String, seriesId: String) {
-        if (episodeId.isNotBlank() && seriesId.isNotBlank()) {
-            episodeSeriesMemory[episodeId] = seriesId
-        }
-    }
-
-    fun knownSeriesId(episodeId: String): String? = episodeSeriesMemory[episodeId]
-
-    /**
-     * Returns the episode's parent series id, scanning the already-cached season/episode lists
-     * only (never issues a request). Used when opening an episode detail directly.
-     */
-    suspend fun resolveSeriesIdFromCacheOrFetch(userId: String, episodeId: String, seriesIds: List<String>): String? {
-        knownSeriesId(episodeId)?.let { return it }
-        for (seriesId in seriesIds) {
-            val seasons = when (val result = getSeasons(userId, seriesId)) {
-                is DetailResult.Success -> result.value
-                is DetailResult.Failure -> continue
-            }
-            for (season in seasons) {
-                val episodes = when (val result = getEpisodes(userId, seriesId, season.id)) {
-                    is DetailResult.Success -> result.value
-                    is DetailResult.Failure -> continue
-                }
-                if (episodes.any { it.id == episodeId }) {
-                    rememberEpisodeSeries(episodeId, seriesId)
-                    return seriesId
-                }
-            }
-        }
-        return null
-    }
-
-    fun hasCachedSeasons(userId: String, seriesId: String): Boolean =
-        cache.get(DetailCacheKeys.seasons(userId, seriesId)) != null
+        cache.get(scopedKey(DetailCacheKeys.item(userId, itemId))) != null
 
     fun hasCachedEpisodes(userId: String, seriesId: String, seasonId: String): Boolean =
-        cache.get(DetailCacheKeys.episodes(userId, seriesId, seasonId)) != null
+        cache.get(scopedKey(DetailCacheKeys.episodes(userId, seriesId, seasonId))) != null
 
     /**
      * Resolves a TMDB recommendation to an Emby library item on demand (only when the user
@@ -173,8 +122,10 @@ class DetailRepository @Inject constructor(
         excludeItemIds: Set<String> = emptySet(),
     ): DetailResult<String?> {
         val mediaType = if (recommendation.mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
-        val key = DetailCacheKeys.recommendationMatch(userId, mediaType, recommendation.tmdbId)
-        return resolveLibraryMatch(userId, key, recommendation, excludeItemIds)
+        val exclusions = excludeItemIds.filter { it.isNotBlank() }.sorted().joinToString(",")
+        val baseKey = DetailCacheKeys.recommendationMatch(userId, mediaType, recommendation.tmdbId)
+        val rawKey = if (exclusions.isEmpty()) baseKey else "$baseKey|exclude=$exclusions"
+        return resolveLibraryMatch(userId, scopedKey(rawKey), recommendation, excludeItemIds)
     }
 
     /**
@@ -195,7 +146,7 @@ class DetailRepository @Inject constructor(
         val effectiveKey = lookupKey.trim().ifEmpty {
             "fallback:$normalizedMediaType:${RecommendationMatcher.normalizeTitle(title)}:${year ?: ""}"
         }
-        val key = DetailCacheKeys.externalMatch(userId, effectiveKey)
+        val key = scopedKey(DetailCacheKeys.externalMatch(userId, effectiveKey))
         val recommendation = TmdbRecommendation(
             tmdbId = tmdbId?.takeIf { it > 0 } ?: 0,
             mediaType = normalizedMediaType,
@@ -218,6 +169,8 @@ class DetailRepository @Inject constructor(
         (cache.get(key) as? String)?.let { cached ->
             return DetailResult.Success(cached.ifEmpty { null })
         }
+        val epoch = invalidationEpoch.get()
+        val generation = cache.generation
 
         var providerLookupFailed = false
         if (recommendation.tmdbId > 0) {
@@ -236,7 +189,7 @@ class DetailRepository @Inject constructor(
                         item.type.equals(expectedType, ignoreCase = true)
                 }
                 if (match != null) {
-                    cache.put(key, match.id, RECOMMENDATION_MATCH_TTL_MILLIS)
+                    cacheMatchIfFresh(key, match.id, RECOMMENDATION_MATCH_TTL_MILLIS, generation, epoch)
                     return DetailResult.Success(match.id)
                 }
             } catch (cancellation: CancellationException) {
@@ -258,7 +211,7 @@ class DetailRepository @Inject constructor(
             return if (providerLookupFailed) {
                 DetailResult.Failure(DetailLoadError.Unknown)
             } else {
-                cache.put(key, MATCH_MISS, RECOMMENDATION_MISS_TTL_MILLIS)
+                cacheMatchIfFresh(key, MATCH_MISS, RECOMMENDATION_MISS_TTL_MILLIS, generation, epoch)
                 DetailResult.Success(null)
             }
         }
@@ -290,7 +243,7 @@ class DetailRepository @Inject constructor(
                 excludeIds = excludeItemIds,
             )
             if (matched != null) {
-                cache.put(key, matched, RECOMMENDATION_MATCH_TTL_MILLIS)
+                cacheMatchIfFresh(key, matched, RECOMMENDATION_MATCH_TTL_MILLIS, generation, epoch)
                 return DetailResult.Success(matched)
             }
         }
@@ -299,8 +252,19 @@ class DetailRepository @Inject constructor(
                 mapError(lastError ?: IOException("recommendation lookup failed")),
             )
         }
-        cache.put(key, MATCH_MISS, RECOMMENDATION_MISS_TTL_MILLIS)
+        cacheMatchIfFresh(key, MATCH_MISS, RECOMMENDATION_MISS_TTL_MILLIS, generation, epoch)
         return DetailResult.Success(null)
+    }
+
+    private fun cacheMatchIfFresh(
+        key: String,
+        value: String,
+        ttlMillis: Long,
+        generation: Long,
+        epoch: Long,
+    ): Boolean {
+        if (epoch != invalidationEpoch.get()) return false
+        return cache.putIfGeneration(key, value, ttlMillis, generation)
     }
 
     private fun MediaItemDto.toRecommendationCandidate(): LibraryRecommendationCandidate =
@@ -313,23 +277,24 @@ class DetailRepository @Inject constructor(
         )
 
     suspend fun setPlayed(userId: String, itemId: String, played: Boolean): DetailResult<Unit> =
-        try {
-            limiter.withPermit {
-                if (played) api.markPlayed(userId, itemId) else api.markUnplayed(userId, itemId)
-            }
-            DetailResult.Success(Unit)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (throwable: Throwable) {
-            DetailResult.Failure(mapError(throwable))
+        writeUserData {
+            if (played) api.markPlayed(userId, itemId) else api.markUnplayed(userId, itemId)
         }
 
     suspend fun setFavorite(userId: String, itemId: String, favorite: Boolean): DetailResult<Unit> =
+        writeUserData {
+            if (favorite) api.markFavorite(userId, itemId) else api.unmarkFavorite(userId, itemId)
+        }
+
+    private suspend fun writeUserData(request: suspend () -> Response<Unit>): DetailResult<Unit> =
         try {
-            limiter.withPermit {
-                if (favorite) api.markFavorite(userId, itemId) else api.unmarkFavorite(userId, itemId)
+            val response = limiter.withPermit { request() }
+            if (response.isSuccessful) {
+                DetailResult.Success(Unit)
+            } else {
+                response.errorBody()?.close()
+                DetailResult.Failure(mapHttpCode(response.code()))
             }
-            DetailResult.Success(Unit)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (throwable: Throwable) {
@@ -340,27 +305,28 @@ class DetailRepository @Inject constructor(
      * Exact invalidation after a successful local user-data update:
      * - this item's detail cache
      * - season/episode caches only when an episode or series changed
-     * - the user's home Resume row (never all home rows)
+     * - the user's home Resume and NextUp rows (never all home rows)
      * - the user's watch-history and favorites collection pages
      */
     fun invalidateAfterUserDataChange(userId: String, item: DetailItem) {
         invalidationEpoch.incrementAndGet()
-        cache.invalidate(DetailCacheKeys.item(userId, item.id))
-        homeCache.invalidate(HomeCacheKeys.resume(userId))
+        cache.invalidate(scopedKey(DetailCacheKeys.item(userId, item.id)))
+        homeCache.invalidate(scopedKey(HomeCacheKeys.resume(userId)))
+        homeCache.invalidate(scopedKey(HomeCacheKeys.nextUp(userId)))
         libraryCache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.historyPrefix(userId))
         libraryCache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.favoritePrefix(userId))
         if (item.isEpisode) {
             val seriesId = item.seriesId
             if (!seriesId.isNullOrBlank()) {
-                cache.invalidate(DetailCacheKeys.seasons(userId, seriesId))
-                cache.invalidate(DetailCacheKeys.seriesEpisodes(userId, seriesId))
+                cache.invalidate(scopedKey(DetailCacheKeys.seasons(userId, seriesId)))
+                cache.invalidate(scopedKey(DetailCacheKeys.seriesEpisodes(userId, seriesId)))
                 if (!item.seasonId.isNullOrBlank()) {
-                    cache.invalidate(DetailCacheKeys.episodes(userId, seriesId, item.seasonId))
+                    cache.invalidate(scopedKey(DetailCacheKeys.episodes(userId, seriesId, item.seasonId)))
                 }
             }
         } else if (item.isSeries) {
-            cache.invalidate(DetailCacheKeys.seasons(userId, item.id))
-            cache.invalidate(DetailCacheKeys.seriesEpisodes(userId, item.id))
+            cache.invalidate(scopedKey(DetailCacheKeys.seasons(userId, item.id)))
+            cache.invalidate(scopedKey(DetailCacheKeys.seriesEpisodes(userId, item.id)))
         }
     }
 
@@ -369,10 +335,11 @@ class DetailRepository @Inject constructor(
         request: suspend () -> T,
     ): DetailResult<T> {
         val epoch = invalidationEpoch.get()
+        val generation = cache.generation
         return try {
             val value = request()
             if (epoch == invalidationEpoch.get()) {
-                cache.put(key, value, EmbyCacheTtls.DETAIL_MILLIS)
+                cache.putIfGeneration(key, value, EmbyCacheTtls.DETAIL_MILLIS, generation)
             }
             DetailResult.Success(value)
         } catch (cancellation: CancellationException) {
@@ -385,9 +352,6 @@ class DetailRepository @Inject constructor(
     private fun MediaItemDto.toDetailItem(): DetailItem? {
         if (id.isBlank()) return null
         val data = userData
-        if (type.equals("Episode", ignoreCase = true) && !seriesId.isNullOrBlank()) {
-            rememberEpisodeSeries(id, seriesId)
-        }
         val mappedSources = mediaSources.mapNotNull { it.toMediaSourceInfo() }
         return DetailItem(
             id = id,
@@ -505,7 +469,6 @@ class DetailRepository @Inject constructor(
 
     private fun MediaItemDto.toEpisodeInfo(seriesId: String): EpisodeInfo? {
         if (id.isBlank()) return null
-        rememberEpisodeSeries(id, seriesId)
         val data = userData
         val firstSource = mediaSources.firstOrNull()
         val sourceInfo = firstSource?.toMediaSourceInfo(fallbackId = id)
@@ -531,12 +494,14 @@ class DetailRepository @Inject constructor(
         )
     }
 
+    private fun mapHttpCode(code: Int): DetailLoadError = when (code) {
+        401, 403 -> DetailLoadError.Unauthorized
+        in 500..599 -> DetailLoadError.ServerError
+        else -> DetailLoadError.InvalidResponse
+    }
+
     private fun mapError(throwable: Throwable): DetailLoadError = when (throwable) {
-        is HttpException -> when (throwable.code()) {
-            401, 403 -> DetailLoadError.Unauthorized
-            in 500..599 -> DetailLoadError.ServerError
-            else -> DetailLoadError.InvalidResponse
-        }
+        is HttpException -> mapHttpCode(throwable.code())
         is SerializationException -> DetailLoadError.InvalidResponse
         else -> when (com.neko.tv.core.network.TransportErrorClassifier.classify(throwable)) {
             com.neko.tv.core.network.TransportErrorCategory.TLS_CERTIFICATE ->

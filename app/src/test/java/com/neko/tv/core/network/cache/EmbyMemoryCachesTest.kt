@@ -9,6 +9,7 @@ import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.DetailRepository
 import com.neko.tv.core.home.HomeCacheKeys
 import com.neko.tv.core.home.HomeRepository
+import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.library.LibraryCacheKeys
 import com.neko.tv.core.network.ItemsResultDto
 import com.neko.tv.core.network.MediaItemDto
@@ -17,6 +18,9 @@ import com.neko.tv.core.network.SessionExpiryEvents
 import com.neko.tv.core.settings.SettingsRepository
 import com.neko.tv.testutil.FakeEmbyApi
 import com.neko.tv.testutil.FakeSessionPersistence
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -148,9 +152,72 @@ class EmbyMemoryCachesTest {
         assertNull(caches.library.get(LibraryCacheKeys.historyPage(userId, 0)))
         assertNull(caches.library.get(LibraryCacheKeys.favoritePage(userId, 0)))
         assertEquals("other-item", caches.detail.get(DetailCacheKeys.item(userId, "movie-2")))
-        assertEquals(listOf("nextup"), caches.home.get(HomeCacheKeys.nextUp(userId)))
+        assertNull(caches.home.get(HomeCacheKeys.nextUp(userId)))
         assertEquals("page", caches.library.get(LibraryCacheKeys.page(userId, "lib-1", 0)))
         assertEquals("meta", caches.metadata.get("settings:system-info:http://emby.test"))
+    }
+
+    @Test
+    fun inFlightHomeFetch_isNotCachedAfterCacheClear() = runBlocking {
+        val caches = EmbyMemoryCaches(clock = { 1_000L })
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val api = FakeEmbyApi().apply {
+            onResumeItems = { _ ->
+                started.complete(Unit)
+                release.await()
+                ItemsResultDto(
+                    items = listOf(MediaItemDto(id = "movie-1", name = "Movie", type = "Movie")),
+                )
+            }
+        }
+        val repository = HomeRepository(
+            api = api,
+            cache = caches.home,
+            limiter = NetworkRequestLimiter(),
+        )
+
+        val request = async(Dispatchers.Default) { repository.getResumeItems(userId) }
+        started.await()
+        caches.home.clear()
+        release.complete(Unit)
+
+        assertEquals(listOf("movie-1"), request.await().requireValue().map { it.id })
+        assertNull(caches.home.get(HomeCacheKeys.resume(userId)))
+    }
+
+    @Test
+    fun repositories_scopeCacheKeysByServerUrl() = runBlocking {
+        val caches = EmbyMemoryCaches(clock = { 1_000L })
+        val store = FakeSessionPersistence(initial = session(), deviceId = "device-1")
+        var calls = 0
+        val api = FakeEmbyApi().apply {
+            onResumeItems = { _ ->
+                calls += 1
+                ItemsResultDto(
+                    items = listOf(MediaItemDto(id = "movie-$calls", name = "Movie", type = "Movie")),
+                )
+            }
+        }
+        val repository = HomeRepository(
+            api = api,
+            cache = caches.home,
+            limiter = NetworkRequestLimiter(),
+            sessionProvider = store,
+        )
+
+        assertEquals(listOf("movie-1"), repository.getResumeItems(userId).requireValue().map { it.id })
+        assertNull(caches.home.get(HomeCacheKeys.resume(userId)))
+        assertEquals(listOf("movie-1"), repository.getResumeItems(userId).requireValue().map { it.id })
+        assertEquals(1, calls)
+
+        store.session = session().copy(serverUrl = "http://emby-b.test")
+        assertEquals(listOf("movie-2"), repository.getResumeItems(userId).requireValue().map { it.id })
+        assertEquals(2, calls)
+
+        repository.invalidateHomeCache(userId)
+        assertEquals(listOf("movie-3"), repository.getResumeItems(userId).requireValue().map { it.id })
+        assertEquals(3, calls)
     }
 
     @Test
@@ -252,4 +319,9 @@ class EmbyMemoryCachesTest {
         accessToken = "saved-token",
         deviceId = "device-1",
     )
+
+    private fun <T> HomeResult<T>.requireValue(): T = when (this) {
+        is HomeResult.Success -> value
+        is HomeResult.Failure -> error("unexpected home failure: $error")
+    }
 }

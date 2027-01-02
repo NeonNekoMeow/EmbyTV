@@ -69,6 +69,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.library.LibraryLoadError
@@ -78,6 +80,8 @@ import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import com.neko.tv.core.trakt.TraktContentType
 import com.neko.tv.core.trakt.TraktEntry
 import kotlinx.coroutines.delay
+
+private data class WatchHubToast(val id: Int, val text: String)
 
 private val WatchFocusStateSaver = listSaver<WatchFocusState, Int>(
     save = { state ->
@@ -240,13 +244,15 @@ fun WatchHubScreen(
     val activeFocus = remember(focus, tabCount, focusGridCount) {
         normalizeWatchFocus(focus, tabCount, focusGridCount)
     }
-    var toast by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<WatchHubToast?>(null) }
+    var toastSeq by remember { mutableIntStateOf(0) }
     var lastToastText by remember { mutableStateOf("") }
     var lastRestoredKey by rememberSaveable { mutableStateOf("") }
     var lastMessageSeq by rememberSaveable { mutableIntStateOf(0) }
 
     fun postToast(message: String) {
-        toast = message
+        toastSeq += 1
+        toast = WatchHubToast(toastSeq, message)
     }
 
     fun activateTop(index: Int) {
@@ -328,10 +334,10 @@ fun WatchHubScreen(
         }
     }
 
-    LaunchedEffect(toast) {
+    LaunchedEffect(toast?.id) {
         val pending = toast ?: return@LaunchedEffect
         delay(LIBRARY_TOAST_MILLIS)
-        if (toast == pending) toast = null
+        if (toast?.id == pending.id) toast = null
     }
 
     LaunchedEffect(uiState.messageSeq) {
@@ -418,7 +424,7 @@ fun WatchHubScreen(
 
     val scrollOffset = animateFloatAsState(
         targetValue = if (hasContent) watchScrollOffset(activeFocus, gridCount) else 0f,
-        animationSpec = tween(if (motion) 500 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 500 else 0, easing = ProtoMotion.StandardEase),
         label = "watchScroll",
     )
     val scrolled by remember(hasContent) {
@@ -429,12 +435,12 @@ fun WatchHubScreen(
     }
     val topScrimAlpha = animateFloatAsState(
         targetValue = if (scrolled) 1f else 0f,
-        animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 400 else 0, easing = ProtoMotion.StandardEase),
         label = "watchScrim",
     )
     val bottomEdgeAlpha = animateFloatAsState(
         targetValue = if (canScroll) 1f else 0f,
-        animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 400 else 0, easing = ProtoMotion.StandardEase),
         label = "watchBottomEdge",
     )
 
@@ -646,7 +652,7 @@ fun WatchHubScreen(
                 }
 
                 val liveToast = toast
-                if (!liveToast.isNullOrBlank()) lastToastText = liveToast
+                if (!liveToast?.text.isNullOrBlank()) lastToastText = liveToast?.text.orEmpty()
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -654,13 +660,13 @@ fun WatchHubScreen(
                 ) {
                     AnimatedVisibility(
                         visible = liveToast != null,
-                        enter = fadeIn(tween(if (motion) 250 else 0, easing = LibraryEase)) +
+                        enter = fadeIn(tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase)) +
                             slideInVertically(
-                                tween(if (motion) 300 else 0, easing = LibraryEase),
+                                tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
                             ) { -it / 3 },
-                        exit = fadeOut(tween(if (motion) 200 else 0, easing = LibraryEase)) +
+                        exit = fadeOut(tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase)) +
                             slideOutVertically(
-                                tween(if (motion) 200 else 0, easing = LibraryEase),
+                                tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
                             ) { -it / 3 },
                     ) {
                         val shape = RoundedCornerShape(999.dp)
@@ -744,22 +750,22 @@ private fun WatchTabChip(
     }
     val bg by animateColorAsState(
         targetValue = bgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "watchTabBg",
     )
     val fg by animateColorAsState(
         targetValue = fgTarget,
-        animationSpec = tween(if (motion) 200 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "watchTabFg",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "watchTabScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(240, easing = ProtoMotion.StandardEase) else snap(),
         label = "watchTabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -768,7 +774,7 @@ private fun WatchTabChip(
             .height(metrics.d(WATCH_TABS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(30f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(30f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -813,12 +819,12 @@ private fun TraktPosterCard(
     }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 260 else 0, easing = LibraryEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "traktCardScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = if (focused && motion) tween(260, easing = LibraryEase) else snap(),
+        animationSpec = if (focused && motion) tween(260, easing = ProtoMotion.StandardEase) else snap(),
         label = "traktCardShadow",
     )
     val shape = RoundedCornerShape(metrics.d(LIBRARY_CARD_RADIUS))
@@ -869,7 +875,7 @@ private fun TraktPosterCard(
             .zIndex(if (focused) 3f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .libraryRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
+            .protoOuterRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
             .clip(shape)
             .background(Brush.linearGradient(listOf(LibraryColors.PLACEHOLDER, Color(0xFF0B0B0E))))
             .libraryClickable(onClick),

@@ -156,18 +156,16 @@ class EmbyNetworkStackTest {
     }
 
     @Test
-    fun missingDeviceId_isGeneratedOnceBeforeTheFirstRequest() = runBlocking {
+    fun missingDeviceId_doesNotBlockOrGenerateInInterceptor() = runBlocking {
         sessionProvider.snapshot = SessionSnapshot()
         server.enqueue(jsonResponse("""{"Id":"srv","ServerName":"Server","Version":"4.8.0.0"}"""))
 
         api.getPublicSystemInfo(server.url("/System/Info/Public").toString())
         val recorded = server.takeRequest()
 
-        assertEquals(
-            "MediaBrowser Client=\"EmbyTV\", Device=\"AndroidTV\", DeviceId=\"generated-device-uuid\", Version=\"0.1.0\"",
-            recorded.getHeader("Authorization"),
-        )
-        assertEquals(1, sessionProvider.generateCalls)
+        assertNull(recorded.getHeader("Authorization"))
+        assertNull(recorded.getHeader("X-Emby-Token"))
+        assertEquals(0, sessionProvider.generateCalls)
     }
 
     @Test
@@ -203,6 +201,30 @@ class EmbyNetworkStackTest {
                     expiryEvents.rejectedTokens.first()
                 },
             )
+        } finally {
+            thirdParty.shutdown()
+        }
+    }
+
+    @Test
+    fun loggedOutThirdPartyRequest_neverLeaksDeviceIdentity() = runBlocking {
+        sessionProvider.snapshot = SessionSnapshot(deviceId = "device-uuid-1234")
+        val thirdParty = MockWebServer()
+        thirdParty.start()
+        try {
+            thirdParty.enqueue(MockResponse().setResponseCode(200).setBody("trailer"))
+            val client = OkHttpClient.Builder()
+                .addInterceptor(EmbyAuthInterceptor(sessionProvider))
+                .build()
+            val request = Request.Builder()
+                .url(thirdParty.url("/media/trailer.mp4"))
+                .build()
+            client.newCall(request).execute().use { response ->
+                assertEquals(200, response.code)
+            }
+            val recorded = thirdParty.takeRequest()
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("X-Emby-Token"))
         } finally {
             thirdParty.shutdown()
         }

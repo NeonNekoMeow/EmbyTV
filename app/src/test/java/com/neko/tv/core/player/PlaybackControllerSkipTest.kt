@@ -289,7 +289,7 @@ class PlaybackControllerSkipTest {
     }
 
     @Test
-    fun notReadyOrBuffering_blocksManualSkipSeek_keepsPromptRetryable_andReappliesWhenReady() = runTest {
+    fun buffering_freezeKeepsPrompt_andBlocksManualSkipSeekUntilReady() = runTest {
         val source = FakeSkipSource().apply {
             result = SkipLookupResult.Success(listOf(SkipSegment("i", SkipSegmentKind.INTRO, 30_000L, 90_000L)))
         }
@@ -302,19 +302,22 @@ class PlaybackControllerSkipTest {
         runCurrent()
         assertNotNull(s.controller.state.value.skipPrompt)
 
-        // Engine enters buffering/not-ready: reconcile dismisses the card without handling the
-        // segment, and a direct confirm must not call engine.seekTo.
+        // Buffering freezes the card and countdown; a direct confirm must not call engine.seekTo.
         engine.setBuffering(true)
+        runCurrent()
+        assertEquals("i", s.controller.state.value.skipPrompt?.segmentId)
+        assertEquals(8, s.controller.state.value.skipPrompt?.secondsRemaining)
         s.controller.confirmSkipSegment()
         runCurrent()
         assertTrue(engine.seekCalls.isEmpty())
-        assertNull(s.controller.state.value.skipPrompt)
+        assertNotNull(s.controller.state.value.skipPrompt)
         assertEquals(1, s.repository.playbackInfoRequests.size)
 
-        // Once ready again, the same segment is offered again and a confirm performs one seek.
+        // Once ready again, the same card stays and a confirm performs one seek.
         engine.setBuffering(false)
         runCurrent()
-        assertNotNull(s.controller.state.value.skipPrompt)
+        assertEquals("i", s.controller.state.value.skipPrompt?.segmentId)
+        assertEquals(8, s.controller.state.value.skipPrompt?.secondsRemaining)
         s.controller.confirmSkipSegment()
         runCurrent()
         assertEquals(listOf(90_000L), engine.seekCalls)
@@ -324,7 +327,7 @@ class PlaybackControllerSkipTest {
     }
 
     @Test
-    fun notReadyOrBuffering_blocksAutoCountdownSkip_andResumesAfterReady() = runTest {
+    fun buffering_freezePausesAutoCountdown_andResumesWithoutReset() = runTest {
         val source = FakeSkipSource().apply {
             result = SkipLookupResult.Success(listOf(SkipSegment("i", SkipSegmentKind.INTRO, 30_000L, 90_000L)))
         }
@@ -342,7 +345,7 @@ class PlaybackControllerSkipTest {
         advanceTimeBy(5_000)
         runCurrent()
         assertTrue(engine.seekCalls.isEmpty())
-        assertNull(s.controller.state.value.skipPrompt)
+        assertEquals(3, s.controller.state.value.skipPrompt?.secondsRemaining)
 
         engine.setBuffering(false)
         runCurrent()
@@ -351,6 +354,41 @@ class PlaybackControllerSkipTest {
         runCurrent()
         assertEquals(listOf(90_000L), engine.seekCalls)
         assertNull(s.controller.state.value.skipPrompt)
+        assertEquals(1, s.repository.playbackInfoRequests.size)
+        s.controller.stopAndRelease()
+    }
+
+    @Test
+    fun reloadAndEngineSwitch_keepCurrentSkipPrompt() = runTest {
+        val source = FakeSkipSource().apply {
+            result = SkipLookupResult.Success(listOf(SkipSegment("i", SkipSegmentKind.INTRO, 30_000L, 90_000L)))
+        }
+        val s = stack(this, skipSettings(SkipModeSetting.PROMPT), source, movieExtras())
+        s.controller.start("movie-1", null, "Movie", "user-1")
+        pumpUntil("plan") { s.controller.state.value.plan != null }
+        pumpUntil("segments") { source.requests.size == 1 }
+        val engine = s.factory.latest()
+        engine.setPosition(40_000L)
+        runCurrent()
+        assertEquals("i", s.controller.state.value.skipPrompt?.segmentId)
+
+        s.controller.selectMediaSource("source-2")
+        pumpUntil("version reloaded") {
+            s.controller.state.value.plan?.mediaSourceId == "source-2" &&
+                !s.controller.state.value.isReloadingStream
+        }
+        runCurrent()
+        assertEquals("i", s.controller.state.value.skipPrompt?.segmentId)
+        assertTrue((s.controller.state.value.skipPrompt?.secondsRemaining ?: 0) > 0)
+
+        s.controller.switchEngine()
+        pumpUntil("engine switched") {
+            s.controller.state.value.engineType == PlayerEngineType.MPV &&
+                !s.controller.state.value.isSwitchingEngine
+        }
+        runCurrent()
+        assertEquals("i", s.controller.state.value.skipPrompt?.segmentId)
+        assertTrue((s.controller.state.value.skipPrompt?.secondsRemaining ?: 0) > 0)
         assertEquals(1, s.repository.playbackInfoRequests.size)
         s.controller.stopAndRelease()
     }

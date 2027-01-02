@@ -294,10 +294,40 @@ class TmdbRepositoryTest {
         assertEquals(603, degraded?.tmdbId)
         assertTrue(degraded?.recommendations.isNullOrEmpty())
         assertEquals(1, failingSimilarApi.similarCalls)
-        // The degraded metadata (with empty recommendations) is still cached as the detail result.
+        // Partial success: the failed /similar lookup must not be persisted for 24h.
         failingRepo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
-        assertEquals(1, failingSimilarApi.similarCalls)
-        assertEquals(1, failingSimilarApi.tvDetailCalls)
+        assertEquals(2, failingSimilarApi.similarCalls)
+        assertEquals(2, failingSimilarApi.tvDetailCalls)
+
+        // A genuinely empty /similar result is a complete response and stays cached.
+        val noRecommendationsApi = FakeTmdbApi().apply { similarResults = emptyList() }
+        val noRecommendationsRepo = TmdbRepository(
+            noRecommendationsApi,
+            ExternalRequestLimiter(),
+            FixedKeyProvider("k"),
+            newCacheStore(),
+        )
+        assertTrue(
+            noRecommendationsRepo
+                .lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+                ?.recommendations
+                .isNullOrEmpty(),
+        )
+        assertEquals(1, noRecommendationsApi.similarCalls)
+        noRecommendationsRepo.lookupMetadata(TmdbLookupRequest(mediaType = "tv", tmdbId = 603, title = "x"))
+        assertEquals(1, noRecommendationsApi.similarCalls)
+        assertEquals(1, noRecommendationsApi.tvDetailCalls)
+    }
+
+    @Test
+    fun repository_emptySeasonIsNotCached() = runBlocking {
+        val api = FakeTmdbApi().apply { emptySeason = true }
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), newCacheStore())
+
+        assertTrue(repo.getSeasonEpisodes(603, 1).isEmpty())
+        assertTrue(repo.getSeasonEpisodes(603, 1).isEmpty())
+
+        assertEquals(2, api.seasonCalls)
     }
 
     @Test
@@ -401,6 +431,7 @@ class TmdbRepositoryTest {
         var detailLogos: List<TmdbLogoDto> = emptyList()
         var seasonCalls = 0
         var similarCalls = 0
+        var emptySeason = false
         var lastApiKey: String? = null
         var lastAuthorization: String? = null
         var lastLanguage: String? = null
@@ -506,6 +537,7 @@ class TmdbRepositoryTest {
             seasonCalls += 1
             lastSeasonPathId = id.toString()
             lastLanguage = language
+            if (emptySeason) return TmdbSeasonDetailsDto(episodes = emptyList())
             return TmdbSeasonDetailsDto(
                 episodes = listOf(
                     TmdbEpisodeDto(episodeNumber = 1, name = "雾起", runtime = 51, stillPath = "/s1.jpg"),

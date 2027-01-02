@@ -64,8 +64,8 @@ TRAKT_CLIENT_SECRET=...
 
 ## 4. 设置与隐私
 
-- 入口：设置 → 账户 → Trakt 分组：`trakt/account`（账户状态/连接/断开）与
-  `trakt/scrobble_enabled`（播放时同步，仅在已连接时可操作）。
+- 入口：设置 → 账户 → Trakt 分组：`trakt/account`（账户状态/连接/断开）、
+  `trakt/scrobble_enabled`（播放时同步，仅在已连接时可操作）与 `trakt/hub`（Trakt 数据中心，仅在已连接时可操作，进入 `AppRoutes.TRAKT`）。
 - 网络使用独立 OkHttp/Retrofit 栈（`auth.trakt.tv` 与 `api.trakt.tv` 两个 base URL），
   不继承 Emby 拦截器，不发送 Emby token；日志仅记录 tag/方法/host/状态码/耗时/异常类名，
   绝不记录 token、refresh token、device code、请求体或完整 URL。
@@ -106,7 +106,7 @@ TRAKT_CLIENT_SECRET=...
   每个请求都带 `Authorization: Bearer`、`trakt-api-key: <client_id>`、`trakt-api-version: 2`；
   401 时刷新一次并重试一次，其余失败返回 null、UI 降级为空/重试态，不缓存、不无限重试、不记录 token/URL/请求体。
 - 应用启动/进入设置页不发起 Trakt HTTP；账户信息仅在打开已连接的 Trakt 弹窗时读取一次，统计/日历/列表/热门
-  仅在进入 Trakt 数据中心对应页签或首页大图加载时读取。
+  仅在进入 Trakt 数据中心对应页签、片单页选中「想看/在看」页签或首页大图加载时读取。
 
 ## 7. Trakt 数据中心（`feature/trakt/`，路由 `trakt`）
 

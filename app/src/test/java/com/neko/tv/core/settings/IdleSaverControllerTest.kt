@@ -1,7 +1,10 @@
 package com.neko.tv.core.settings
 
 import com.neko.tv.core.common.MonotonicClock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -118,5 +121,46 @@ class IdleSaverControllerTest {
         runCurrent()
         assertFalse(idle)
         assertFalse(controller.isIdle)
+    }
+
+    @Test
+    fun repeatedInteraction_keepsRunningTimer_andFiresAtExtendedDeadline() = runTest {
+        var idle = false
+        val changes = mutableListOf<Boolean>()
+        val scopeJob = Job(coroutineContext.job)
+        val scope = CoroutineScope(coroutineContext + scopeJob)
+        val controller = IdleSaverController(
+            clock = MonotonicClock { testScheduler.currentTime },
+            scope = scope,
+            onIdleChange = { idle = it; changes += it },
+        )
+        controller.configure(1)
+        runCurrent()
+        assertEquals(1, scopeJob.children.count())
+
+        advanceTimeBy(30_000L)
+        runCurrent()
+        controller.notifyInteraction()
+        assertEquals(1, scopeJob.children.count())
+
+        advanceTimeBy(20_000L)
+        runCurrent()
+        controller.notifyInteraction()
+        assertEquals(1, scopeJob.children.count())
+
+        // The original t=60s deadline passes, but the t=50s interaction moved it to t=110s.
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertFalse(idle)
+        assertEquals(1, scopeJob.children.count())
+
+        advanceTimeBy(49_999L)
+        runCurrent()
+        assertFalse(idle)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertTrue(idle)
+        assertEquals(listOf(true), changes)
+        scopeJob.cancel()
     }
 }

@@ -313,6 +313,24 @@ class SearchPrototypeModelsTest {
     }
 
     @Test
+    fun cardVisibility_requiresMeasuredBounds_andIntersectsViewport() {
+        assertFalse(isSearchCardVisible(null, 300f, 0f, 0f, 380f, 0f))
+        assertFalse(isSearchCardVisible(0f, null, 0f, 0f, 380f, 0f))
+        assertFalse(isSearchCardVisible(0f, 300f, 0f, null, 380f, 0f))
+        // Row at content top (368) with no scroll: partially visible.
+        assertTrue(isSearchCardVisible(0f, 300f, 0f, 0f, 380f, 0f))
+        // Row scrolled above the viewport: hidden.
+        assertFalse(isSearchCardVisible(0f, 300f, 800f, 0f, 380f, 0f))
+        // Row below the viewport: hidden until vertical scroll brings it in.
+        assertFalse(isSearchCardVisible(900f, 300f, 0f, 0f, 380f, 0f))
+        assertTrue(isSearchCardVisible(900f, 300f, 700f, 0f, 380f, 0f))
+        // Horizontal shift hides the first card and reveals a later one.
+        assertFalse(isSearchCardVisible(0f, 300f, 0f, 0f, 380f, 500f))
+        assertTrue(isSearchCardVisible(0f, 300f, 0f, 1400f, 380f, 500f))
+        assertFalse(isSearchCardVisible(0f, 300f, 0f, 2500f, 380f, 500f))
+    }
+
+    @Test
     fun prefetch_triggersNearRowEnd_andRespectsLocks() {
         assertFalse(shouldPrefetchSearchPage(focusIndex = 0, rowSize = 20, hasMore = true, isLoading = false))
         assertTrue(shouldPrefetchSearchPage(focusIndex = 16, rowSize = 20, hasMore = true, isLoading = false))
@@ -351,37 +369,46 @@ class SearchPrototypeModelsTest {
             SearchArea.SEARCH to 2,
             SearchArea.FILTER to 3,
             SearchArea.RECENT to 2,
-            SearchArea.DOUBAN to 3,
-            SearchArea.TRAKT to 4,
+            SearchArea.DOUBAN_MOVIE to 3,
+            SearchArea.DOUBAN_SERIES to 4,
+            SearchArea.TRAKT_MOVIE to 5,
+            SearchArea.TRAKT_SERIES to 6,
         )
         val leaderboardOrder = listOf(
             SearchArea.TOP,
             SearchArea.SEARCH,
             SearchArea.FILTER,
             SearchArea.RECENT,
-            SearchArea.DOUBAN,
-            SearchArea.TRAKT,
+            SearchArea.DOUBAN_MOVIE,
+            SearchArea.DOUBAN_SERIES,
+            SearchArea.TRAKT_MOVIE,
+            SearchArea.TRAKT_SERIES,
         )
         var state = focusSearchArea(initialSearchFocusState(), SearchArea.FILTER, 0, leaderboardCounts)
         state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
         assertEquals(SearchArea.RECENT, state.position.area)
         state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
-        assertEquals(SearchArea.DOUBAN, state.position.area)
+        assertEquals(SearchArea.DOUBAN_MOVIE, state.position.area)
         assertEquals(0, state.position.index)
         state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
         assertEquals(1, state.position.index)
         state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
-        assertEquals(SearchArea.TRAKT, state.position.area)
-        assertEquals(0, state.position.index)
-        state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
-        assertEquals(1, state.position.index)
-        repeat(3) {
+        assertEquals(SearchArea.DOUBAN_SERIES, state.position.area)
+        state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchArea.TRAKT_MOVIE, state.position.area)
+        state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchArea.TRAKT_SERIES, state.position.area)
+        repeat(2) {
             state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
         }
-        assertEquals(3, state.position.index)
+        assertEquals(2, state.position.index)
 
         state = moveSearchFocus(state, SearchDirection.UP, leaderboardOrder, leaderboardCounts)
-        assertEquals(SearchFocusPosition(SearchArea.DOUBAN, 1), state.position)
+        assertEquals(SearchFocusPosition(SearchArea.TRAKT_MOVIE, 0), state.position)
+        state = moveSearchFocus(state, SearchDirection.UP, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchFocusPosition(SearchArea.DOUBAN_SERIES, 0), state.position)
+        state = moveSearchFocus(state, SearchDirection.UP, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchFocusPosition(SearchArea.DOUBAN_MOVIE, 1), state.position)
         assertEquals(
             SearchFocusPosition(SearchArea.TOP, SEARCH_TOP_TAB_SEARCH),
             searchBackFocus(state, leaderboardCounts)?.position,

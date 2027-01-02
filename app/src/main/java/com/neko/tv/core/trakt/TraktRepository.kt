@@ -12,7 +12,6 @@ import dagger.hilt.components.SingletonComponent
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -346,15 +345,15 @@ interface TraktDataSource {
     suspend fun setScrobbleEnabled(enabled: Boolean)
 
     // Extended Trakt features; default no-ops keep existing test doubles source compatible.
-    suspend fun fetchAccount(): TraktAccount? = null
-    suspend fun fetchStats(): TraktStats? = null
-    suspend fun fetchPlaybackEntries(): List<TraktEntry>? = null
-    suspend fun fetchWatchlistEntries(): List<TraktEntry>? = null
-    suspend fun fetchTrendingEntries(): List<TraktEntry>? = null
-    suspend fun fetchRecommendedEntries(): List<TraktEntry>? = null
-    suspend fun fetchCalendarEntries(): List<TraktEntry>? = null
-    suspend fun fetchLists(): List<TraktListSummary>? = null
-    suspend fun fetchListItems(listSlug: String): List<TraktEntry>? = null
+    suspend fun fetchAccount(forceRefresh: Boolean = false): TraktAccount? = null
+    suspend fun fetchStats(forceRefresh: Boolean = false): TraktStats? = null
+    suspend fun fetchPlaybackEntries(forceRefresh: Boolean = false): List<TraktEntry>? = null
+    suspend fun fetchWatchlistEntries(forceRefresh: Boolean = false): List<TraktEntry>? = null
+    suspend fun fetchTrendingEntries(forceRefresh: Boolean = false): List<TraktEntry>? = null
+    suspend fun fetchRecommendedEntries(forceRefresh: Boolean = false): List<TraktEntry>? = null
+    suspend fun fetchCalendarEntries(forceRefresh: Boolean = false): List<TraktEntry>? = null
+    suspend fun fetchLists(forceRefresh: Boolean = false): List<TraktListSummary>? = null
+    suspend fun fetchListItems(listSlug: String, forceRefresh: Boolean = false): List<TraktEntry>? = null
     suspend fun fetchDetailData(target: TraktDetailTarget): TraktDetailData? = null
     suspend fun setWatchlist(target: TraktDetailTarget, enabled: Boolean): Boolean = false
     suspend fun setCollection(target: TraktDetailTarget, enabled: Boolean): Boolean = false
@@ -378,6 +377,103 @@ object NoOpTraktDataSource : TraktDataSource {
     ): TraktScrobbleResult = TraktScrobbleResult.SKIPPED
     override val scrobbleEnabled: Flow<Boolean> = flowOf(true)
     override suspend fun setScrobbleEnabled(enabled: Boolean) = Unit
+    override suspend fun fetchAccount(forceRefresh: Boolean): TraktAccount? = null
+    override suspend fun fetchStats(forceRefresh: Boolean): TraktStats? = null
+    override suspend fun fetchPlaybackEntries(forceRefresh: Boolean): List<TraktEntry>? = null
+    override suspend fun fetchWatchlistEntries(forceRefresh: Boolean): List<TraktEntry>? = null
+    override suspend fun fetchTrendingEntries(forceRefresh: Boolean): List<TraktEntry>? = null
+    override suspend fun fetchRecommendedEntries(forceRefresh: Boolean): List<TraktEntry>? = null
+    override suspend fun fetchCalendarEntries(forceRefresh: Boolean): List<TraktEntry>? = null
+    override suspend fun fetchLists(forceRefresh: Boolean): List<TraktListSummary>? = null
+    override suspend fun fetchListItems(listSlug: String, forceRefresh: Boolean): List<TraktEntry>? = null
+}
+
+/** Closes any unconsumed response/error body so pooled connections are released. */
+internal fun Response<*>.closeTraktResponse() {
+    val closeable = runCatching { body() }.getOrNull() as? java.io.Closeable
+    runCatching { closeable?.close() }
+    runCatching { errorBody()?.close() }
+}
+
+/**
+ * Bounded LRU snapshot cache for read-only Trakt endpoints. Entries expire after [ttlMillis]
+ * from write time; expired entries are pruned on every access/write and capacity evicts the
+ * least-recently-used entry.
+ */
+internal class TraktSnapshotCache(
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val ttlMillis: Long = TraktRepository.SNAPSHOT_TTL_MILLIS,
+) {
+    private data class Entry(val storedAtMs: Long, val value: Any)
+
+    private val entries = LinkedHashMap<String, Entry>(16, 0.75f, true)
+
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
+    @Synchronized
+    fun get(key: String, nowMs: Long): Any? {
+        pruneExpiredLocked(nowMs)
+        val entry = entries[key] ?: return null
+        val age = nowMs - entry.storedAtMs
+        if (age < 0 || age >= ttlMillis) {
+            entries.remove(key)
+            return null
+        }
+        return entry.value
+    }
+
+    @Synchronized
+    fun put(key: String, value: Any, nowMs: Long) {
+        pruneExpiredLocked(nowMs)
+        entries.remove(key)
+        entries[key] = Entry(nowMs, value)
+        while (entries.size > maxEntries) {
+            val iterator = entries.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+    }
+
+    @Synchronized
+    fun remove(key: String) {
+        entries.remove(key)
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    @Synchronized
+    fun removeByPrefixes(vararg prefixes: String) {
+        if (prefixes.isEmpty()) {
+            entries.clear()
+            return
+        }
+        entries.keys.removeIf { key -> prefixes.any { key.startsWith(it) } }
+    }
+
+    @Synchronized
+    fun size(): Int = entries.size
+
+    @Synchronized
+    fun keys(): List<String> = entries.keys.toList()
+
+    private fun pruneExpiredLocked(nowMs: Long) {
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next().value
+            val age = nowMs - entry.storedAtMs
+            if (age < 0 || age >= ttlMillis) iterator.remove()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ENTRIES: Int = 100
+    }
 }
 
 /**
@@ -419,21 +515,25 @@ class TraktRepository @Inject constructor(
             val response = limiter.withPermit {
                 authApi.requestDeviceCode(TraktDeviceCodeRequest(creds.clientId))
             }
-            val body = response.body()
-            if (!response.isSuccessful || body == null || body.deviceCode.isBlank() || body.userCode.isBlank()) {
-                DiagnosticLog.w(TAG, "Device code request failed status=${response.code()}")
-                TraktDeviceCodeResult.NetworkError
-            } else {
-                TraktDeviceCodeResult.Success(
-                    TraktDeviceCode(
-                        deviceCode = body.deviceCode,
-                        userCode = body.userCode,
-                        verificationUrl = body.verificationUrl.trim()
-                            .ifBlank { DEFAULT_VERIFICATION_URL },
-                        expiresInSeconds = body.expiresIn.coerceAtLeast(60),
-                        intervalSeconds = body.interval.coerceIn(1, 60),
-                    ),
-                )
+            try {
+                val body = response.body()
+                if (!response.isSuccessful || body == null || body.deviceCode.isBlank() || body.userCode.isBlank()) {
+                    DiagnosticLog.w(TAG, "Device code request failed status=${response.code()}")
+                    TraktDeviceCodeResult.NetworkError
+                } else {
+                    TraktDeviceCodeResult.Success(
+                        TraktDeviceCode(
+                            deviceCode = body.deviceCode,
+                            userCode = body.userCode,
+                            verificationUrl = body.verificationUrl.trim()
+                                .ifBlank { DEFAULT_VERIFICATION_URL },
+                            expiresInSeconds = body.expiresIn.coerceAtLeast(60),
+                            intervalSeconds = body.interval.coerceIn(1, 60),
+                        ),
+                    )
+                }
+            } finally {
+                response.closeTraktResponse()
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -462,26 +562,30 @@ class TraktRepository @Inject constructor(
             DiagnosticLog.w(TAG, "Device token poll network error: ${error.javaClass.simpleName}")
             return TraktTokenPollResult.NetworkError
         }
-        val body = response.body()
-        if (response.isSuccessful && body != null) {
-            val session = buildSession(
-                dto = body,
-                nowMs = wallClock.nowMillis(),
-                fallbackRefreshToken = "",
-            ) ?: return TraktTokenPollResult.Invalid
-            tokenStore.write(session)
-            clearSnapshots()
-            DiagnosticLog.i(TAG, "Device authorization completed")
-            return TraktTokenPollResult.Success(session)
-        }
-        return when (response.code()) {
-            400 -> TraktTokenPollResult.Pending
-            404 -> TraktTokenPollResult.Invalid
-            409 -> TraktTokenPollResult.Invalid
-            410 -> TraktTokenPollResult.Expired
-            418 -> TraktTokenPollResult.Denied
-            429 -> TraktTokenPollResult.SlowDown
-            else -> TraktTokenPollResult.NetworkError
+        try {
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                val session = buildSession(
+                    dto = body,
+                    nowMs = wallClock.nowMillis(),
+                    fallbackRefreshToken = "",
+                ) ?: return TraktTokenPollResult.Invalid
+                tokenStore.write(session)
+                clearSnapshots()
+                DiagnosticLog.i(TAG, "Device authorization completed")
+                return TraktTokenPollResult.Success(session)
+            }
+            return when (response.code()) {
+                400 -> TraktTokenPollResult.Pending
+                404 -> TraktTokenPollResult.Invalid
+                409 -> TraktTokenPollResult.Invalid
+                410 -> TraktTokenPollResult.Expired
+                418 -> TraktTokenPollResult.Denied
+                429 -> TraktTokenPollResult.SlowDown
+                else -> TraktTokenPollResult.NetworkError
+            }
+        } finally {
+            response.closeTraktResponse()
         }
     }
 
@@ -519,32 +623,36 @@ class TraktRepository @Inject constructor(
                 }
                 return@withLock TraktTokenResult.NetworkError
             }
-            val body = response.body()
-            if (response.isSuccessful && body != null) {
-                val updated = buildSession(
-                    dto = body,
-                    nowMs = now,
-                    fallbackRefreshToken = stored.refreshToken,
-                )
-                if (updated != null) {
-                    tokenStore.write(updated)
-                    DiagnosticLog.i(TAG, "Access token refreshed")
-                    return@withLock TraktTokenResult.Success(updated.accessToken)
+            try {
+                val body = response.body()
+                if (response.isSuccessful && body != null) {
+                    val updated = buildSession(
+                        dto = body,
+                        nowMs = now,
+                        fallbackRefreshToken = stored.refreshToken,
+                    )
+                    if (updated != null) {
+                        tokenStore.write(updated)
+                        DiagnosticLog.i(TAG, "Access token refreshed")
+                        return@withLock TraktTokenResult.Success(updated.accessToken)
+                    }
+                    return@withLock TraktTokenResult.NetworkError
                 }
-                return@withLock TraktTokenResult.NetworkError
+                val code = response.code()
+                if (code == 400 || code == 401 || code == 403) {
+                    DiagnosticLog.w(TAG, "Refresh rejected status=$code; clearing Trakt session")
+                    tokenStore.clear()
+                    clearSnapshots()
+                    return@withLock TraktTokenResult.NotConnected
+                }
+                DiagnosticLog.w(TAG, "Token refresh failed status=$code")
+                if (!force && stored.accessToken.isNotBlank() && stored.expiresAtEpochMs > now) {
+                    return@withLock TraktTokenResult.Success(stored.accessToken)
+                }
+                TraktTokenResult.NetworkError
+            } finally {
+                response.closeTraktResponse()
             }
-            val code = response.code()
-            if (code == 400 || code == 401 || code == 403) {
-                DiagnosticLog.w(TAG, "Refresh rejected status=$code; clearing Trakt session")
-                tokenStore.clear()
-                clearSnapshots()
-                return@withLock TraktTokenResult.NotConnected
-            }
-            DiagnosticLog.w(TAG, "Token refresh failed status=$code")
-            if (!force && stored.accessToken.isNotBlank() && stored.expiresAtEpochMs > now) {
-                return@withLock TraktTokenResult.Success(stored.accessToken)
-            }
-            TraktTokenResult.NetworkError
         }
     }
 
@@ -553,7 +661,7 @@ class TraktRepository @Inject constructor(
         val creds = credentials()
         if (revoke && stored != null && stored.accessToken.isNotBlank() && creds.isConfigured) {
             try {
-                limiter.withPermit {
+                val response = limiter.withPermit {
                     authApi.revoke(
                         TraktRevokeRequest(
                             token = stored.accessToken,
@@ -562,6 +670,7 @@ class TraktRepository @Inject constructor(
                         ),
                     )
                 }
+                response.closeTraktResponse()
             } catch (cancellation: CancellationException) {
                 tokenStore.clear()
                 throw cancellation
@@ -595,17 +704,25 @@ class TraktRepository @Inject constructor(
             TraktTokenResult.NetworkError -> return TraktScrobbleResult.FAILED
         }
         val request = buildScrobbleRequest(media, progress)
-        val first = callScrobble(action, token, creds.clientId, request)
+        val firstCode = callScrobble(action, token, creds.clientId, request)
             ?: return TraktScrobbleResult.FAILED
-        if (first.code() == 401) {
+        if (firstCode == 401) {
             val refreshed = refreshAccessToken(force = true)
             val newToken = (refreshed as? TraktTokenResult.Success)?.accessToken
                 ?: return TraktScrobbleResult.FAILED
-            val retry = callScrobble(action, newToken, creds.clientId, request)
+            val retryCode = callScrobble(action, newToken, creds.clientId, request)
                 ?: return TraktScrobbleResult.FAILED
-            return if (retry.isSuccessful) TraktScrobbleResult.SUCCESS else TraktScrobbleResult.FAILED
+            return if (retryCode in HTTP_SUCCESS_RANGE) {
+                TraktScrobbleResult.SUCCESS
+            } else {
+                TraktScrobbleResult.FAILED
+            }
         }
-        return if (first.isSuccessful) TraktScrobbleResult.SUCCESS else TraktScrobbleResult.FAILED
+        return if (firstCode in HTTP_SUCCESS_RANGE) {
+            TraktScrobbleResult.SUCCESS
+        } else {
+            TraktScrobbleResult.FAILED
+        }
     }
 
     override val scrobbleEnabled: Flow<Boolean> get() = tokenStore.scrobbleEnabled
@@ -616,29 +733,27 @@ class TraktRepository @Inject constructor(
     // Extended Trakt features: 60s in-memory snapshots, failures never cached.
     // ---------------------------------------------------------------------------------------
 
-    private data class SnapshotEntry(val storedAtMs: Long, val value: Any)
-
-    private val snapshotCache = ConcurrentHashMap<String, SnapshotEntry>()
+    private val snapshotCache = TraktSnapshotCache()
 
     @Suppress("UNCHECKED_CAST")
-    private suspend fun <T : Any> cachedSnapshot(key: String, loader: suspend () -> T?): T? {
-        val now = wallClock.nowMillis()
-        snapshotCache[key]?.let { entry ->
-            val age = now - entry.storedAtMs
-            if (age in 0 until SNAPSHOT_TTL_MILLIS) return entry.value as T
-            snapshotCache.remove(key, entry)
+    private suspend fun <T : Any> cachedSnapshot(
+        key: String,
+        forceRefresh: Boolean = false,
+        loader: suspend () -> T?,
+    ): T? {
+        if (!forceRefresh) {
+            val cached = snapshotCache.get(key, wallClock.nowMillis())
+            if (cached != null) return cached as T
+        } else {
+            snapshotCache.remove(key)
         }
         val value = loader() ?: return null
-        snapshotCache[key] = SnapshotEntry(now, value)
+        snapshotCache.put(key, value, wallClock.nowMillis())
         return value
     }
 
     private fun clearSnapshots(vararg prefixes: String) {
-        if (prefixes.isEmpty()) {
-            snapshotCache.clear()
-            return
-        }
-        snapshotCache.keys.removeIf { key -> prefixes.any { key.startsWith(it) } }
+        snapshotCache.removeByPrefixes(*prefixes)
     }
 
     private suspend fun <T> authorizedCall(
@@ -657,6 +772,7 @@ class TraktRepository @Inject constructor(
             return null
         }
         if (first.code() != 401) return first
+        first.closeTraktResponse()
         val refreshed = refreshAccessToken(force = true) as? TraktTokenResult.Success ?: return null
         return try {
             limiter.withPermit { call(refreshed.accessToken, creds.clientId) }
@@ -672,11 +788,15 @@ class TraktRepository @Inject constructor(
         call: suspend (accessToken: String, clientId: String) -> Response<T>,
     ): T? {
         val response = authorizedCall(call) ?: return null
-        if (!response.isSuccessful) {
-            DiagnosticLog.w(TAG, "Trakt read failed status=${response.code()}")
-            return null
+        return try {
+            if (!response.isSuccessful) {
+                DiagnosticLog.w(TAG, "Trakt read failed status=${response.code()}")
+                return null
+            }
+            response.body()
+        } finally {
+            response.closeTraktResponse()
         }
-        return response.body()
     }
 
     private fun authHeader(token: String): String = "Bearer $token"
@@ -691,19 +811,27 @@ class TraktRepository @Inject constructor(
         clearPrefixes: Array<String>,
     ): Boolean {
         val response = authorizedCall { token, key -> call(authHeader(token), key, body) } ?: return false
-        if (!response.isSuccessful) {
-            DiagnosticLog.w(TAG, "Trakt sync write failed status=${response.code()}")
-            return false
+        return try {
+            if (!response.isSuccessful) {
+                DiagnosticLog.w(TAG, "Trakt sync write failed status=${response.code()}")
+                return false
+            }
+            clearSnapshots(*clearPrefixes)
+            true
+        } finally {
+            response.closeTraktResponse()
         }
-        clearSnapshots(*clearPrefixes)
-        return true
     }
 
-    private suspend fun watchlistMoviesRaw(): List<TraktListEntryDto>? = cachedSnapshot("watchlist:movies") {
+    private suspend fun watchlistMoviesRaw(
+        forceRefresh: Boolean = false,
+    ): List<TraktListEntryDto>? = cachedSnapshot("watchlist:movies", forceRefresh) {
         fetchAuthorizedBody { token, key -> api.getWatchlistMovies(authHeader(token), key, API_VERSION) }
     }
 
-    private suspend fun watchlistShowsRaw(): List<TraktListEntryDto>? = cachedSnapshot("watchlist:shows") {
+    private suspend fun watchlistShowsRaw(
+        forceRefresh: Boolean = false,
+    ): List<TraktListEntryDto>? = cachedSnapshot("watchlist:shows", forceRefresh) {
         fetchAuthorizedBody { token, key -> api.getWatchlistShows(authHeader(token), key, API_VERSION) }
     }
 
@@ -735,7 +863,9 @@ class TraktRepository @Inject constructor(
         fetchAuthorizedBody { token, key -> api.getCollectionShows(authHeader(token), key, API_VERSION) }
     }
 
-    private suspend fun playbackRaw(): List<TraktPlaybackItemDto>? = cachedSnapshot("playback") {
+    private suspend fun playbackRaw(
+        forceRefresh: Boolean = false,
+    ): List<TraktPlaybackItemDto>? = cachedSnapshot("playback", forceRefresh) {
         fetchAuthorizedBody { token, key -> api.getPlayback(authHeader(token), key, API_VERSION) }
     }
 
@@ -786,38 +916,40 @@ class TraktRepository @Inject constructor(
         }
     }
 
-    override suspend fun fetchAccount(): TraktAccount? = cachedSnapshot("account") {
-        val dto = fetchAuthorizedBody { token, key ->
-            api.getUserSettings(authHeader(token), key, API_VERSION)
-        } ?: return@cachedSnapshot null
-        val user = dto.user ?: return@cachedSnapshot null
-        val username = user.username.trim()
-        if (username.isEmpty()) return@cachedSnapshot null
-        TraktAccount(
-            username = username,
-            displayName = user.name.trim().takeIf { it.isNotEmpty() && it != username },
-            avatarUrl = user.images?.avatar?.full?.trim()?.takeIf { it.isNotEmpty() },
-        )
-    }
+    override suspend fun fetchAccount(forceRefresh: Boolean): TraktAccount? =
+        cachedSnapshot("account", forceRefresh) {
+            val dto = fetchAuthorizedBody { token, key ->
+                api.getUserSettings(authHeader(token), key, API_VERSION)
+            } ?: return@cachedSnapshot null
+            val user = dto.user ?: return@cachedSnapshot null
+            val username = user.username.trim()
+            if (username.isEmpty()) return@cachedSnapshot null
+            TraktAccount(
+                username = username,
+                displayName = user.name.trim().takeIf { it.isNotEmpty() && it != username },
+                avatarUrl = user.images?.avatar?.full?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
 
-    override suspend fun fetchStats(): TraktStats? = cachedSnapshot("stats") {
-        val dto = fetchAuthorizedBody { token, key ->
-            api.getUserStats(authHeader(token), key, API_VERSION)
-        } ?: return@cachedSnapshot null
-        TraktStats(
-            moviesWatched = dto.movies.watched,
-            showsWatched = dto.shows.watched,
-            episodesWatched = dto.episodes.watched,
-            moviesMinutes = dto.movies.minutes,
-            episodesMinutes = dto.episodes.minutes,
-            totalMinutes = dto.totalMinutes.takeIf { it > 0 } ?: (dto.movies.minutes + dto.episodes.minutes),
-            totalPlays = dto.totalPlays.takeIf { it > 0 } ?: (dto.movies.plays + dto.episodes.plays),
-            lists = dto.lists,
-        )
-    }
+    override suspend fun fetchStats(forceRefresh: Boolean): TraktStats? =
+        cachedSnapshot("stats", forceRefresh) {
+            val dto = fetchAuthorizedBody { token, key ->
+                api.getUserStats(authHeader(token), key, API_VERSION)
+            } ?: return@cachedSnapshot null
+            TraktStats(
+                moviesWatched = dto.movies.watched,
+                showsWatched = dto.shows.watched,
+                episodesWatched = dto.episodes.watched,
+                moviesMinutes = dto.movies.minutes,
+                episodesMinutes = dto.episodes.minutes,
+                totalMinutes = dto.totalMinutes.takeIf { it > 0 } ?: (dto.movies.minutes + dto.episodes.minutes),
+                totalPlays = dto.totalPlays.takeIf { it > 0 } ?: (dto.movies.plays + dto.episodes.plays),
+                lists = dto.lists,
+            )
+        }
 
-    override suspend fun fetchPlaybackEntries(): List<TraktEntry>? {
-        val items = playbackRaw() ?: return null
+    override suspend fun fetchPlaybackEntries(forceRefresh: Boolean): List<TraktEntry>? {
+        val items = playbackRaw(forceRefresh) ?: return null
         return items.mapNotNull { item ->
             when {
                 item.movie != null -> TraktEntry(
@@ -839,9 +971,9 @@ class TraktRepository @Inject constructor(
         }
     }
 
-    override suspend fun fetchWatchlistEntries(): List<TraktEntry>? {
-        val movies = watchlistMoviesRaw() ?: return null
-        val shows = watchlistShowsRaw() ?: return null
+    override suspend fun fetchWatchlistEntries(forceRefresh: Boolean): List<TraktEntry>? {
+        val movies = watchlistMoviesRaw(forceRefresh) ?: return null
+        val shows = watchlistShowsRaw(forceRefresh) ?: return null
         return (movies + shows).mapNotNull { entry ->
             when {
                 entry.movie != null -> TraktEntry(entry.movie.toMovieRef())
@@ -852,7 +984,8 @@ class TraktRepository @Inject constructor(
         }
     }
 
-    override suspend fun fetchTrendingEntries(): List<TraktEntry>? = cachedSnapshot("trending") {
+    override suspend fun fetchTrendingEntries(forceRefresh: Boolean): List<TraktEntry>? =
+        cachedSnapshot("trending", forceRefresh) {
         val movies = fetchAuthorizedBody { token, key ->
             api.getTrendingMovies(authHeader(token), key, API_VERSION)
         } ?: return@cachedSnapshot null
@@ -866,7 +999,8 @@ class TraktRepository @Inject constructor(
         }
     }
 
-    override suspend fun fetchRecommendedEntries(): List<TraktEntry>? = cachedSnapshot("recommended") {
+    override suspend fun fetchRecommendedEntries(forceRefresh: Boolean): List<TraktEntry>? =
+        cachedSnapshot("recommended", forceRefresh) {
         val movies = fetchAuthorizedBody { token, key ->
             api.getRecommendedMovies(authHeader(token), key, API_VERSION)
         }
@@ -885,7 +1019,8 @@ class TraktRepository @Inject constructor(
         }
     }
 
-    override suspend fun fetchCalendarEntries(): List<TraktEntry>? = cachedSnapshot("calendar") {
+    override suspend fun fetchCalendarEntries(forceRefresh: Boolean): List<TraktEntry>? =
+        cachedSnapshot("calendar", forceRefresh) {
         val startDate = Instant.ofEpochMilli(wallClock.nowMillis())
             .atZone(ZoneOffset.UTC)
             .toLocalDate()
@@ -904,23 +1039,27 @@ class TraktRepository @Inject constructor(
         }
     }
 
-    override suspend fun fetchLists(): List<TraktListSummary>? = cachedSnapshot("lists") {
-        val items = fetchAuthorizedBody { token, key ->
-            api.getLists(authHeader(token), key, API_VERSION)
-        } ?: return@cachedSnapshot null
-        items.map { dto ->
-            TraktListSummary(
-                name = dto.name.ifBlank { dto.slug },
-                description = dto.description,
-                slug = dto.slug.ifBlank { dto.ids.slug },
-                itemCount = dto.itemCount,
-                privacy = dto.privacy,
-            )
+    override suspend fun fetchLists(forceRefresh: Boolean): List<TraktListSummary>? =
+        cachedSnapshot("lists", forceRefresh) {
+            val items = fetchAuthorizedBody { token, key ->
+                api.getLists(authHeader(token), key, API_VERSION)
+            } ?: return@cachedSnapshot null
+            items.map { dto ->
+                TraktListSummary(
+                    name = dto.name.ifBlank { dto.slug },
+                    description = dto.description,
+                    slug = dto.slug.ifBlank { dto.ids.slug },
+                    itemCount = dto.itemCount,
+                    privacy = dto.privacy,
+                )
+            }
         }
-    }
 
-    override suspend fun fetchListItems(listSlug: String): List<TraktEntry>? =
-        cachedSnapshot("listitems:$listSlug") {
+    override suspend fun fetchListItems(
+        listSlug: String,
+        forceRefresh: Boolean,
+    ): List<TraktEntry>? =
+        cachedSnapshot("listitems:$listSlug", forceRefresh) {
             val movies = fetchAuthorizedBody { token, key ->
                 api.getListItems(authHeader(token), key, API_VERSION, listSlug, "movies")
             } ?: return@cachedSnapshot null
@@ -1157,14 +1296,19 @@ class TraktRepository @Inject constructor(
         accessToken: String,
         apiKey: String,
         body: TraktScrobbleRequestDto,
-    ): Response<ResponseBody>? {
+    ): Int? {
         val authorization = "Bearer $accessToken"
         return try {
             limiter.withPermit {
-                when (action) {
+                val response = when (action) {
                     TraktScrobbleAction.START -> api.scrobbleStart(authorization, apiKey, API_VERSION, body)
                     TraktScrobbleAction.PAUSE -> api.scrobblePause(authorization, apiKey, API_VERSION, body)
                     TraktScrobbleAction.STOP -> api.scrobbleStop(authorization, apiKey, API_VERSION, body)
+                }
+                try {
+                    response.code()
+                } finally {
+                    response.closeTraktResponse()
                 }
             }
         } catch (cancellation: CancellationException) {
@@ -1219,6 +1363,7 @@ class TraktRepository @Inject constructor(
         const val REFRESH_GRANT_TYPE: String = "refresh_token"
         const val REFRESH_BUFFER_MILLIS: Long = 10 * 60 * 1_000L
         const val SNAPSHOT_TTL_MILLIS: Long = 60 * 1_000L
+        private val HTTP_SUCCESS_RANGE = 200..299
         private const val TAG: String = "Trakt"
     }
 }

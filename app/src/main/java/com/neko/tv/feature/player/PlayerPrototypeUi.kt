@@ -5,7 +5,6 @@ package com.neko.tv.feature.player
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -106,8 +105,11 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
+import com.neko.tv.core.designsystem.motion.ProtoMotion
+import com.neko.tv.core.designsystem.motion.protoMotionMillis
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerTrack
@@ -129,8 +131,8 @@ internal data class PlayerMetrics(val scale: Float) {
 }
 
 internal object PlayerProtoColors {
-    val FocusBg = Color(0xFFF5F5F7)
-    val FocusText = Color(0xFF101014)
+    val FocusBg = ProtoFocusColors.FocusBackground
+    val FocusText = ProtoFocusColors.FocusForeground
     val Text2 = Color(0x9EFFFFFF)       // white 62%
     val Text3 = Color(0x61FFFFFF)       // white 38%
     val Glass = Color(0x61000000)       // black 38%
@@ -142,7 +144,7 @@ internal object PlayerProtoColors {
     val PanelBg = Color(0xFF1A1A1F)      // opaque content panel
     val InfoBg = Color(0xC71A1A1F)      // rgba(26,26,31,.78)
     val Mask = Color(0x8C000000)        // full-screen scrim while a side panel is open
-    val ToastBg = Color(0xF0F0F0F5)
+    val ToastBg = ProtoFocusColors.ToastBackground
     val TagBg = Color(0x24FFFFFF)
     val TagText = Color(0xD1FFFFFF)
     val FocusDesc = Color(0x99101014)
@@ -156,7 +158,8 @@ internal object PlayerProtoColors {
 
 private const val PLAYER_SIDE_PANEL_WIDTH: Float = 800f
 
-internal val PlayerProtoEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+/** Legacy alias for the shared prototype easing ([ProtoMotion.StandardEase]). */
+internal val PlayerProtoEase = ProtoMotion.StandardEase
 
 private val TnumTextStyle = TextStyle(
     fontFamily = HarmonyOsFontFamily,
@@ -164,8 +167,7 @@ private val TnumTextStyle = TextStyle(
 )
 
 @Composable
-internal fun playerMotionMillis(millis: Int): Int =
-    if (LocalTvMotionEnabled.current) millis else 0
+internal fun playerMotionMillis(millis: Int): Int = protoMotionMillis(millis)
 
 @Composable
 internal fun playerAnimatedColor(
@@ -177,7 +179,7 @@ internal fun playerAnimatedColor(
     targetValue = if (focused) focusedColor else base,
     animationSpec = tween(
         durationMillis = if (LocalTvMotionEnabled.current) durationMillis else 0,
-        easing = PlayerProtoEase,
+        easing = ProtoMotion.StandardEase,
     ),
     label = "playerProtoColor",
 ).value
@@ -356,7 +358,7 @@ internal fun PlayerRoundButton(
     val borderColor = playerAnimatedColor(PlayerProtoColors.GlassBorder, Color.Transparent, focused)
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "roundScale",
     )
     val elevation by animateDpAsState(
@@ -364,7 +366,7 @@ internal fun PlayerRoundButton(
         // Shadow rises with the focus card, but drops to 0 in the same frame on blur so the
         // hardware shadow's dark fill never shows through the fading (transparent) background.
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -414,13 +416,13 @@ internal fun PlayerControlButton(
     focusRequester: FocusRequester,
     interactive: Boolean,
     enabled: Boolean = true,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focusedRaw by interaction.collectIsFocusedAsState()
     val focused = focusedRaw && interactive
-    val disabled = !enabled
+    val disabled = !enabled || onClick == null
     val motion = LocalTvMotionEnabled.current
     val buttonSize = metrics.d(88f)
     val iconSize = metrics.d(36f)
@@ -437,7 +439,7 @@ internal fun PlayerControlButton(
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "controlScale",
     )
     val elevation by animateDpAsState(
@@ -445,7 +447,7 @@ internal fun PlayerControlButton(
         // Blur must snap elevation to 0 immediately (see roundElev): animating it alongside the
         // 200ms background fade exposes the hardware shadow fill as a dark rounded rectangle.
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -474,7 +476,7 @@ internal fun PlayerControlButton(
                 indication = null,
                 enabled = interactive,
                 role = Role.Button,
-                onClick = if (disabled) ({}) else onClick,
+                onClick = if (disabled) ({}) else onClick!!,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -712,7 +714,7 @@ private fun PlayerBottomBar(
 ) {
     val dockControls = playerDockControls(uiState.isEpisode)
     val neighbors = episodeNeighborAvailability(uiState.episodes, uiState.currentEpisodeId)
-    val canSwitchEpisode = !uiState.isEpisodeSwitching
+    val episodeSwitchEnabled = canSwitchEpisode(uiState)
     Column(modifier = modifier) {
         PlayerProgressBlock(
             metrics = metrics,
@@ -742,8 +744,8 @@ private fun PlayerBottomBar(
                         contentDescription = stringResource(R.string.player_more_prev_episode),
                         focusRequester = controlFocusers[index],
                         interactive = interactive,
-                        enabled = neighbors.hasPrevious && canSwitchEpisode,
-                        onClick = onPreviousEpisode,
+                        enabled = neighbors.hasPrevious && episodeSwitchEnabled,
+                        onClick = onPreviousEpisode.takeIf { neighbors.hasPrevious && episodeSwitchEnabled },
                     )
                     PlayerDockControl.PLAY_PAUSE -> PlayerControlButton(
                         metrics = metrics,
@@ -761,8 +763,8 @@ private fun PlayerBottomBar(
                         contentDescription = stringResource(R.string.player_more_next_episode),
                         focusRequester = controlFocusers[index],
                         interactive = interactive,
-                        enabled = neighbors.hasNext && canSwitchEpisode,
-                        onClick = onNextEpisode,
+                        enabled = neighbors.hasNext && episodeSwitchEnabled,
+                        onClick = onNextEpisode.takeIf { neighbors.hasNext && episodeSwitchEnabled },
                     )
                     PlayerDockControl.SUBTITLES -> PlayerControlButton(
                         metrics = metrics,
@@ -880,37 +882,37 @@ private fun PlayerProgressBar(
     val trackColor = playerAnimatedColor(Color(0x3DFFFFFF), Color(0x57FFFFFF), focused)
     val trackHeight by animateDpAsState(
         targetValue = metrics.d(if (focused) 14f else 10f),
-        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "seekTrackHeight",
     )
     val knobScale by animateFloatAsState(
         targetValue = if (focused) 1.3f else 1f,
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "seekKnobScale",
     )
     val knobElevation by animateDpAsState(
         targetValue = metrics.d(if (focused) 8f else 4f),
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "seekKnobElev",
     )
     val haloAlpha by animateFloatAsState(
         targetValue = if (focused) 0.18f else 0f,
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "seekHalo",
     )
     val bubbleAlpha by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "seekBubbleAlpha",
     )
     val bubbleScale by animateFloatAsState(
         targetValue = if (focused) 1f else 0.85f,
-        animationSpec = tween(if (motion) 220 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "seekBubbleScale",
     )
     val deltaAlpha by animateFloatAsState(
         targetValue = if (seekDeltaVisible) 1f else 0f,
-        animationSpec = tween(if (motion) 250 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase),
         label = "seekDeltaAlpha",
     )
     val displayPositionMs = progress.displayPositionMs
@@ -1133,8 +1135,8 @@ internal fun PlayerSidePanelOverlay(
         var triggerAnchor by remember { mutableStateOf<SelectAnchor?>(null) }
         AnimatedVisibility(
             visible = panelOpen,
-            enter = fadeIn(tween(playerMotionMillis(300), easing = PlayerProtoEase)),
-            exit = fadeOut(tween(playerMotionMillis(300), easing = PlayerProtoEase)),
+            enter = fadeIn(tween(playerMotionMillis(300), easing = ProtoMotion.StandardEase)),
+            exit = fadeOut(tween(playerMotionMillis(300), easing = ProtoMotion.StandardEase)),
         ) {
             Box(
                 modifier = Modifier
@@ -1145,11 +1147,11 @@ internal fun PlayerSidePanelOverlay(
         AnimatedVisibility(
             visible = panelOpen,
             enter = slideInHorizontally(
-                animationSpec = tween(playerMotionMillis(380), easing = PlayerProtoEase),
+                animationSpec = tween(playerMotionMillis(380), easing = ProtoMotion.StandardEase),
                 initialOffsetX = { (it * 1.04f).toInt() },
             ),
             exit = slideOutHorizontally(
-                animationSpec = tween(playerMotionMillis(380), easing = PlayerProtoEase),
+                animationSpec = tween(playerMotionMillis(380), easing = ProtoMotion.StandardEase),
                 targetOffsetX = { (it * 1.04f).toInt() },
             ),
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -1291,7 +1293,7 @@ private fun PlayerSidePanelContent(
                         rightValue = null,
                         selected = false,
                         danger = false,
-                        enabled = panelOpen,
+                        enabled = panelOpen && !uiState.isBusyReloading,
                         focusKey = focusKey,
                         focusRequesters = focusRequesters,
                         onClick = { onActivate(PLAYER_SUBTITLE_SELECT_KEY) },
@@ -1308,7 +1310,7 @@ private fun PlayerSidePanelContent(
                         rightValue = null,
                         selected = uiState.selectedSubtitleTrack == null,
                         danger = false,
-                        enabled = panelOpen,
+                        enabled = panelOpen && !uiState.isBusyReloading,
                         focusKey = focusKey,
                         focusRequesters = focusRequesters,
                         onClick = { onActivate("subtitle:off") },
@@ -1380,7 +1382,7 @@ private fun PlayerSidePanelContent(
                         rightValue = null,
                         selected = false,
                         danger = false,
-                        enabled = panelOpen,
+                        enabled = panelOpen && !uiState.isBusyReloading,
                         focusKey = focusKey,
                         focusRequesters = focusRequesters,
                         onClick = { onActivate(PLAYER_AUDIO_SELECT_KEY) },
@@ -1553,7 +1555,7 @@ private fun PlayerSidePanelContent(
                                 rightValue = null,
                                 selected = isCurrent,
                                 danger = false,
-                                enabled = panelOpen && !uiState.isEpisodeSwitching,
+                                enabled = panelOpen && canSwitchEpisode(uiState),
                                 focusKey = focusKey,
                                 focusRequesters = focusRequesters,
                                 onClick = { onActivate(key) },
@@ -1875,7 +1877,7 @@ private fun PanelOptionRow(
     val checkColor = playerAnimatedColor(PlayerProtoColors.Green, PlayerProtoColors.GreenFocus, focused)
     val scale by animateFloatAsState(
         targetValue = if (focused && !forceActive) 1.015f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "panelOptScale",
     )
     val elevation by animateDpAsState(
@@ -1883,7 +1885,7 @@ private fun PanelOptionRow(
         // Focused: elevate over 240ms. Blurred: elevation snaps to 0 immediately so the panel
         // row's fading white background cannot reveal the shadow's dark outline fill.
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -2171,7 +2173,7 @@ private fun SelectOptionRow(
     val checkColor = playerAnimatedColor(PlayerProtoColors.Green, PlayerProtoColors.GreenFocus, focused)
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.015f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "selectOptScale",
     )
     val elevation by animateDpAsState(
@@ -2179,7 +2181,7 @@ private fun SelectOptionRow(
         // Same rule as PanelOptionRow: unfocused elevation snaps to 0 so the fading plate never
         // reveals the shadow fill.
         animationSpec = if (focused && motion) {
-            tween(240, easing = PlayerProtoEase)
+            tween(240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -2274,12 +2276,12 @@ internal fun PlayerInfoOverlay(
     val motion = LocalTvMotionEnabled.current
     val alpha by animateFloatAsState(
         targetValue = if (infoOpen) 1f else 0f,
-        animationSpec = tween(if (motion) 260 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 260 else 0, easing = ProtoMotion.StandardEase),
         label = "infoAlpha",
     )
     val offsetY by animateDpAsState(
         targetValue = if (infoOpen) 0.dp else -metrics.d(12f),
-        animationSpec = tween(if (motion) 300 else 0, easing = PlayerProtoEase),
+        animationSpec = tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
         label = "infoOffset",
     )
     val entries = buildPlayerInfoEntries(uiState, progress)
@@ -2452,8 +2454,8 @@ internal fun PlayerBufferingRing(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(playerMotionMillis(200), easing = PlayerProtoEase)),
-        exit = fadeOut(tween(playerMotionMillis(200), easing = PlayerProtoEase)),
+        enter = fadeIn(tween(playerMotionMillis(200), easing = ProtoMotion.StandardEase)),
+        exit = fadeOut(tween(playerMotionMillis(200), easing = ProtoMotion.StandardEase)),
         modifier = modifier.fillMaxSize(),
     ) {
         val transition = rememberInfiniteTransition(label = "playerBuffering")
@@ -2518,12 +2520,12 @@ internal fun PlayerToastHost(
     ) {
         AnimatedVisibility(
             visible = toast != null,
-            enter = fadeIn(tween(playerMotionMillis(250), easing = PlayerProtoEase)) +
+            enter = fadeIn(tween(playerMotionMillis(250), easing = ProtoMotion.StandardEase)) +
                 slideInVertically(
-                    animationSpec = tween(playerMotionMillis(300), easing = PlayerProtoEase),
+                    animationSpec = tween(playerMotionMillis(300), easing = ProtoMotion.StandardEase),
                     initialOffsetY = { -offsetPx },
                 ),
-            exit = fadeOut(tween(playerMotionMillis(250), easing = PlayerProtoEase)),
+            exit = fadeOut(tween(playerMotionMillis(250), easing = ProtoMotion.StandardEase)),
         ) {
             Row(
                 modifier = Modifier

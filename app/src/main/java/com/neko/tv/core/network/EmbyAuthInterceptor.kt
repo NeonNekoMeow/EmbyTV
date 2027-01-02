@@ -3,10 +3,10 @@ package com.neko.tv.core.network
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 
 /**
@@ -17,7 +17,7 @@ import okhttp3.Response
  * or `clearSession` returns, so switching servers, re-logging in or logging out takes effect on
  * the very next request without rebuilding OkHttp/Retrofit/Hilt singletons.
  *
- * No per-request disk read happens here after the snapshot has been warmed.
+ * No per-request disk I/O happens here: the snapshot and device id are prewarmed at startup.
  */
 @Singleton
 class EmbyAuthInterceptor @Inject constructor(
@@ -52,7 +52,7 @@ class EmbyAuthInterceptor @Inject constructor(
             chain
         }
 
-        var snapshot = sessionProvider.currentSnapshot()
+        val snapshot = sessionProvider.currentSnapshot()
         val session = snapshot.session
         if (session != null) {
             // Once a session exists, Emby credentials and client identity are only ever sent to
@@ -62,21 +62,18 @@ class EmbyAuthInterceptor @Inject constructor(
             if (serverOrigin == null || !matchesServerOrigin(request.url, serverOrigin)) {
                 return baseBuilder.proceed(request)
             }
-        } else if (request.tag(CoilImageRequestTag::class.java) != null) {
-            // Logged-out artwork requests through Coil still use the shared client. They must not
-            // leak the stable Emby DeviceId/client identity to third-party hosts.
+        } else if (!isEmbyPreAuthRequest(request)) {
+            // Logged out the shared client is also used by Coil, media and other third-party
+            // callers. Only explicit pre-login Emby endpoints may receive the base client
+            // identity; everything else proceeds without Emby headers.
             return baseBuilder.proceed(request)
         }
 
-        if (snapshot.deviceId == null) {
-            // Fresh install: create and persist the random UUID exactly once. This path only
-            // runs before the first request that carries an Emby DeviceId.
-            runBlocking { sessionProvider.getOrCreateDeviceId() }
-            snapshot = sessionProvider.currentSnapshot()
-        }
-
-        val deviceId = checkNotNull(snapshot.deviceId) {
-            "Emby device id is unavailable after initialization"
+        // Startup prewarms the device id. If a request still arrives before that completes we
+        // degrade to an unauthenticated request instead of blocking on DataStore I/O.
+        val deviceId = snapshot.deviceId ?: session?.deviceId
+        if (deviceId.isNullOrBlank()) {
+            return baseBuilder.proceed(request)
         }
         val accessToken = snapshot.accessToken
         val requestBuilder = request.newBuilder()
@@ -119,9 +116,20 @@ class EmbyAuthInterceptor @Inject constructor(
             requestUrl.host.equals(serverOrigin.host, ignoreCase = true) &&
             requestUrl.port == serverOrigin.port
 
+    private fun isEmbyPreAuthRequest(request: Request): Boolean {
+        val path = request.url.encodedPath.trimEnd('/')
+        return when (request.method) {
+            "GET" -> PRE_AUTH_GET_SUFFIXES.any { path.endsWith(it, ignoreCase = true) }
+            "POST" -> path.endsWith(AUTHENTICATE_ENDPOINT, ignoreCase = true)
+            else -> false
+        }
+    }
+
     private companion object {
         const val PROGRESS_REPORT_TIMEOUT_MILLIS: Int = 8_000
         const val MEDIA_STREAM_READ_TIMEOUT_MILLIS: Int = 120_000
+        const val AUTHENTICATE_ENDPOINT: String = "/Users/AuthenticateByName"
+        val PRE_AUTH_GET_SUFFIXES = listOf("/System/Info/Public", "/Users/Public")
     }
 }
 

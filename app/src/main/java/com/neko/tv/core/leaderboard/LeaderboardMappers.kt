@@ -30,18 +30,26 @@ fun mapDoubanCollection(
     )
 }
 
+/** Reassigns contiguous 1-based display ranks in list order and clamps to [limit]. */
+fun rerankLeaderboard(
+    items: List<LeaderboardItem>,
+    limit: Int = LEADERBOARD_LIMIT,
+): List<LeaderboardItem> {
+    if (limit <= 0) return emptyList()
+    return items.take(limit).mapIndexed { index, item -> item.copy(rank = index + 1) }
+}
+
 /**
- * Merges the three Douban weekly charts in rank order (movie -> Chinese TV -> global TV),
- * dedupes by subject id, and assigns contiguous 1-based display ranks.
+ * Merges the two Douban weekly TV charts in rank order (Chinese TV -> global TV), dedupes by
+ * subject id, and assigns contiguous 1-based display ranks.
  */
-fun mergeDoubanWeekly(
-    movies: List<LeaderboardItem>,
+fun mergeDoubanSeries(
     chineseTv: List<LeaderboardItem>,
     globalTv: List<LeaderboardItem>,
     limit: Int = LEADERBOARD_LIMIT,
 ): List<LeaderboardItem> {
     if (limit <= 0) return emptyList()
-    val lists = listOf(movies, chineseTv, globalTv)
+    val lists = listOf(chineseTv, globalTv)
     val seen = HashSet<String>()
     val merged = ArrayList<LeaderboardItem>(limit)
     var index = 0
@@ -75,43 +83,57 @@ private data class TraktEntryCandidate(
     var order: Int = 0,
 )
 
-/** Combines Trakt movie/show trending entries, ordered by watchers then movie-first. */
-fun mapTraktTrending(
+/** Maps Trakt trending movies ordered by watchers, deduped by source id, contiguous ranks. */
+fun mapTraktTrendingMovies(
     movies: List<TraktTrendingItemDto>,
+    limit: Int = LEADERBOARD_LIMIT,
+): List<LeaderboardItem> = mapTraktEntries(
+    movies.mapIndexedNotNull { index, dto -> traktEntryOf(dto, "movie", index) },
+    limit,
+)
+
+/** Maps Trakt trending shows ordered by watchers, deduped by source id, contiguous ranks. */
+fun mapTraktTrendingSeries(
     shows: List<TraktTrendingItemDto>,
     limit: Int = LEADERBOARD_LIMIT,
+): List<LeaderboardItem> = mapTraktEntries(
+    shows.mapIndexedNotNull { index, dto -> traktEntryOf(dto, "tv", index) },
+    limit,
+)
+
+private fun traktEntryOf(
+    dto: TraktTrendingItemDto,
+    mediaType: String,
+    index: Int,
+): TraktEntryCandidate? {
+    val media = if (mediaType == "tv") dto.show else dto.movie
+    val title = media?.title?.trim().orEmpty()
+    if (title.isEmpty()) return null
+    val ids = media?.ids
+    val sourceId = ids?.trakt?.let { "trakt:$it" }
+        ?: ids?.tmdb?.takeIf { it > 0 }?.let { "tmdb:$it" }
+        ?: ids?.imdb?.trim()?.takeIf { it.isNotEmpty() }?.let { "imdb:$it" }
+        ?: return null
+    return TraktEntryCandidate(
+        watchers = dto.watchers.coerceAtLeast(0),
+        mediaType = mediaType,
+        title = title,
+        year = media?.year?.takeIf { it in 1900..2100 },
+        rating = media?.rating?.takeIf { it > 0.0 && it <= 10.0 },
+        sourceId = sourceId,
+        tmdbId = ids?.tmdb?.takeIf { it > 0 },
+        imdbId = ids?.imdb?.trim()?.takeIf { it.isNotEmpty() },
+        order = index,
+    )
+}
+
+private fun mapTraktEntries(
+    entries: List<TraktEntryCandidate>,
+    limit: Int,
 ): List<LeaderboardItem> {
     if (limit <= 0) return emptyList()
-    fun entryOf(dto: TraktTrendingItemDto, mediaType: String, index: Int): TraktEntryCandidate? {
-        val media = if (mediaType == "tv") dto.show else dto.movie
-        val title = media?.title?.trim().orEmpty()
-        if (title.isEmpty()) return null
-        val ids = media?.ids
-        val sourceId = ids?.trakt?.let { "trakt:$it" }
-            ?: ids?.tmdb?.takeIf { it > 0 }?.let { "tmdb:$it" }
-            ?: ids?.imdb?.trim()?.takeIf { it.isNotEmpty() }?.let { "imdb:$it" }
-            ?: return null
-        return TraktEntryCandidate(
-            watchers = dto.watchers.coerceAtLeast(0),
-            mediaType = mediaType,
-            title = title,
-            year = media?.year?.takeIf { it in 1900..2100 },
-            rating = media?.rating?.takeIf { it > 0.0 && it <= 10.0 },
-            sourceId = sourceId,
-            tmdbId = ids?.tmdb?.takeIf { it > 0 },
-            imdbId = ids?.imdb?.trim()?.takeIf { it.isNotEmpty() },
-            order = index,
-        )
-    }
-
-    val entries = buildList {
-        movies.forEachIndexed { index, dto -> entryOf(dto, "movie", index)?.let(::add) }
-        shows.forEachIndexed { index, dto -> entryOf(dto, "tv", index)?.let(::add) }
-    }
     val sorted = entries.sortedWith(
-        compareByDescending<TraktEntryCandidate> { it.watchers }
-            .thenBy { if (it.mediaType == "movie") 0 else 1 }
-            .thenBy { it.order },
+        compareByDescending<TraktEntryCandidate> { it.watchers }.thenBy { it.order },
     )
     val seen = HashSet<String>()
     return sorted.asSequence()

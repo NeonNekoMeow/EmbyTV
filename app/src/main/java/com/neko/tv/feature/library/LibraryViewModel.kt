@@ -5,9 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
-import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.common.FocusMemoryStore
 import com.neko.tv.core.common.MonotonicClock
+import com.neko.tv.core.common.paging.PagedListGuard
+import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.library.InMemoryLibraryViewPreferenceStore
@@ -19,8 +20,8 @@ import com.neko.tv.core.library.LibrarySort
 import com.neko.tv.core.library.LibraryViewPreferenceStore
 import com.neko.tv.core.settings.InMemorySettingsStore
 import com.neko.tv.core.settings.SettingsStore
+import com.neko.tv.core.tmdb.TmdbArtworkBinder
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,13 +33,13 @@ import kotlinx.coroutines.launch
 /**
  * Hand-written StartIndex paged library grid ViewModel with server-side kind/genre/sort.
  *
- * Pagination protections:
+ * Pagination protections (shared [PagedListGuard]):
  * - one active page job at a time; `loadMore` is ignored while it is active
- * - [loadedIndices] ignores a StartIndex already loaded for the current query
- * - [loadSeq] guards against slow out-of-order responses overwriting newer state (including
- *   responses for a filter/sort that the user already switched away from)
+ * - loaded StartIndex values are ignored for the current query
+ * - request sequence tokens guard against slow out-of-order responses overwriting newer state
+ *   (including responses for a filter/sort that the user already switched away from)
  * - a filter/sort switch cancels the in-flight page job, clears paging and reloads StartIndex=0
- * - stop on empty page, `items.size < 50`, or loaded total >= `TotalRecordCount`
+ * - stop on empty raw page, `rawCount < 50`, or `StartIndex + rawCount >= TotalRecordCount`
  *
  * `refresh()` has a 3-second cooldown and only invalidates this library's page prefix and genre
  * aggregation; the in-flight guard is the page job itself.
@@ -57,19 +58,6 @@ class LibraryViewModel @Inject constructor(
         InMemoryLibraryViewPreferenceStore(),
 ) : ViewModel() {
 
-    private val artworkLoader by lazy {
-        com.neko.tv.core.tmdb.TmdbArtworkLoader(tmdb, viewModelScope) { artwork ->
-            _uiState.update {
-                it.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
-            }
-        }
-    }
-
-    /** Called by a visible library card; resolves TMDB artwork once, fallback stays Emby. */
-    fun onCardVisible(mediaType: String, tmdbId: Int) {
-        artworkLoader.request(mediaType, tmdbId)
-    }
-
     private val libraryId: String = savedStateHandle[ARG_LIBRARY_ID] ?: ""
     private val initialLibraryName: String? =
         savedStateHandle.get<String>(ARG_LIBRARY_NAME)?.takeIf { it.isNotBlank() }
@@ -84,13 +72,20 @@ class LibraryViewModel @Inject constructor(
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
-    private val loadedIndices = HashSet<Int>()
-    private val loadSeq = AtomicInteger(0)
-    private var nextStartIndex: Int = 0
-    private var canLoadMore: Boolean = true
-    private var pageJob: Job? = null
+    private val artworkBinder = TmdbArtworkBinder(tmdb, viewModelScope, _uiState) { current, artwork ->
+        current.copy(tmdbArtworkBaseUrl = artwork.baseUrl, tmdbImages = artwork.images)
+    }
+
+    /** Called by a visible library card; resolves TMDB artwork once, fallback stays Emby. */
+    fun onCardVisible(mediaType: String, tmdbId: Int) {
+        artworkBinder.request(mediaType, tmdbId)
+    }
+
+    private val pageGuard = PagedListGuard(
+        clock = clock,
+        refreshCooldownMillis = REFRESH_COOLDOWN_MILLIS,
+    )
     private var genresJob: Job? = null
-    private var lastRefreshAcceptedAt: Long? = null
 
     /** Loads page 0; cached first page is shown immediately without a network request or Loading. */
     fun loadInitial() {
@@ -141,10 +136,11 @@ class LibraryViewModel @Inject constructor(
     /** Triggered when D-pad focus comes within 10 items of the end of the loaded list. */
     fun loadMore() {
         val state = _uiState.value
-        if (state.userId.isBlank() || !canLoadMore || state.error != null) return
-        if (state.isLoading || state.isLoadingMore || pageJob?.isActive == true) return
-        if (nextStartIndex in loadedIndices) return
-        requestPage(state.userId, startIndex = nextStartIndex)
+        if (state.userId.isBlank() || !pageGuard.canLoadMore || state.error != null) return
+        if (state.isLoading || state.isLoadingMore || pageGuard.isInFlight) return
+        val next = pageGuard.nextStartIndex
+        if (pageGuard.isLoaded(next)) return
+        requestPage(state.userId, startIndex = next)
     }
 
     /** Explicit manual retry from an error state; never automatic. */
@@ -152,14 +148,12 @@ class LibraryViewModel @Inject constructor(
         val state = _uiState.value
         if (state.userId.isBlank()) return
         if (state.error != null) {
-            loadedIndices.clear()
-            nextStartIndex = 0
-            canLoadMore = true
+            pageGuard.resetCursor()
             _uiState.update { it.copy(error = null, canLoadMore = true) }
             loadInitial()
         } else if (state.loadMoreError != null) {
-            loadedIndices.remove(nextStartIndex)
-            canLoadMore = true
+            pageGuard.unmarkLoaded(pageGuard.nextStartIndex)
+            pageGuard.setCanLoadMore(true)
             _uiState.update { it.copy(loadMoreError = null, canLoadMore = true) }
             loadMore()
         }
@@ -192,10 +186,7 @@ class LibraryViewModel @Inject constructor(
      */
     fun refresh() {
         val session = currentSession() ?: return
-        val now = clock.nowMillis()
-        val lastAccepted = lastRefreshAcceptedAt
-        if (lastAccepted != null && now - lastAccepted < REFRESH_COOLDOWN_MILLIS) return
-        lastRefreshAcceptedAt = now
+        if (!pageGuard.tryAcceptRefresh()) return
 
         val userId = session.userId
         libraryRepository.invalidateLibraryCache(userId, libraryId)
@@ -257,24 +248,16 @@ class LibraryViewModel @Inject constructor(
     }
 
     private fun resetPaging() {
-        loadedIndices.clear()
-        nextStartIndex = 0
-        canLoadMore = true
-        loadSeq.incrementAndGet()
-        pageJob?.cancel()
-        pageJob = null
+        pageGuard.resetPaging()
     }
 
     private fun requestPage(userId: String, startIndex: Int, replaceInFlight: Boolean = false) {
-        val active = pageJob?.isActive == true
+        val active = pageGuard.isInFlight
         if (active && !(replaceInFlight && startIndex == 0)) return
-        if (startIndex in loadedIndices) return
-        if (active) {
-            pageJob?.cancel()
-            pageJob = null
-        }
-        loadedIndices += startIndex
-        val seq = loadSeq.incrementAndGet()
+        if (pageGuard.isLoaded(startIndex)) return
+        if (active) pageGuard.cancelInFlight()
+        pageGuard.markLoaded(startIndex)
+        val seq = pageGuard.nextSequence()
         val query = _uiState.value.query
         _uiState.update {
             it.copy(
@@ -283,7 +266,7 @@ class LibraryViewModel @Inject constructor(
                 loadMoreError = null,
             )
         }
-        pageJob = viewModelScope.launch {
+        pageGuard.launch(viewModelScope) {
             when (
                 val result = libraryRepository.getPage(
                     userId = userId,
@@ -293,24 +276,25 @@ class LibraryViewModel @Inject constructor(
                 )
             ) {
                 is LibraryResult.Success -> {
-                    if (seq != loadSeq.get()) return@launch
+                    if (!pageGuard.isCurrent(seq)) return@launch
                     val page = result.value
-                    val combined = if (startIndex == 0) {
+                    val rawCount = page.rawCount
+                    val combined = (if (startIndex == 0) {
                         page.items
                     } else {
                         _uiState.value.items + page.items
-                    }
-                    val stop = page.items.isEmpty() ||
-                        page.items.size < LibraryRepository.LIBRARY_PAGE_SIZE ||
-                        combined.size >= page.totalRecordCount
-                    canLoadMore = !stop
-                    nextStartIndex = startIndex + page.items.size
+                    }).distinctBy { it.id }
+                    val rawExhausted = rawCount <= 0 || rawCount < LibraryRepository.LIBRARY_PAGE_SIZE
+                    val reachedTotal = page.totalRecordCount > 0 &&
+                        startIndex + rawCount >= page.totalRecordCount
+                    val stop = rawExhausted || reachedTotal
+                    pageGuard.onPageLoaded(startIndex, rawCount, stop)
                     _uiState.update {
                         it.copy(
                             items = combined,
                             isLoading = false,
                             isLoadingMore = false,
-                            canLoadMore = !stop,
+                            canLoadMore = pageGuard.canLoadMore,
                             error = null,
                             loadMoreError = null,
                             focusRestoreToken = if (startIndex == 0) {
@@ -322,8 +306,8 @@ class LibraryViewModel @Inject constructor(
                     }
                 }
                 is LibraryResult.Failure -> {
-                    if (seq != loadSeq.get()) return@launch
-                    canLoadMore = false
+                    if (!pageGuard.isCurrent(seq)) return@launch
+                    pageGuard.setCanLoadMore(false)
                     _uiState.update {
                         if (startIndex == 0) {
                             it.copy(isLoading = false, error = result.error, canLoadMore = false)

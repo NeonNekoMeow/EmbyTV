@@ -33,7 +33,9 @@
   失败返回，不重试；子请求仍逐个经过 `ExternalRequestLimiter`。弹幕专用 OkHttp 客户端 `callTimeout=60s`，
   搜索仍由 15 秒协程总预算取消在途 Call
 - 诊断日志：搜索/评论结果（候选数/评论数、错误枚举、耗时）、响应体读取（字节数/状态/耗时）与加载状态
-  写入 `DiagnosticLog`（tag `Danmaku` / `DanmakuOverlay`），不记录 URL、Token 或正文
+  写入 `DiagnosticLog`（tag `Danmaku` / `DanmakuOverlay`），不记录 URL、Token 或正文；
+  响应体解析失败时额外记录 `{search|comments} parse failed branch={xml|json} firstByte=0x… error={异常类名}`
+  （分支判定与 `DanmakuParser.parseComments` 一致，仅首字节十六进制与异常类名，不含正文）
 
 ### danmu_api（DanDanPlay 兼容）自动适配
 

@@ -5,7 +5,6 @@ package com.neko.tv.feature.splash
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -55,7 +54,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -84,11 +82,12 @@ import androidx.tv.material3.Text
 import com.neko.tv.BuildConfig
 import com.neko.tv.R
 import com.neko.tv.core.auth.AuthError
+import com.neko.tv.core.designsystem.modifier.protoOuterRing
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import kotlinx.coroutines.delay
-
-private val SplashEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
 
 private object SplashColors {
     val BG = Color(0xFF000000)
@@ -98,9 +97,8 @@ private object SplashColors {
     val DANGER = Color(0xFFFF5A52)
     val TEXT_3 = Color(0x61FFFFFF)
     val FOOT = Color(0x4DFFFFFF)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
-    val FOCUS_RING = Color(0x6BFFFFFF)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val BTN_PRIMARY = Color(0x3DFFFFFF)
     val BTN_SECONDARY = Color(0x24FFFFFF)
     val BTN_LINE = Color(0x1AFFFFFF)
@@ -109,8 +107,8 @@ private object SplashColors {
     val BADGE_OK_BG = Color(0x2936C95A)
     val BADGE_OK_RING = Color(0x8C36C95A)
     val SPIN_TRACK = Color(0x29FFFFFF)
-    val TOAST_BG = Color(0xF0F0F0F5)
-    val TOAST_TEXT = Color(0xFF101014)
+    val TOAST_BG = ProtoFocusColors.ToastBackground
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
 }
 
 private data class SplashMetrics(val scale: Float) {
@@ -227,7 +225,7 @@ fun SplashScreen(
         targetValue = if (entered) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.GLOW_FADE_MILLIS.toInt() else 0,
-            easing = SplashEase,
+            easing = ProtoMotion.StandardEase,
         ),
         label = "splashGlow",
     )
@@ -235,7 +233,7 @@ fun SplashScreen(
         targetValue = if (logoIn) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.LOGO_FADE_MILLIS.toInt() else 0,
-            easing = SplashEase,
+            easing = ProtoMotion.StandardEase,
         ),
         label = "splashLogo",
     )
@@ -243,7 +241,7 @@ fun SplashScreen(
         targetValue = if (nameIn) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.NAME_FADE_MILLIS.toInt() else 0,
-            easing = SplashEase,
+            easing = ProtoMotion.StandardEase,
         ),
         label = "splashName",
     )
@@ -251,7 +249,7 @@ fun SplashScreen(
         targetValue = if (panelIn) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (motion) SplashTiming.PANEL_IN_MILLIS.toInt() else 0,
-            easing = SplashEase,
+            easing = ProtoMotion.StandardEase,
         ),
         label = "splashPanel",
     )
@@ -410,7 +408,7 @@ fun SplashScreen(
                                     } else {
                                         0
                                     },
-                                    easing = SplashEase,
+                                    easing = ProtoMotion.StandardEase,
                                 ),
                                 label = "splashPanelContent",
                             )
@@ -449,15 +447,15 @@ fun SplashScreen(
                 AnimatedVisibility(
                     visible = toast != null,
                     enter = fadeIn(
-                        tween(if (motion) 250 else 0, easing = SplashEase),
+                        tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase),
                     ) + slideInVertically(
-                        animationSpec = tween(if (motion) 300 else 0, easing = SplashEase),
+                        animationSpec = tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
                         initialOffsetY = { -with(density) { metrics.d(18f).roundToPx() } },
                     ),
                     exit = fadeOut(
-                        tween(if (motion) 250 else 0, easing = SplashEase),
+                        tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase),
                     ) + slideOutVertically(
-                        animationSpec = tween(if (motion) 300 else 0, easing = SplashEase),
+                        animationSpec = tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase),
                         targetOffsetY = { -with(density) { metrics.d(18f).roundToPx() } },
                     ),
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -743,22 +741,22 @@ private fun SplashButton(
             primary -> SplashColors.BTN_PRIMARY
             else -> SplashColors.BTN_SECONDARY
         },
-        animationSpec = tween(duration, easing = SplashEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "splashBtnBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (focused) SplashColors.FOCUS_TEXT else Color.White,
-        animationSpec = tween(duration, easing = SplashEase),
+        animationSpec = tween(duration, easing = ProtoMotion.StandardEase),
         label = "splashBtnContent",
     )
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(if (motion) 240 else 0, easing = SplashEase),
+        animationSpec = tween(if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "splashBtnScale",
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion && focused) 240 else 0, easing = SplashEase),
+        animationSpec = tween(if (motion && focused) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "splashBtnShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -773,7 +771,7 @@ private fun SplashButton(
             .widthIn(min = metrics.d(320f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(shadow, shape, clip = false)
-            .splashRing(focused, metrics.d(42f), metrics.d(4f))
+            .protoOuterRing(focused, metrics.d(42f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SplashColors.BTN_LINE, shape)
@@ -788,27 +786,6 @@ private fun SplashButton(
             fontWeight = FontWeight.SemiBold,
             fontFamily = HarmonyOsFontFamily,
             maxLines = 1,
-        )
-    }
-}
-
-private fun Modifier.splashRing(
-    visible: Boolean,
-    cornerRadius: Dp,
-    ringWidth: Dp,
-    color: Color = SplashColors.FOCUS_RING,
-): Modifier = if (!visible) {
-    this
-} else {
-    drawBehind {
-        val width = ringWidth.toPx()
-        val radius = cornerRadius.toPx() + width / 2f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(-width / 2f, -width / 2f),
-            size = Size(size.width + width, size.height + width),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = width),
         )
     }
 }

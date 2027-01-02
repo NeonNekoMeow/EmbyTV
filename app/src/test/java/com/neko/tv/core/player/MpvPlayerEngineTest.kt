@@ -297,6 +297,7 @@ class MpvPlayerEngineTest {
         scheduler: ManualMpvScheduler = ManualMpvScheduler(),
         config: EnginePlaybackConfig = EnginePlaybackConfig.DEFAULT,
         executor: Executor = directExecutor,
+        redirectResolver: MpvRedirectResolver = NoOpMpvRedirectResolver,
     ): MpvPlayerEngine = MpvPlayerEngine(
         context = null,
         bridgeFactory = MpvBridge.Factory { error("unused") },
@@ -305,6 +306,7 @@ class MpvPlayerEngineTest {
         executor = executor,
         scheduler = scheduler,
         bridgeOverride = bridge,
+        redirectResolver = redirectResolver,
     )
 
     private fun captureErrors(
@@ -406,6 +408,128 @@ class MpvPlayerEngineTest {
     }
 
     @Test
+    fun crossOriginRedirect_resolvesBeforeLoad_andClearsHeaders() {
+        val bridge = FakeMpvBridge()
+        val provider = MutableSessionProvider(token = "tok-secret", deviceId = "dev-1")
+        val resolvedCalls = mutableListOf<Triple<String, String, String?>>()
+        val resolver = MpvRedirectResolver { url, serverUrl, token, deviceId ->
+            resolvedCalls += Triple(url, serverUrl, token)
+            assertEquals("dev-1", deviceId)
+            "https://cdn.example.net/redirected.mkv"
+        }
+        val engine = newEngine(bridge, provider, redirectResolver = resolver)
+        val errors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertTrue(errors.isEmpty())
+        assertEquals(1, resolvedCalls.size)
+        assertEquals(plan().streamUrl, resolvedCalls.single().first)
+        assertEquals("https://emby.example.com", resolvedCalls.single().second)
+        assertEquals("tok-secret", resolvedCalls.single().third)
+        assertTrue(bridge.optionCalls.none { it.first == "http-header-fields" })
+        assertEquals(
+            listOf("loadfile", "https://cdn.example.net/redirected.mkv", "replace"),
+            bridge.commands.first { it.first() == "loadfile" },
+        )
+        engine.release()
+    }
+
+    @Test
+    fun sameOriginRedirect_appliesHeadersOnlyOnVerifiedFinalUrl() {
+        val bridge = FakeMpvBridge()
+        val provider = MutableSessionProvider(token = "tok-secret", deviceId = "dev-1")
+        val resolver = MpvRedirectResolver { _, _, _, _ ->
+            "https://emby.example.com/Videos/item-1/final.mkv"
+        }
+        val engine = newEngine(bridge, provider, redirectResolver = resolver)
+        val errors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertTrue(errors.isEmpty())
+        val preInit = bridge.optionCalls.first { it.first == "http-header-fields" }.second
+        assertTrue(preInit.contains("X-Emby-Token: tok-secret"))
+        assertEquals(
+            listOf("loadfile", "https://emby.example.com/Videos/item-1/final.mkv", "replace"),
+            bridge.commands.first { it.first() == "loadfile" },
+        )
+        engine.release()
+    }
+
+    @Test
+    fun redirectResolutionFailure_emitsAuthHeadersError_andSkipsLoadfile() {
+        val bridge = FakeMpvBridge()
+        val engine = newEngine(
+            bridge,
+            redirectResolver = MpvRedirectResolver { _, _, _, _ -> null },
+        )
+        val errors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertEquals(1, errors.size)
+        assertEquals(
+            PlayerEngineErrorReason.AUTH_HEADERS,
+            (errors.single() as PlayerEngineError.Playback).reason,
+        )
+        assertEquals(0, bridge.initCount)
+        assertFalse(bridge.commands.any { it.firstOrNull() == "loadfile" })
+        engine.release()
+    }
+
+    @Test
+    fun crossOriginExternalSubtitle_isDroppedWhileHeadersActive_localFileStillAllowed() {
+        val bridge = FakeMpvBridge()
+        val provider = MutableSessionProvider(token = "tok-secret", deviceId = "dev-1")
+        val sameOriginSub = PlaybackStream(
+            embyIndex = 1,
+            type = "Subtitle",
+            codec = "srt",
+            displayTitle = "Same",
+            language = "chi",
+            isExternal = true,
+            deliveryUrl = "https://emby.example.com/subs/1.srt",
+        )
+        val crossOriginSub = PlaybackStream(
+            embyIndex = 2,
+            type = "Subtitle",
+            codec = "srt",
+            displayTitle = "Cross",
+            language = "eng",
+            isExternal = true,
+            deliveryUrl = "https://cdn.example.net/subs/2.srt",
+        )
+        val engine = newEngine(bridge, provider)
+        val errors = captureErrors(engine) {
+            engine.prepare(plan(subs = listOf(sameOriginSub, crossOriginSub)), 0L)
+            bridge.emitEvent(MPV_START_FILE)
+            bridge.emitEvent(MPV_FILE_LOADED)
+        }
+        assertTrue(errors.isEmpty())
+        val subAdds = bridge.commands.filter { it.firstOrNull() == "sub-add" }
+        assertEquals(1, subAdds.size)
+        assertTrue(subAdds.single().contains("https://emby.example.com/subs/1.srt"))
+        assertFalse(subAdds.single().any { it.contains("cdn.example.net") })
+
+        assertFalse(
+            engine.addExternalSubtitle(
+                PlaybackStream(
+                    embyIndex = 3,
+                    type = "Subtitle",
+                    codec = "srt",
+                    isExternal = true,
+                    deliveryUrl = "https://cdn.example.net/subs/3.srt",
+                ),
+            ),
+        )
+        assertTrue(
+            engine.addExternalSubtitle(
+                PlaybackStream(
+                    embyIndex = 4,
+                    type = "Subtitle",
+                    codec = "srt",
+                    isExternal = true,
+                    deliveryUrl = "file:///sdcard/subs/4.srt",
+                ),
+            ),
+        )
+        assertTrue(bridge.commands.any { it.firstOrNull() == "sub-add" && it.contains("/sdcard/subs/4.srt") })
+        engine.release()
+    }
+
+    @Test
     fun authHeaderFailure_preInitAndRuntime_emitAuthErrorAndSkipLoadfile() {
         val bridge = FakeMpvBridge()
         bridge.optionFailures["http-header-fields"] = -1
@@ -434,6 +558,27 @@ class MpvPlayerEngineTest {
         )
         assertEquals(1, bridge2.commands.count { it.firstOrNull() == "loadfile" })
         engine2.release()
+    }
+
+    @Test
+    fun authHeaderClearFailure_onCrossOriginReprepare_emitsAuthErrorAndSkipsLoadfile() {
+        val bridge = FakeMpvBridge()
+        val engine = newEngine(bridge)
+        val firstErrors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertTrue(firstErrors.isEmpty())
+        assertEquals(1, bridge.commands.count { it.firstOrNull() == "loadfile" })
+
+        bridge.runtimeOptionFailures["http-header-fields"] = -1
+        val clearErrors = captureErrors(engine) {
+            engine.prepare(plan(streamUrl = "https://cdn.example.net/video.mkv"), 0L)
+        }
+        assertEquals(1, clearErrors.size)
+        assertEquals(
+            PlayerEngineErrorReason.AUTH_HEADERS,
+            (clearErrors.single() as PlayerEngineError.Playback).reason,
+        )
+        assertEquals(1, bridge.commands.count { it.firstOrNull() == "loadfile" })
+        engine.release()
     }
 
     @Test

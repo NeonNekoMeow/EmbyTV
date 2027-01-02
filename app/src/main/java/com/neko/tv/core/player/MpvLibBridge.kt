@@ -39,15 +39,16 @@ object MpvLibBridge : MpvBridge.Factory {
         }
 
         /**
-         * Sets a runtime option through `options/<name>` and verifies the option property is
-         * readable afterwards (MPVLib.setPropertyString swallows the native return code).
+         * Sets a runtime option through `options/<name>` and verifies the option property reads
+         * back the normalized new value (MPVLib.setPropertyString swallows the native return code)
+         * so clearing `http-header-fields` cannot succeed while stale headers remain.
          */
         override fun setRuntimeOptionString(name: String, value: String): Int {
             val property = "options/$name"
             return try {
                 lib.setPropertyString(property, value)
                 val readBack = runCatching { lib.getPropertyString(property) }.getOrNull()
-                if (readBack != null) 0 else -1
+                if (MpvOptionReadback.matches(value, readBack)) 0 else -1
             } catch (_: Throwable) {
                 -1
             }

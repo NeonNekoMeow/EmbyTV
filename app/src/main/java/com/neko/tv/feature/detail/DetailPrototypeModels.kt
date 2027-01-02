@@ -173,11 +173,12 @@ fun detailFocusAreas(
     hasCast: Boolean,
     hasRecommendations: Boolean,
     hasInfo: Boolean,
+    hasSeasons: Boolean,
 ): List<DetailFocusArea> = buildList {
     add(DetailFocusArea.TOP)
     add(DetailFocusArea.ACTIONS)
     if (isSeries) {
-        add(DetailFocusArea.SEASON)
+        if (hasSeasons) add(DetailFocusArea.SEASON)
         if (hasEpisodes) add(DetailFocusArea.EPISODES)
     } else if (hasVersions) {
         add(DetailFocusArea.VERSIONS)

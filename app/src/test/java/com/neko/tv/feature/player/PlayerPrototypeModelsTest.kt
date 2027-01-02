@@ -111,6 +111,18 @@ class PlayerPrototypeModelsTest {
     }
 
     @Test
+    fun canSwitchEpisode_disabledWhileBusyReloadingOrSwitchingKernel() {
+        assertTrue(canSwitchEpisode(PlayerUiState(isEpisode = true)))
+        listOf(
+            PlayerUiState(isPreparing = true),
+            PlayerUiState(isReloadingStream = true),
+            PlayerUiState(isTrackSwitching = true),
+            PlayerUiState(isEpisodeSwitching = true),
+            PlayerUiState(isSwitchingEngine = true),
+        ).forEach { busy -> assertFalse(canSwitchEpisode(busy)) }
+    }
+
+    @Test
     fun episodeNeighbors_firstLastAndSingleEpisodeAvailability() {
         val episodes = listOf(
             PlayerEpisode("e1", "One"),

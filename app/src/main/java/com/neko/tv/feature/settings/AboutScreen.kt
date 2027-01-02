@@ -8,7 +8,6 @@ import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -99,9 +98,11 @@ import androidx.tv.material3.Text
 import com.neko.tv.BuildConfig
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.LucideIcons
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.common.TrackModalDialog
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.KernelPreference
 import kotlin.math.roundToInt
@@ -114,8 +115,6 @@ private data class AboutMetrics(val scale: Float) {
     val topInset: Dp get() = maxOf(32.dp, d(56f))
 }
 
-private val AboutEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
-
 private val AboutTnumStyle = TextStyle(
     fontFamily = HarmonyOsFontFamily,
     fontFeatureSettings = "tnum",
@@ -125,8 +124,8 @@ private object AboutColors {
     val TEXT_1 = Color.White
     val TEXT_2 = Color(0x9EFFFFFF)
     val TEXT_3 = Color(0x61FFFFFF)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val FOCUS_LABEL = Color(0x99101014)
     val FOCUS_META = Color(0x99101014)
     val GLASS = Color(0x61000000)
@@ -139,8 +138,8 @@ private object AboutColors {
     val MASK = Color(0x8C000000)
     val SHEET_BG = Color(0xC726262B)
     val SHEET_LINE = Color(0x1FFFFFFF)
-    val TOAST_BG = Color(0xF0F0F0F5)
-    val TOAST_TEXT = Color(0xFF101014)
+    val TOAST_BG = ProtoFocusColors.ToastBackground
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
 }
 
 private object AboutIcons {
@@ -637,17 +636,17 @@ internal fun AboutScreen(
                     val density = LocalDensity.current
                     val topFadeAlphaState = animateFloatAsState(
                         targetValue = if (scrollOffsetPx > 0.5f) 1f else 0f,
-                        animationSpec = tween(if (motion) 400 else 0, easing = AboutEase),
+                        animationSpec = tween(if (motion) 400 else 0, easing = ProtoMotion.StandardEase),
                         label = "aboutTopFade",
                     )
                     val bottomFadeAlphaState = animateFloatAsState(
                         targetValue = if (aboutMaxScrollOffset(contentHeightPx) > 0.5f) 1f else 0f,
-                        animationSpec = tween(if (motion) 400 else 0, easing = AboutEase),
+                        animationSpec = tween(if (motion) 400 else 0, easing = ProtoMotion.StandardEase),
                         label = "aboutBottomFade",
                     )
                     val animatedOffsetState = androidx.compose.animation.core.animateDpAsState(
                         targetValue = metrics.d(scrollOffsetPx),
-                        animationSpec = tween(if (motion) 450 else 0, easing = AboutEase),
+                        animationSpec = tween(if (motion) 450 else 0, easing = ProtoMotion.StandardEase),
                         label = "aboutScrollOffset",
                     )
                     Box(
@@ -852,7 +851,7 @@ private fun AboutRoundButton(
     val motion = LocalTvMotionEnabled.current
     val iconTint by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(if (motion) 200 else 0, easing = AboutEase),
+        animationSpec = tween(if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "aboutBackIcon",
     )
     Box(
@@ -1055,10 +1054,10 @@ private fun AboutToastPill(
     }
     AnimatedVisibility(
         visible = toast != null,
-        enter = fadeIn(tween(if (motion) 250 else 0, easing = AboutEase)) +
-            slideInVertically(tween(if (motion) 300 else 0, easing = AboutEase)) { -(it * 0.45f).toInt() },
-        exit = fadeOut(tween(if (motion) 250 else 0, easing = AboutEase)) +
-            slideOutVertically(tween(if (motion) 300 else 0, easing = AboutEase)) { -(it * 0.45f).toInt() },
+        enter = fadeIn(tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase)) +
+            slideInVertically(tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase)) { -(it * 0.45f).toInt() },
+        exit = fadeOut(tween(if (motion) 250 else 0, easing = ProtoMotion.StandardEase)) +
+            slideOutVertically(tween(if (motion) 300 else 0, easing = ProtoMotion.StandardEase)) { -(it * 0.45f).toInt() },
     ) {
         Row(
             modifier = Modifier

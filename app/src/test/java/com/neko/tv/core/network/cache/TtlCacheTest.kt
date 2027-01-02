@@ -218,6 +218,22 @@ class TtlCacheTest {
     }
 
     @Test
+    fun clear_bumpsGeneration_andPutIfGenerationRejectsStaleWriters() {
+        val cache = cache<String>()
+        val beforeClear = cache.generation
+        assertTrue(cache.putIfGeneration("fresh", "value", 60_000L, beforeClear))
+        assertEquals("value", cache.get("fresh"))
+
+        cache.clear()
+        assertEquals(beforeClear + 1L, cache.generation)
+        assertFalse(cache.putIfGeneration("stale", "value", 60_000L, beforeClear))
+        assertNull(cache.get("stale"))
+
+        assertTrue(cache.putIfGeneration("fresh", "value", 60_000L, cache.generation))
+        assertEquals("value", cache.get("fresh"))
+    }
+
+    @Test
     fun defaultCapacity_isOneHundred_andBoundsInsertedEntries() {
         val cache = cache<Int>()
         assertEquals(100, TtlCache.DEFAULT_MAX_ENTRIES)

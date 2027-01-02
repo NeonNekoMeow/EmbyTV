@@ -1,6 +1,9 @@
 package com.neko.tv.core.trailer
 
 import com.neko.tv.core.network.ExternalRequestLimiter
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -374,6 +377,20 @@ class TrailerRepositoryTest {
         assertEquals("Invidious Trailer", invidious.value.title)
         assertTrue(requests.any { it.startsWith("/inv/api/v1/videos/video2") })
         assertTrue(requests.any { it.startsWith("/yt/youtubei/v1/player") })
+    }
+
+    @Test
+    fun classifyNetworkError_mapsInterruptedIoTimeoutToTimeout() {
+        assertEquals(TrailerError.TIMEOUT, classifyTrailerNetworkError(SocketTimeoutException("t")))
+        assertEquals(
+            TrailerError.TIMEOUT,
+            classifyTrailerNetworkError(InterruptedIOException("timeout")),
+        )
+        assertEquals(
+            TrailerError.NETWORK,
+            classifyTrailerNetworkError(InterruptedIOException("interrupted")),
+        )
+        assertEquals(TrailerError.NETWORK, classifyTrailerNetworkError(IOException("io")))
     }
 
     @Test

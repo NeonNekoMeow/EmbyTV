@@ -189,9 +189,29 @@ object DanmakuParser {
     }
 
     fun parseComments(body: String): List<DanmakuComment> {
-        val trimmed = body.trimStart()
-        if (trimmed.isEmpty()) return emptyList()
-        return if (trimmed.startsWith("<")) parseXmlComments(body) else parseJsonComments(body)
+        if (body.all { it.isWhitespace() }) return emptyList()
+        return if (isXmlBody(body)) parseXmlComments(body) else parseJsonComments(body)
+    }
+
+    /**
+     * Shape-only diagnostics for a failed parse: the branch the body is routed to (`xml` / `json`)
+     * and its first UTF-8 byte as hex. Never includes body text.
+     */
+    fun describeBody(body: String): String {
+        val branch = if (isXmlBody(body)) "xml" else "json"
+        val firstByte = body.firstOrNull()?.let { first ->
+            first.toString().toByteArray(Charsets.UTF_8).firstOrNull()
+        }
+        val firstByteHex = firstByte?.let { "0x" + (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+            ?: "none"
+        return "branch=$branch firstByte=$firstByteHex"
+    }
+
+    private fun isXmlBody(body: String): Boolean {
+        for (ch in body) {
+            if (!ch.isWhitespace()) return ch == '<'
+        }
+        return false
     }
 
     private fun parseJsonComments(body: String): List<DanmakuComment> {

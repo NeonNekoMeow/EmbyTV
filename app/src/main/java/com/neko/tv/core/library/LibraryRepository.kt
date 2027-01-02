@@ -1,5 +1,8 @@
 package com.neko.tv.core.library
 
+import com.neko.tv.core.datastore.NoSessionSnapshotProvider
+import com.neko.tv.core.datastore.SessionSnapshotProvider
+import com.neko.tv.core.datastore.serverScopedCacheKey
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
@@ -32,7 +35,10 @@ class LibraryRepository @Inject constructor(
     private val api: EmbyApi,
     @param:EmbyLibraryCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
+    private val sessionProvider: SessionSnapshotProvider = NoSessionSnapshotProvider,
 ) {
+
+    private fun scopedKey(rawKey: String): String = sessionProvider.serverScopedCacheKey(rawKey)
 
     private val libraryInvalidationEpoch = AtomicLong(0L)
     private val historyInvalidationEpoch = AtomicLong(0L)
@@ -52,9 +58,10 @@ class LibraryRepository @Inject constructor(
         startIndex: Int,
         limit: Int = LIBRARY_PAGE_SIZE,
     ): LibraryResult<LibraryPage> {
-        val key = LibraryCacheKeys.historyPage(userId, startIndex)
+        val key = scopedKey(LibraryCacheKeys.historyPage(userId, startIndex))
         (cache.get(key) as? LibraryPage)?.let { return LibraryResult.Success(it) }
         val epoch = historyInvalidationEpoch.get()
+        val generation = cache.generation
         return try {
             val response = limiter.withPermit {
                 api.getHistoryItems(userId = userId, startIndex = startIndex, limit = limit)
@@ -72,7 +79,7 @@ class LibraryRepository @Inject constructor(
                 rawCount = rawCount,
             )
             if (epoch == historyInvalidationEpoch.get()) {
-                cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+                cache.putIfGeneration(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS, generation)
             }
             LibraryResult.Success(page)
         } catch (cancellation: CancellationException) {
@@ -83,7 +90,7 @@ class LibraryRepository @Inject constructor(
     }
 
     fun hasCachedHistoryPage(userId: String, startIndex: Int): Boolean =
-        cache.get(LibraryCacheKeys.historyPage(userId, startIndex)) != null
+        cache.get(scopedKey(LibraryCacheKeys.historyPage(userId, startIndex))) != null
 
     /** Invalidates every cached history page of one user only (refresh button, manual). */
     fun invalidateHistoryCache(userId: String) {
@@ -101,9 +108,10 @@ class LibraryRepository @Inject constructor(
         startIndex: Int,
         limit: Int = LIBRARY_PAGE_SIZE,
     ): LibraryResult<LibraryPage> {
-        val key = LibraryCacheKeys.favoritePage(userId, startIndex)
+        val key = scopedKey(LibraryCacheKeys.favoritePage(userId, startIndex))
         (cache.get(key) as? LibraryPage)?.let { return LibraryResult.Success(it) }
         val epoch = favoriteInvalidationEpoch.get()
+        val generation = cache.generation
         return try {
             val response = limiter.withPermit {
                 api.getFavoriteItems(userId = userId, startIndex = startIndex, limit = limit)
@@ -118,7 +126,7 @@ class LibraryRepository @Inject constructor(
                 rawCount = rawCount,
             )
             if (epoch == favoriteInvalidationEpoch.get()) {
-                cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+                cache.putIfGeneration(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS, generation)
             }
             LibraryResult.Success(page)
         } catch (cancellation: CancellationException) {
@@ -129,7 +137,7 @@ class LibraryRepository @Inject constructor(
     }
 
     fun hasCachedFavoritePage(userId: String, startIndex: Int): Boolean =
-        cache.get(LibraryCacheKeys.favoritePage(userId, startIndex)) != null
+        cache.get(scopedKey(LibraryCacheKeys.favoritePage(userId, startIndex))) != null
 
     /** Invalidates every cached favorites page of one user only (refresh button, manual). */
     fun invalidateFavoriteCache(userId: String) {
@@ -145,7 +153,7 @@ class LibraryRepository @Inject constructor(
     fun invalidateLibraryCache(userId: String, libraryId: String) {
         libraryInvalidationEpoch.incrementAndGet()
         cache.invalidateByPrefix(LibraryCacheKeys.pagePrefix(userId, libraryId))
-        val genresKey = LibraryCacheKeys.genres(userId, libraryId)
+        val genresKey = scopedKey(LibraryCacheKeys.genres(userId, libraryId))
         cache.invalidate(genresKey)
         genreEndpointFailures.remove(genresKey)
     }
@@ -157,9 +165,10 @@ class LibraryRepository @Inject constructor(
         query: LibraryQuery = LibraryQuery(),
         limit: Int = LIBRARY_PAGE_SIZE,
     ): LibraryResult<LibraryPage> {
-        val key = LibraryCacheKeys.page(userId, libraryId, startIndex, query.scopeKey())
+        val key = scopedKey(LibraryCacheKeys.page(userId, libraryId, startIndex, query.scopeKey()))
         (cache.get(key) as? LibraryPage)?.let { return LibraryResult.Success(it) }
         val epoch = libraryInvalidationEpoch.get()
+        val generation = cache.generation
         return try {
             val response = limiter.withPermit {
                 api.getLibraryItems(
@@ -179,7 +188,7 @@ class LibraryRepository @Inject constructor(
                 rawCount = response.items.size,
             )
             if (epoch == libraryInvalidationEpoch.get()) {
-                cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+                cache.putIfGeneration(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS, generation)
             }
             LibraryResult.Success(page)
         } catch (cancellation: CancellationException) {
@@ -197,7 +206,7 @@ class LibraryRepository @Inject constructor(
         userId: String,
         libraryId: String,
     ): LibraryResult<List<String>> {
-        val key = LibraryCacheKeys.genres(userId, libraryId)
+        val key = scopedKey(LibraryCacheKeys.genres(userId, libraryId))
         (cache.get(key) as? List<*>)?.let { cached ->
             @Suppress("UNCHECKED_CAST")
             return LibraryResult.Success(cached as List<String>)
@@ -208,6 +217,7 @@ class LibraryRepository @Inject constructor(
             genreEndpointFailures.remove(key, failure)
         }
         val epoch = libraryInvalidationEpoch.get()
+        val generation = cache.generation
         return try {
             val response = limiter.withPermit {
                 api.getLibraryFilters(userId = userId, parentId = libraryId)
@@ -217,7 +227,7 @@ class LibraryRepository @Inject constructor(
                 .filter { it.isNotEmpty() }
                 .distinct()
             if (epoch == libraryInvalidationEpoch.get()) {
-                cache.put(key, genres, EmbyCacheTtls.LIBRARY_FILTERS_MILLIS)
+                cache.putIfGeneration(key, genres, EmbyCacheTtls.LIBRARY_FILTERS_MILLIS, generation)
             }
             LibraryResult.Success(genres)
         } catch (cancellation: CancellationException) {
@@ -274,7 +284,7 @@ class LibraryRepository @Inject constructor(
         libraryId: String,
         startIndex: Int,
         scope: String = "",
-    ): Boolean = cache.get(LibraryCacheKeys.page(userId, libraryId, startIndex, scope)) != null
+    ): Boolean = cache.get(scopedKey(LibraryCacheKeys.page(userId, libraryId, startIndex, scope))) != null
 
     private fun MediaItemDto.toGridItem(): GridItem? {
         if (id.isBlank()) return null

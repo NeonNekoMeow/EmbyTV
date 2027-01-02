@@ -558,6 +558,9 @@ data class EpisodeNeighborAvailability(
     val hasNext: Boolean,
 )
 
+/** Episode switching is disabled while preparing, reloading, switching tracks or kernels. */
+fun canSwitchEpisode(uiState: PlayerUiState): Boolean = !uiState.isBusyReloading
+
 /** Pure prev/next availability for the current episode inside the cached episode list. */
 fun episodeNeighborAvailability(
     episodes: List<PlayerEpisode>,

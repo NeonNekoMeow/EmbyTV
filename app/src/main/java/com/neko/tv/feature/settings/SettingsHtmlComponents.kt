@@ -1,6 +1,5 @@
 package com.neko.tv.feature.settings
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,7 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import com.neko.tv.R
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.settings.KernelPreference
 import kotlin.math.roundToInt
 
@@ -70,8 +71,8 @@ internal object SettingsHtmlColors {
     val TEXT_3 = Color(0x52FFFFFF)
     val CARD_BG = Color(0x13FFFFFF)
     val CARD_LINE = Color(0x12FFFFFF)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val FOCUS_TEXT_2 = Color(0x8C101014)
     val GREEN = Color(0xFF36C95A)
     val GREEN_DARK = Color(0xFF1FAE44)
@@ -83,15 +84,15 @@ internal object SettingsHtmlColors {
     val SHEET_BG = Color(0xC726262B)
     val SHEET_LINE = Color(0x1FFFFFFF)
     val MASK_BG = Color(0x8C000000)
-    val TOAST_BG = Color(0xF0F0F0F5)
-    val TOAST_TEXT = Color(0xFF101014)
+    val TOAST_BG = ProtoFocusColors.ToastBackground
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
 
     /** Slightly more opaque glass used by confirm/log/update/license dialogs. */
     val DIALOG_BG = Color(0xF226262B)
 }
 
-/** Shared easing curve from the HTML prototype (`--ease`). */
-internal val SettingsHtmlEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+/** Legacy alias for the shared prototype easing ([ProtoMotion.StandardEase]). */
+internal val SettingsHtmlEase = ProtoMotion.StandardEase
 
 /** Per-section ambient light tints (HTML `SECTIONS[].tint`, playback -> about order). */
 internal fun settingsSectionTints(section: SettingsSectionId): List<Color> = when (section) {
@@ -125,7 +126,7 @@ internal fun htmlAnimatedColor(base: Color, focusedColor: Color, focused: Boolea
         targetValue = if (focused) focusedColor else base,
         animationSpec = tween(
             durationMillis = if (LocalTvMotionEnabled.current) 200 else 0,
-            easing = SettingsHtmlEase,
+            easing = ProtoMotion.StandardEase,
         ),
         label = "settingsHtmlColor",
     ).value
@@ -156,12 +157,12 @@ internal fun Modifier.settingsHtmlFocusCard(
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused && enabled) focusedScale else 1f,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsHtmlScale",
     )
     val bg by animateColorAsState(
         targetValue = if (focused && enabled) focusedColor else baseColor,
-        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsHtmlBg",
     )
     val elev by animateDpAsState(
@@ -169,7 +170,7 @@ internal fun Modifier.settingsHtmlFocusCard(
         // Focus in: 240ms rise. Focus out: snap to 0dp so the 200ms background fade never lets
         // the hardware shadow's dark rounded fill show through a transparent card.
         animationSpec = if (focused && enabled && motion) {
-            tween(durationMillis = 240, easing = SettingsHtmlEase)
+            tween(durationMillis = 240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -224,12 +225,12 @@ internal fun SettingsHtmlToggle(
             rowFocused -> Color(0x38101014)
             else -> Color(0x33FFFFFF)
         },
-        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsToggleTrack",
     )
     val knobOffset by animateDpAsState(
         targetValue = if (checked) 20.dp else 0.dp,
-        animationSpec = tween(durationMillis = if (motion) 280 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 280 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsToggleKnob",
     )
     Box(
@@ -265,7 +266,7 @@ internal fun SettingsHtmlSlider(
     val pct = ((current - min).toFloat() / (max - min).toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
     val pctAnimated by animateFloatAsState(
         targetValue = pct,
-        animationSpec = tween(durationMillis = if (motion) 220 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsSliderPct",
     )
     val barColor = htmlAnimatedColor(Color(0x33FFFFFF), Color(0x2E101014), focused)
@@ -274,7 +275,7 @@ internal fun SettingsHtmlSlider(
     val ringColor = htmlAnimatedColor(Color.Transparent, Color(0x1A101014), focused)
     val knobScale by animateFloatAsState(
         targetValue = if (focused) 1.16f else 1f,
-        animationSpec = tween(durationMillis = if (motion) 220 else 0, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 220 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsSliderKnobScale",
     )
     val valueColor = htmlAnimatedColor(Color(0xB8FFFFFF), Color(0xCC101014), focused)
@@ -360,20 +361,21 @@ internal fun SettingsAmbientBackground(
     section: SettingsSectionId,
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalTvMotionEnabled.current
     val tints = settingsSectionTints(section)
     val blob1 by animateColorAsState(
         targetValue = tints[0],
-        animationSpec = tween(durationMillis = 900, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 900 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsAmbient1",
     )
     val blob2 by animateColorAsState(
         targetValue = tints[1],
-        animationSpec = tween(durationMillis = 900, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 900 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsAmbient2",
     )
     val blob3 by animateColorAsState(
         targetValue = tints[2],
-        animationSpec = tween(durationMillis = 900, easing = SettingsHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 900 else 0, easing = ProtoMotion.StandardEase),
         label = "settingsAmbient3",
     )
     BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {

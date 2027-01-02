@@ -10,6 +10,8 @@ import com.neko.tv.core.skip.SkipSegmentSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -224,6 +226,190 @@ class SkipPromptCoordinatorTest {
         runCurrent()
         assertEquals(listOf(90_000L), engine.seekCalls)
         assertNull(state.value.skipPrompt)
+    }
+
+    @Test
+    fun buffering_freezesPromptAndCountdown_thenResumesWithoutReset() = runTest {
+        val source = FakeSkipSource(
+            SkipLookupResult.Success(
+                listOf(SkipSegment("intro-1", SkipSegmentKind.INTRO, 30_000L, 90_000L)),
+            ),
+        )
+        val state = MutableStateFlow(readyState())
+        val engine = FakePlayerEngine(PlayerEngineType.MEDIA3).apply { setReady(true) }
+        val coordinator = buildCoordinator(
+            scope = backgroundScope,
+            state = state,
+            source = source,
+            engine = engine,
+            settings = {
+                AppSettings(
+                    skipMode = SkipModeSetting.COUNTDOWN,
+                    skipIntro = true,
+                    skipOutro = true,
+                    skipCountdownSeconds = 5,
+                )
+            },
+        )
+        coordinator.maybeLoadSegments("movie-1", movieContext(), "user-1")
+        runCurrent()
+        assertEquals(5, state.value.skipPrompt?.secondsRemaining)
+
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(3, state.value.skipPrompt?.secondsRemaining)
+
+        state.update { it.copy(isBuffering = true, isReady = false) }
+        coordinator.reconcile()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("intro-1", state.value.skipPrompt?.segmentId)
+        assertEquals(3, state.value.skipPrompt?.secondsRemaining)
+        assertTrue(engine.seekCalls.isEmpty())
+
+        state.update { it.copy(isBuffering = false, isReady = true) }
+        coordinator.reconcile()
+        runCurrent()
+        assertEquals(3, state.value.skipPrompt?.secondsRemaining)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(2, state.value.skipPrompt?.secondsRemaining)
+        assertTrue(engine.seekCalls.isEmpty())
+    }
+
+    @Test
+    fun reloadingPreparingTrackAndEngineSwitches_keepPrompt() = runTest {
+        val source = FakeSkipSource(
+            SkipLookupResult.Success(
+                listOf(SkipSegment("intro-1", SkipSegmentKind.INTRO, 30_000L, 90_000L)),
+            ),
+        )
+        val state = MutableStateFlow(readyState())
+        val engine = FakePlayerEngine(PlayerEngineType.MEDIA3).apply { setReady(true) }
+        val coordinator = buildCoordinator(
+            scope = backgroundScope,
+            state = state,
+            source = source,
+            engine = engine,
+        )
+        coordinator.maybeLoadSegments("movie-1", movieContext(), "user-1")
+        runCurrent()
+        assertNotNull(state.value.skipPrompt)
+
+        val busyStates = listOf(
+            readyState().copy(isPreparing = true),
+            readyState().copy(isReloadingStream = true),
+            readyState().copy(isSwitchingEngine = true),
+            readyState().copy(isEpisodeSwitching = true),
+            readyState().copy(isTrackSwitching = true),
+        )
+        busyStates.forEach { busy ->
+            state.value = busy
+            coordinator.reconcile()
+            assertEquals("intro-1", state.value.skipPrompt?.segmentId)
+            assertEquals(8, state.value.skipPrompt?.secondsRemaining)
+        }
+        state.value = readyState()
+        coordinator.reconcile()
+        assertNotNull(state.value.skipPrompt)
+        assertTrue(engine.seekCalls.isEmpty())
+    }
+
+    @Test
+    fun engineSwitch_freezesAutoCountdownUntilReadyAgain() = runTest {
+        val source = FakeSkipSource(
+            SkipLookupResult.Success(
+                listOf(SkipSegment("intro-1", SkipSegmentKind.INTRO, 30_000L, 90_000L)),
+            ),
+        )
+        val state = MutableStateFlow(readyState())
+        val engine = FakePlayerEngine(PlayerEngineType.MEDIA3).apply { setReady(true) }
+        val coordinator = buildCoordinator(
+            scope = backgroundScope,
+            state = state,
+            source = source,
+            engine = engine,
+            settings = { AppSettings(skipMode = SkipModeSetting.COUNTDOWN, skipCountdownSeconds = 3) },
+        )
+        coordinator.maybeLoadSegments("movie-1", movieContext(), "user-1")
+        runCurrent()
+        assertEquals(3, state.value.skipPrompt?.secondsRemaining)
+
+        state.update { it.copy(isSwitchingEngine = true) }
+        coordinator.reconcile()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, state.value.skipPrompt?.secondsRemaining)
+        assertTrue(engine.seekCalls.isEmpty())
+
+        state.update { it.copy(isSwitchingEngine = false) }
+        coordinator.reconcile()
+        runCurrent()
+        advanceTimeBy(3_100)
+        runCurrent()
+        assertEquals(listOf(90_000L), engine.seekCalls)
+        assertNull(state.value.skipPrompt)
+    }
+
+    @Test
+    fun leavingSegment_dismissesPromptAndMarksSegmentHandled() = runTest {
+        val source = FakeSkipSource(
+            SkipLookupResult.Success(
+                listOf(SkipSegment("intro-1", SkipSegmentKind.INTRO, 30_000L, 90_000L)),
+            ),
+        )
+        val state = MutableStateFlow(readyState())
+        val engine = FakePlayerEngine(PlayerEngineType.MEDIA3).apply { setReady(true) }
+        val coordinator = buildCoordinator(
+            scope = backgroundScope,
+            state = state,
+            source = source,
+            engine = engine,
+        )
+        coordinator.maybeLoadSegments("movie-1", movieContext(), "user-1")
+        runCurrent()
+        assertNotNull(state.value.skipPrompt)
+
+        state.update { it.copy(positionMs = 95_000L) }
+        coordinator.reconcile()
+        assertNull(state.value.skipPrompt)
+
+        state.update { it.copy(positionMs = 40_000L) }
+        coordinator.reconcile()
+        assertNull(state.value.skipPrompt)
+        assertTrue(engine.seekCalls.isEmpty())
+    }
+
+    @Test
+    fun terminalErrorOrEnded_dismissesPrompt() = runTest {
+        val terminalStates = listOf(
+            readyState().copy(error = PlayerErrorKind.PLAYBACK_FAILED),
+            readyState().copy(isEnded = true),
+        )
+        terminalStates.forEach { terminal ->
+            val source = FakeSkipSource(
+                SkipLookupResult.Success(
+                    listOf(SkipSegment("intro-1", SkipSegmentKind.INTRO, 30_000L, 90_000L)),
+                ),
+            )
+            val state = MutableStateFlow(readyState())
+            val engine = FakePlayerEngine(PlayerEngineType.MEDIA3).apply { setReady(true) }
+            val coordinator = buildCoordinator(
+                scope = backgroundScope,
+                state = state,
+                source = source,
+                engine = engine,
+            )
+            coordinator.maybeLoadSegments("movie-1", movieContext(), "user-1")
+            runCurrent()
+            assertNotNull(state.value.skipPrompt)
+
+            state.value = terminal
+            coordinator.reconcile()
+            assertNull(state.value.skipPrompt)
+        }
     }
 
     @Test

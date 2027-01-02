@@ -1,5 +1,6 @@
 package com.neko.tv.core.danmaku
 
+import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.network.ExternalRequestLimiter
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -440,6 +441,26 @@ class HttpDanmakuProviderTest {
             DanmakuMatchCandidate("55", "Show", fromDanmuApi = true),
         )
         assertEquals(DanmakuResult.Failure(DanmakuError.TIMEOUT), result)
+    }
+
+    @Test
+    fun comments_parseFailure_logsBranchAndFirstByteWithoutBodyText() = runBlocking {
+        DiagnosticLog.clear()
+        val endpoint = DanmakuEndpoint(server.url("/").toString())
+        server.enqueue(
+            MockResponse().setBody(
+                "\uFEFF<i><d p=\"1.0,1,25,16777215,0,0,[x],1\">secret danmaku text</d></i>",
+            ),
+        )
+        val result = provider.fetchComments(endpoint, DanmakuMatchCandidate("55", "Show"))
+        assertEquals(DanmakuResult.Failure(DanmakuError.INVALID_RESPONSE), result)
+        val parseLog = DiagnosticLog.snapshot()
+            .filter { it.tag == "Danmaku" && it.message.contains("comments parse failed") }
+            .single()
+        assertTrue(parseLog.message.contains("branch=json"))
+        assertTrue(parseLog.message.contains("firstByte=0xef"))
+        assertTrue(parseLog.message.contains("error="))
+        assertFalse(parseLog.message.contains("secret danmaku text"))
     }
 
     @Test

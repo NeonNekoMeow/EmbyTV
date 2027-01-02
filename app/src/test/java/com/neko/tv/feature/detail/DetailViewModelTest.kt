@@ -213,7 +213,7 @@ class DetailViewModelTest {
         assertEquals(0, dispatcher.count(HOME_RESUME_PATH))
         assertNull(cache.get(HomeCacheKeys.resume(USER_ID)))
         assertNull(cache.get("detail:item:$USER_ID:movie-1"))
-        assertEquals(listOf("nextup-payload"), cache.get(HomeCacheKeys.nextUp(USER_ID)))
+        assertNull(cache.get(HomeCacheKeys.nextUp(USER_ID)))
         assertEquals(listOf("latest-payload"), cache.get(HomeCacheKeys.latest(USER_ID, "lib-1")))
         assertEquals("other-detail", cache.get("detail:item:$USER_ID:movie-2"))
         assertEquals("unrelated-detail", cache.get("item:detail:movie-1"))

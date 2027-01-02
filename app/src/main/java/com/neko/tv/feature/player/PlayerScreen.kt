@@ -242,8 +242,11 @@ fun PlayerScreen(
     }
 
     val panelMenu = if (uiState.openMenu != PlayerMenu.NONE) uiState.openMenu else lastMenu
-    val panelKeys = playerPanelKeys(panelMenu, uiState, danmakuState)
-    LaunchedEffect(uiState.openMenu, panelKeys, uiState.episodes, uiState.chapters) {
+    val panelKeys = remember(panelMenu, uiState, danmakuState) {
+        playerPanelKeys(panelMenu, uiState, danmakuState)
+    }
+    val panelKeysKey = remember(panelKeys) { panelKeys.joinToString("\u0000") }
+    LaunchedEffect(uiState.openMenu, panelKeysKey, uiState.episodes, uiState.chapters) {
         if (uiState.openMenu == PlayerMenu.NONE) {
             panelFocusKey = null
             selectOpenKey = null
@@ -277,11 +280,16 @@ fun PlayerScreen(
             else -> false
         }
     }
-    val selectOptions: List<PlayerTrackChoice> = when (activeSelectKey) {
-        PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
-        PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
-        PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
-        else -> emptyList()
+    val selectOptions: List<PlayerTrackChoice> = remember(activeSelectKey, uiState) {
+        when (activeSelectKey) {
+            PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
+            PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
+            PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
+            else -> emptyList()
+        }
+    }
+    val selectOptionsKey = remember(selectOptions) {
+        selectOptions.joinToString("\u0000") { it.key }
     }
 
     fun showToast(text: String) {
@@ -467,7 +475,7 @@ fun PlayerScreen(
     }
 
     fun switchEpisodeIfAvailable(episode: PlayerEpisode?, allowed: Boolean) {
-        if (!allowed || episode == null || uiState.isEpisodeSwitching) return
+        if (!allowed || episode == null || !canSwitchEpisode(uiState)) return
         viewModel.selectEpisode(episode)
         showToast(context.getString(R.string.player_toast_episode, episode.name))
     }
@@ -524,8 +532,20 @@ fun PlayerScreen(
 
     fun openSelect(key: String) {
         val options = when (key) {
-            PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
-            PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
+            PLAYER_SUBTITLE_SELECT_KEY -> {
+                if (uiState.isBusyReloading) {
+                    showToast(context.getString(R.string.player_subtitle_error_busy))
+                    return
+                }
+                subtitleSelectOptions(uiState)
+            }
+            PLAYER_AUDIO_SELECT_KEY -> {
+                if (uiState.isBusyReloading) {
+                    showToast(context.getString(R.string.player_subtitle_error_busy))
+                    return
+                }
+                audioSelectOptions(uiState)
+            }
             PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
             else -> return
         }
@@ -537,6 +557,10 @@ fun PlayerScreen(
     fun activateSelectOption(choice: PlayerTrackChoice) {
         when (selectOpenKey) {
             PLAYER_SUBTITLE_SELECT_KEY -> {
+                if (uiState.isBusyReloading) {
+                    showToast(context.getString(R.string.player_subtitle_error_busy))
+                    return
+                }
                 viewModel.selectSubtitleTrack(choice.track)
                 selectOpenKey = null
                 val name = choice.track?.let { playerTrackDisplayName(context, it) }
@@ -545,6 +569,10 @@ fun PlayerScreen(
             }
             PLAYER_AUDIO_SELECT_KEY -> {
                 val track = choice.track ?: return
+                if (uiState.isBusyReloading) {
+                    showToast(context.getString(R.string.player_subtitle_error_busy))
+                    return
+                }
                 viewModel.selectAudioTrack(track)
                 selectOpenKey = null
                 showToast(
@@ -585,6 +613,10 @@ fun PlayerScreen(
                         }
                     }
                     "subtitle:off" -> {
+                        if (uiState.isBusyReloading) {
+                            showToast(context.getString(R.string.player_subtitle_error_busy))
+                            return
+                        }
                         viewModel.selectSubtitleTrack(null)
                         selectOpenKey = null
                         showToast(
@@ -717,6 +749,7 @@ fun PlayerScreen(
                 return
             }
             PlayerMenu.EPISODES -> {
+                if (!canSwitchEpisode(uiState)) return
                 val episode = uiState.episodes.firstOrNull { "episode:${it.id}" == key } ?: return
                 viewModel.selectEpisode(episode)
                 showToast(
@@ -844,7 +877,7 @@ fun PlayerScreen(
                 when {
                     uiState.error != null || uiState.nextEpisodePrompt != null ||
                         uiState.skipPrompt != null -> false
-                    !menuOpen && !uiState.isEpisodeSwitching &&
+                    !menuOpen && canSwitchEpisode(uiState) &&
                         (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
                             code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT) -> {
                         if (down) {
@@ -1066,7 +1099,7 @@ fun PlayerScreen(
 
         // Request the focused side-panel row; retries until the row is composed. Skipped while the
         // track dropdown or the stepper overlay owns focus.
-        LaunchedEffect(panelFocusKey, uiState.openMenu, panelKeys, activeSelectKey, stepperOpen) {
+        LaunchedEffect(panelFocusKey, uiState.openMenu, panelKeysKey, activeSelectKey, stepperOpen) {
             val key = panelFocusKey
             if (!panelOpen || key == null || activeSelectKey != null) {
                 return@LaunchedEffect
@@ -1091,7 +1124,7 @@ fun PlayerScreen(
         }
 
         // Request the focused option row inside the open track dropdown.
-        LaunchedEffect(activeSelectKey, selectFocusIndex, selectOptions.map { it.key }) {
+        LaunchedEffect(activeSelectKey, selectFocusIndex, selectOptionsKey) {
             if (activeSelectKey == null) return@LaunchedEffect
             val optionKey = selectOptions.getOrNull(selectFocusIndex)?.key ?: return@LaunchedEffect
             var attempts = 0

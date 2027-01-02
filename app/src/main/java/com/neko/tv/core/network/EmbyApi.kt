@@ -257,7 +257,10 @@ interface EmbyApi {
         @Path("itemId") itemId: String,
     ): Response<Unit>
 
-    /** Server liveness probe for the settings network section; latency measured by the caller. */
+    /**
+     * Server liveness probe for the settings network section; latency measured by the caller.
+     * Callers must close the response body.
+     */
     @GET("System/Ping")
     suspend fun pingServer(): Response<ResponseBody>
 

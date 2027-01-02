@@ -76,6 +76,12 @@ object PlaybackStreamResolver {
             val candidateSubtitles = candidate.mediaStreams
                 .filter { it.type.equals("Subtitle", ignoreCase = true) }
                 .map { it.toPlaybackStream(serverUrl) }
+            val candidateDefaultAudio = pickDefaultAudio(candidateAudio, candidate)
+            val candidateVideo = candidate.mediaStreams
+                .firstOrNull { it.type.equals("Video", ignoreCase = true) }
+            val candidateAudioStream = candidateDefaultAudio?.let { picked ->
+                candidate.mediaStreams.firstOrNull { it.index == picked.embyIndex }
+            }
             PlaybackMediaVersion(
                 mediaSourceId = candidate.id.takeIf(String::isNotBlank) ?: itemId,
                 name = candidate.name?.trim()?.takeIf { it.isNotEmpty() }
@@ -84,8 +90,16 @@ object PlaybackStreamResolver {
                 streamUrl = candidateUrl,
                 audioStreams = candidateAudio,
                 subtitleStreams = candidateSubtitles,
-                defaultAudioStream = pickDefaultAudio(candidateAudio, candidate),
+                defaultAudioStream = candidateDefaultAudio,
                 defaultSubtitleStream = pickDefaultSubtitle(candidateSubtitles, candidate),
+                videoRangeType = candidateVideo?.videoRangeType,
+                videoRange = candidateVideo?.videoRange,
+                colorTransfer = candidateVideo?.colorTransfer,
+                videoProfile = candidateVideo?.profile,
+                videoBitDepth = candidateVideo?.bitDepth,
+                audioProfile = candidateAudioStream?.profile,
+                audioChannels = candidateAudioStream?.channels,
+                audioChannelLayout = candidateAudioStream?.channelLayout,
             )
         }
 
@@ -99,7 +113,6 @@ object PlaybackStreamResolver {
             playSessionId = response.playSessionId,
             mediaSourceId = fallbackSourceId,
             container = source.container.orEmpty(),
-            transcodingUrl = null,
             audioStreams = audioStreams,
             subtitleStreams = subtitleStreams,
             defaultAudioStream = selectedAudio,
@@ -225,7 +238,11 @@ object PlaybackStreamResolver {
         language = language,
         isDefault = isDefault,
         isExternal = isExternal,
-        deliveryUrl = deliveryUrl?.takeIf(String::isNotBlank)?.let { resolveUrl(serverUrl, it) },
+        // Only same-origin subtitle URLs are exposed to players: mpv's credential headers are
+        // global and must never be sent to a third-party host.
+        deliveryUrl = deliveryUrl?.takeIf(String::isNotBlank)
+            ?.let { resolveUrl(serverUrl, it) }
+            ?.takeIf { MpvAuthPolicy.streamMatchesServer(it, serverUrl) },
         format = format,
         isForced = isForced,
     )

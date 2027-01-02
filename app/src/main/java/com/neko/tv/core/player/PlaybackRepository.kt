@@ -3,11 +3,9 @@ package com.neko.tv.core.player
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.NetworkRequestLimiter
-import com.neko.tv.core.network.NetworkTypeProvider
 import com.neko.tv.core.network.PlaybackInfoRequestDto
 import com.neko.tv.core.network.PlayingSessionRequestDto
 import com.neko.tv.core.network.PlayingStoppedRequestDto
-import com.neko.tv.core.settings.SettingsStore
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -66,8 +64,6 @@ class DefaultPlaybackRepository @Inject constructor(
     private val api: EmbyApi,
     private val limiter: NetworkRequestLimiter,
     private val sessionProvider: SessionSnapshotProvider,
-    private val settingsStore: SettingsStore,
-    private val networkTypeProvider: NetworkTypeProvider,
 ) : PlaybackRepository {
 
     /** Dedicated single-request gate for terminal Stopped (never shares Semaphore(4)). */
@@ -206,31 +202,8 @@ class DefaultPlaybackRepository @Inject constructor(
     }
 
     companion object {
-        /** Cellular high-def ceiling applied when `wifiOnlyHighDef` is enabled. */
-        const val CELLULAR_BITRATE_CEILING: Long = 8_000_000L
-
         /** Terminal Stopped end-to-end budget; Progress/Playing remain 8s. */
         const val STOPPED_TIMEOUT_MILLIS: Long = 3_000L
-
-        /**
-         * Pure bitrate resolution shared with tests: the quality preset capped by the resolution
-         * ceiling, and additionally by 8 Mbps on cellular when wifiOnlyHighDef is set. Network
-         * detection is injected via [networkIsCellularSupplier] so JVM tests stay deterministic.
-         */
-        fun effectiveBitrate(
-            settings: com.neko.tv.core.settings.AppSettings,
-            networkIsCellularSupplier: () -> Boolean = { false },
-        ): Long {
-            val base = minOf(
-                settings.playbackQuality.bitrate,
-                settings.resolution.bitrateCeiling,
-            )
-            return if (settings.wifiOnlyHighDef && networkIsCellularSupplier()) {
-                minOf(base, CELLULAR_BITRATE_CEILING)
-            } else {
-                base
-            }
-        }
     }
 }
 

@@ -1,7 +1,6 @@
 package com.neko.tv.feature.login
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -85,7 +84,9 @@ import androidx.tv.material3.Text
 import androidx.core.graphics.ColorUtils
 import coil3.compose.AsyncImage
 import com.neko.tv.R
+import com.neko.tv.core.designsystem.motion.ProtoMotion
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.designsystem.theme.ProtoFocusColors
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 
 /**
@@ -93,8 +94,8 @@ import com.neko.tv.core.network.EmbyImageUrlBuilder
  */
 internal object LoginHtmlColors {
     val BG_STAGE = Color(0xFF000000)
-    val FOCUS_BG = Color(0xFFF5F5F7)
-    val FOCUS_TEXT = Color(0xFF101014)
+    val FOCUS_BG = ProtoFocusColors.FocusBackground
+    val FOCUS_TEXT = ProtoFocusColors.FocusForeground
     val TEXT_WHITE = Color(0xFFFFFFFF)
     val TEXT_2 = Color(0x9EFFFFFF) // rgba(255,255,255,.62)
     val TEXT_3 = Color(0x61FFFFFF) // rgba(255,255,255,.38)
@@ -112,9 +113,9 @@ internal object LoginHtmlColors {
     val BTN_SECONDARY = Color(0x24FFFFFF) // rgba(255,255,255,.14)
     val BTN_PRIMARY = Color(0x3DFFFFFF) // rgba(255,255,255,.24)
     val SROW_BG = Color(0x12FFFFFF) // rgba(255,255,255,.07)
-    val OUTER_RING_SOFT = Color(0x6BFFFFFF) // rgba(255,255,255,.42)
-    val TOAST_BG = Color(0xF0F0F0F5) // rgba(240,240,245,.94)
-    val TOAST_TEXT = Color(0xFF101014)
+    val OUTER_RING_SOFT = ProtoFocusColors.FocusRing // rgba(255,255,255,.42)
+    val TOAST_BG = ProtoFocusColors.ToastBackground // rgba(240,240,245,.94)
+    val TOAST_TEXT = ProtoFocusColors.ToastForeground
     val FOCUSED_SUB_TEXT = Color(0x99101014) // rgba(16,16,20,.6)
     val DOT_IDLE = Color(0x47FFFFFF) // rgba(255,255,255,.28)
     val DOT_IDLE_FOCUSED = Color(0x52101014) // rgba(16,16,20,.32)
@@ -130,8 +131,8 @@ internal object LoginHtmlColors {
     val ERROR_INSET_FOCUSED = Color(0xE6FF5A52) // rgba(255,90,82,.9)
 }
 
-/** Shared prototype easing: cubic-bezier(0.22, 0.9, 0.26, 1). */
-internal val LoginHtmlEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+/** Legacy alias for the shared prototype easing ([ProtoMotion.StandardEase]). */
+internal val LoginHtmlEase = ProtoMotion.StandardEase
 
 /** Per-component prototype metrics (CSS px * 0.5 = dp/sp). */
 internal object LoginHtmlMetrics {
@@ -187,7 +188,7 @@ internal fun loginAnimatedColor(base: Color, focusedColor: Color, focused: Boole
         targetValue = if (focused) focusedColor else base,
         animationSpec = tween(
             durationMillis = if (LocalTvMotionEnabled.current) 200 else 0,
-            easing = LoginHtmlEase,
+            easing = ProtoMotion.StandardEase,
         ),
         label = "loginHtmlColor",
     ).value
@@ -229,12 +230,12 @@ internal fun Modifier.loginHtmlFocusCard(
     val motion = LocalTvMotionEnabled.current
     val scale by animateFloatAsState(
         targetValue = if (focused && enabled) focusedScale else 1f,
-        animationSpec = tween(durationMillis = if (motion) scaleDurationMs else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) scaleDurationMs else 0, easing = ProtoMotion.StandardEase),
         label = "loginHtmlScale",
     )
     val bg by animateColorAsState(
         targetValue = if (focused && enabled) focusedColor else baseColor,
-        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "loginHtmlBg",
     )
     val elev by animateDpAsState(
@@ -242,7 +243,7 @@ internal fun Modifier.loginHtmlFocusCard(
         // Focus in: 240ms rise. Focus out: snap elevation to 0 in the same frame so the 200ms
         // background fade cannot expose the hardware shadow's dark interior fill.
         animationSpec = if (focused && enabled && motion) {
-            tween(durationMillis = 240, easing = LoginHtmlEase)
+            tween(durationMillis = 240, easing = ProtoMotion.StandardEase)
         } else {
             snap()
         },
@@ -250,7 +251,7 @@ internal fun Modifier.loginHtmlFocusCard(
     )
     val ring by animateColorAsState(
         targetValue = if (focused && enabled && ringWidth > 0.dp) ringColor else Color.Transparent,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "loginHtmlRing",
     )
     val inset = animateColorAsState(
@@ -259,7 +260,7 @@ internal fun Modifier.loginHtmlFocusCard(
             insetLineColor != null -> insetLineColor
             else -> Color.Transparent
         },
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "loginHtmlInset",
     )
     var result = this
@@ -782,12 +783,12 @@ internal fun LoginHtmlSwitch(checked: Boolean, rowFocused: Boolean, modifier: Mo
             rowFocused -> LoginHtmlColors.SWITCH_OFF_FOCUSED
             else -> LoginHtmlColors.SWITCH_OFF
         },
-        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 200 else 0, easing = ProtoMotion.StandardEase),
         label = "loginSwitchTrack",
     )
     val knobOffset by animateDpAsState(
         targetValue = if (checked) LoginHtmlMetrics.SWITCH_TRAVEL else 0.dp,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "loginSwitchKnob",
     )
     Box(
@@ -874,12 +875,12 @@ internal fun LoginHtmlUserCard(
     val motion = LocalTvMotionEnabled.current
     val ringWidth by animateDpAsState(
         targetValue = if (focused) 2.dp else 0.dp,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "loginAvatarRing",
     )
     val avatarElevation by animateDpAsState(
         targetValue = if (focused) LoginHtmlMetrics.USER_CARD_ELEVATION else 12.dp,
-        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = LoginHtmlEase),
+        animationSpec = tween(durationMillis = if (motion) 240 else 0, easing = ProtoMotion.StandardEase),
         label = "loginAvatarElevation",
     )
     val card = Modifier

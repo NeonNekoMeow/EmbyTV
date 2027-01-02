@@ -4,6 +4,8 @@ import android.content.Context
 import com.neko.tv.BuildConfig
 import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.NetworkModule
+import com.neko.tv.core.network.TransportErrorCategory
+import com.neko.tv.core.network.TransportErrorClassifier
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -12,7 +14,6 @@ import dagger.hilt.components.SingletonComponent
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -85,6 +86,13 @@ sealed interface SubtitleResult<out T> {
     data class Success<T>(val value: T) : SubtitleResult<T>
     data class Failure(val error: SubtitleError) : SubtitleResult<Nothing>
 }
+
+internal fun classifySubtitleNetworkError(error: Throwable): SubtitleError =
+    if (TransportErrorClassifier.classify(error) == TransportErrorCategory.TIMEOUT) {
+        SubtitleError.TIMEOUT
+    } else {
+        SubtitleError.NETWORK
+    }
 
 interface SubtitleRepository {
     suspend fun isConfigured(): Boolean
@@ -255,19 +263,15 @@ class OpenSubtitlesRepository(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     continuation.resume(
-                        SubtitleResult.Failure(
-                            if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
-                        ),
+                        SubtitleResult.Failure(classifySubtitleNetworkError(e)),
                     )
                 }
 
                 override fun onResponse(call: Call, response: Response) {
                     val outcome = try {
                         response.use { handleDownloadResponse(it, result, responseFileName, continuation) }
-                    } catch (_: SocketTimeoutException) {
-                        SubtitleResult.Failure(SubtitleError.TIMEOUT)
-                    } catch (_: IOException) {
-                        SubtitleResult.Failure(SubtitleError.NETWORK)
+                    } catch (error: IOException) {
+                        SubtitleResult.Failure(classifySubtitleNetworkError(error))
                     } catch (_: Throwable) {
                         SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
                     }
@@ -320,12 +324,9 @@ class OpenSubtitlesRepository(
                     if (continuation.isActive) output.flush()
                 }
             }
-        } catch (timeout: SocketTimeoutException) {
+        } catch (error: IOException) {
             tempFile.delete()
-            return SubtitleResult.Failure(SubtitleError.TIMEOUT)
-        } catch (_: IOException) {
-            tempFile.delete()
-            return SubtitleResult.Failure(SubtitleError.NETWORK)
+            return SubtitleResult.Failure(classifySubtitleNetworkError(error))
         } catch (_: Throwable) {
             tempFile.delete()
             return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
@@ -372,9 +373,7 @@ class OpenSubtitlesRepository(
                     override fun onFailure(call: Call, e: IOException) {
                         if (!continuation.isActive) return
                         continuation.resume(
-                            SubtitleResult.Failure(
-                                if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
-                            ),
+                            SubtitleResult.Failure(classifySubtitleNetworkError(e)),
                         )
                     }
 
@@ -392,10 +391,8 @@ class OpenSubtitlesRepository(
                                     }
                                 }
                             }
-                        } catch (_: SocketTimeoutException) {
-                            SubtitleResult.Failure(SubtitleError.TIMEOUT)
-                        } catch (_: IOException) {
-                            SubtitleResult.Failure(SubtitleError.NETWORK)
+                        } catch (error: IOException) {
+                            SubtitleResult.Failure(classifySubtitleNetworkError(error))
                         } catch (_: Throwable) {
                             SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
                         }

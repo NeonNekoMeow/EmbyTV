@@ -3,7 +3,10 @@ package com.neko.tv.core.player
 import com.neko.tv.core.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -160,6 +163,39 @@ class PlaybackPreferencesWriterTest {
         assertEquals("eng", loaded?.lastAudioLanguage)
         assertEquals("chi", loaded?.lastSubtitleLanguage)
         assertNull(writer.load("missing-key"))
+    }
+
+    @Test
+    fun flush_commitsLatestSnapshot_whenScopeCancelsBeforeSaveJobRuns() = runTest {
+        val store = RecordingPreferenceStore()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val state = MutableStateFlow(PlayerSessionState(playbackSpeed = 1.75f))
+        val writer = buildWriter(scope = scope, store = store, state = state)
+        writer.beginScope("key-1", null)
+
+        writer.scheduleSave()
+        scope.cancel()
+        runCurrent()
+
+        assertTrue(writer.flush())
+        assertEquals(1.75f, store.entries["key-1"]?.playbackSpeed ?: 0f, 0.0001f)
+        assertEquals(1, store.flushCalls)
+    }
+
+    private class RecordingPreferenceStore : PlaybackPreferenceStore {
+        val entries = mutableMapOf<String, StoredPlaybackPreferences>()
+        var flushCalls: Int = 0
+
+        override suspend fun get(key: String): StoredPlaybackPreferences? = entries[key]
+
+        override suspend fun save(key: String, preferences: StoredPlaybackPreferences) {
+            entries[key] = preferences
+        }
+
+        override suspend fun flush(): Boolean {
+            flushCalls += 1
+            return true
+        }
     }
 
     @Test

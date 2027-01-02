@@ -4,7 +4,6 @@ package com.neko.tv.core.player
 
 import android.content.Context
 import android.media.AudioManager
-import android.net.Uri
 import android.view.Surface
 import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.logging.DiagnosticLog
@@ -40,6 +39,8 @@ class MpvPlayerEngine(
     private val executor: Executor = defaultMpvExecutor(),
     private val scheduler: MpvScheduler = ExecutorMpvScheduler(),
     bridgeOverride: MpvBridge? = null,
+    private val redirectResolver: MpvRedirectResolver =
+        if (context != null) OkHttpMpvRedirectResolver() else NoOpMpvRedirectResolver,
 ) : PlayerEngine {
 
     override val type: PlayerEngineType = PlayerEngineType.MPV
@@ -73,6 +74,10 @@ class MpvPlayerEngine(
     private var observersAdded = false
     private var logObserverAdded = false
     private var currentPlan: PlaybackSessionPlan? = null
+    private var currentStreamUrl: String? = null
+    @Volatile
+    private var authHeadersEnabled: Boolean = false
+    private val resolvedExternalSubtitles = mutableListOf<Pair<PlaybackStream, String>>()
     private var attachedSurface: Surface? = null
     private var trackMapping = MpvTrackMapping()
     private var videoTrackCount = 0
@@ -295,6 +300,16 @@ class MpvPlayerEngine(
         // Never report success before the native file is loaded: the posted worker would
         // otherwise silently drop the request while the UI already treats it as applied.
         if (!subtitleAddReady) return false
+        val rawDeliveryUrl = stream.deliveryUrl
+        if (rawDeliveryUrl != null && MpvAuthPolicy.isHttpUrl(rawDeliveryUrl) &&
+            !MpvAuthPolicy.canForwardUrlToMpv(
+                rawDeliveryUrl,
+                runCatching { sessionProvider.currentSnapshot().session?.serverUrl }.getOrNull(),
+                authHeadersEnabled,
+            )
+        ) {
+            return false
+        }
         post {
             currentPlan = currentPlan?.let { active ->
                 if (active.subtitleStreams.any { it.embyIndex == stream.embyIndex }) {
@@ -307,12 +322,16 @@ class MpvPlayerEngine(
             val b = bridge ?: return@post
             if (!initialized || phase != LoadPhase.LOADED) return@post
             val rawUrl = stream.deliveryUrl ?: return@post
-            val path = if (rawUrl.startsWith("file:")) {
-                runCatching { Uri.parse(rawUrl).path }.getOrNull() ?: rawUrl
-            } else {
-                rawUrl
+            val path = localSubtitlePath(rawUrl)
+            val allowedPath = resolveSubtitleUrl(path)
+            if (allowedPath == null) {
+                DiagnosticLog.w(TAG, "sub-add online skipped gen=$loadGeneration reason=origin")
+                return@post
             }
-            val rc = safeCommand(b, "sub-add", path, "auto")
+            if (resolvedExternalSubtitles.none { it.first.embyIndex == stream.embyIndex }) {
+                resolvedExternalSubtitles += stream to allowedPath
+            }
+            val rc = safeCommand(b, "sub-add", allowedPath, "auto")
             DiagnosticLog.i(TAG, "sub-add online gen=$loadGeneration ok=${rc == 0}")
             if (rc == 0) readTrackList(b, loadGeneration)
         }
@@ -394,6 +413,8 @@ class MpvPlayerEngine(
         val b = bridge
         cancelTimeouts()
         currentPlan = plan
+        currentStreamUrl = null
+        resolvedExternalSubtitles.clear()
         phase = LoadPhase.LOADING
         subtitleAddReady = false
         hasError = false
@@ -446,6 +467,9 @@ class MpvPlayerEngine(
             return
         }
 
+        val playableUrl = resolveStreamUrlForPlan(plan, gen) ?: return
+        currentStreamUrl = playableUrl
+
         val didInit = !initialized
         if (!initializeBridgeIfNeeded(b, gen)) return
         if (!didInit) {
@@ -453,11 +477,12 @@ class MpvPlayerEngine(
             // property before issuing the new loadfile. Failure is an explicit error.
             if (!applyAuthHeadersRuntime(b, gen)) return
         }
+        resolvedExternalSubtitles += allowedExternalSubtitles(plan)
 
         DiagnosticLog.i(
             TAG,
             "Prepare gen=$gen startMs=$startMs externalSubs=${plan.externalSubtitles.size} " +
-                "initialized=$initialized",
+                "allowedSubs=${resolvedExternalSubtitles.size} initialized=$initialized",
         )
 
         // Always start paused; PlaybackController decides whether to call play() or pause().
@@ -473,7 +498,7 @@ class MpvPlayerEngine(
         requestAudioFocus()
 
         val startSeconds = startMs / 1000.0
-        val args = mutableListOf("loadfile", plan.streamUrl, "replace")
+        val args = mutableListOf("loadfile", playableUrl, "replace")
         if (startSeconds > 0.0) {
             // mpv >= 0.38 reserves argument 3 for the playlist insertion index (integer) and
             // takes the per-file options string as argument 4, so the index must be -1.
@@ -586,13 +611,16 @@ class MpvPlayerEngine(
                     failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header option failed rc=$rc")
                     return false
                 }
+                authHeadersEnabled = true
                 true
             }
             AuthHeaderDecision.SkipCrossOrigin -> {
+                authHeadersEnabled = false
                 DiagnosticLog.i(TAG, "Auth headers preInit skipped ok=true reason=cross_origin")
                 true
             }
             AuthHeaderDecision.Unavailable -> {
+                authHeadersEnabled = false
                 DiagnosticLog.e(TAG, "Auth headers preInit ok=false reason=no_session")
                 failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
                 false
@@ -617,6 +645,7 @@ class MpvPlayerEngine(
                     failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header runtime failed rc=$rc")
                     return false
                 }
+                authHeadersEnabled = true
                 true
             }
             AuthHeaderDecision.SkipCrossOrigin -> {
@@ -629,6 +658,7 @@ class MpvPlayerEngine(
                     failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header clear failed rc=$rc")
                     return false
                 }
+                authHeadersEnabled = false
                 true
             }
             AuthHeaderDecision.Unavailable -> {
@@ -643,7 +673,7 @@ class MpvPlayerEngine(
         return try {
             val snapshot = sessionProvider.currentSnapshot()
             val session = snapshot.session ?: return AuthHeaderDecision.Unavailable
-            val streamUrl = currentPlan?.streamUrl
+            val streamUrl = currentStreamUrl ?: currentPlan?.streamUrl
             if (streamUrl.isNullOrBlank() || !MpvAuthPolicy.streamMatchesServer(streamUrl, session.serverUrl)) {
                 return AuthHeaderDecision.SkipCrossOrigin
             }
@@ -655,6 +685,56 @@ class MpvPlayerEngine(
         } catch (_: Throwable) {
             AuthHeaderDecision.Unavailable
         }
+    }
+
+    /**
+     * Same-origin streams are pre-resolved hop by hop so a cross-host redirect becomes a
+     * cross-origin load without credentials; failure is explicit rather than leaking headers.
+     */
+    private fun resolveStreamUrlForPlan(plan: PlaybackSessionPlan, gen: Int): String? {
+        val original = plan.streamUrl
+        val snapshot = runCatching { sessionProvider.currentSnapshot() }.getOrNull() ?: return original
+        val session = snapshot.session ?: return original
+        if (!MpvAuthPolicy.streamMatchesServer(original, session.serverUrl)) return original
+        val deviceId = snapshot.deviceId ?: session.deviceId
+        val resolved = runCatching {
+            redirectResolver.resolve(original, session.serverUrl, session.accessToken, deviceId)
+        }.getOrNull()
+        if (resolved.isNullOrBlank()) {
+            DiagnosticLog.e(TAG, "Stream redirect check failed gen=$gen")
+            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv redirect origin check failed")
+            return null
+        }
+        return resolved
+    }
+
+    private fun allowedExternalSubtitles(plan: PlaybackSessionPlan): List<Pair<PlaybackStream, String>> =
+        plan.externalSubtitles.mapNotNull { stream ->
+            val resolved = resolveSubtitleUrl(stream.deliveryUrl?.let(::localSubtitlePath)) ?: return@mapNotNull null
+            stream to resolved
+        }
+
+    private fun localSubtitlePath(rawUrl: String): String {
+        if (!rawUrl.startsWith("file:")) return rawUrl
+        val parsed = runCatching { java.net.URI(rawUrl).path }.getOrNull()
+        if (!parsed.isNullOrBlank()) return parsed
+        return rawUrl.removePrefix("file://").removePrefix("file:")
+    }
+
+    private fun resolveSubtitleUrl(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        if (!MpvAuthPolicy.isHttpUrl(rawUrl)) return rawUrl
+        if (!authHeadersEnabled) return rawUrl
+        val snapshot = runCatching { sessionProvider.currentSnapshot() }.getOrNull() ?: return null
+        val session = snapshot.session ?: return null
+        val serverUrl = session.serverUrl
+        if (!MpvAuthPolicy.canForwardUrlToMpv(rawUrl, serverUrl, credentialsActive = true)) return null
+        val deviceId = snapshot.deviceId ?: session.deviceId
+        val resolved = runCatching {
+            redirectResolver.resolve(rawUrl, serverUrl, session.accessToken, deviceId)
+        }.getOrNull() ?: return null
+        if (!MpvAuthPolicy.streamMatchesServer(resolved, serverUrl)) return null
+        return resolved
     }
 
     private fun handleEvent(eventId: Int) {
@@ -930,17 +1010,13 @@ class MpvPlayerEngine(
     }
 
     private fun addExternalSubtitles(b: MpvBridge, gen: Int) {
-        val plan = currentPlan ?: return
-        var index = 0
-        plan.externalSubtitles.forEach { stream ->
-            val url = stream.deliveryUrl ?: return@forEach
+        resolvedExternalSubtitles.forEachIndexed { index, (_, url) ->
             val rc = safeCommand(b, "sub-add", url, "auto")
             if (rc != 0) {
                 DiagnosticLog.w(TAG, "sub-add failed gen=$gen index=$index rc=$rc")
             } else {
                 DiagnosticLog.i(TAG, "sub-add issued gen=$gen index=$index")
             }
-            index++
         }
     }
 
@@ -964,7 +1040,7 @@ class MpvPlayerEngine(
         }
         videoTrackCount = tracks.count { it.type.equals("video", ignoreCase = true) }
         trackMapping = MpvTrackMapper.map(plan.audioStreams, plan.subtitleStreams, tracks)
-        applyDefaultTracks(b, plan, gen)
+        applyDefaultTracks(b, gen)
         val audioId = safeGetInt(b, "aid")?.takeIf { it > 0 }
         val subtitleId = safeGetInt(b, "sid")?.takeIf { it > 0 }
         val selectedAudio = audioId?.let { id -> trackMapping.audioTracks.firstOrNull { it.engineId == id } }
@@ -984,9 +1060,9 @@ class MpvPlayerEngine(
         }
     }
 
-    private fun applyDefaultTracks(b: MpvBridge, plan: PlaybackSessionPlan, gen: Int) {
+    private fun applyDefaultTracks(b: MpvBridge, gen: Int) {
         if (gen != loadGeneration || phase != LoadPhase.LOADED || hasError) return
-        val expectedExternal = plan.externalSubtitles.size
+        val expectedExternal = resolvedExternalSubtitles.size
         val mappedExternal = trackMapping.subtitleTracks.count { it.isExternal }
         val shouldApply = !defaultTracksApplied ||
             (expectedExternal > 0 && mappedExternal != lastMappedExternalSubCount)
@@ -1348,6 +1424,9 @@ class MpvPlayerEngine(
         initialized = false
         attachedSurface = null
         currentPlan = null
+        currentStreamUrl = null
+        authHeadersEnabled = false
+        resolvedExternalSubtitles.clear()
         trackMapping = MpvTrackMapping()
         audioManager?.let { manager -> runCatching { manager.abandonAudioFocus(focusListener) } }
         _state.update {

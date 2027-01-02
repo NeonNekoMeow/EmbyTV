@@ -230,8 +230,10 @@
     <string name="search_kb_clear">清空</string>
     <string name="search_kb_done">完成</string>
     <string name="search_kb_placeholder">输入片名、演员或类型</string>
-    <string name="search_leaderboard_douban_title">豆瓣一周</string>
-    <string name="search_leaderboard_trakt_title">Trakt 热门</string>
+    <string name="search_leaderboard_douban_movie_title">豆瓣电影</string>
+    <string name="search_leaderboard_douban_series_title">豆瓣剧集</string>
+    <string name="search_leaderboard_trakt_movie_title">Trakt 热门电影</string>
+    <string name="search_leaderboard_trakt_series_title">Trakt 热门剧集</string>
     <string name="search_leaderboard_douban_tag_movie">电影</string>
     <string name="search_leaderboard_douban_tag_tv_chinese">华语剧</string>
     <string name="search_leaderboard_douban_tag_tv_global">全球剧</string>

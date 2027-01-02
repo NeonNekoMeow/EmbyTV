@@ -22,6 +22,7 @@ import com.neko.tv.core.player.NoOpPlayerExtrasSource
 import com.neko.tv.core.player.PlaybackController
 import com.neko.tv.core.player.PlaybackPreferenceStore
 import com.neko.tv.core.player.PlaybackRepository
+import com.neko.tv.core.player.PlaybackStateFlowMetrics
 import com.neko.tv.core.player.PlayerEngineFactory
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerEpisode
@@ -79,15 +80,10 @@ class PlayerViewModel @Inject constructor(
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
     private val reporter = ProgressReporter(repository, clock, viewModelScope)
-    private val mainController = PlaybackController(
+    private val mainController = buildController(
         repository = repository,
-        engineFactory = engineFactory,
-        preferences = preferences,
         progressReporter = reporter,
-        scope = viewModelScope,
-        clock = clock,
         extrasSource = extrasSource,
-        settingsSnapshot = { settingsStore.snapshot() },
         playbackPreferences = playbackPreferenceStore,
         skipSegmentSource = skipSegmentSource,
         traktScrobbleSink = traktScrobbleSink,
@@ -127,10 +123,20 @@ class PlayerViewModel @Inject constructor(
     private var subtitleSearchJob: Job? = null
     private var subtitleDownloadJob: Job? = null
     private var fastForwardHolding = false
+    private var danmakuManualSearchOpen = false
 
     init {
         viewModelScope.launch {
+            danmakuController.state.collect { state ->
+                val open = state.manualSearch.open
+                if (open == danmakuManualSearchOpen) return@collect
+                danmakuManualSearchOpen = open
+                if (open) cancelAutoHide() else resumeAutoHideIfAllowed()
+            }
+        }
+        viewModelScope.launch {
             activeController.flatMapLatest { it.state }.collect { session ->
+                PlaybackStateFlowMetrics.recordViewModelCollect()
                 syncDanmakuItem(session)
                 val previous = _uiState.value
                 val next = session.toUiState(previous)
@@ -139,32 +145,28 @@ class PlayerViewModel @Inject constructor(
                 val nextChrome = next.withoutProgress()
                 if (nextChrome != previousChrome) {
                     _chromeUiState.value = nextChrome
+                    PlaybackStateFlowMetrics.recordViewModelChromeUpdate()
                 }
                 val nextProgress = next.toProgressState()
                 if (nextProgress != _progressState.value) {
                     _progressState.value = nextProgress
+                    PlaybackStateFlowMetrics.recordViewModelProgressUpdate()
                 }
-                val blockingOverlay = session.openMenu != PlayerMenu.NONE ||
-                    session.nextEpisodePrompt != null
-                val busyBuffering = session.isBuffering || session.isPreparing ||
-                    session.isReloadingStream || session.isTrackSwitching
-                // Only a play/pause transition (re)starts the inactivity timer here; position
-                // updates must not keep resetting it. wakeControls() restarts it on user input.
-                // Paused, buffering/reloading, panels and the next-episode prompt never auto-hide.
-                if (session.isPlaying && previous.controlsVisible && !blockingOverlay && !busyBuffering) {
-                    if (shouldScheduleAutoHideOnStateChange(
-                            previousIsPlaying = previous.isPlaying,
-                            currentIsPlaying = session.isPlaying,
-                            controlsVisible = previous.controlsVisible,
-                            blockingOverlay = blockingOverlay,
-                        ) || (previous.isBuffering && !session.isBuffering)
-                    ) {
-                        scheduleAutoHide()
-                    }
-                } else if (!session.isPlaying || blockingOverlay || busyBuffering) {
-                    autoHideJob?.cancel()
-                    autoHideJob = null
+                // Only play start, busy recovery or an overlay close (re)starts the inactivity
+                // timer; position updates must not keep resetting it. wakeControls() restarts it
+                // on user input while the player can actually auto-hide.
+                if (shouldScheduleAutoHideAfterStateChange(
+                        previous = previous,
+                        current = next,
+                        previousDanmakuManualSearchOpen = danmakuManualSearchOpen,
+                        danmakuManualSearchOpen = danmakuManualSearchOpen,
+                    )
+                ) {
+                    scheduleAutoHide()
+                } else if (!canAutoHide(next, danmakuManualSearchOpen)) {
+                    cancelAutoHide()
                 }
+                PlaybackStateFlowMetrics.maybeLogSummary(clock.nowMillis())
             }
         }
     }
@@ -213,15 +215,10 @@ class PlayerViewModel @Inject constructor(
             }
             val trailerRepository = TrailerPlaybackRepository(streamUrl = streamUrl, title = title)
             val trailerReporter = ProgressReporter(trailerRepository, clock, viewModelScope)
-            val trailerController = PlaybackController(
+            val trailerController = buildController(
                 repository = trailerRepository,
-                engineFactory = engineFactory,
-                preferences = preferences,
                 progressReporter = trailerReporter,
-                scope = viewModelScope,
-                clock = clock,
                 extrasSource = NoOpPlayerExtrasSource,
-                settingsSnapshot = { settingsStore.snapshot() },
                 playbackPreferences = InMemoryPlaybackPreferenceStore(),
                 skipSegmentSource = NoOpSkipSegmentSource,
                 traktScrobbleSink = NoOpTraktScrobbleSink,
@@ -241,15 +238,37 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun buildController(
+        repository: PlaybackRepository,
+        progressReporter: ProgressReporter,
+        extrasSource: PlayerExtrasSource,
+        playbackPreferences: PlaybackPreferenceStore,
+        skipSegmentSource: SkipSegmentSource,
+        traktScrobbleSink: TraktScrobbleSink,
+        seekPreviewSource: SeekPreviewSource,
+    ): PlaybackController = PlaybackController(
+        repository = repository,
+        engineFactory = engineFactory,
+        preferences = preferences,
+        progressReporter = progressReporter,
+        scope = viewModelScope,
+        clock = clock,
+        extrasSource = extrasSource,
+        settingsSnapshot = { settingsStore.snapshot() },
+        playbackPreferences = playbackPreferences,
+        skipSegmentSource = skipSegmentSource,
+        traktScrobbleSink = traktScrobbleSink,
+        seekPreviewSource = seekPreviewSource,
+    )
+
     fun wakeControls() {
         updateChromeState { it.copy(controlsVisible = true) }
-        if (_uiState.value.isPlaying) scheduleAutoHide()
+        resumeAutoHideIfAllowed()
     }
 
     /** Manual BACK from the focused progress bar hides the HUD without leaving playback. */
     fun hideControls() {
-        autoHideJob?.cancel()
-        autoHideJob = null
+        cancelAutoHide()
         updateChromeState { it.copy(controlsVisible = false) }
     }
 
@@ -261,8 +280,7 @@ class PlayerViewModel @Inject constructor(
     /** Long-press DPAD_RIGHT hold: temporarily play at 2x until released. */
     fun beginFastForwardHold() {
         wakeControls()
-        autoHideJob?.cancel()
-        autoHideJob = null
+        cancelAutoHide()
         fastForwardHolding = true
         controller.beginFastForwardHold()
     }
@@ -282,7 +300,8 @@ class PlayerViewModel @Inject constructor(
         } else {
             state.title
         }
-        controller.closeMenu()
+        closeMenu()
+        cancelAutoHide()
         updateChromeState {
             it.copy(subtitleSearch = PlayerSubtitleSearchState(open = true, query = defaultQuery))
         }
@@ -314,6 +333,7 @@ class PlayerViewModel @Inject constructor(
         updateChromeState {
             it.copy(subtitleSearch = PlayerSubtitleSearchState())
         }
+        resumeAutoHideIfAllowed()
     }
 
     fun updateSubtitleSearchQuery(value: String) {
@@ -423,6 +443,7 @@ class PlayerViewModel @Inject constructor(
                             updateChromeState {
                                 it.copy(subtitleSearch = PlayerSubtitleSearchState())
                             }
+                            resumeAutoHideIfAllowed()
                             onApplied(downloaded.value.fileName)
                         }
                         AddExternalSubtitleResult.UNSUPPORTED_ASS -> updateSubtitleDownloadError(
@@ -532,9 +553,15 @@ class PlayerViewModel @Inject constructor(
     fun selectDanmakuCandidate(candidate: DanmakuMatchCandidate) =
         danmakuController.selectCandidate(candidate)
 
-    fun openDanmakuManualSearch() = danmakuController.openManualSearch()
+    fun openDanmakuManualSearch() {
+        cancelAutoHide()
+        danmakuController.openManualSearch()
+    }
 
-    fun closeDanmakuManualSearch() = danmakuController.closeManualSearch()
+    fun closeDanmakuManualSearch() {
+        danmakuController.closeManualSearch()
+        resumeAutoHideIfAllowed()
+    }
 
     fun updateDanmakuManualQuery(value: String) = danmakuController.updateManualQuery(value)
 
@@ -549,8 +576,7 @@ class PlayerViewModel @Inject constructor(
 
     fun openMenu(menu: PlayerMenu) {
         wakeControls()
-        autoHideJob?.cancel()
-        autoHideJob = null
+        cancelAutoHide()
         controller.openMenu(menu)
     }
 
@@ -611,13 +637,13 @@ class PlayerViewModel @Inject constructor(
     fun playNextEpisode() = controller.playNextEpisode()
 
     fun selectEpisode(episode: PlayerEpisode) {
-        controller.closeMenu()
+        closeMenu()
         controller.noteUserInteraction()
         controller.playEpisode(episode.id, episode.name)
     }
 
     fun seekToChapter(chapter: ChapterInfo) {
-        controller.closeMenu()
+        closeMenu()
         controller.seekTo(chapter.startMs)
     }
 
@@ -644,14 +670,13 @@ class PlayerViewModel @Inject constructor(
 
     fun onStop() {
         // Background: stop the controls auto-hide timer; playback pauses + reports one Progress.
-        autoHideJob?.cancel()
-        autoHideJob = null
+        cancelAutoHide()
         controller.onStop()
     }
 
     fun onStart() {
         controller.onStart()
-        if (_uiState.value.isPlaying && _uiState.value.controlsVisible) scheduleAutoHide()
+        resumeAutoHideIfAllowed()
     }
     fun stopAndRelease() {
         lastDanmakuRequest = null
@@ -660,11 +685,24 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        autoHideJob?.cancel()
+        cancelAutoHide()
         subtitleSearchJob?.cancel()
         subtitleDownloadJob?.cancel()
         controller.stopAndRelease()
         super.onCleared()
+    }
+
+    private fun cancelAutoHide() {
+        autoHideJob?.cancel()
+        autoHideJob = null
+    }
+
+    private fun resumeAutoHideIfAllowed() {
+        if (canAutoHide(_uiState.value, danmakuManualSearchOpen)) {
+            scheduleAutoHide()
+        } else {
+            cancelAutoHide()
+        }
     }
 
     /** Single timer: cancelling the previous Job guarantees no overlapping hide delays. */
@@ -672,7 +710,12 @@ class PlayerViewModel @Inject constructor(
         autoHideJob?.cancel()
         autoHideJob = viewModelScope.launch {
             delay(CONTROLS_AUTO_HIDE_MILLIS)
-            if (!fastForwardHolding) {
+            if (shouldHideControlsAfterTimeout(
+                    state = _uiState.value,
+                    danmakuManualSearchOpen = danmakuManualSearchOpen,
+                    fastForwardHolding = fastForwardHolding,
+                )
+            ) {
                 updateChromeState { it.copy(controlsVisible = false) }
             }
         }
@@ -685,7 +728,10 @@ class PlayerViewModel @Inject constructor(
     private inline fun updateChromeState(transform: (PlayerUiState) -> PlayerUiState) {
         _uiState.value = transform(_uiState.value)
         val chrome = _uiState.value.withoutProgress()
-        if (_chromeUiState.value != chrome) _chromeUiState.value = chrome
+        if (_chromeUiState.value != chrome) {
+            _chromeUiState.value = chrome
+            PlaybackStateFlowMetrics.recordViewModelChromeUpdate()
+        }
     }
 
     companion object {
@@ -699,6 +745,41 @@ class PlayerViewModel @Inject constructor(
             controlsVisible: Boolean,
             blockingOverlay: Boolean,
         ): Boolean = !blockingOverlay && controlsVisible && currentIsPlaying && !previousIsPlaying
+
+        internal fun isAutoHideBusy(state: PlayerUiState): Boolean =
+            state.isBuffering || state.isBusyReloading
+
+        internal fun isAutoHideBlocked(
+            state: PlayerUiState,
+            danmakuManualSearchOpen: Boolean = false,
+        ): Boolean = state.hasBlockingOverlay || danmakuManualSearchOpen
+
+        internal fun canAutoHide(
+            state: PlayerUiState,
+            danmakuManualSearchOpen: Boolean = false,
+        ): Boolean = state.isPlaying && state.controlsVisible &&
+            !isAutoHideBlocked(state, danmakuManualSearchOpen) && !isAutoHideBusy(state)
+
+        internal fun shouldHideControlsAfterTimeout(
+            state: PlayerUiState,
+            danmakuManualSearchOpen: Boolean,
+            fastForwardHolding: Boolean,
+        ): Boolean = !fastForwardHolding && canAutoHide(state, danmakuManualSearchOpen)
+
+        internal fun shouldScheduleAutoHideAfterStateChange(
+            previous: PlayerUiState,
+            current: PlayerUiState,
+            previousDanmakuManualSearchOpen: Boolean = false,
+            danmakuManualSearchOpen: Boolean = false,
+        ): Boolean {
+            if (!canAutoHide(current, danmakuManualSearchOpen)) return false
+            val startedPlaying = !previous.isPlaying && current.isPlaying
+            val recoveredFromBusy = isAutoHideBusy(previous) && !isAutoHideBusy(current)
+            val previousOverlay = previous.hasBlockingOverlay || previousDanmakuManualSearchOpen
+            val currentOverlay = current.hasBlockingOverlay || danmakuManualSearchOpen
+            val overlayClosed = previousOverlay && !currentOverlay
+            return startedPlaying || recoveredFromBusy || overlayClosed
+        }
 
         /** Speeds exposed by the player panel; all applied locally with zero network. */
         val PLAYBACK_SPEEDS: List<Float> = PlaybackController.PLAYBACK_SPEEDS

@@ -7,7 +7,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
@@ -30,6 +29,125 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal enum class Media3ExternalSubtitleFormat(val mimeType: String) {
+    SRT("application/x-subrip"),
+    VTT("text/vtt"),
+    PGS("application/pgs"),
+}
+
+/** Formats Media3 can attach as side-loaded subtitles; ass/ssa/sub (MicroDVD) return null. */
+internal fun media3ExternalSubtitleFormat(stream: PlaybackStream): Media3ExternalSubtitleFormat? {
+    val declared = stream.format?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+    val extension = declared ?: stream.deliveryUrl
+        ?.substringBefore('#')
+        ?.substringBefore('?')
+        ?.substringAfterLast('.', "")
+        ?.trim()
+        ?.lowercase()
+        ?.takeIf { it.isNotEmpty() }
+    return when (extension) {
+        "srt" -> Media3ExternalSubtitleFormat.SRT
+        "vtt" -> Media3ExternalSubtitleFormat.VTT
+        "pgs", "sup", "pgssub" -> Media3ExternalSubtitleFormat.PGS
+        else -> null
+    }
+}
+
+internal data class Media3TrackDescriptor(
+    val language: String?,
+    val label: String?,
+    val codecs: String?,
+    val sampleMimeType: String?,
+)
+
+/**
+ * Pure mapping between plan streams and Media3 tracks. Exact evidence is assigned globally
+ * first (strongest score wins), then remaining tracks pair with unconsumed streams in order.
+ */
+internal object Media3TrackMatcher {
+    private data class Candidate(val trackIndex: Int, val streamIndex: Int, val score: Int)
+
+    fun match(
+        streams: List<PlaybackStream>,
+        tracks: List<Media3TrackDescriptor>,
+    ): List<PlaybackStream?> {
+        val assigned = arrayOfNulls<PlaybackStream>(tracks.size)
+        if (streams.isEmpty() || tracks.isEmpty()) return assigned.toList()
+        val usedTracks = mutableSetOf<Int>()
+        val usedStreams = mutableSetOf<Int>()
+
+        val candidates = buildList {
+            tracks.forEachIndexed { trackIndex, track ->
+                streams.forEachIndexed { streamIndex, stream ->
+                    val score = matchScore(stream, track)
+                    if (score > 0) add(Candidate(trackIndex, streamIndex, score))
+                }
+            }
+        }.sortedWith(
+            compareByDescending<Candidate> { it.score }
+                .thenBy { it.trackIndex }
+                .thenBy { it.streamIndex },
+        )
+        candidates.forEach { candidate ->
+            if (candidate.trackIndex in usedTracks || candidate.streamIndex in usedStreams) {
+                return@forEach
+            }
+            assigned[candidate.trackIndex] = streams[candidate.streamIndex]
+            usedTracks += candidate.trackIndex
+            usedStreams += candidate.streamIndex
+        }
+        var fallbackStream = 0
+        tracks.indices.forEach { trackIndex ->
+            if (assigned[trackIndex] != null) return@forEach
+            while (fallbackStream < streams.size && fallbackStream in usedStreams) {
+                fallbackStream++
+            }
+            if (fallbackStream < streams.size) {
+                assigned[trackIndex] = streams[fallbackStream]
+                usedStreams += fallbackStream
+                fallbackStream++
+            }
+        }
+        return assigned.toList()
+    }
+
+    private fun matchScore(stream: PlaybackStream, track: Media3TrackDescriptor): Int {
+        val languageMatch = !stream.language.isNullOrBlank() &&
+            stream.language.equals(track.language, ignoreCase = true)
+        val labelMatch = !stream.displayTitle.isBlank() &&
+            stream.displayTitle.equals(track.label, ignoreCase = true)
+        val fileName = stream.deliveryUrl
+            ?.substringBefore('#')
+            ?.substringBefore('?')
+            ?.substringAfterLast('/', "")
+            ?.takeIf { it.isNotBlank() }
+        val fileNameMatch = fileName != null && fileName.equals(track.label, ignoreCase = true)
+        val codecMatch = stream.codec.isNotBlank() &&
+            stream.codec.equals(track.codecs, ignoreCase = true)
+        if (stream.isExternal) {
+            val expectedMime = media3ExternalSubtitleFormat(stream)?.mimeType ?: return 0
+            if (!expectedMime.equals(track.sampleMimeType, ignoreCase = true)) return 0
+            val identityMatch = languageMatch || labelMatch || fileNameMatch || codecMatch
+            val trackAnonymous = track.language.isNullOrBlank() && track.label.isNullOrBlank()
+            if (!identityMatch && !trackAnonymous) return 0
+            var score = 1
+            if (languageMatch) score += 4
+            if (labelMatch) score += 4
+            if (fileNameMatch) score += 3
+            if (codecMatch) score += 2
+            if (track.codecs.isNullOrBlank()) score += 1
+            return score
+        }
+        if (!languageMatch && !labelMatch && !fileNameMatch && !codecMatch) return 0
+        var score = 0
+        if (languageMatch) score += 4
+        if (labelMatch) score += 4
+        if (fileNameMatch) score += 3
+        if (codecMatch) score += 2
+        return score
+    }
+}
 
 /**
  * Media3 / ExoPlayer engine.
@@ -357,17 +475,25 @@ class Media3PlayerEngine(
     override fun addExternalSubtitle(stream: PlaybackStream): Boolean {
         if (released.get()) return false
         val activePlan = plan ?: return false
+        if (media3ExternalSubtitleFormat(stream) == null) {
+            DiagnosticLog.w(
+                TAG,
+                "Add external subtitle rejected unsupported format=${stream.format ?: "unknown"}",
+            )
+            return false
+        }
         val updatedPlan = activePlan.copy(
             subtitleStreams = activePlan.subtitleStreams.filterNot { it.embyIndex == stream.embyIndex } +
                 stream,
         )
+        val mediaItem = buildMediaItem(updatedPlan)
         plan = updatedPlan
         val wasPlaying = player.playWhenReady
         val positionMs = player.currentPosition.coerceAtLeast(0L)
         pendingSubtitleStreamIndex = stream.embyIndex
         initialTracksApplied = false
         player.trackSelectionParameters = buildBaseTrackSelectionParameters()
-        player.setMediaItem(buildMediaItem(updatedPlan))
+        player.setMediaItem(mediaItem)
         player.seekTo(positionMs)
         player.prepare()
         if (wasPlaying) player.play()
@@ -383,17 +509,10 @@ class Media3PlayerEngine(
 
     private fun buildMediaItem(plan: PlaybackSessionPlan): MediaItem {
         val subtitles = plan.externalSubtitles.mapNotNull { stream ->
-            val extension = stream.format?.lowercase()
-                ?: stream.deliveryUrl?.substringAfterLast('.', "")?.lowercase()
-            val mimeType = when (extension) {
-                "srt" -> MimeTypes.APPLICATION_SUBRIP
-                "vtt" -> MimeTypes.TEXT_VTT
-                "pgs", "sup", "pgssub" -> MimeTypes.APPLICATION_PGS
-                // ass/ssa are not supported by Media3 in this stage; mpv handles them via libass.
-                else -> return@mapNotNull null
-            }
+            // ass/ssa/sub (MicroDVD) are not supported by Media3; mpv handles them via libass.
+            val format = media3ExternalSubtitleFormat(stream) ?: return@mapNotNull null
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(stream.deliveryUrl))
-                .setMimeType(mimeType)
+                .setMimeType(format.mimeType)
                 .setLanguage(stream.language)
                 .setLabel(stream.displayTitle.ifBlank { null })
                 .build()
@@ -625,50 +744,64 @@ class Media3PlayerEngine(
 
     private fun syncTracks() {
         val activePlan = plan ?: return
-        val audio = mutableListOf<PlayerTrack>()
-        val subtitles = mutableListOf<PlayerTrack>()
-        val consumedAudio = mutableSetOf<Int>()
-        val consumedSubtitles = mutableSetOf<Int>()
-        val usedEngineIndexes = mutableSetOf<Int>()
-        var syntheticIndex = -1
+        val audioRefs = mutableListOf<Media3TrackRef>()
+        val subtitleRefs = mutableListOf<Media3TrackRef>()
 
         player.currentTracks.groups.forEachIndexed { groupIndex, group ->
             val type = when (group.type) {
-                C.TRACK_TYPE_AUDIO -> "Audio"
-                C.TRACK_TYPE_TEXT -> "Subtitle"
+                C.TRACK_TYPE_AUDIO -> C.TRACK_TYPE_AUDIO
+                C.TRACK_TYPE_TEXT -> C.TRACK_TYPE_TEXT
                 else -> return@forEachIndexed
             }
-            val streams = if (type == "Audio") activePlan.audioStreams else activePlan.subtitleStreams
-            val consumed = if (type == "Audio") consumedAudio else consumedSubtitles
             for (trackIndex in 0 until group.length) {
-                val format = group.getTrackFormat(trackIndex)
-                val engineId = (groupIndex shl 16) or trackIndex
-                // Match each Emby stream at most once so identical language/title streams keep
-                // distinct Emby indexes and local TrackSelectionOverride switches the right one.
-                val matched = streams.firstOrNull { stream ->
-                    stream.embyIndex !in consumed && matches(stream, format)
-                } ?: streams.firstOrNull { stream -> stream.embyIndex !in consumed }
-                val assignedIndex = matched?.let { stream ->
-                    consumed += stream.embyIndex
-                    stream.embyIndex
-                } ?: run {
-                    // No matching/unconsumed Emby stream: never reuse a per-group track index
-                    // (all single-track groups would otherwise collide on index 0 and make every
-                    // subtitle row look selected); assign a unique synthetic index instead.
-                    while (syntheticIndex in usedEngineIndexes) syntheticIndex--
-                    syntheticIndex.also { usedEngineIndexes += it }
-                }
-                usedEngineIndexes += assignedIndex
-                val playerTrack = PlayerTrack(
-                    embyIndex = assignedIndex,
-                    engineId = engineId,
-                    title = matched?.displayTitle?.ifBlank { format.label.orEmpty() }
-                        ?: format.label.orEmpty(),
-                    language = streamLanguage(format.language, matched?.language),
-                    isExternal = matched?.isExternal ?: false,
+                val ref = Media3TrackRef(
+                    groupIndex = groupIndex,
+                    trackIndex = trackIndex,
+                    format = group.getTrackFormat(trackIndex),
                 )
-                if (type == "Audio") audio += playerTrack else subtitles += playerTrack
+                if (type == C.TRACK_TYPE_AUDIO) audioRefs += ref else subtitleRefs += ref
             }
+        }
+        // Match each Emby stream at most once so identical language/title streams keep distinct
+        // Emby indexes and local TrackSelectionOverride switches the right one. Exact evidence
+        // (language/title/codec/external MIME) is assigned globally before any fallback pairing.
+        val audioMatches = Media3TrackMatcher.match(
+            streams = activePlan.audioStreams,
+            tracks = audioRefs.map { it.descriptor() },
+        )
+        val subtitleMatches = Media3TrackMatcher.match(
+            streams = activePlan.subtitleStreams.filter { stream ->
+                !stream.isExternal ||
+                    (!stream.deliveryUrl.isNullOrBlank() && media3ExternalSubtitleFormat(stream) != null)
+            },
+            tracks = subtitleRefs.map { it.descriptor() },
+        )
+        val usedEngineIndexes = mutableSetOf<Int>()
+        (audioMatches + subtitleMatches).filterNotNull().forEach { usedEngineIndexes += it.embyIndex }
+        var syntheticIndex = -1
+
+        fun buildPlayerTrack(ref: Media3TrackRef, matched: PlaybackStream?): PlayerTrack {
+            val assignedIndex = matched?.embyIndex ?: run {
+                // No matching/unconsumed Emby stream: never reuse a per-group track index
+                // (all single-track groups would otherwise collide on index 0 and make every
+                // subtitle row look selected); assign a unique synthetic index instead.
+                while (syntheticIndex in usedEngineIndexes) syntheticIndex--
+                syntheticIndex.also { usedEngineIndexes += it }
+            }
+            usedEngineIndexes += assignedIndex
+            return PlayerTrack(
+                embyIndex = assignedIndex,
+                engineId = (ref.groupIndex shl 16) or ref.trackIndex,
+                title = matched?.displayTitle?.ifBlank { ref.format.label.orEmpty() }
+                    ?: ref.format.label.orEmpty(),
+                language = streamLanguage(ref.format.language, matched?.language),
+                isExternal = matched?.isExternal ?: false,
+            )
+        }
+
+        val audio = audioRefs.mapIndexed { index, ref -> buildPlayerTrack(ref, audioMatches[index]) }
+        val subtitles = subtitleRefs.mapIndexed { index, ref ->
+            buildPlayerTrack(ref, subtitleMatches[index])
         }
         if (!initialTracksApplied && (audio.isNotEmpty() || subtitles.isNotEmpty())) {
             initialTracksApplied = true
@@ -682,7 +815,6 @@ class Media3PlayerEngine(
             }
         }
         val selectedAudio = _state.value.selectedAudioTrack
-            ?.takeIf { previous -> previous.embyIndex in consumedAudio || audio.any { it.embyIndex == previous.embyIndex } }
             ?.let { previous -> audio.firstOrNull { it.embyIndex == previous.embyIndex } }
             ?: audio.firstOrNull { it.embyIndex == pendingAudioStreamIndex }
             ?: audio.firstOrNull()
@@ -702,20 +834,17 @@ class Media3PlayerEngine(
         }
     }
 
-    private fun matches(stream: PlaybackStream, format: androidx.media3.common.Format): Boolean {
-        if (!stream.language.isNullOrBlank() && stream.language.equals(format.language, ignoreCase = true)) {
-            return true
-        }
-        if (stream.displayTitle.isNotBlank() && stream.displayTitle.equals(format.label, ignoreCase = true)) {
-            return true
-        }
-        if (stream.codec.isNotBlank() && stream.codec.equals(format.codecs, ignoreCase = true)) {
-            return true
-        }
-        return stream.isExternal && (
-            format.sampleMimeType?.startsWith("text/") == true ||
-                format.sampleMimeType?.startsWith("application/") == true
-            )
+    private data class Media3TrackRef(
+        val groupIndex: Int,
+        val trackIndex: Int,
+        val format: Format,
+    ) {
+        fun descriptor(): Media3TrackDescriptor = Media3TrackDescriptor(
+            language = format.language,
+            label = format.label,
+            codecs = format.codecs,
+            sampleMimeType = format.sampleMimeType,
+        )
     }
 
     private fun applyTrackOverride(track: PlayerTrack?, trackType: Int) {
@@ -755,6 +884,7 @@ class Media3PlayerEngine(
 
     private fun refreshPosition() {
         if (released.get()) return
+        PlaybackStateFlowMetrics.recordPositionRefresh()
         val duration = player.duration.takeIf { d -> d != C.TIME_UNSET && d > 0L } ?: 0L
         val playbackState = player.playbackState
         _state.update {
@@ -789,6 +919,7 @@ class Media3PlayerEngine(
     private val pollingRunnable = object : Runnable {
         override fun run() {
             if (released.get()) return
+            PlaybackStateFlowMetrics.recordPositionPoll()
             refreshPosition()
             pollingHandler.postDelayed(this, PROGRESS_POLL_INTERVAL_MS)
         }

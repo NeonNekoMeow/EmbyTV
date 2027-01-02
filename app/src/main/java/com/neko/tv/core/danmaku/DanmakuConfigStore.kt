@@ -31,6 +31,9 @@ import kotlinx.coroutines.launch
 interface DanmakuConfigStore {
     val config: StateFlow<DanmakuConfig>
 
+    /** False until the persisted configuration has been read at least once. */
+    val loaded: StateFlow<Boolean>
+
     suspend fun snapshot(): DanmakuConfig = config.value
 
     suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig)
@@ -41,9 +44,12 @@ class InMemoryDanmakuConfigStore(
 ) : DanmakuConfigStore {
     private val _config = MutableStateFlow(initial)
     override val config: StateFlow<DanmakuConfig> = _config.asStateFlow()
+    private val _loaded = MutableStateFlow(true)
+    override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     override suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig) {
         _config.value = transform(_config.value)
+        _loaded.value = true
     }
 }
 
@@ -162,6 +168,8 @@ class PreferencesDanmakuConfigStore @Inject constructor(
     private val dataStore = context.danmakuConfigDataStore
     private val _config = MutableStateFlow(DanmakuConfig())
     override val config: StateFlow<DanmakuConfig> = _config.asStateFlow()
+    private val _loaded = MutableStateFlow(false)
+    override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
     private val collectScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -170,7 +178,10 @@ class PreferencesDanmakuConfigStore @Inject constructor(
                 .catch { exception ->
                     if (exception is IOException) emit(emptyPreferences()) else throw exception
                 }
-                .collect { prefs -> _config.value = DanmakuPreferencesMapping.toConfig(prefs) }
+                .collect { prefs ->
+                    _config.value = DanmakuPreferencesMapping.toConfig(prefs)
+                    _loaded.value = true
+                }
         }
     }
 
@@ -186,7 +197,10 @@ class PreferencesDanmakuConfigStore @Inject constructor(
         } catch (_: Throwable) {
             emptyPreferences()
         }
-        return DanmakuPreferencesMapping.toConfig(prefs)
+        val config = DanmakuPreferencesMapping.toConfig(prefs)
+        _config.value = config
+        _loaded.value = true
+        return config
     }
 
     override suspend fun update(transform: (DanmakuConfig) -> DanmakuConfig) {
@@ -201,6 +215,7 @@ class PreferencesDanmakuConfigStore @Inject constructor(
                 }
                 .first(),
         )
+        _loaded.value = true
     }
 }
 

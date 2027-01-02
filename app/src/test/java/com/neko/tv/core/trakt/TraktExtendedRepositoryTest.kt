@@ -6,8 +6,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import okio.BufferedSource
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
@@ -461,6 +465,84 @@ class TraktExtendedRepositoryTest {
         val entries = repo.fetchRecommendedEntries()!!
         assertEquals(listOf("Rec Show"), entries.map { it.media.title })
         assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun forceRefresh_bypasses60sSnapshotCacheForAccountPlaybackAndWatchlist() = runBlocking {
+        val repo = createRepository()
+        server.enqueue(jsonResponse("""{"user":{"username":"neko_user"}}"""))
+        assertEquals("neko_user", repo.fetchAccount()!!.username)
+        assertNotNull(repo.fetchAccount())
+        assertEquals(1, server.requestCount)
+
+        server.enqueue(jsonResponse("""{"user":{"username":"neko_user"}}"""))
+        assertNotNull(repo.fetchAccount(forceRefresh = true))
+        assertEquals(2, server.requestCount)
+
+        server.enqueue(jsonResponse("""[]"""))
+        assertNotNull(repo.fetchPlaybackEntries())
+        assertNotNull(repo.fetchPlaybackEntries())
+        assertEquals(3, server.requestCount)
+
+        server.enqueue(jsonResponse("""[]"""))
+        assertNotNull(repo.fetchPlaybackEntries(forceRefresh = true))
+        assertEquals(4, server.requestCount)
+
+        server.enqueue(jsonResponse("""[]"""))
+        server.enqueue(jsonResponse("""[]"""))
+        assertNotNull(repo.fetchWatchlistEntries())
+        assertNotNull(repo.fetchWatchlistEntries())
+        assertEquals(6, server.requestCount)
+
+        server.enqueue(jsonResponse("""[]"""))
+        server.enqueue(jsonResponse("""[]"""))
+        assertNotNull(repo.fetchWatchlistEntries(forceRefresh = true))
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test
+    fun snapshotCache_prunesExpiredEntries_evictsLru_andRemovesByPrefix() {
+        val cache = TraktSnapshotCache(maxEntries = 2, ttlMillis = 60_000L)
+        cache.put("a", 1, 0L)
+        cache.put("b", 2, 0L)
+        assertEquals(2, cache.get("a", 1_000L))
+        cache.put("c", 3, 2_000L)
+        assertNull(cache.get("b", 2_000L))
+        assertEquals(1, cache.get("a", 2_000L))
+        assertEquals(3, cache.get("c", 2_000L))
+        assertEquals(2, cache.size())
+
+        assertNull(cache.get("missing", 62_000L))
+        assertEquals(0, cache.size())
+
+        cache.put("watchlist:movies", 1, 70_000L)
+        cache.put("watchlist:shows", 2, 70_000L)
+        cache.put("stats", 3, 70_000L)
+        cache.removeByPrefixes("watchlist:")
+        assertEquals(listOf("stats"), cache.keys())
+        cache.removeByPrefixes()
+        assertEquals(0, cache.size())
+    }
+
+    @Test
+    fun closeTraktResponse_closesSuccessAndErrorBodies() {
+        class TrackingBody : ResponseBody() {
+            var closed = false
+            override fun contentType() = null
+            override fun contentLength(): Long = 0L
+            override fun source(): BufferedSource = Buffer()
+            override fun close() {
+                closed = true
+            }
+        }
+
+        val successBody = TrackingBody()
+        Response.success(200, successBody).closeTraktResponse()
+        assertTrue(successBody.closed)
+
+        val errorBody = TrackingBody()
+        Response.error<Any>(500, errorBody).closeTraktResponse()
+        assertTrue(errorBody.closed)
     }
 
     @Test

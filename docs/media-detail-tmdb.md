@@ -18,7 +18,7 @@
 | 已看、播放进度 | Emby `UserData` + Trakt 快照 | 播放按钮文案/绿色进度条、已看完对勾；Trakt 已看/进度仅作真实补充展示；收藏/已看/想看/评分接入 Trakt 双向同步（分享仍移除，详见 `docs/trakt-scrobble.md` §8） |
 | 播放流与播放写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity`；已看写 Emby `PlayedItems` + Trakt `sync/history`，收藏写 Emby `FavoriteItems` + Trakt collection |
 | 相关推荐（横版剧照卡） | TMDB `recommendations`（空时 `/similar` 兜底）+ Emby 库内匹配 | 详情 `append_to_response` 附带推荐，随 `TmdbCacheStore` 详情缓存（24h）保存；点击 OK 时按 `tmdb.{id}` ProviderId 优先、标题+原名/年份 ±1 回退匹配 Emby 条目，命中跳转详情页，未找到/失败仅 Toast |
-| 预告片 | YouTube Data API v3 搜索 + Piped/Invidious 解析直链（按需） | 点击操作行第 6 项「预告片」打开页内选择弹窗；查询词由标题（分集用所属剧集名）/年份/CJK 判定生成，未配置 `sources/youtube_key` 时零请求并提示；选中结果解析出带音轨的渐进流后交 `onPlayTrailer` 用 `PlayerActivity` 预告片模式播放（0 `PlaybackInfo`/上报）。详见 `docs/trailer.md` |
+| 预告片 | 免 Key 的 YouTube InnerTube 搜索/解析（yt-dlp 风格），Piped/Invidious 兜底（按需） | 点击操作行第 6 项「预告片」打开页内选择弹窗；查询词由标题（分集用所属剧集名）/年份/CJK 判定生成，无需用户配置 API Key；选中结果解析出带音轨的渐进流后交 `onPlayTrailer` 用 `PlayerActivity` 预告片模式播放（0 `PlaybackInfo`/上报）。详见 `docs/trailer.md` |
 
 ### 评分来源说明（MDBList 聚合 + 诚实降级）
 
@@ -41,15 +41,15 @@ Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果�
 均为纯函数（固定顺序、缺失过滤、格式 `8.6/10`、`94%`、`78/100`），单测见 `MdblistRepositoryTest` 与
 `DetailPrototypeModelsTest`。
 
-## 2. TMDB / MDBList API Key 配置（设置页填写，不硬编码、不提交真实密钥）
+## 2. 外部服务 API Key 配置（TMDB / MDBList / OpenSubtitles，设置页填写，不硬编码、不提交真实密钥）
 
 **推荐入口：设置页 → “账户”分区 → “元数据与评分”分组**：
 
-- **TMDB API Key**、**MDBList API Key**、**OpenSubtitles API Key** 与 **YouTube API Key**（39 位字母/数字/`_`/`-`，`emby_youtube_config` 的 `youtube_api_key`，`YOUTUBE_API_KEY` BuildConfig 兜底）四个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；YouTube Key 用于详情页预告片搜索，未配置零请求；
-- 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（TMDB 32 位 `0-9a-fA-F` 十六进制；MDBList 25 位、OpenSubtitles 16 位字母/数字/`_`/`-`），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
+- **TMDB API Key**、**MDBList API Key**、**OpenSubtitles API Key** 三个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；（预告片免 Key，使用 InnerTube 公开 client key + Piped/Invidious 兜底，无设置行）；
+- 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（TMDB 32 位 `0-9a-fA-F` 十六进制；MDBList 25 位、OpenSubtitles 16 位，允许字母/数字/`_`/`-`），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
 - 保存/清除后调用对应 `invalidateCache()`（`suspend`），立即清空内存缓存并删除 `tmdb_v1.json` / `mdblist_v1.json`，详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
-- 两个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）与 `emby_mdblist_config`（`mdblist_api_key`）；
-  设置重置（`emby_settings`）与退出登录都不会清除这两个 Key，除非用户主动清空。
+- 三个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）、`emby_mdblist_config`（`mdblist_api_key`）、`emby_subtitles_config`（`opensubtitles_api_key`）；
+  设置重置（`emby_settings`）与退出登录都不会清除这些 Key，除非用户主动清空。
 
 构建期可选注入（默认空，绝不提交真实密钥）：
 
@@ -137,7 +137,7 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   强制网络刷新并在成功后重置时间戳；设置页「清除图片缓存」同时清空 memory/disk 与时间戳索引。
 - `DetailPrototypeModelsTest`：新增评分合并优先级（MDBList > TMDB `vote_average` > Emby 最终回退、各源独立缺失隐藏）、
   行缺失时下方行布局/背景高度/`scrollOffset` 与末行 140px 规则、下方布局纯计算回归。
-- `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试保留（收藏切换测试已随功能移除删除）；新增 Emby MediaSources 规格映射、
+- `DetailViewModelTest`：原有 60s 缓存/季切换取消/本地更新与精确失效测试保留；新增 Trakt 详情加载与想看/收藏/已看/评分双写、未连接 Trakt 提示与 Emby 收藏仍可写、Emby MediaSources 规格映射、
   TMDB 元数据与分集补充、季切换复用缓存且详情 GET 仍为 1、TMDB 不可用时仍正常加载 Emby 详情、MDBList 并行加载且
   已看本地更新不重发请求、MDBList 未配置与 TMDB 未配置两条降级路径、缺失 ProviderIds 时用 TMDB 解析 id 回退。
 - `SettingsTest` / `SettingsPureHelpersTest`：API Key 编辑弹窗严格校验（空/非法字符/长度）、trim 持久化、
@@ -145,5 +145,5 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   焦点返回行键与参数/提示映射；`ApiKeyDialogModelsTest` 覆盖长度规格、校验顺序、计数/超长、焦点与光标边缘转移。
 - 文案：新增 key 全部写入 `values/strings.xml`（仅简体中文资源，无多语言切换），占位符一致，
   `ResourceStringsCompletenessTest` 校验。
-- 预告片：`TrailerRepositoryTest` / `TrailerPlaybackRepositoryTest` / `DetailViewModelTest` 覆盖搜索解析、未配置零请求、
-  流选择与回退、一次性播放请求与错误文案；`DetailPrototypeModelsTest` 覆盖 ACTIONS 6 项焦点夹紧；规范见 `docs/trailer.md`。
+- 预告片：`TrailerRepositoryTest` / `TrailerPlaybackRepositoryTest` / `DetailViewModelTest` 覆盖免 Key 的 InnerTube 搜索/解析、
+  Piped/Invidious 回退、流选择、一次性播放请求与错误文案；`DetailPrototypeModelsTest` 覆盖 ACTIONS 6 项焦点夹紧；规范见 `docs/trailer.md`。

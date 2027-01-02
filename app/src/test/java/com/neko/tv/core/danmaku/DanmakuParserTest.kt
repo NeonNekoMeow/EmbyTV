@@ -170,6 +170,15 @@ class DanmakuParserTest {
     }
 
     @Test
+    fun describeBody_reportsBranchAndFirstByteWithoutText() {
+        assertEquals("branch=xml firstByte=0x3c", DanmakuParser.describeBody("<i></i>"))
+        assertEquals("branch=json firstByte=0x7b", DanmakuParser.describeBody("""{"comments":[]}"""))
+        assertEquals("branch=xml firstByte=0xef", DanmakuParser.describeBody("\uFEFF<i></i>"))
+        assertEquals("branch=xml firstByte=0x20", DanmakuParser.describeBody("  \n<i></i>"))
+        assertEquals("branch=json firstByte=none", DanmakuParser.describeBody(""))
+    }
+
+    @Test
     fun maxLimits_areApplied() {
         val many = (0 until 50).joinToString(",") { index ->
             """{"id":$index,"timeMs":${index * 10},"text":"c$index"}"""

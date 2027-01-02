@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -42,8 +43,12 @@ class DanmakuSessionController(
     private val manualGeneration = AtomicLong(0L)
 
     init {
-        lastServerConfig = configStore.config.value.let { it.serverUrl to it.apiToken }
         scope.launch {
+            // Wait for the persisted configuration before treating a value as a server change;
+            // the store's placeholder default must never look like a user edit worth clearing.
+            if (!configStore.loaded.value) configStore.snapshot()
+            configStore.loaded.first { it }
+            lastServerConfig = configStore.config.value.let { it.serverUrl to it.apiToken }
             configStore.config.collect { config -> onConfigChanged(config) }
         }
     }

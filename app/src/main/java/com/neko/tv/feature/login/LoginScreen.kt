@@ -254,9 +254,13 @@ fun LoginScreen(
     // HTML toast hidden transform is translateY(-18px) = -9dp.
     val toastOffsetPx = with(LocalDensity.current) { 9.dp.roundToPx() }
 
-    // Only a step change (or the USERS list resolving from loading/error/empty to cards)
-    // requests initial focus; errors/toasts never steal focus back. SUCCESS has no focus target
-    // (the prototype ignores all input during the transition).
+    var hasAnyFocus by remember { mutableStateOf(false) }
+    var lastFocusStep by remember { mutableStateOf<LoginStep?>(null) }
+    var lastUsersBranch by remember { mutableStateOf(-1) }
+
+    // Request initial focus once per step change; inside USERS only refill after the async branch
+    // swap when focus was actually lost. Errors/toasts never steal focus back. SUCCESS has no
+    // focus target (the prototype ignores all input during the transition).
     val usersBranch = when {
         uiState.step != LoginStep.USERS -> 0
         uiState.usersErrorRes != null -> 1
@@ -264,8 +268,18 @@ fun LoginScreen(
         else -> 3
     }
     LaunchedEffect(uiState.step, usersBranch) {
-        if (uiState.step == LoginStep.SUCCESS) return@LaunchedEffect
-        val target = when (loginInitialFocus(uiState.step, uiState)) {
+        val step = uiState.step
+        val stepChanged = step != lastFocusStep
+        val branchChanged = usersBranch != lastUsersBranch
+        lastFocusStep = step
+        lastUsersBranch = usersBranch
+        if (step == LoginStep.SUCCESS) return@LaunchedEffect
+        if (!stepChanged) {
+            if (step != LoginStep.USERS || !branchChanged) return@LaunchedEffect
+            repeat(2) { withFrameNanos { } }
+            if (hasAnyFocus) return@LaunchedEffect
+        }
+        val target = when (loginInitialFocus(step, uiState)) {
             LoginInitialFocus.ADDRESS_FIELD -> addressFocus
             LoginInitialFocus.FIRST_USER_CARD -> firstUserFocus
             LoginInitialFocus.MANUAL_BUTTON -> manualFocus
@@ -297,7 +311,12 @@ fun LoginScreen(
             backgroundColor = Color(0x5CFFFFFF),
         ),
     ) {
-    Box(modifier = modifier.fillMaxSize().background(LoginHtmlColors.BG_STAGE)) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(LoginHtmlColors.BG_STAGE)
+            .onFocusChanged { hasAnyFocus = it.hasFocus },
+    ) {
         LoginBackdrop()
 
         // Scroll viewport is full-width so the focused field/card scale (1.02–1.08) and its outer
@@ -519,7 +538,7 @@ private fun BrandRow() {
             modifier = Modifier.size(28.dp),
         )
         Text(
-            text = "Emby",
+            text = stringResource(R.string.splash_brand_name),
             color = LoginHtmlColors.TEXT_WHITE,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,

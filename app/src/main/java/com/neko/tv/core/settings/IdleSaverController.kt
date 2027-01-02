@@ -9,9 +9,11 @@ import kotlinx.coroutines.launch
 /**
  * Local-only idle screen saver timer.
  *
- * A single coroutine Job waits for the remaining idle time; any interaction resets it. A
- * timeout of 0 minutes cancels the job and never starts the saver. The controller is paused
- * on `onStop` and reset on `onStart`; it performs zero network work.
+ * A single coroutine Job waits for the remaining idle time; interactions only extend the
+ * deadline and leave a running timer in place (it re-checks the elapsed time when it wakes and
+ * keeps waiting for the remaining interval). A timeout of 0 minutes cancels the job and never
+ * starts the saver. The controller is paused on `onStop` and reset on `onStart`; it performs zero
+ * network work.
  */
 class IdleSaverController(
     private val clock: MonotonicClock,
@@ -30,7 +32,7 @@ class IdleSaverController(
     fun configure(minutes: Int) {
         timeoutMs = minutes.coerceAtLeast(0) * 60_000L
         lastInteractionAt = clock.nowMillis()
-        schedule()
+        schedule(forceRestart = true)
     }
 
     fun notifyInteraction() {
@@ -48,24 +50,22 @@ class IdleSaverController(
         blocked = value
         lastInteractionAt = clock.nowMillis()
         if (blocked) {
-            job?.cancel()
-            job = null
+            cancelTimer()
             if (idle) setIdle(false)
         } else {
-            schedule()
+            schedule(forceRestart = true)
         }
     }
 
     fun onStart() {
         paused = false
         lastInteractionAt = clock.nowMillis()
-        schedule()
+        schedule(forceRestart = true)
     }
 
     fun onStop() {
         paused = true
-        job?.cancel()
-        job = null
+        cancelTimer()
         if (idle) setIdle(false)
     }
 
@@ -75,18 +75,33 @@ class IdleSaverController(
         onIdleChange(value)
     }
 
-    private fun schedule() {
+    private fun cancelTimer() {
         job?.cancel()
         job = null
-        if (paused || blocked || timeoutMs <= 0L) return
+    }
+
+    private fun schedule(forceRestart: Boolean = false) {
+        if (paused || blocked || timeoutMs <= 0L) {
+            cancelTimer()
+            return
+        }
+        if (forceRestart) cancelTimer()
         val elapsed = (clock.nowMillis() - lastInteractionAt).coerceAtLeast(0L)
-        val remaining = (timeoutMs - elapsed).coerceAtLeast(0L)
+        val remaining = timeoutMs - elapsed
         if (remaining <= 0L) {
+            cancelTimer()
             setIdle(true)
             return
         }
+        if (job?.isActive == true) return
         job = scope.launch {
-            delay(remaining)
+            var wait = remaining
+            while (wait > 0L) {
+                delay(wait)
+                if (paused || blocked || timeoutMs <= 0L) return@launch
+                val idleElapsed = (clock.nowMillis() - lastInteractionAt).coerceAtLeast(0L)
+                wait = timeoutMs - idleElapsed
+            }
             if (!paused && !blocked && timeoutMs > 0L &&
                 clock.nowMillis() - lastInteractionAt >= timeoutMs
             ) {
