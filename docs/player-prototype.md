@@ -69,3 +69,14 @@
 - 原型 4s 自动隐藏不采用，继续使用既有 5s 契约以通过既有测试。
 - 跳过片头玻璃胶囊与 `MediaSegments`/Intro 逻辑已彻底移除；下一集提示卡沿用既有布局与逻辑，错误页继续使用全局 `TvScreen`/`TvButton`（非原型覆盖范围）。
 - 轨道下拉弹层（`emby-dialog.html`）：原型 `backdrop-filter` 模糊以不透明 `#26262B` + 1px 白 10% 描边 + 阴影近似；弹层不跨越触发器行之外对齐，内部滚动为手算平移（无惯性/回弹），选中项仅对勾 + 8% 白微亮底，焦点白卡与面板行同规则。`subtitle:off` 选择后保持面板打开（与下拉选择一致，仅 Toast）。
+
+## 7. 在线字幕 / 弹幕搜索弹窗（trakt-rating-appletv.html 风格）
+
+- `PlayerSubtitleSearchDialog`（在线搜索字幕）与 `PlayerDanmakuSearchDialog`（搜索弹幕）共用 `feature/player/PlayerSearchDialogUi.kt` 按 `trakt-rating-appletv.html` 的 Apple TV 玻璃材质弹窗风格重做；网络/状态/回调契约与 `PlayerViewModel` 不变。
+- 面板：`BoxWithConstraints` 按 `scale = min(maxWidth/1920, maxHeight/1080)` 建立 `PlayerMetrics`，宽 1010 设计 px（圆角 56、padding 左右 64 / 顶 58 / 底 54、`rgba(38,38,42,.90)` 玻璃底 + 1px 白 12% 描边 + 深投影；Compose 无 backdrop-filter 用半透明深色近似）；全屏 55% 黑遮罩；打开时面板 `scale .94→1` + 上移 46 设计 px + 淡入（0.55s `cubic-bezier(0.32,0.72,0,1)`），`LocalTvMotionEnabled=false` 时 0ms 直接到位。
+- 标题 56/700 居中（字距 -0.01em）；副标题（caption）26/500 白 60%，按状态切换：搜索中文案 /「共 N 条结果」(=`player_search_dialog_result_count`) / 原提示文案。
+- 输入框：自绘 `BasicTextField` 玻璃胶囊（圆角 30、白 10% 底、34/600 文字 / 34% 白占位符），聚焦变白卡黑字 + scale 1.02 + 投影（阴影仅聚焦升起、失焦当帧 `snap()` 归零）；DPAD_CENTER/Enter/OK 抬起时调起系统 IME（短按行为与 `TvTextField` 一致）；busy 时仅拦截 `onValueChange`/回调，输入框保持可聚焦。
+- 弹幕弹窗在输入框下方居中排列「季 / 集」两个 200 设计 px 数字输入框；底部动作行 24 间距居中：字幕弹窗 = `语言：{当前}`（非「全部」时以白色 3px 内描边 + 16% 白底标 selected；主题禁用蓝色）/ `搜索` / `取消`，弹幕弹窗 = `搜索` / `取消`；动作胶囊高 88、圆角 44、水平 padding 58、文字 32/600，聚焦白卡黑字 + scale 1.13（340ms `cubic-bezier(0.3,1.35,0.5,1)`）+ 投影；busy 时语言/搜索置灰（alpha 0.45、不可聚焦）。
+- 结果行：高 ≥118、圆角 30、白 10% 底、padding 32/20、行距 20；标题 30/600 + 副行 22/500（字幕：release + 语言/格式 + 下载量；弹幕：S/E + 来源），聚焦白卡黑字 + scale 1.13 + 投影，前后景颜色同一 220ms 动画；下载中的行以 3px 白色内描边 + 16% 白底标 selected，busy 时不可点击但仍可聚焦（保持焦点不丢）。
+- 列表 `heightIn(max = 440 设计 px)` + `verticalScroll`，滚动容器占满面板全宽、内容左右留 64 设计 px，使 1.13 缩放不越出面板；错误文案红色 26/500 居中显示在列表上方；加载中/空态用居中 28/500 白 60% 文案。
+- 初始焦点仍落在主输入框（逐帧重试 20 次），BACK/外部点击/BACK 回调沿用 `onDismiss`；无蓝色、无系统 Toast、无 `RenderEffect`。

@@ -972,6 +972,7 @@
     <string name="player_subtitle_search_placeholder">输入影片或剧集名称</string>
     <string name="player_subtitle_search_action">搜索</string>
     <string name="player_subtitle_searching">搜索中…</string>
+    <string name="player_search_dialog_result_count">共 %1$d 条结果</string>
     <string name="player_subtitle_search_empty">未找到字幕，可修改关键词或语言筛选</string>
     <string name="player_subtitle_downloading">下载中…</string>
     <string name="player_subtitle_lang_filter">语言：%1$s</string>
