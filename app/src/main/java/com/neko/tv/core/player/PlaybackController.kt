@@ -4,7 +4,6 @@ import android.view.Surface
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.detail.ChapterInfo
 import com.neko.tv.core.logging.DiagnosticLog
-import com.neko.tv.core.network.EmbyImageUrlBuilder
 import com.neko.tv.core.settings.AppSettings
 import com.neko.tv.core.settings.AspectSetting
 import com.neko.tv.core.settings.AssOverrideMode
@@ -15,13 +14,10 @@ import com.neko.tv.core.settings.KernelPreference
 import com.neko.tv.core.settings.MpvScaleAlgorithm
 import com.neko.tv.core.settings.MpvTonemapMode
 import com.neko.tv.core.settings.ResolutionCap
-import com.neko.tv.core.settings.SkipModeSetting
 import com.neko.tv.core.settings.SubtitlePositionMode
 import com.neko.tv.core.settings.SubtitlePreference
 import com.neko.tv.core.settings.SubtitleStyleMode
 import com.neko.tv.core.skip.NoOpSkipSegmentSource
-import com.neko.tv.core.skip.SkipLookupRequestFactory
-import com.neko.tv.core.skip.SkipLookupResult
 import com.neko.tv.core.skip.SkipSegment
 import com.neko.tv.core.skip.SkipSegmentKind
 import com.neko.tv.core.skip.SkipSegmentSource
@@ -37,12 +33,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Coarse, localizable error kinds; UI maps them to strings.xml. */
@@ -251,30 +245,6 @@ class PlaybackController(
     // One-shot per-item / per-session guards (never reset by seek or ordinary panel actions).
     private var itemContextLoadedFor: String? = null
     private val seriesEpisodesRequestedIds = HashSet<String>()
-    private var nextEpisodeCheckedFor: String? = null
-    private var nextEpisodePromptDismissedFor: String? = null
-    private var nextEpisodePromptFor: String? = null
-    private var nextEpisodeCountdownJob: Job? = null
-    // Next-episode prefetch: at most one in-flight PlaybackInfo for the next episode, reused when
-    // the switch happens so each episode still requests PlaybackInfo at most once in total.
-    private var nextEpisodePrefetchJob: Job? = null
-    private var prefetchedNextEpisodePlan: Pair<String, PlaybackSessionPlan>? = null
-
-    // Online intro/credits skip state for the current item.
-    private var skipLookupJob: Job? = null
-    private var skipCountdownJob: Job? = null
-    private var skipLookupFor: String? = null
-    private var skipSegments: List<SkipSegment> = emptyList()
-    private val skipHandledIds = HashSet<String>()
-    private var skipPrimaryActionFocused: Boolean = true
-    private var skipNoticeSeq: Long = 0L
-    private var skipSuppressNextPromptFor: String? = null
-
-    // Emby 4.9 generated seek-preview thumbnails, loaded lazily on the first scrub of an item.
-    private var seekPreviewSet: SeekPreviewThumbnailSet? = null
-    private var seekPreviewSetFor: String? = null
-    private var seekPreviewFailedFor: String? = null
-    private var seekPreviewLoadJob: Job? = null
 
     // Trakt scrobble state for the current playback session (pure dedup state machine; the sink
     // is fire-and-forget and never blocks playback or alters Emby reporting).
@@ -307,6 +277,49 @@ class PlaybackController(
         onError = { _, error -> onEngineError(error) },
     )
 
+    private val seekPreviewCoordinator = SeekPreviewCoordinator(
+        scope = scope,
+        source = seekPreviewSource,
+        state = _state,
+        isDestroyed = { destroyed },
+    )
+
+    private val nextEpisodeCoordinator = NextEpisodeCoordinator(
+        scope = scope,
+        state = _state,
+        repository = repository,
+        settings = { settingsCache },
+        isForeground = { isForeground },
+        isDestroyed = { destroyed },
+        isPassoutExpired = { isPassoutExpired() },
+        hasRequestedSeriesEpisodes = { seriesId -> seriesId in seriesEpisodesRequestedIds },
+        playEpisode = { id, name -> playEpisode(id, name) },
+    )
+
+    private val skipPromptCoordinator = SkipPromptCoordinator(
+        scope = scope,
+        state = _state,
+        settings = { settingsCache },
+        isForeground = { isForeground },
+        activeEngine = { engine },
+        skipSegmentSource = skipSegmentSource,
+        extrasSource = extrasSource,
+        clearSeekDebounce = {
+            seekDebouncer?.cancel()
+            seekDebouncer = null
+        },
+    )
+
+    private val preferencesWriter = PlaybackPreferencesWriter(
+        scope = scope,
+        store = playbackPreferences,
+        state = _state,
+        settings = { settingsCache },
+        fastForwardSpeedBeforeHold = { fastForwardSpeedBeforeHold },
+        hasPreferredSubtitleSelection = { hasPreferredSubtitleSelection },
+        preferredSubtitleEmbyIndex = { preferredSubtitleEmbyIndex },
+    )
+
     private val engine: PlayerEngine?
         get() = engineCoordinator.current
     private var isForeground: Boolean = true
@@ -322,11 +335,7 @@ class PlaybackController(
     private var pendingSubtitleApply: Boolean = false
     private var pendingSubtitleEmbyIndex: Int? = null
 
-    // Per-series / per-movie remembered preferences and temporary long-press speed state.
-    private var currentPreferenceKey: String? = null
-    private var savedPlaybackPreferences: StoredPlaybackPreferences? = null
-    private var preferenceSaveJob: Job? = null
-    private var preferenceSavePending: Boolean = false
+    // Temporary long-press speed state; persisted preferences live in [preferencesWriter].
     private var fastForwardSpeedBeforeHold: Float? = null
     private var preloadedContextItemId: String? = null
     private var preloadedContext: PlayerItemContext? = null
@@ -374,14 +383,12 @@ class PlaybackController(
         playingRequested = false
         traktNotifyStopped(ended = false)
         resetPerItemPlaybackState()
-        resetSkipStateForNewItem()
+        skipPromptCoordinator.resetForNewItem()
         retryInFlight.set(false)
         hasPreferredSubtitleSelection = false
         preferredSubtitleEmbyIndex = null
         sessionSeriesId = null
-        currentPreferenceKey = null
-        savedPlaybackPreferences = null
-        preferenceSavePending = false
+        preferencesWriter.resetSession()
         fastForwardSpeedBeforeHold = null
         preloadedContextItemId = null
         preloadedContext = null
@@ -443,14 +450,8 @@ class PlaybackController(
 
     private fun resetPerItemPlaybackState() {
         assMpvAutoSwitchUsed = false
-        resetSeekPreviewState()
-        nextEpisodeCountdownJob?.cancel()
-        nextEpisodeCountdownJob = null
-        nextEpisodePromptFor = null
-        nextEpisodeCheckedFor = null
-        nextEpisodePrefetchJob?.cancel()
-        nextEpisodePrefetchJob = null
-        prefetchedNextEpisodePlan = null
+        seekPreviewCoordinator.reset()
+        nextEpisodeCoordinator.resetForNewItem()
         pendingAudioEmbyIndex = null
         pendingSubtitleApply = false
         pendingSubtitleEmbyIndex = null
@@ -553,12 +554,11 @@ class PlaybackController(
                         isEpisode = context?.isEpisode == true,
                         seriesId = contextSeriesId,
                     )
-                    currentPreferenceKey = scopeKey
                     currentServerUrlForLanguageMemory = plan.serverUrl
-                    val stored = runCatching { playbackPreferences.get(scopeKey) }.getOrNull()
-                    savedPlaybackPreferences = stored
+                    val stored = preferencesWriter.load(scopeKey)
+                    preferencesWriter.beginScope(scopeKey, stored)
                     val memoryKey = trackLanguageMemoryKey(currentUserId, plan.serverUrl)
-                    val memoryEntry = runCatching { playbackPreferences.get(memoryKey) }.getOrNull()
+                    val memoryEntry = preferencesWriter.load(memoryKey)
                     trackLanguageMemory = TrackLanguageMemory(
                         audioLanguage = memoryEntry?.lastAudioLanguage,
                         subtitleLanguage = memoryEntry?.lastSubtitleLanguage,
@@ -709,7 +709,7 @@ class PlaybackController(
     }
 
     private fun applyInitialTrackPreferences(plan: PlaybackSessionPlan) {
-        val prefs = savedPlaybackPreferences
+        val prefs = preferencesWriter.saved
         var subtitleHandled = false
         var audioHandled = false
         if (prefs != null) {
@@ -761,7 +761,7 @@ class PlaybackController(
             lastAudioLanguage = trackLanguageMemory.audioLanguage,
             lastSubtitleLanguage = trackLanguageMemory.subtitleLanguage,
         )
-        scope.launch { runCatching { playbackPreferences.save(key, stored) } }
+        preferencesWriter.saveLanguageMemory(key, stored)
     }
 
     /** One-click switch to mpv for full ASS/SSA styling; reuses plan/position with 0 PlaybackInfo. */
@@ -861,9 +861,9 @@ class PlaybackController(
         }
         if (context.isEpisode && !seriesId.isNullOrBlank()) {
             requestSeriesEpisodesOnce(userId, seriesId)
-            resolveNextEpisodeIfNeeded(itemId)
+            nextEpisodeCoordinator.resolveIfNeeded(itemId)
         }
-        maybeLoadSkipSegments(itemId, context)
+        skipPromptCoordinator.maybeLoadSegments(itemId, context, userId)
         traktUpdateMedia(itemId, context)
     }
 
@@ -945,8 +945,8 @@ class PlaybackController(
         if (snapshot.isPlaying) {
             traktNotifyPlayingWith(snapshot.positionMs, snapshot.durationMs)
         }
-        if (stoppedPlaying) freezeNextEpisodeCountdown()
-        if (becamePlaying) resumeNextEpisodeCountdownIfNeeded()
+        if (stoppedPlaying) nextEpisodeCoordinator.freezeCountdown()
+        if (becamePlaying) nextEpisodeCoordinator.resumeCountdownIfNeeded()
         if (snapshot.isReady) {
             applyPendingSelections(created, snapshot)
         }
@@ -985,10 +985,7 @@ class PlaybackController(
                 }
             }
         }
-        if (preferenceSavePending) {
-            preferenceSavePending = false
-            schedulePreferenceSave()
-        }
+        preferencesWriter.consumePendingSaveIfNeeded()
     }
 
     /** Pure-memory checks driven by engine updates; never issues a next-episode network call. */
@@ -997,7 +994,7 @@ class PlaybackController(
         if (state.isPreparing || state.isEpisodeSwitching) return
         // Skip reconciliation runs first: an intro/credits prompt has priority over the
         // end-of-episode next prompt when both become eligible on the same update.
-        reconcileSkipPrompt()
+        skipPromptCoordinator.reconcile()
         val afterSkip = _state.value
         val duration = snapshot.durationMs
         val position = snapshot.positionMs
@@ -1006,11 +1003,7 @@ class PlaybackController(
             isForeground && afterSkip.isPlaying && afterSkip.error == null &&
             afterSkip.skipPrompt == null
         ) {
-            val creditsSegment = SkipSegmentPolicy.effectiveSegments(
-                skipSegments,
-                duration,
-                setOf(SkipSegmentKind.CREDITS),
-            ).firstOrNull()
+            val creditsSegment = skipPromptCoordinator.creditsSegment(duration)
             if (
                 NextEpisodePromptPolicy.shouldShow(
                     positionMs = position,
@@ -1020,11 +1013,10 @@ class PlaybackController(
                 afterSkip.autoPlayNextEnabled &&
                 !isPassoutExpired() &&
                 afterSkip.nextEpisodePrompt == null &&
-                afterSkip.currentEpisodeId != nextEpisodePromptDismissedFor &&
-                afterSkip.currentEpisodeId != nextEpisodePromptFor &&
-                afterSkip.currentEpisodeId != skipSuppressNextPromptFor
+                !nextEpisodeCoordinator.isPromptBlockedFor(afterSkip.currentEpisodeId) &&
+                !skipPromptCoordinator.shouldSuppressNextPrompt(afterSkip.currentEpisodeId)
             ) {
-                showNextEpisodePrompt(next)
+                nextEpisodeCoordinator.showPrompt(next)
             }
         }
         if (snapshot.isReady && !previous.isReady) {
@@ -1033,107 +1025,18 @@ class PlaybackController(
         }
         if (snapshot.ended && !previous.ended) {
             traktNotifyStoppedWith(snapshot.positionMs, snapshot.durationMs, ended = true)
-            onPlaybackEnded()
-        }
-    }
-
-    private fun showNextEpisodePrompt(episode: PlayerEpisode) {
-        val itemId = _state.value.currentEpisodeId
-        if (itemId.isBlank()) return
-        DiagnosticLog.i(TAG, "Next episode prompt for ${episode.id.take(64)}")
-        nextEpisodePromptFor = itemId
-        freezeNextEpisodeCountdown()
-        val countdownSeconds = com.neko.tv.core.settings.PlaybackQoSSettings
-            .validNextEpisodeCountdownSeconds(settingsCache.nextEpisodeCountdownSeconds)
-        _state.update {
-            it.copy(
-                nextEpisodePrompt = NextEpisodePrompt(
-                    episode = episode,
-                    secondsRemaining = countdownSeconds,
-                ),
-            )
-        }
-        prefetchNextEpisodePlan(episode)
-        resumeNextEpisodeCountdownIfNeeded()
-    }
-
-    private fun resumeNextEpisodeCountdownIfNeeded() {
-        if (!isForeground || !_state.value.isPlaying) return
-        val prompt = _state.value.nextEpisodePrompt ?: return
-        if (nextEpisodeCountdownJob?.isActive == true) return
-        startNextEpisodeCountdown(prompt.episode, prompt.secondsRemaining.coerceAtLeast(0))
-    }
-
-    private fun freezeNextEpisodeCountdown() {
-        nextEpisodeCountdownJob?.cancel()
-        nextEpisodeCountdownJob = null
-    }
-
-    private fun startNextEpisodeCountdown(episode: PlayerEpisode, startSeconds: Int) {
-        nextEpisodeCountdownJob?.cancel()
-        nextEpisodeCountdownJob = scope.launch {
-            var remaining = startSeconds
-            while (isActive && remaining > 0) {
-                delay(1_000L)
-                val current = _state.value
-                val prompt = current.nextEpisodePrompt ?: return@launch
-                if (prompt.episode.id != episode.id) return@launch
-                if (!isForeground || !current.isPlaying) {
-                    _state.update { it.copy(nextEpisodePrompt = prompt.copy(secondsRemaining = remaining)) }
-                    return@launch
-                }
-                remaining -= 1
-                if (remaining <= 0) {
-                    val latest = _state.value
-                    if (!isForeground || !latest.isPlaying || isPassoutExpired()) {
-                        _state.update { it.copy(nextEpisodePrompt = prompt.copy(secondsRemaining = 0)) }
-                        return@launch
-                    }
-                    _state.update { it.copy(nextEpisodePrompt = null) }
-                    nextEpisodePromptFor = null
-                    playEpisode(episode.id, episode.name)
-                    return@launch
-                }
-                _state.update {
-                    it.copy(nextEpisodePrompt = prompt.copy(secondsRemaining = remaining))
-                }
-            }
+            nextEpisodeCoordinator.onPlaybackEnded()
         }
     }
 
     fun confirmNextEpisode() {
         markUserInteraction()
-        val prompt = _state.value.nextEpisodePrompt ?: return
-        dismissNextEpisodePrompt()
-        playEpisode(prompt.episode.id, prompt.episode.name)
+        nextEpisodeCoordinator.confirm()
     }
 
     fun cancelNextEpisodePrompt() {
         markUserInteraction()
-        DiagnosticLog.i(TAG, "Next episode prompt cancelled")
-        nextEpisodePromptDismissedFor = _state.value.currentEpisodeId
-        nextEpisodePromptFor = null
-        dismissNextEpisodePrompt()
-    }
-
-    private fun dismissNextEpisodePrompt() {
-        nextEpisodeCountdownJob?.cancel()
-        nextEpisodeCountdownJob = null
-        _state.update { it.copy(nextEpisodePrompt = null) }
-    }
-
-    private fun onPlaybackEnded() {
-        val state = _state.value
-        if (!state.autoPlayNextEnabled || !state.isEpisode) return
-        if (state.isEpisodeSwitching || state.isPreparing) return
-        if (state.currentEpisodeId == nextEpisodePromptDismissedFor) return
-        if (isPassoutExpired()) {
-            DiagnosticLog.i(TAG, "Passout protection: auto-next skipped")
-            return
-        }
-        val next = state.nextEpisode ?: return
-        DiagnosticLog.i(TAG, "Playback ended; auto-playing next episode")
-        playEpisode(next.id, next.name)
+        nextEpisodeCoordinator.cancel()
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1141,331 +1044,21 @@ class PlaybackController(
     // every skip action below is a local engine seek (zero PlaybackInfo / Playing / Stopped).
     // ---------------------------------------------------------------------------------------------
 
-    private fun enabledSkipKinds(): Set<SkipSegmentKind> = buildSet {
-        if (settingsCache.skipIntro) add(SkipSegmentKind.INTRO)
-        if (settingsCache.skipOutro) add(SkipSegmentKind.CREDITS)
-    }
-
-    private fun resetSkipStateForNewItem() {
-        skipLookupJob?.cancel()
-        skipLookupJob = null
-        skipCountdownJob?.cancel()
-        skipCountdownJob = null
-        skipLookupFor = null
-        skipSegments = emptyList()
-        skipHandledIds.clear()
-        skipPrimaryActionFocused = true
-        skipSuppressNextPromptFor = null
-        _state.update { it.copy(skipPrompt = null, skipMarkerSegments = emptyList()) }
-    }
-
-    private fun maybeLoadSkipSegments(itemId: String, context: PlayerItemContext) {
-        if (settingsCache.skipMode == SkipModeSetting.OFF) return
-        if (enabledSkipKinds().isEmpty()) return
-        if (skipLookupFor == itemId) return
-        if (!context.isEpisode && !context.isMovie) return
-        if (context.isEpisode && (context.seriesId.isNullOrBlank() ||
-                context.seasonNumber == null || context.episodeNumber == null)
-        ) {
-            return
-        }
-        skipLookupFor = itemId
-        skipLookupJob?.cancel()
-        val userId = currentUserId
-        val isEpisode = context.isEpisode
-        val seriesId = context.seriesId
-        val seasonNumber = context.seasonNumber
-        val episodeNumber = context.episodeNumber
-        val episodeTitle = context.name
-        val providerIds = context.providerIds
-        val runtimeMs = context.runTimeMs
-        skipLookupJob = scope.launch {
-            val ids = if (isEpisode) {
-                if (seriesId.isNullOrBlank()) return@launch
-                runCatching { extrasSource.loadSeriesProviderIds(userId, seriesId) }
-                    .getOrNull()
-                    .orEmpty()
-            } else {
-                providerIds
-            }
-            if (_state.value.itemId != itemId || skipLookupFor != itemId) return@launch
-            val duration = _state.value.durationMs.takeIf { it > 0L } ?: runtimeMs.takeIf { it > 0L } ?: 0L
-            val request = SkipLookupRequestFactory.create(
-                isEpisode = isEpisode,
-                providerIds = ids,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber,
-                episodeTitle = if (isEpisode) episodeTitle else null,
-                durationMs = duration,
-            ) ?: return@launch
-            val result = try {
-                skipSegmentSource.lookup(request)
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                SkipLookupResult.Failure
-            }
-            if (_state.value.itemId != itemId || skipLookupFor != itemId) return@launch
-            if (result is SkipLookupResult.Success) {
-                skipSegments = result.segments
-                val enabledKinds = enabledSkipKinds()
-                _state.update {
-                    it.copy(
-                        skipMarkerSegments = result.segments.filter { segment ->
-                            segment.kind in enabledKinds
-                        },
-                    )
-                }
-                DiagnosticLog.i(TAG, "Skip segments loaded count=${result.segments.size}")
-                reconcileSkipPrompt()
-            } else {
-                DiagnosticLog.i(TAG, "Skip segments unavailable result=${result.labelForLog()}")
-            }
-        }
-    }
-
-    private fun SkipLookupResult.labelForLog(): String = when (this) {
-        is SkipLookupResult.Success -> "ok"
-        SkipLookupResult.NoData -> "no_data"
-        SkipLookupResult.Failure -> "failure"
-    }
-
-    /** Pure-memory trigger check driven by engine updates and by late-arriving segment data. */
-    private fun reconcileSkipPrompt() {
-        val state = _state.value
-        if (state.error != null) return
-        val prompt = state.skipPrompt
-        val duration = state.durationMs
-        val kinds = enabledSkipKinds()
-        if (prompt != null) {
-            // Buffering/loading must not keep a skip card actionable; dismiss it without marking
-            // the segment handled so it can reappear once playback is ready again.
-            if (!isSkipPromptStateReady(state)) {
-                dismissSkipPromptInternal(prompt.segmentId, markHandled = false)
-                return
-            }
-            val segment = SkipSegmentPolicy.effectiveSegments(skipSegments, duration, kinds)
-                .firstOrNull { it.id == prompt.segmentId }
-            if (duration <= 0L || segment == null ||
-                state.positionMs < segment.startMs || state.positionMs >= segment.endMs!!
-            ) {
-                dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
-            }
-            return
-        }
-        if (settingsCache.skipMode == SkipModeSetting.OFF) return
-        if (skipSegments.isEmpty() || !canTriggerSkipPrompt(state, kinds)) return
-        val segment = SkipSegmentPolicy.eligibleSegment(
-            segments = skipSegments,
-            positionMs = state.positionMs,
-            durationMs = duration,
-            enabledKinds = kinds,
-            handledIds = skipHandledIds,
-        ) ?: return
-        showSkipPrompt(segment)
-    }
-
-    private fun canTriggerSkipPrompt(state: PlayerSessionState, kinds: Set<SkipSegmentKind>): Boolean {
-        if (kinds.isEmpty() || state.durationMs <= 0L) return false
-        if (!isForeground || !state.isPlaying) return false
-        if (!isSkipPromptStateReady(state)) return false
-        if (state.openMenu != PlayerMenu.NONE || state.nextEpisodePrompt != null) return false
-        if (state.seekPreviewMs != null) return false
-        return true
-    }
-
-    /** Ready/non-busy guard shared by skip prompt display and local skip seeks. */
-    private fun isSkipPromptStateReady(state: PlayerSessionState): Boolean {
-        if (state.error != null || state.isEnded || !state.isReady || state.isBuffering) return false
-        if (state.isPreparing || state.isReloadingStream || state.isEpisodeSwitching ||
-            state.isSwitchingEngine || state.isTrackSwitching
-        ) {
-            return false
-        }
-        return true
-    }
-
-    private fun showSkipPrompt(segment: SkipSegment) {
-        val autoSkip = settingsCache.skipMode == SkipModeSetting.COUNTDOWN
-        val seconds = if (autoSkip) {
-            SkipModeSetting.validCountdownSeconds(settingsCache.skipCountdownSeconds)
-        } else {
-            SkipSegmentPolicy.PROMPT_VISIBLE_SECONDS
-        }
-        skipPrimaryActionFocused = true
-        _state.update {
-            it.copy(
-                skipPrompt = SkipPrompt(
-                    segmentId = segment.id,
-                    kind = segment.kind,
-                    autoSkip = autoSkip,
-                    secondsRemaining = seconds,
-                ),
-            )
-        }
-        DiagnosticLog.i(
-            TAG,
-            "Skip prompt kind=${segment.kind.name} auto=$autoSkip seconds=$seconds",
-        )
-        startSkipCountdown(segment.id, seconds)
-    }
-
-    private fun startSkipCountdown(segmentId: String, startSeconds: Int) {
-        skipCountdownJob?.cancel()
-        skipCountdownJob = scope.launch {
-            var remaining = startSeconds.coerceAtLeast(1)
-            while (isActive) {
-                delay(1_000L)
-                val current = _state.value
-                val prompt = current.skipPrompt ?: return@launch
-                if (prompt.segmentId != segmentId) return@launch
-                if (!canSkipCountdownTick(current, prompt)) continue
-                val next = remaining - 1
-                if (next <= 0) {
-                    if (prompt.autoSkip) {
-                        if (commitSkip(segmentId)) return@launch
-                        // Buffering/loading: keep the prompt and retry on the next ready tick.
-                        continue
-                    } else {
-                        dismissSkipPromptInternal(segmentId, markHandled = true)
-                    }
-                    return@launch
-                }
-                remaining = next
-                _state.update { latest ->
-                    val active = latest.skipPrompt
-                    if (active != null && active.segmentId == segmentId) {
-                        latest.copy(skipPrompt = active.copy(secondsRemaining = next))
-                    } else {
-                        latest
-                    }
-                }
-            }
-        }
-    }
-
-    private fun canSkipCountdownTick(state: PlayerSessionState, prompt: SkipPrompt): Boolean {
-        if (!isForeground || !state.isPlaying || !state.isReady || state.isBuffering) return false
-        if (state.isPreparing || state.isReloadingStream || state.isEpisodeSwitching ||
-            state.isSwitchingEngine || state.isTrackSwitching || state.isEnded
-        ) {
-            return false
-        }
-        if (state.error != null || state.openMenu != PlayerMenu.NONE ||
-            state.nextEpisodePrompt != null || state.seekPreviewMs != null
-        ) {
-            return false
-        }
-        // Navigating to "do not skip" must never race an auto-skip countdown.
-        if (prompt.autoSkip && !skipPrimaryActionFocused) return false
-        val segment = SkipSegmentPolicy.effectiveSegments(
-            skipSegments,
-            state.durationMs,
-            enabledSkipKinds(),
-        ).firstOrNull { it.id == prompt.segmentId } ?: return false
-        return state.positionMs >= segment.startMs && state.positionMs < segment.endMs!!
-    }
-
     /** UI reports which prompt button owns focus; leaving "skip now" freezes auto-skip only. */
     fun setSkipPrimaryActionFocused(focused: Boolean) {
-        skipPrimaryActionFocused = focused
+        skipPromptCoordinator.setPrimaryActionFocused(focused)
     }
 
     /** User pressed "skip now" (OK on the default focused button). */
     fun confirmSkipSegment() {
         markUserInteraction()
-        val prompt = _state.value.skipPrompt ?: return
-        commitSkip(prompt.segmentId)
+        skipPromptCoordinator.confirm()
     }
 
     /** User pressed BACK or "do not skip this time"; the segment is never offered again. */
     fun dismissSkipPromptByUser() {
         markUserInteraction()
-        val prompt = _state.value.skipPrompt ?: return
-        DiagnosticLog.i(TAG, "Skip prompt dismissed kind=${prompt.kind.name}")
-        dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
-    }
-
-    private fun dismissSkipPromptInternal(segmentId: String, markHandled: Boolean) {
-        val prompt = _state.value.skipPrompt ?: return
-        if (prompt.segmentId != segmentId) return
-        if (markHandled) skipHandledIds += segmentId
-        skipCountdownJob?.cancel()
-        skipCountdownJob = null
-        skipPrimaryActionFocused = true
-        _state.update { latest ->
-            if (latest.skipPrompt?.segmentId == segmentId) latest.copy(skipPrompt = null) else latest
-        }
-    }
-
-    private fun commitSkip(segmentId: String): Boolean {
-        val state = _state.value
-        val prompt = state.skipPrompt ?: return false
-        if (prompt.segmentId != segmentId) return false
-        val active = engine ?: return false
-        // Never interrupt buffering/media loading with a direct seek (it would restart the HTTP
-        // request). Keep the prompt and handled state untouched so the user can retry once ready.
-        val snapshot = active.state.value
-        if (!isSkipPromptStateReady(state) ||
-            !snapshot.isReady || snapshot.isBuffering || snapshot.ended
-        ) {
-            DiagnosticLog.i(TAG, "Skip deferred while engine is not ready")
-            return false
-        }
-        val kinds = enabledSkipKinds()
-        val segment = SkipSegmentPolicy.effectiveSegments(skipSegments, state.durationMs, kinds)
-            .firstOrNull { it.id == segmentId }
-        // Mark handled before seeking: engine position updates lag behind the seek and must never
-        // re-open the same prompt.
-        skipHandledIds += segmentId
-        skipCountdownJob?.cancel()
-        skipCountdownJob = null
-        skipPrimaryActionFocused = true
-        if (segment == null) {
-            _state.update { latest ->
-                if (latest.skipPrompt?.segmentId == segmentId) latest.copy(skipPrompt = null) else latest
-            }
-            return true
-        }
-        val target = SkipSegmentPolicy.skipTargetMs(segment, state.durationMs, state.positionMs)
-        if (target == null) {
-            _state.update { latest ->
-                if (latest.skipPrompt?.segmentId == segmentId) latest.copy(skipPrompt = null) else latest
-            }
-            return true
-        }
-        val nearEnd = segment.kind == SkipSegmentKind.CREDITS &&
-            SkipSegmentPolicy.isNearEnd(target, state.durationMs)
-        val seekTarget = if (nearEnd) {
-            // Skipping the credits to EOF lets the normal ended flow auto-play the next episode
-            // without a second "next episode" prompt.
-            skipSuppressNextPromptFor = state.currentEpisodeId
-            SkipSegmentPolicy.endSeekTargetMs(state.durationMs, state.positionMs)
-        } else {
-            target
-        }
-        seekDebouncer?.cancel()
-        seekDebouncer = null
-        skipNoticeSeq += 1L
-        _state.update { latest ->
-            if (latest.skipPrompt?.segmentId != segmentId) latest else latest.copy(
-                skipPrompt = null,
-                skipNotice = SkipNotice(id = skipNoticeSeq, kind = segment.kind),
-            )
-        }
-        if (seekTarget > state.positionMs) {
-            active.seekTo(seekTarget)
-        }
-        DiagnosticLog.i(
-            TAG,
-            "Skip segment kind=${segment.kind.name} auto=${prompt.autoSkip} nearEnd=$nearEnd",
-        )
-        return true
-    }
-
-    private fun dismissSkipPromptForManualSeek() {
-        val prompt = _state.value.skipPrompt ?: return
-        dismissSkipPromptInternal(prompt.segmentId, markHandled = true)
+        skipPromptCoordinator.dismissByUser()
     }
 
     /**
@@ -1518,7 +1111,7 @@ class PlaybackController(
                     episodesLoading = false,
                 )
             }
-            resolveNextEpisodeIfNeeded(_state.value.itemId)
+            nextEpisodeCoordinator.resolveIfNeeded(_state.value.itemId)
         }
     }
 
@@ -1529,75 +1122,6 @@ class PlaybackController(
         if (currentUserId.isBlank()) return
         if (seriesId in seriesEpisodesRequestedIds) return
         requestSeriesEpisodesOnce(currentUserId, seriesId)
-    }
-
-    /**
-     * Resolves the next episode exactly once per item using only in-memory state. If the list is
-     * still loading, this returns without requesting anything extra.
-     */
-    private fun resolveNextEpisodeIfNeeded(itemId: String) {
-        if (itemId.isBlank() || nextEpisodeCheckedFor == itemId) return
-        val state = _state.value
-        if (!state.isEpisode) {
-            nextEpisodeCheckedFor = itemId
-            return
-        }
-        val seriesId = state.seriesId ?: return
-        if (state.episodesLoading || seriesId !in seriesEpisodesRequestedIds) return
-        // List fetch has completed (even empty/failed): consume the one-shot check.
-        nextEpisodeCheckedFor = itemId
-        val episodes = state.episodes
-        val index = episodes.indexOfFirst { it.id == itemId }
-        val next = if (index >= 0 && index + 1 < episodes.size) episodes[index + 1] else null
-        _state.update { it.copy(nextEpisode = next) }
-    }
-
-    /**
-     * Pre-resolves the next episode's direct-play plan when the end-of-episode prompt appears
-     * (remaining <= 30s while auto-play-next is enabled): one PlaybackInfo for the next episode
-     * only (no Playing/Progress side effects), reused by [playEpisode] so the switch itself
-     * issues no PlaybackInfo. Silent on failure — the switch falls back to a normal fetchPlan.
-     * Starting an episode never prefetches, so existing "one PlaybackInfo per episode start"
-     * assertions stay intact.
-     */
-    private fun prefetchNextEpisodePlan(episode: PlayerEpisode) {
-        if (destroyed) return
-        if (!_state.value.autoPlayNextEnabled) return
-        val existing = prefetchedNextEpisodePlan
-        if (existing != null && existing.first == episode.id) return
-        if (nextEpisodePrefetchJob?.isActive == true) return
-        prefetchedNextEpisodePlan = null
-        nextEpisodePrefetchJob = scope.launch {
-            try {
-                val plan = repository.fetchPlan(
-                    itemId = episode.id,
-                    mediaSourceId = null,
-                    engineType = _state.value.engineType,
-                    enableDirectPlay = true,
-                    itemTitle = episode.name,
-                )
-                if (destroyed) return@launch
-                // Keep it only while it is still the next episode of the current item.
-                if (_state.value.nextEpisode?.id == episode.id) {
-                    prefetchedNextEpisodePlan = episode.id to plan
-                    DiagnosticLog.i(TAG, "Prefetched next episode plan item=${episode.id.take(64)}")
-                }
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                DiagnosticLog.w(
-                    TAG,
-                    "Next episode prefetch failed: ${error.javaClass.simpleName}",
-                )
-            }
-        }
-    }
-
-    /** Takes the prefetched plan when it belongs to [episodeId]; always clears the cache slot. */
-    private fun takePrefetchedPlan(episodeId: String): PlaybackSessionPlan? {
-        val cached = prefetchedNextEpisodePlan
-        prefetchedNextEpisodePlan = null
-        return cached?.takeIf { it.first == episodeId }?.second
     }
 
     private fun errorKindForEngineReason(reason: PlayerEngineErrorReason): PlayerErrorKind = when (reason) {
@@ -1780,7 +1304,7 @@ class PlaybackController(
             traktNotifyPaused()
             active.pause()
             playingRequested = false
-            freezeNextEpisodeCountdown()
+            nextEpisodeCoordinator.freezeCountdown()
             progressReporter.requestEvent("pause")
         } else {
             val resumeRewindMs = settingsCache.resumeRewindSeconds.coerceAtLeast(0) * 1000L
@@ -1829,14 +1353,14 @@ class PlaybackController(
     fun previewSeekBy(deltaMs: Long) {
         markUserInteraction()
         if (isSeekBlocked()) return
-        dismissSkipPromptForManualSeek()
+        skipPromptCoordinator.onManualSeekPromptDismiss()
         val duration = _state.value.durationMs
         val base = _state.value.seekPreviewMs ?: _state.value.positionMs
         val target = (base + deltaMs).coerceAtLeast(0L).let {
             if (duration > 0L) it.coerceAtMost(duration) else it
         }
         _state.update { it.copy(seekPreviewMs = target) }
-        requestSeekPreviewFor(target)
+        seekPreviewCoordinator.request(target)
         if (!seekDebounceEnabled) {
             performSeekNow(target)
             return
@@ -1865,99 +1389,18 @@ class PlaybackController(
     fun seekTo(targetMs: Long) {
         markUserInteraction()
         if (isSeekBlocked()) return
-        dismissSkipPromptForManualSeek()
+        skipPromptCoordinator.onManualSeekPromptDismiss()
         val duration = _state.value.durationMs
         val target = targetMs.coerceAtLeast(0L).let {
             if (duration > 0L) it.coerceAtMost(duration) else it
         }
         _state.update { it.copy(seekPreviewMs = target) }
-        requestSeekPreviewFor(target)
+        seekPreviewCoordinator.request(target)
         if (!seekDebounceEnabled) {
             performSeekNow(target)
             return
         }
         ensureSeekDebouncer().request(target)
-    }
-
-    private fun resetSeekPreviewState() {
-        seekPreviewLoadJob?.cancel()
-        seekPreviewLoadJob = null
-        seekPreviewSet = null
-        seekPreviewSetFor = null
-        seekPreviewFailedFor = null
-    }
-
-    private fun seekPreviewKey(plan: PlaybackSessionPlan): String =
-        "${plan.itemId}|${plan.mediaSourceId}"
-
-    /**
-     * Lazily loads the Emby seek-preview thumbnail set on the first scrub of an item (at most one
-     * metadata request per item/media source; failures are remembered and never retried), then
-     * resolves the closest frame URL for the current preview target. Image bytes are fetched by
-     * Coil through the shared auth-scoped OkHttp client.
-     */
-    private fun requestSeekPreviewFor(targetMs: Long) {
-        val plan = _state.value.plan ?: return
-        val key = seekPreviewKey(plan)
-        val loaded = seekPreviewSet?.takeIf { seekPreviewSetFor == key }
-        if (loaded != null) {
-            updateSeekPreviewFrame(plan, loaded, targetMs)
-            return
-        }
-        if (seekPreviewSource === NoOpSeekPreviewSource) return
-        if (seekPreviewFailedFor == key || seekPreviewLoadJob?.isActive == true) return
-        seekPreviewLoadJob = scope.launch {
-            val result = try {
-                seekPreviewSource.loadThumbnailSet(plan.itemId, plan.mediaSourceId)
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                null
-            }
-            if (destroyed) return@launch
-            val currentPlan = _state.value.plan ?: return@launch
-            if (seekPreviewKey(currentPlan) != key) return@launch
-            if (result == null || !result.isUsable) {
-                seekPreviewFailedFor = key
-                DiagnosticLog.i(TAG, "Seek previews unavailable item=${plan.itemId.take(64)}")
-                if (_state.value.seekPreviewImageUrl != null) {
-                    _state.update { it.copy(seekPreviewImageUrl = null) }
-                }
-                return@launch
-            }
-            seekPreviewSet = result
-            seekPreviewSetFor = key
-            DiagnosticLog.i(TAG, "Seek previews loaded count=${result.thumbnails.size}")
-            val target = _state.value.seekPreviewMs ?: return@launch
-            updateSeekPreviewFrame(currentPlan, result, target)
-        }
-    }
-
-    private fun updateSeekPreviewFrame(
-        plan: PlaybackSessionPlan,
-        set: SeekPreviewThumbnailSet,
-        targetMs: Long,
-    ) {
-        val frame = set.frameFor(targetMs) ?: return
-        val url = runCatching {
-            EmbyImageUrlBuilder.seekPreview(
-                serverUrl = plan.serverUrl,
-                itemId = plan.itemId,
-                imageTag = frame.imageTag,
-                positionTicks = frame.positionTicks,
-                mediaSourceId = plan.mediaSourceId,
-            )
-        }.getOrNull() ?: return
-        _state.update {
-            if (it.seekPreviewMs == null) {
-                it
-            } else {
-                it.copy(
-                    seekPreviewImageUrl = url,
-                    seekPreviewImageAspectRatio = set.aspectRatio,
-                )
-            }
-        }
     }
 
     private fun performSeekNow(targetMs: Long) {
@@ -1998,7 +1441,7 @@ class PlaybackController(
         fastForwardSpeedBeforeHold = null
         engine?.setPlaybackSpeed(coerced)
         _state.update { it.copy(playbackSpeed = coerced) }
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     fun beginFastForwardHold(): Boolean {
@@ -2023,7 +1466,7 @@ class PlaybackController(
     fun setResizeMode(mode: VideoResizeMode) {
         engine?.setResizeMode(mode)
         _state.update { it.copy(resizeMode = mode) }
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     fun toggleResizeMode() {
@@ -2137,13 +1580,13 @@ class PlaybackController(
     fun setAspect(aspect: String) {
         settingsCache = settingsCache.copy(aspect = AspectSetting.fromPreference(aspect))
         syncLiveConfig()
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     fun setZoomPercent(percent: Int) {
         settingsCache = settingsCache.copy(zoomPercent = percent.coerceIn(50, 200))
         syncLiveConfig()
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     fun adjustZoomPercent(delta: Int) = setZoomPercent(settingsCache.zoomPercent + delta)
@@ -2170,7 +1613,7 @@ class PlaybackController(
             videoGamma = gamma.coerceIn(-50, 50),
         )
         syncLiveConfig()
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     fun cycleHwDec() {
@@ -2261,7 +1704,7 @@ class PlaybackController(
         } else {
             applyEngineConfigLive()
         }
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     /** Adds a downloaded local subtitle to the current plan and running engine without network. */
@@ -2302,7 +1745,7 @@ class PlaybackController(
         preferredSubtitleEmbyIndex = stream.embyIndex
         pendingSubtitleApply = true
         pendingSubtitleEmbyIndex = stream.embyIndex
-        preferenceSavePending = false
+        preferencesWriter.clearPendingSave()
         progressReporter.replacePlan(newPlan)
         progressReporter.updateSources(
             positionSupplier = { currentPositionMs() },
@@ -2319,69 +1762,6 @@ class PlaybackController(
         }
         DiagnosticLog.i(TAG, "External subtitle added locally format=$format")
         return AddExternalSubtitleResult.APPLIED
-    }
-
-    private fun isLocalDownloadedSubtitle(track: PlayerTrack): Boolean {
-        val stream = _state.value.plan?.subtitleStreams
-            ?.firstOrNull { it.embyIndex == track.embyIndex }
-            ?: return false
-        return stream.isExternal && stream.deliveryUrl?.startsWith("file://") == true
-    }
-
-    private fun buildCurrentPreferences(): StoredPlaybackPreferences {
-        val state = _state.value
-        val previous = savedPlaybackPreferences
-        val selectedSubtitle = state.selectedSubtitleTrack
-        val localSubtitle = selectedSubtitle != null && isLocalDownloadedSubtitle(selectedSubtitle)
-        val hasSubtitle: Boolean
-        val subtitleIndex: Int?
-        if (localSubtitle) {
-            hasSubtitle = previous?.hasSubtitleSelection ?: false
-            subtitleIndex = previous?.subtitleEmbyIndex
-        } else if (hasPreferredSubtitleSelection) {
-            hasSubtitle = true
-            subtitleIndex = preferredSubtitleEmbyIndex
-        } else if (selectedSubtitle != null) {
-            hasSubtitle = true
-            subtitleIndex = selectedSubtitle.embyIndex
-        } else {
-            hasSubtitle = false
-            subtitleIndex = null
-        }
-        val audioIndex = state.selectedAudioTrack?.embyIndex ?: previous?.audioEmbyIndex
-        val speed = (fastForwardSpeedBeforeHold ?: state.playbackSpeed).coerceIn(0.25f, 4.0f)
-        return StoredPlaybackPreferences(
-            audioEmbyIndex = audioIndex,
-            hasSubtitleSelection = hasSubtitle,
-            subtitleEmbyIndex = subtitleIndex,
-            playbackSpeed = speed,
-            aspect = settingsCache.aspect.preferenceValue,
-            zoomPercent = settingsCache.zoomPercent,
-            resizeMode = state.resizeMode.name,
-            resolution = settingsCache.resolution.preferenceValue,
-            hwDec = settingsCache.hwDec.preferenceValue,
-            bufferStrategy = settingsCache.bufferStrategy.preferenceValue,
-            mpvTonemap = settingsCache.mpvTonemap.preferenceValue,
-            mpvScale = settingsCache.mpvScaleAlgorithm.preferenceValue,
-            audioChannels = settingsCache.audioOutputChannels.preferenceValue,
-            media3AudioPassthrough = settingsCache.media3AudioPassthrough,
-            mpvAudioPassthrough = settingsCache.mpvAudioPassthrough,
-            nightMode = settingsCache.nightMode,
-            videoBrightness = settingsCache.videoBrightness,
-            videoContrast = settingsCache.videoContrast,
-            videoSaturation = settingsCache.videoSaturation,
-            videoGamma = settingsCache.videoGamma,
-        )
-    }
-
-    private fun schedulePreferenceSave() {
-        val key = currentPreferenceKey ?: return
-        val preferences = buildCurrentPreferences()
-        savedPlaybackPreferences = preferences
-        preferenceSaveJob?.cancel()
-        preferenceSaveJob = scope.launch {
-            runCatching { playbackPreferences.save(key, preferences) }
-        }
     }
 
     /** Switches to another server-provided, locally direct-playable MediaSource version. */
@@ -2412,7 +1792,7 @@ class PlaybackController(
         val resize = state.resizeMode
         val savedAudio = state.selectedAudioTrack?.embyIndex
         val savedSubtitle = selectedSubtitleEmbyIndex(state)
-        resetSeekPreviewState()
+        seekPreviewCoordinator.reset()
         currentRequest = currentRequest?.copy(mediaSourceId = version.mediaSourceId)
         progressReporter.replacePlan(newPlan)
         progressReporter.updateSources(
@@ -2527,7 +1907,7 @@ class PlaybackController(
         engine?.selectAudioTrack(track)
         _state.update { it.copy(selectedAudioTrack = track) }
         rememberTrackLanguage(track.language, subtitle = false)
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     fun selectSubtitleTrack(track: PlayerTrack?) {
@@ -2555,7 +1935,7 @@ class PlaybackController(
                 switchToMpvForAssSubtitle()
             }
         }
-        schedulePreferenceSave()
+        preferencesWriter.scheduleSave()
     }
 
     private fun rememberTrackLanguage(language: String?, subtitle: Boolean) {
@@ -2591,19 +1971,16 @@ class PlaybackController(
         pausedByUser = false
         repeatedSeekTracker.reset()
         fastForwardSpeedBeforeHold = null
-        preferenceSavePending = false
-        val previousPreferenceKey = currentPreferenceKey
-        val previousPreferences = savedPlaybackPreferences
+        preferencesWriter.clearPendingSave()
+        val previousPreferenceKey = preferencesWriter.currentKey
+        val previousPreferences = preferencesWriter.saved
         val knownSeriesId = _state.value.seriesId
 
         // Cancel any in-flight prefetch and take a completed prefetched plan for this episode.
-        nextEpisodePrefetchJob?.cancel()
-        nextEpisodePrefetchJob = null
-        val prefetchedPlan = takePrefetchedPlan(episodeId)
+        val prefetchedPlan = nextEpisodeCoordinator.consumePrefetchedPlan(episodeId)
 
         // Snapshot fresh settings for the new episode (not a Flow observer).
-        nextEpisodeCountdownJob?.cancel()
-        nextEpisodeCountdownJob = null
+        nextEpisodeCoordinator.freezeCountdown()
         trackSwitchJob?.cancel()
         prepareJob?.cancel()
         val switchSeq = prepareSeq.incrementAndGet()
@@ -2611,7 +1988,7 @@ class PlaybackController(
         seekDebouncer?.cancel()
         seekDebouncer = null
         progressReporter.cancelLoop()
-        resetSkipStateForNewItem()
+        skipPromptCoordinator.resetForNewItem()
         _state.update {
             it.copy(
                 isEpisodeSwitching = true,
@@ -2696,10 +2073,9 @@ class PlaybackController(
                 val prefs = if (scopeKey == previousPreferenceKey) {
                     previousPreferences
                 } else {
-                    runCatching { playbackPreferences.get(scopeKey) }.getOrNull()
+                    preferencesWriter.load(scopeKey)
                 }
-                currentPreferenceKey = scopeKey
-                savedPlaybackPreferences = prefs
+                preferencesWriter.beginScope(scopeKey, prefs)
                 settingsCache = prefs?.applyToSettings(settings) ?: settings
                 settingsSnapshotForSession = true
                 _state.update { current ->
@@ -2804,7 +2180,7 @@ class PlaybackController(
             traktNotifyPaused()
             progressReporter.requestBackgroundPause()
         }
-        freezeNextEpisodeCountdown()
+        nextEpisodeCoordinator.freezeCountdown()
         engine?.pause()
     }
 
@@ -2822,7 +2198,7 @@ class PlaybackController(
             playingRequested = true
             traktNotifyPlaying()
         }
-        resumeNextEpisodeCountdownIfNeeded()
+        nextEpisodeCoordinator.resumeCountdownIfNeeded()
     }
 
     /**
@@ -2835,7 +2211,7 @@ class PlaybackController(
         if (!retryInFlight.compareAndSet(false, true)) return
         DiagnosticLog.i(TAG, "Manual retry item=${request.itemId.take(64)}")
         prepareJob?.cancel()
-        freezeNextEpisodeCountdown()
+        nextEpisodeCoordinator.freezeCountdown()
         seekDebouncer?.cancel()
         seekDebouncer = null
         traktNotifyStopped(ended = false)
@@ -2881,23 +2257,22 @@ class PlaybackController(
     fun stopAndRelease() {
         if (destroyed) return
         destroyed = true
-        resetSeekPreviewState()
+        seekPreviewCoordinator.reset()
         pausedByUser = false
         repeatedSeekTracker.reset()
         DiagnosticLog.i(TAG, "Stop and release playback (item=${_state.value.itemId.take(64)})")
         fastForwardSpeedBeforeHold = null
-        freezeNextEpisodeCountdown()
+        nextEpisodeCoordinator.freezeCountdown()
         trackSwitchJob?.cancel()
         trackSwitchJob = null
-        nextEpisodePrefetchJob?.cancel()
-        nextEpisodePrefetchJob = null
-        prefetchedNextEpisodePlan = null
+        nextEpisodeCoordinator.cancelPrefetch()
         prepareJob?.cancel()
         seekDebouncer?.cancel()
         seekDebouncer = null
         traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
         cleanupScope.launch { progressReporter.stop() }
+        cleanupScope.launch { playbackPreferences.flush() }
         engineCoordinator.release()
         engineCoordinator.clearSurface()
     }
