@@ -22,7 +22,8 @@ class EmbyUnauthorizedInterceptor @Inject constructor(
         val response = chain.proceed(request)
         if (response.code == HTTP_UNAUTHORIZED &&
             !token.isNullOrBlank() &&
-            !isExcludedEndpoint(request)
+            !isExcludedEndpoint(request) &&
+            responseBelongsToAllowedOrigin(response)
         ) {
             events.notifyTokenRejected(token)
         }
@@ -34,6 +35,16 @@ class EmbyUnauthorizedInterceptor @Inject constructor(
         return EXCLUDED_SUFFIXES.any { suffix -> path.equals(suffix, ignoreCase = true) || path.endsWith(suffix, ignoreCase = true) }
     }
 
+    /**
+     * A redirect to a third-party host that answers 401 must not expire the Emby session. When the
+     * request carried an allowed-origin tag, require the final response URL to still match it.
+     */
+    private fun responseBelongsToAllowedOrigin(response: Response): Boolean {
+        val finalRequest = response.request
+        val allowed = finalRequest.tag(EmbyAllowedOrigin::class.java) ?: return true
+        return allowed.matches(finalRequest.url)
+    }
+
     private companion object {
         const val HTTP_UNAUTHORIZED = 401
 
@@ -41,6 +52,7 @@ class EmbyUnauthorizedInterceptor @Inject constructor(
             "/Users/AuthenticateByName",
             "/Users/Public",
             "/System/Info/Public",
+            "/Sessions/Logout",
         )
     }
 }

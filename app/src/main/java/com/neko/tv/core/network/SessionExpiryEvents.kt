@@ -2,10 +2,9 @@ package com.neko.tv.core.network
 
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
  * Process-wide token-rejected notifications emitted by [EmbyUnauthorizedInterceptor].
@@ -17,15 +16,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 @Singleton
 class SessionExpiryEvents @Inject constructor() {
 
-    private val _rejectedTokens = MutableSharedFlow<String>(
-        replay = 0,
-        extraBufferCapacity = 8,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val rejectedTokens: SharedFlow<String> = _rejectedTokens.asSharedFlow()
+    // Buffered channel so a 401 arriving before SessionManager's collector starts is not lost.
+    // SessionManager is the single consumer and ignores tokens that no longer match the session.
+    private val _rejectedTokens = Channel<String>(Channel.UNLIMITED)
+    val rejectedTokens: Flow<String> = _rejectedTokens.receiveAsFlow()
 
     fun notifyTokenRejected(token: String) {
         if (token.isBlank()) return
-        _rejectedTokens.tryEmit(token)
+        _rejectedTokens.trySend(token)
     }
 }

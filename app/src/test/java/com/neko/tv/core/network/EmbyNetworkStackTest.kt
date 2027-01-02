@@ -7,6 +7,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -167,6 +168,69 @@ class EmbyNetworkStackTest {
             recorded.getHeader("Authorization"),
         )
         assertEquals(1, sessionProvider.generateCalls)
+    }
+
+    @Test
+    fun crossHostRedirect_stripsEmbyCredentials_andThirdParty401DoesNotEmitExpiry() = runBlocking {
+        login(prefix = "/emby", token = "token-secret")
+        val thirdParty = MockWebServer()
+        thirdParty.start()
+        try {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", thirdParty.url("/redirected").toString()),
+            )
+            thirdParty.enqueue(MockResponse().setResponseCode(401).setBody("nope"))
+            val expiryEvents = SessionExpiryEvents()
+            val client = OkHttpClient.Builder()
+                .addInterceptor(EmbyBaseUrlInterceptor(sessionProvider))
+                .addInterceptor(EmbyAuthInterceptor(sessionProvider))
+                .addInterceptor(EmbyUnauthorizedInterceptor(expiryEvents))
+                .addNetworkInterceptor(EmbyOriginGuardInterceptor())
+                .build()
+
+            val request = Request.Builder().url(server.url("/emby/System/Info")).build()
+            client.newCall(request).execute().use { response ->
+                assertEquals(401, response.code)
+            }
+            val redirected = thirdParty.takeRequest()
+            assertEquals("/redirected", redirected.path)
+            assertNull(redirected.getHeader("Authorization"))
+            assertNull(redirected.getHeader("X-Emby-Token"))
+            assertNull(
+                kotlinx.coroutines.withTimeoutOrNull(150L) {
+                    expiryEvents.rejectedTokens.first()
+                },
+            )
+        } finally {
+            thirdParty.shutdown()
+        }
+    }
+
+    @Test
+    fun loggedOutCoilImageRequest_neverLeaksDeviceIdentity() = runBlocking {
+        sessionProvider.snapshot = SessionSnapshot(deviceId = "device-uuid-1234")
+        val thirdParty = MockWebServer()
+        thirdParty.start()
+        try {
+            thirdParty.enqueue(MockResponse().setResponseCode(200).setBody("image"))
+            val client = OkHttpClient.Builder()
+                .addInterceptor(EmbyAuthInterceptor(sessionProvider))
+                .build()
+            val request = Request.Builder()
+                .url(thirdParty.url("/poster.jpg"))
+                .tag(CoilImageRequestTag::class.java, CoilImageRequestTag)
+                .build()
+            client.newCall(request).execute().use { response ->
+                assertEquals(200, response.code)
+            }
+            val recorded = thirdParty.takeRequest()
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("X-Emby-Token"))
+        } finally {
+            thirdParty.shutdown()
+        }
     }
 
     @Test

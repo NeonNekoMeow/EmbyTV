@@ -93,4 +93,59 @@ class ProgressReporterTimeoutTest {
         assertEquals(1, stoppedAttempts)
         assertEquals(0, reporter.activeLoopCount)
     }
+
+    @Test
+    fun seekEvents_emitProgressMergedByOneSecondThrottle() = runTest {
+        var now = 0L
+        val events = mutableListOf<String>()
+        val repository = object : PlaybackRepository {
+            override suspend fun fetchPlan(
+                itemId: String,
+                mediaSourceId: String?,
+                engineType: PlayerEngineType,
+                enableDirectPlay: Boolean,
+                itemTitle: String,
+                audioStreamIndex: Int?,
+                subtitleStreamIndex: Int?,
+            ): PlaybackSessionPlan = plan
+
+            override suspend fun reportPlaying(
+                plan: PlaybackSessionPlan,
+                positionMs: Long,
+                audioStreamIndex: Int?,
+                subtitleStreamIndex: Int?,
+            ): Result<Unit> = Result.success(Unit)
+
+            override suspend fun reportProgress(
+                plan: PlaybackSessionPlan,
+                positionMs: Long,
+                audioStreamIndex: Int?,
+                subtitleStreamIndex: Int?,
+                eventName: String,
+            ): Result<Unit> {
+                events += eventName
+                return Result.success(Unit)
+            }
+
+            override suspend fun reportStopped(plan: PlaybackSessionPlan, positionMs: Long): Result<Unit> =
+                Result.success(Unit)
+        }
+        val reporter = ProgressReporter(
+            repository = repository,
+            clock = MonotonicClock { now },
+            scope = backgroundScope,
+            progressIntervalMillis = 60_000L,
+        )
+        reporter.startSession(plan, { 5_000L }, { null to null })
+
+        reporter.markSeekReported()
+        reporter.markSeekReported()
+        runCurrent()
+        assertEquals(1, events.count { it == "seek" })
+
+        now += ProgressReporter.DEFAULT_EVENT_THROTTLE_MILLIS
+        reporter.markSeekReported()
+        runCurrent()
+        assertEquals(2, events.count { it == "seek" })
+    }
 }

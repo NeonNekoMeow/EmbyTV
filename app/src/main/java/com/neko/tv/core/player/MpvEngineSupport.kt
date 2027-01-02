@@ -6,6 +6,7 @@ import com.neko.tv.core.network.LogRedactor
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Formats Emby authentication headers for mpv's `http-header-fields` string-list option.
@@ -50,6 +51,17 @@ object MpvHeaderFormatter {
 
     private fun sanitizeHeaderValue(value: String): String =
         value.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ').trim()
+}
+
+/** Prevents mpv's global `http-header-fields` from leaking Emby credentials to other origins. */
+object MpvAuthPolicy {
+    fun streamMatchesServer(streamUrl: String, serverUrl: String?): Boolean {
+        val stream = streamUrl.trim().toHttpUrlOrNull() ?: return false
+        val server = serverUrl?.trim()?.trimEnd('/')?.toHttpUrlOrNull() ?: return false
+        return stream.scheme == server.scheme &&
+            stream.host.equals(server.host, ignoreCase = true) &&
+            stream.port == server.port
+    }
 }
 
 /** One pre-init mpv option with an optional ordered fallback list and criticality flag. */

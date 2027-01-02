@@ -17,6 +17,7 @@ import dagger.hilt.components.SingletonComponent
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,13 +117,17 @@ class PreferencesDanmakuConfigStore @Inject constructor(
     }
 
     override suspend fun snapshot(): DanmakuConfig {
-        val prefs = runCatching {
+        val prefs = try {
             dataStore.data
                 .catch { exception ->
                     if (exception is IOException) emit(emptyPreferences()) else throw exception
                 }
                 .first()
-        }.getOrDefault(emptyPreferences())
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            emptyPreferences()
+        }
         return DanmakuPreferencesMapping.toConfig(prefs)
     }
 

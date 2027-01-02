@@ -14,6 +14,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import retrofit2.Response
 
 /** All playback-related Emby HTTP calls; injectable so tests can use an in-memory double. */
@@ -73,7 +74,7 @@ class DefaultPlaybackRepository @Inject constructor(
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
     ): PlaybackSessionPlan {
-        val session = checkNotNull(sessionProvider.currentSnapshot().session) {
+        val session = checkNotNull(sessionProvider.loadSnapshot().session) {
             "No authenticated Emby session available for playback"
         }
         // Playback never requests server transcoding: the request always advertises DirectPlay /
@@ -162,13 +163,17 @@ class DefaultPlaybackRepository @Inject constructor(
         )
     }
 
-    private suspend fun safePost(block: suspend () -> Response<Unit>): Result<Unit> =
-        runCatching {
-            val response = limiter.withPermit { block() }
-            if (!response.isSuccessful) {
-                error("Playback report HTTP ${response.code()}")
-            }
+    private suspend fun safePost(block: suspend () -> Response<Unit>): Result<Unit> = try {
+        val response = limiter.withPermit { block() }
+        if (!response.isSuccessful) {
+            error("Playback report HTTP ${response.code()}")
         }
+        Result.success(Unit)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (throwable: Throwable) {
+        Result.failure(throwable)
+    }
 
     companion object {
         /** Cellular high-def ceiling applied when `wifiOnlyHighDef` is enabled. */

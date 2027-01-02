@@ -364,6 +364,36 @@ class MpvPlayerEngineTest {
     }
 
     @Test
+    fun crossOriginStream_omitsHeaders_andClearsPreviousHeadersBeforeReprepare() {
+        val bridge = FakeMpvBridge()
+        val provider = MutableSessionProvider(token = "tok-secret", deviceId = "dev-1")
+        val engine = newEngine(bridge, provider)
+        val errors = captureErrors(engine) { errors ->
+            engine.prepare(plan(streamUrl = "https://cdn.example.net/video.mkv"), 0L)
+        }
+        assertTrue(errors.isEmpty())
+        assertTrue(bridge.optionCalls.none { it.first == "http-header-fields" })
+        assertTrue(bridge.commands.any { it.firstOrNull() == "loadfile" })
+
+        // Same-origin re-prepare applies headers normally.
+        val sameOriginErrors = captureErrors(engine) { engine.prepare(plan(), 0L) }
+        assertTrue(sameOriginErrors.isEmpty())
+        val applied = bridge.runtimeOptionCalls.last { it.first == "http-header-fields" }.second
+        assertTrue(applied.contains("X-Emby-Token: tok-secret"))
+
+        // Switching back to an external stream must clear the previous credential headers.
+        val externalErrors = captureErrors(engine) {
+            engine.prepare(plan(streamUrl = "https://cdn.example.net/other.mkv"), 0L)
+        }
+        assertTrue(externalErrors.isEmpty())
+        assertEquals(
+            "",
+            bridge.runtimeOptionCalls.last { it.first == "http-header-fields" }.second,
+        )
+        engine.release()
+    }
+
+    @Test
     fun authHeaderFailure_preInitAndRuntime_emitAuthErrorAndSkipLoadfile() {
         val bridge = FakeMpvBridge()
         bridge.optionFailures["http-header-fields"] = -1

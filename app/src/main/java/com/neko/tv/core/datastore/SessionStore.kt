@@ -92,6 +92,11 @@ class SessionStore @Inject constructor(
         return runBlocking { ensureLoaded() }
     }
 
+    override suspend fun loadSnapshot(): SessionSnapshot {
+        ensureLoaded()
+        return _snapshot.value
+    }
+
     /** Never blocks: returns the warmed snapshot or null if DataStore is still loading. */
     override fun peekSnapshot(): SessionSnapshot? = if (loaded) _snapshot.value else null
 
@@ -158,17 +163,19 @@ class SessionStore @Inject constructor(
             val resolvedDeviceId = session.deviceId.trim().ifBlank {
                 _snapshot.value.deviceId ?: UUID.randomUUID().toString()
             }
-            _snapshot.value = SessionSnapshot(
-                session = session.copy(deviceId = resolvedDeviceId),
-                deviceId = resolvedDeviceId,
-            )
-            // Also drop any stale persisted token so an old account cannot be restored later.
+            // Drop any stale persisted token before publishing the in-memory session so a crash
+            // in between can never restore an old account after restart.
             dataStore.edit { values ->
+                values[Keys.DEVICE_ID] = resolvedDeviceId
                 values.remove(Keys.ACCESS_TOKEN)
                 values.remove(Keys.USER_ID)
                 values.remove(Keys.USER_NAME)
                 values.remove(Keys.SESSION_ID)
             }
+            _snapshot.value = SessionSnapshot(
+                session = session.copy(deviceId = resolvedDeviceId),
+                deviceId = resolvedDeviceId,
+            )
         }
     }
 

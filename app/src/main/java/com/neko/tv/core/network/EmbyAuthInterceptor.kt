@@ -53,6 +53,21 @@ class EmbyAuthInterceptor @Inject constructor(
         }
 
         var snapshot = sessionProvider.currentSnapshot()
+        val session = snapshot.session
+        if (session != null) {
+            // Once a session exists, Emby credentials and client identity are only ever sent to
+            // the active Emby server origin. Shared OkHttp users such as Coil may request
+            // third-party artwork (for example TMDB images) that must never receive the token.
+            val serverOrigin = serverOriginFor(session.serverUrl)
+            if (serverOrigin == null || !matchesServerOrigin(request.url, serverOrigin)) {
+                return baseBuilder.proceed(request)
+            }
+        } else if (request.tag(CoilImageRequestTag::class.java) != null) {
+            // Logged-out artwork requests through Coil still use the shared client. They must not
+            // leak the stable Emby DeviceId/client identity to third-party hosts.
+            return baseBuilder.proceed(request)
+        }
+
         if (snapshot.deviceId == null) {
             // Fresh install: create and persist the random UUID exactly once. This path only
             // runs before the first request that carries an Emby DeviceId.
@@ -64,17 +79,6 @@ class EmbyAuthInterceptor @Inject constructor(
             "Emby device id is unavailable after initialization"
         }
         val accessToken = snapshot.accessToken
-        val session = snapshot.session
-        if (session != null) {
-            // Once a session exists, Emby credentials and client identity are only ever sent to
-            // the active Emby server origin. Shared OkHttp users such as Coil may request
-            // third-party artwork (for example TMDB images) that must never receive the token.
-            val serverOrigin = serverOriginFor(session.serverUrl)
-            if (serverOrigin == null || !matchesServerOrigin(request.url, serverOrigin)) {
-                return baseBuilder.proceed(request)
-            }
-        }
-
         val requestBuilder = request.newBuilder()
             .header(
                 EmbyDefaults.AUTHORIZATION_HEADER,
@@ -88,6 +92,7 @@ class EmbyAuthInterceptor @Inject constructor(
         }
         // Never carry a stale legacy header forward after logout or token refresh.
         requestBuilder.removeHeader(EmbyDefaults.LEGACY_AUTHORIZATION_HEADER)
+        requestBuilder.tag(EmbyAllowedOrigin::class.java, EmbyAllowedOrigin.from(request.url))
 
         return baseBuilder.proceed(requestBuilder.build())
     }

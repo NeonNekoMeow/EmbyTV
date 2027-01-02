@@ -21,6 +21,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
@@ -55,6 +56,7 @@ object NetworkModule {
     internal const val EXTERNAL_CONNECT_TIMEOUT_SECONDS: Long = 5L
     internal const val EXTERNAL_READ_TIMEOUT_SECONDS: Long = 10L
     internal const val EXTERNAL_WRITE_TIMEOUT_SECONDS: Long = 10L
+    internal const val EXTERNAL_CALL_TIMEOUT_SECONDS: Long = 15L
 
     /** Dedicated third-party client: short timeouts and sanitized host/status logging only. */
     internal fun buildExternalHttpClient(
@@ -66,6 +68,7 @@ object NetworkModule {
         .connectTimeout(connectSeconds, TimeUnit.SECONDS)
         .readTimeout(readSeconds, TimeUnit.SECONDS)
         .writeTimeout(writeSeconds, TimeUnit.SECONDS)
+        .callTimeout(EXTERNAL_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .addInterceptor(SanitizedExternalLoggingInterceptor(tag))
         .build()
@@ -130,6 +133,7 @@ object NetworkModule {
             .addInterceptor(authInterceptor)
             .addInterceptor(unauthorizedInterceptor)
             .addInterceptor(loggingInterceptor)
+            .addNetworkInterceptor(EmbyOriginGuardInterceptor())
             .build()
         return EmbyHttpClients(
             readClient = build(retryOnConnectionFailure = true),
@@ -171,6 +175,17 @@ object NetworkModule {
                 },
             )
             .build()
+
+    internal fun buildImageCallFactory(sharedClient: OkHttpClient): Call.Factory {
+        val client = buildImageHttpClient(sharedClient)
+        return Call.Factory { request ->
+            client.newCall(
+                request.newBuilder()
+                    .tag(CoilImageRequestTag::class.java, CoilImageRequestTag)
+                    .build(),
+            )
+        }
+    }
 
     @Provides
     @Singleton
@@ -247,7 +262,7 @@ object NetworkModule {
         freshnessInterceptor: ImageCacheFreshnessInterceptor,
     ): ImageLoader = ImageLoader.Builder(context)
         .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = buildImageHttpClient(okHttpClient)))
+            add(OkHttpNetworkFetcherFactory(callFactory = buildImageCallFactory(okHttpClient)))
             add(freshnessInterceptor)
         }
         .memoryCache {

@@ -126,14 +126,14 @@ class SettingsViewModel @Inject constructor(
     fun start() {
         if (started) return
         started = true
-        val snapshot = sessionProvider.currentSnapshot()
-        val session = snapshot.session
+        val snapshot = sessionProvider.peekSnapshot()
+        val session = snapshot?.session
         _uiState.update {
             it.copy(
                 appVersion = BuildConfig.VERSION_NAME,
                 serverName = session?.serverName.orEmpty(),
                 serverUrl = session?.serverUrl.orEmpty(),
-                deviceId = snapshot.deviceId.orEmpty(),
+                deviceId = snapshot?.deviceId.orEmpty(),
                 userName = session?.userName.orEmpty(),
             )
         }
@@ -762,7 +762,7 @@ class SettingsViewModel @Inject constructor(
 
     /** Lazy Account-tab user load using the current persisted session's userId. */
     fun loadCurrentUserIfNeeded() {
-        loadCurrentUserIfNeeded(sessionProvider.currentSnapshot().session?.userId.orEmpty())
+        loadCurrentUserIfNeeded(sessionProvider.peekSnapshot()?.session?.userId.orEmpty())
     }
 
     /** Lazy Account-tab user load: at most one GET per user per 120s cache window. */
@@ -797,7 +797,7 @@ class SettingsViewModel @Inject constructor(
 
     fun retryUserLoad() {
         currentUserLoadedFor = null
-        val userId = sessionProvider.currentSnapshot().session?.userId.orEmpty()
+        val userId = sessionProvider.peekSnapshot()?.session?.userId.orEmpty()
         _uiState.update { it.copy(userLoadFailed = false) }
         loadCurrentUserIfNeeded(userId)
     }
@@ -883,7 +883,7 @@ class SettingsViewModel @Inject constructor(
 
     /** Clears the current user's local search history and reports the real removed count. */
     fun clearSearchHistory() {
-        val userId = sessionProvider.currentSnapshot().session?.userId.orEmpty()
+        val userId = sessionProvider.peekSnapshot()?.session?.userId.orEmpty()
         if (userId.isBlank()) return
         viewModelScope.launch {
             val outcome = searchHistoryStore.clearForUser(userId)
@@ -907,7 +907,7 @@ class SettingsViewModel @Inject constructor(
         if (state.isClearingHistory) return
         if (state.dialog != SettingsDialog.ClearHistoryConfirm) return
         if (!clearHistoryInFlight.compareAndSet(false, true)) return
-        val userId = sessionProvider.currentSnapshot().session?.userId.orEmpty()
+        val userId = sessionProvider.peekSnapshot()?.session?.userId.orEmpty()
         if (userId.isBlank()) {
             clearHistoryInFlight.set(false)
             _uiState.update { it.copy(dialog = null) }

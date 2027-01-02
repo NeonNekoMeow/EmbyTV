@@ -3,6 +3,7 @@ package com.neko.tv.core.player
 import com.neko.tv.core.network.MediaSourceDto
 import com.neko.tv.core.network.MediaStreamDto
 import com.neko.tv.core.network.PlaybackInfoResponseDto
+import java.util.Locale
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -14,7 +15,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 object PlaybackStreamResolver {
 
     private val SENSITIVE_QUERY_NAMES = setOf(
-        "token", "api_key", "apikey", "access_token", "password", "x-emby-token",
+        "token", "api_key", "api-key", "apikey", "access_token", "accesstoken",
+        "refresh_token", "client_secret", "device_code", "password", "pw",
+        "x-emby-token", "x-api-key", "x-api-token",
     )
 
     fun resolve(
@@ -128,7 +131,7 @@ object PlaybackStreamResolver {
 
     fun hasSensitiveQuery(url: String): Boolean =
         url.toHttpUrlOrNull()?.queryParameterNames?.any {
-            it.lowercase() in SENSITIVE_QUERY_NAMES
+            it.lowercase(Locale.ROOT) in SENSITIVE_QUERY_NAMES
         } ?: false
 
     /**
@@ -141,7 +144,7 @@ object PlaybackStreamResolver {
         val parsed = url.toHttpUrlOrNull() ?: return url
         val builder = parsed.newBuilder()
         for (name in parsed.queryParameterNames) {
-            if (name.lowercase() in SENSITIVE_QUERY_NAMES) {
+            if (name.lowercase(Locale.ROOT) in SENSITIVE_QUERY_NAMES) {
                 builder.removeAllQueryParameters(name)
             }
         }
@@ -167,7 +170,7 @@ object PlaybackStreamResolver {
         relative.pathSegments.forEach(builder::addPathSegment)
         val queryNames = relative.queryParameterNames
         for (name in queryNames) {
-            if (name.lowercase() in SENSITIVE_QUERY_NAMES) continue
+            if (name.lowercase(Locale.ROOT) in SENSITIVE_QUERY_NAMES) continue
             relative.queryParameterValues(name).forEach { value ->
                 builder.addQueryParameter(name, value)
             }
@@ -249,7 +252,7 @@ object PlaybackStreamResolver {
         }
         return streams.firstOrNull { it.isDefault }
             ?: streams.firstOrNull { stream ->
-                stream.language?.lowercase()?.let { lang ->
+                stream.language?.lowercase(Locale.ROOT)?.let { lang ->
                     lang.startsWith("zh") || lang.startsWith("chi") || lang.startsWith("chs") ||
                         lang.startsWith("cht")
                 } ?: false

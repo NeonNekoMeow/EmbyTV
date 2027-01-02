@@ -96,6 +96,37 @@ class EmbyNetworkContractTest {
     }
 
     @Test
+    fun logRedactor_coversRefreshTokensClientSecretsAndApiKeyHeaders() {
+        val url = "https://api.example.com/oauth?accessToken=val-aa&refresh_token=val-bb&client_secret=val-cc&device_code=val-dd&api-key=val-ee&X-Api-Key=val-ff".toHttpUrl()
+        val safeUrl = LogRedactor.redactUrl(url)
+        listOf("val-aa", "val-bb", "val-cc", "val-dd", "val-ee", "val-ff").forEach { secret ->
+            assertFalse("URL leaked $secret", safeUrl.contains(secret))
+        }
+
+        val text = buildString {
+            appendLine("Authorization: Bearer bearer-secret")
+            appendLine("Api-Key: api-key-secret")
+            appendLine("X-API-Token: api-token-secret")
+            appendLine("refresh_token=refresh-secret&client_secret=client-secret&device_code=device-secret")
+            appendLine("""{"refresh_token":"json-refresh","client_secret":"json-client","device_code":"json-device"}""")
+        }
+        val sanitized = LogRedactor.sanitizeText(text)
+        listOf(
+            "bearer-secret",
+            "api-key-secret",
+            "api-token-secret",
+            "refresh-secret",
+            "client-secret",
+            "device-secret",
+            "json-refresh",
+            "json-client",
+            "json-device",
+        ).forEach { secret ->
+            assertFalse("sanitized text leaked $secret", sanitized.contains(secret))
+        }
+    }
+
+    @Test
     fun logRedactor_maskSecret_onlyRevealsShortMaskedPrefix() {
         val masked = LogRedactor.maskSecret("abcdefghijklmnop")
 
@@ -126,6 +157,7 @@ class EmbyNetworkContractTest {
         assertTrue(interceptor.isExcludedEndpoint(request("/Users/AuthenticateByName")))
         assertTrue(interceptor.isExcludedEndpoint(request("/emby/Users/Public")))
         assertTrue(interceptor.isExcludedEndpoint(request("/emby/System/Info/Public")))
+        assertTrue(interceptor.isExcludedEndpoint(request("/Sessions/Logout")))
         assertFalse(interceptor.isExcludedEndpoint(request("/Users/user-1/Items/item-1")))
         assertFalse(interceptor.isExcludedEndpoint(request("/Sessions/Playing/Progress")))
     }

@@ -5,10 +5,15 @@ import com.neko.tv.core.network.ExternalRequestLimiter
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -149,6 +154,32 @@ class IntroDbIntegrationTest {
     }
 
     @Test
+    fun lookup_cancellationCancelsBlockingCallAndReleasesLimiterPermit() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.start()
+        try {
+            val limiter = ExternalRequestLimiter()
+            val repo = repo(server, limiter)
+            val request = SkipLookupRequest(
+                mediaId = SkipMediaId(SkipMediaIdType.TMDB, "456"),
+                seasonNumber = 1,
+                episodeNumber = 1,
+                durationMs = 1_200_000L,
+            )
+            val job = launch(Dispatchers.IO) { repo.lookup(request) }
+            assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+            assertEquals(
+                "ok",
+                withTimeout(1_000L) { limiter.withPermit { "ok" } },
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun cacheStore_expiresPositiveAfter24h_andNoDataAfter1h() = runTest {
         var now = 1_000_000L
         val store = IntroDbCacheStore(
@@ -172,7 +203,10 @@ class IntroDbIntegrationTest {
         assertFalse(segment.id.isBlank())
     }
 
-    private fun repo(server: MockWebServer): IntroDbRepository {
+    private fun repo(
+        server: MockWebServer,
+        limiter: ExternalRequestLimiter = ExternalRequestLimiter(),
+    ): IntroDbRepository {
         val client = OkHttpClient.Builder()
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(2, TimeUnit.SECONDS)
@@ -185,7 +219,7 @@ class IntroDbIntegrationTest {
         )
         return IntroDbRepository(
             client = client,
-            limiter = ExternalRequestLimiter(),
+            limiter = limiter,
             cache = cache,
             baseUrl = server.url("/v4/"),
             userAgent = "NekoTV/test",

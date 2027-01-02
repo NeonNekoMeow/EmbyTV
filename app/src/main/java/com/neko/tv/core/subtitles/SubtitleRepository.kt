@@ -3,13 +3,13 @@ package com.neko.tv.core.subtitles
 import android.content.Context
 import com.neko.tv.BuildConfig
 import com.neko.tv.core.network.ExternalRequestLimiter
-import com.neko.tv.core.network.NetworkTimeouts
-import com.neko.tv.core.network.SanitizedExternalLoggingInterceptor
+import com.neko.tv.core.network.NetworkModule
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -17,7 +17,6 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -123,6 +122,7 @@ class OpenSubtitlesRepository(
 
     private val guardedDownloadClient: OkHttpClient by lazy {
         downloadClient.newBuilder()
+            .callTimeout(DOWNLOAD_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .addNetworkInterceptor { chain ->
                 val request = chain.request()
                 // Redirects are re-checked per hop: an untrusted target never receives the key.
@@ -135,12 +135,42 @@ class OpenSubtitlesRepository(
             .build()
     }
 
-    override suspend fun isConfigured(): Boolean = keyProvider.apiKey().trim().isNotEmpty()
+    override suspend fun isConfigured(): Boolean = apiKeyOrEmpty().isNotEmpty()
+
+    private suspend fun apiKeyOrEmpty(): String = try {
+        keyProvider.apiKey().trim()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Throwable) {
+        ""
+    }
+
+    private fun readLimitedBody(response: Response): String {
+        val body = response.body ?: return ""
+        if (body.contentLength() > MAX_JSON_RESPONSE_BYTES) {
+            error("Subtitle JSON response too large")
+        }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        body.byteStream().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_JSON_RESPONSE_BYTES) {
+                    error("Subtitle JSON response too large")
+                }
+                output.write(buffer, 0, read)
+            }
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
 
     override suspend fun search(
         request: SubtitleSearchRequest,
     ): SubtitleResult<List<SubtitleSearchResult>> {
-        val key = runCatching { keyProvider.apiKey() }.getOrDefault("").trim()
+        val key = apiKeyOrEmpty()
         if (key.isEmpty()) return SubtitleResult.Failure(SubtitleError.NOT_CONFIGURED)
         val query = request.query.trim()
         if (query.isEmpty() && request.seasonNumber == null && request.episodeNumber == null) {
@@ -168,7 +198,7 @@ class OpenSubtitlesRepository(
     override suspend fun download(
         result: SubtitleSearchResult,
     ): SubtitleResult<DownloadedSubtitle> {
-        val key = runCatching { keyProvider.apiKey() }.getOrDefault("").trim()
+        val key = apiKeyOrEmpty()
         if (key.isEmpty()) return SubtitleResult.Failure(SubtitleError.NOT_CONFIGURED)
         val payload = json.encodeToString(OpenSubtitlesDownloadRequest(fileId = result.fileId))
             .toRequestBody(JSON_MEDIA_TYPE)
@@ -222,19 +252,27 @@ class OpenSubtitlesRepository(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (!continuation.isActive) return
-                    continuation.resume(
+                    val token = continuation.tryResume(
                         SubtitleResult.Failure(
                             if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
                         ),
-                    )
+                    ) ?: return
+                    continuation.completeResume(token)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    val outcome = response.use { handleDownloadResponse(it, result, responseFileName, continuation) }
-                    if (outcome != null && continuation.isActive) {
-                        continuation.resume(outcome)
+                    val outcome = try {
+                        response.use { handleDownloadResponse(it, result, responseFileName, continuation) }
+                    } catch (_: SocketTimeoutException) {
+                        SubtitleResult.Failure(SubtitleError.TIMEOUT)
+                    } catch (_: IOException) {
+                        SubtitleResult.Failure(SubtitleError.NETWORK)
+                    } catch (_: Throwable) {
+                        SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
                     }
+                    if (outcome == null) return
+                    val token = continuation.tryResume(outcome) ?: return
+                    continuation.completeResume(token)
                 }
             })
         }
@@ -304,10 +342,16 @@ class OpenSubtitlesRepository(
             tempFile.delete()
             return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
         }
-        if (targetFile.exists()) targetFile.delete()
-        if (!tempFile.renameTo(targetFile)) {
-            tempFile.copyTo(targetFile, overwrite = true)
+        try {
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+        } catch (_: Throwable) {
             tempFile.delete()
+            targetFile.delete()
+            return SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
         }
         return SubtitleResult.Success(
             DownloadedSubtitle(
@@ -326,32 +370,37 @@ class OpenSubtitlesRepository(
                 continuation.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        if (!continuation.isActive) return
-                        continuation.resume(
+                        val token = continuation.tryResume(
                             SubtitleResult.Failure(
-                                when (e) {
-                                    is SocketTimeoutException -> SubtitleError.TIMEOUT
-                                    is IOException -> SubtitleError.NETWORK
-                                    else -> SubtitleError.INVALID_RESPONSE
-                                },
+                                if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
                             ),
-                        )
+                        ) ?: return
+                        continuation.completeResume(token)
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        val outcome = response.use { result ->
-                            if (!result.isSuccessful) {
-                                SubtitleResult.Failure(errorForCode(result.code))
-                            } else {
-                                val body = result.body?.string().orEmpty()
-                                if (body.isBlank()) {
-                                    SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
+                        val outcome = try {
+                            response.use { result ->
+                                if (!result.isSuccessful) {
+                                    SubtitleResult.Failure(errorForCode(result.code))
                                 } else {
-                                    SubtitleResult.Success(body)
+                                    val body = readLimitedBody(result)
+                                    if (body.isBlank()) {
+                                        SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
+                                    } else {
+                                        SubtitleResult.Success(body)
+                                    }
                                 }
                             }
+                        } catch (_: SocketTimeoutException) {
+                            SubtitleResult.Failure(SubtitleError.TIMEOUT)
+                        } catch (_: IOException) {
+                            SubtitleResult.Failure(SubtitleError.NETWORK)
+                        } catch (_: Throwable) {
+                            SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
                         }
-                        if (continuation.isActive) continuation.resume(outcome)
+                        val token = continuation.tryResume(outcome) ?: return
+                        continuation.completeResume(token)
                     }
                 })
             }
@@ -447,6 +496,8 @@ class OpenSubtitlesRepository(
 
     companion object {
         private const val API_KEY_HEADER = "Api-Key"
+        private const val DOWNLOAD_CALL_TIMEOUT_SECONDS: Long = 60L
+        private const val MAX_JSON_RESPONSE_BYTES: Long = 4L * 1024L * 1024L
         val DEFAULT_BASE_URL: HttpUrl = "https://api.opensubtitles.com/api/v1/".toHttpUrl()
         const val DEFAULT_MAX_SUBTITLE_BYTES: Long = 10L * 1024L * 1024L
         val DEFAULT_JSON: Json = Json {
@@ -515,17 +566,15 @@ object SubtitleModule {
     @Singleton
     fun provideSubtitleRepository(
         @ApplicationContext context: Context,
-        timeouts: NetworkTimeouts,
         keyProvider: SubtitleApiKeyProvider,
         limiter: ExternalRequestLimiter,
     ): SubtitleRepository {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(timeouts.connectSeconds, TimeUnit.SECONDS)
-            .readTimeout(timeouts.readSeconds, TimeUnit.SECONDS)
-            .writeTimeout(timeouts.writeSeconds, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .addInterceptor(SanitizedExternalLoggingInterceptor("OpenSubtitlesNetwork"))
-            .build()
+        val client = NetworkModule.buildExternalHttpClient(
+            connectSeconds = NetworkModule.EXTERNAL_CONNECT_TIMEOUT_SECONDS,
+            readSeconds = NetworkModule.EXTERNAL_READ_TIMEOUT_SECONDS,
+            writeSeconds = NetworkModule.EXTERNAL_WRITE_TIMEOUT_SECONDS,
+            tag = "OpenSubtitlesNetwork",
+        )
         return OpenSubtitlesRepository(
             client = client,
             keyProvider = keyProvider,

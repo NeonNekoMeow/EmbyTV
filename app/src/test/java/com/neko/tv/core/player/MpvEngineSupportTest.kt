@@ -59,6 +59,35 @@ class MpvEngineSupportTest {
     }
 
     @Test
+    fun authPolicy_requiresExactServerOriginForMpvHeaders() {
+        assertTrue(
+            MpvAuthPolicy.streamMatchesServer(
+                "https://emby.example.com/Videos/1/stream",
+                "https://emby.example.com/emby/",
+            ),
+        )
+        assertFalse(
+            MpvAuthPolicy.streamMatchesServer(
+                "https://cdn.example.net/Videos/1/stream",
+                "https://emby.example.com",
+            ),
+        )
+        assertFalse(
+            MpvAuthPolicy.streamMatchesServer(
+                "http://emby.example.com/Videos/1/stream",
+                "https://emby.example.com",
+            ),
+        )
+        assertFalse(
+            MpvAuthPolicy.streamMatchesServer(
+                "https://emby.example.com:8443/Videos/1/stream",
+                "https://emby.example.com",
+            ),
+        )
+        assertFalse(MpvAuthPolicy.streamMatchesServer("file:///sdcard/movie.mkv", "https://emby.example.com"))
+    }
+
+    @Test
     fun initOptions_fixVoToGpuNext_withIdleKeepOpenAndExternalSurfaceDefaults() {
         val options = MpvInitOptions.build(EnginePlaybackConfig.DEFAULT).associateBy { it.name }
         assertEquals("gpu-next", options.getValue("vo").value)

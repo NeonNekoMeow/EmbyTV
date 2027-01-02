@@ -19,13 +19,17 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /**
  * TheIntroDB API v4 read-only client. Uses its own OkHttp stack (never the Emby interceptors),
@@ -71,13 +75,7 @@ class IntroDbRepository(
                     .header("User-Agent", userAgent)
                     .get()
                     .build()
-                client.newCall(httpRequest).execute().use { response ->
-                    when {
-                        response.code == 404 -> SkipLookupResult.NoData
-                        response.isSuccessful -> parseBody(response.body?.string().orEmpty())
-                        else -> SkipLookupResult.Failure
-                    }
-                }
+                awaitResponse(client, httpRequest)
             }
             val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
             DiagnosticLog.i(
@@ -94,6 +92,36 @@ class IntroDbRepository(
             DiagnosticLog.w(TAG, "IntroDB lookup failed: invalid response")
             SkipLookupResult.Failure
         }
+    }
+
+    private suspend fun awaitResponse(
+        client: OkHttpClient,
+        request: Request,
+    ): SkipLookupResult = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                val token = continuation.tryResume(SkipLookupResult.Failure) ?: return
+                continuation.completeResume(token)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val outcome = try {
+                    response.use { result ->
+                        when {
+                            result.code == 404 -> SkipLookupResult.NoData
+                            result.isSuccessful -> parseBody(result.body?.string().orEmpty())
+                            else -> SkipLookupResult.Failure
+                        }
+                    }
+                } catch (_: Throwable) {
+                    SkipLookupResult.Failure
+                }
+                val token = continuation.tryResume(outcome) ?: return
+                continuation.completeResume(token)
+            }
+        })
     }
 
     private fun buildUrl(request: SkipLookupRequest): HttpUrl {

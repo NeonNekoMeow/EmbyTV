@@ -21,6 +21,10 @@ class EmbyNetworkLoggingInterceptor @Inject constructor() : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        // High-volume poster fetches via Coil are not logged to avoid flooding the diagnostic ring.
+        if (request.tag(CoilImageRequestTag::class.java) != null) {
+            return chain.proceed(request)
+        }
         val method = request.method
         // Requests without Emby identity headers are third-party fetches (CDN artwork etc.);
         // log only their host, never paths or query strings.

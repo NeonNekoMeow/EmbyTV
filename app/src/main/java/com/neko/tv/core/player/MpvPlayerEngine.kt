@@ -500,49 +500,96 @@ class MpvPlayerEngine(
         if (rc != 0) DiagnosticLog.w(TAG, "Observe property failed name=$name rc=$rc")
     }
 
+    private sealed interface AuthHeaderDecision {
+        data class Apply(val spec: MpvHeaderFormatter.Spec) : AuthHeaderDecision
+        data object SkipCrossOrigin : AuthHeaderDecision
+        data object Unavailable : AuthHeaderDecision
+    }
+
     private fun applyAuthHeadersPreInit(b: MpvBridge, gen: Int): Boolean {
-        val spec = currentAuthSpec()
-        if (spec == null || spec.encoded.isBlank()) {
-            DiagnosticLog.e(TAG, "Auth headers preInit ok=false reason=no_session")
-            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
-            return false
+        return when (val decision = currentAuthDecision()) {
+            is AuthHeaderDecision.Apply -> {
+                val spec = decision.spec
+                if (spec.encoded.isBlank()) {
+                    DiagnosticLog.e(TAG, "Auth headers preInit ok=false reason=no_session")
+                    failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
+                    return false
+                }
+                val rc = safeSetOption(b, "http-header-fields", spec.encoded)
+                DiagnosticLog.i(TAG, "Auth headers preInit ok=${rc == 0}")
+                if (rc != 0) {
+                    DiagnosticLog.e(TAG, "Auth headers preInit failed rc=$rc")
+                    failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header option failed rc=$rc")
+                    return false
+                }
+                true
+            }
+            AuthHeaderDecision.SkipCrossOrigin -> {
+                DiagnosticLog.i(TAG, "Auth headers preInit skipped ok=true reason=cross_origin")
+                true
+            }
+            AuthHeaderDecision.Unavailable -> {
+                DiagnosticLog.e(TAG, "Auth headers preInit ok=false reason=no_session")
+                failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
+                false
+            }
         }
-        val rc = safeSetOption(b, "http-header-fields", spec.encoded)
-        DiagnosticLog.i(TAG, "Auth headers preInit ok=${rc == 0}")
-        if (rc != 0) {
-            DiagnosticLog.e(TAG, "Auth headers preInit failed rc=$rc")
-            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header option failed rc=$rc")
-            return false
-        }
-        return true
     }
 
     private fun applyAuthHeadersRuntime(b: MpvBridge, gen: Int): Boolean {
-        val spec = currentAuthSpec()
-        if (spec == null || spec.encoded.isBlank()) {
-            DiagnosticLog.e(TAG, "Auth headers runtime ok=false reason=no_session")
-            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
-            return false
+        return when (val decision = currentAuthDecision()) {
+            is AuthHeaderDecision.Apply -> {
+                val spec = decision.spec
+                if (spec.encoded.isBlank()) {
+                    DiagnosticLog.e(TAG, "Auth headers runtime ok=false reason=no_session")
+                    failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
+                    return false
+                }
+                val rc = runCatching { b.setRuntimeOptionString("http-header-fields", spec.encoded) }
+                    .getOrElse { -1 }
+                DiagnosticLog.i(TAG, "Auth headers runtime ok=${rc == 0}")
+                if (rc != 0) {
+                    DiagnosticLog.e(TAG, "Auth headers runtime failed rc=$rc")
+                    failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header runtime failed rc=$rc")
+                    return false
+                }
+                true
+            }
+            AuthHeaderDecision.SkipCrossOrigin -> {
+                // Clear any headers set by a previous same-origin prepare before loading an
+                // external stream; failure to clear is treated as an auth-header error.
+                val rc = runCatching { b.setRuntimeOptionString("http-header-fields", "") }
+                    .getOrElse { -1 }
+                DiagnosticLog.i(TAG, "Auth headers runtime skipped ok=${rc == 0} reason=cross_origin")
+                if (rc != 0) {
+                    failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header clear failed rc=$rc")
+                    return false
+                }
+                true
+            }
+            AuthHeaderDecision.Unavailable -> {
+                DiagnosticLog.e(TAG, "Auth headers runtime ok=false reason=no_session")
+                failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header snapshot unavailable")
+                false
+            }
         }
-        val rc = runCatching { b.setRuntimeOptionString("http-header-fields", spec.encoded) }
-            .getOrElse { -1 }
-        DiagnosticLog.i(TAG, "Auth headers runtime ok=${rc == 0}")
-        if (rc != 0) {
-            DiagnosticLog.e(TAG, "Auth headers runtime failed rc=$rc")
-            failLoad(gen, PlayerEngineErrorReason.AUTH_HEADERS, "mpv auth header runtime failed rc=$rc")
-            return false
-        }
-        return true
     }
 
-    private fun currentAuthSpec(): MpvHeaderFormatter.Spec? = runCatching {
+    private fun currentAuthDecision(): AuthHeaderDecision = try {
         val snapshot = sessionProvider.currentSnapshot()
-        val session = snapshot.session ?: return@runCatching null
-        MpvHeaderFormatter.format(
+        val session = snapshot.session ?: return AuthHeaderDecision.Unavailable
+        val streamUrl = currentPlan?.streamUrl
+        if (streamUrl.isNullOrBlank() || !MpvAuthPolicy.streamMatchesServer(streamUrl, session.serverUrl)) {
+            return AuthHeaderDecision.SkipCrossOrigin
+        }
+        val spec = MpvHeaderFormatter.format(
             token = session.accessToken,
             deviceId = snapshot.deviceId ?: session.deviceId,
         )
-    }.getOrNull()
+        if (spec.encoded.isBlank()) AuthHeaderDecision.Unavailable else AuthHeaderDecision.Apply(spec)
+    } catch (_: Throwable) {
+        AuthHeaderDecision.Unavailable
+    }
 
     private fun handleEvent(eventId: Int) {
         if (released.get()) return

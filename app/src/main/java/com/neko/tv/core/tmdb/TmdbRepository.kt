@@ -10,6 +10,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Path
@@ -107,26 +109,31 @@ class TmdbRepository @Inject constructor(
     private val imagePathsMemory = ConcurrentHashMap<String, TmdbImagePaths>()
     private val imagePathsMissing = ConcurrentHashMap.newKeySet<String>()
     private val imagePathsInFlight = ConcurrentHashMap<String, CompletableDeferred<TmdbImagePaths?>>()
+    private val configMutex = Mutex()
 
     override suspend fun isConfigured(): Boolean = tmdbAuthFor(keyProvider.apiKey()) != null
 
     override suspend fun imageBaseUrl(): String? {
         val auth = tmdbAuthFor(keyProvider.apiKey()) ?: return null
         cache.getConfig(KEY_CONFIG)?.let { return it }
-        return try {
-            val dto = limiter.withPermit {
-                api.getConfiguration(auth.apiKeyQuery, auth.authorizationHeader)
+        return configMutex.withLock {
+            // Another caller may have populated the cache while this one waited for the lock.
+            cache.getConfig(KEY_CONFIG)?.let { return@withLock it }
+            try {
+                val dto = limiter.withPermit {
+                    api.getConfiguration(auth.apiKeyQuery, auth.authorizationHeader)
+                }
+                val base = dto.images?.secureBaseUrl?.takeIf { it.isNotBlank() }
+                    ?: dto.images?.baseUrl?.takeIf { it.isNotBlank() }
+                    ?: return@withLock null
+                val normalized = if (base.endsWith("/")) base else "$base/"
+                cache.putConfig(KEY_CONFIG, normalized)
+                normalized
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
             }
-            val base = dto.images?.secureBaseUrl?.takeIf { it.isNotBlank() }
-                ?: dto.images?.baseUrl?.takeIf { it.isNotBlank() }
-                ?: return null
-            val normalized = if (base.endsWith("/")) base else "$base/"
-            cache.putConfig(KEY_CONFIG, normalized)
-            normalized
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            null
         }
     }
 
@@ -224,6 +231,9 @@ class TmdbRepository @Inject constructor(
                 deferred.complete(paths)
                 paths
             } else {
+                if (imagePathsMissing.size >= IMAGE_PATHS_MISSING_LIMIT) {
+                    imagePathsMissing.clear()
+                }
                 imagePathsMissing.add(key)
                 deferred.complete(null)
                 null
@@ -344,6 +354,7 @@ class TmdbRepository @Inject constructor(
         const val DETAIL_TTL_MILLIS = TmdbCacheStore.TTL_MILLIS
 
         const val IMAGE_PATHS_MEMORY_LIMIT = 512
+        const val IMAGE_PATHS_MISSING_LIMIT = 512
 
         fun detailKey(mediaType: String, tmdbId: Int): String = "tmdb:detail:$mediaType:$tmdbId"
 

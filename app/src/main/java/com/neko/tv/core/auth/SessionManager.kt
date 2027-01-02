@@ -381,6 +381,8 @@ class SessionManager @Inject constructor(
      * never clear a session that was already renewed, and concurrent 401s clean up only once.
      */
     private suspend fun handleRejectedToken(rejectedToken: String) {
+        // A manual logout already performs local cleanup and increments loginEpoch once.
+        if (loggingOut.get()) return
         val authenticated = _authState.value as? AuthState.Authenticated ?: return
         if (authenticated.session.accessToken != rejectedToken) return
         if (!expiringSession.compareAndSet(false, true)) return

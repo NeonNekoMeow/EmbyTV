@@ -179,7 +179,8 @@ class LibraryRepository @Inject constructor(
             if (throwable is HttpException && throwable.code() == 404) {
                 genreEndpointFailures[key] = GenreEndpointFailure(
                     error = error,
-                    expiresAtNanos = now + EmbyCacheTtls.LIBRARY_FILTERS_MILLIS * 1_000_000L,
+                    expiresAtNanos = System.nanoTime() +
+                        EmbyCacheTtls.LIBRARY_FILTERS_MILLIS * 1_000_000L,
                 )
             }
             LibraryResult.Failure(error)

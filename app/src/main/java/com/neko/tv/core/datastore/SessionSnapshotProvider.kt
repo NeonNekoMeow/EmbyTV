@@ -9,6 +9,12 @@ interface SessionSnapshotProvider {
     fun currentSnapshot(): SessionSnapshot
 
     /**
+     * Coroutine-friendly snapshot read. Production overrides this to await the initial load
+     * without blocking the caller's thread; test fakes inherit [currentSnapshot].
+     */
+    suspend fun loadSnapshot(): SessionSnapshot = currentSnapshot()
+
+    /**
      * Non-blocking view of the in-memory snapshot; returns null when the backing store has not
      * been loaded yet. Crash reporting must never block on disk I/O while the process is dying.
      */

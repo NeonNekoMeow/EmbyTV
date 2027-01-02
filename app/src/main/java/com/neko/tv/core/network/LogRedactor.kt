@@ -11,22 +11,32 @@ internal object LogRedactor {
 
     private val SENSITIVE_QUERY_NAMES = setOf(
         "api_key",
+        "api-key",
         "apikey",
         "token",
         "access_token",
+        "accesstoken",
+        "refresh_token",
+        "refreshtoken",
+        "client_secret",
+        "clientsecret",
+        "device_code",
+        "devicecode",
         "password",
         "pw",
         "x-emby-token",
+        "x-api-key",
+        "x-api-token",
     )
 
     private val AUTH_HEADER_REGEX = Regex(
-        pattern = "(?i)\\b(X-Emby-Token|Authorization|X-Emby-Authorization|Proxy-Authorization)\\s*:\\s*[^\\r\\n]+",
+        pattern = "(?i)\\b(X-Emby-Token|Authorization|X-Emby-Authorization|Proxy-Authorization|Api-Key|X-Api-Key|X-API-Token|X-API-Key)\\s*:\\s*[^\\r\\n]+",
     )
     private val JSON_SECRET_REGEX = Regex(
-        pattern = "(?i)(\"(?:pw|password|token|access_token|accesstoken)\"\\s*:\\s*\")[^\"]*(\")",
+        pattern = "(?i)(\"(?:pw|password|token|access_token|accesstoken|refresh_token|refreshtoken|client_secret|clientsecret|device_code|devicecode|api_key|apikey)\"\\s*:\\s*\")[^\"]*(\")",
     )
     private val KEY_VALUE_SECRET_REGEX = Regex(
-        pattern = "(?i)(\\b(?:token|access_token|api_key|apikey|password|pw|x-emby-token)\\s*=\\s*)([\"']?)([^&\\s\"'<>]+)\\2",
+        pattern = "(?i)(\\b(?:token|access_token|accesstoken|refresh_token|refreshtoken|client_secret|clientsecret|device_code|devicecode|api_key|api-key|apikey|password|pw|x-emby-token|x-api-key|x-api-token)\\s*=\\s*)([\"']?)([^&\\s\"'<>]+)\\2",
     )
     private val URL_USER_INFO_REGEX = Regex(
         pattern = "(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@",

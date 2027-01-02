@@ -1,14 +1,11 @@
 package com.neko.tv.core.danmaku
 
 import com.neko.tv.core.network.ExternalRequestLimiter
-import com.neko.tv.core.network.NetworkTimeouts
-import com.neko.tv.core.network.SanitizedExternalLoggingInterceptor
+import com.neko.tv.core.network.NetworkModule
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import dagger.Provides
@@ -326,33 +323,42 @@ class HttpDanmakuProvider(
                 continuation.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        if (!continuation.isActive) return
-                        continuation.resume(
+                        val resumeToken = continuation.tryResume(
                             BodyResult.Failure(
                                 when (e) {
                                     is SocketTimeoutException -> DanmakuError.TIMEOUT
                                     else -> DanmakuError.NETWORK
                                 },
                             ),
-                        )
+                        ) ?: return
+                        continuation.completeResume(resumeToken)
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        val outcome = response.use { res ->
-                            if (!res.isSuccessful) {
-                                BodyResult.Failure(
-                                    when (res.code) {
-                                        401, 403 -> DanmakuError.AUTH
-                                        429 -> DanmakuError.RATE_LIMIT
-                                        else -> DanmakuError.HTTP
-                                    },
-                                    statusCode = res.code,
-                                )
-                            } else {
-                                readLimitedBody(res)
+                        val outcome = try {
+                            response.use { res ->
+                                if (!res.isSuccessful) {
+                                    BodyResult.Failure(
+                                        when (res.code) {
+                                            401, 403 -> DanmakuError.AUTH
+                                            429 -> DanmakuError.RATE_LIMIT
+                                            else -> DanmakuError.HTTP
+                                        },
+                                        statusCode = res.code,
+                                    )
+                                } else {
+                                    readLimitedBody(res)
+                                }
                             }
+                        } catch (_: SocketTimeoutException) {
+                            BodyResult.Failure(DanmakuError.TIMEOUT)
+                        } catch (_: IOException) {
+                            BodyResult.Failure(DanmakuError.NETWORK)
+                        } catch (_: Throwable) {
+                            BodyResult.Failure(DanmakuError.INVALID_RESPONSE)
                         }
-                        if (continuation.isActive) continuation.resume(outcome)
+                        val resumeToken = continuation.tryResume(outcome) ?: return
+                        continuation.completeResume(resumeToken)
                     }
                 })
             }
@@ -361,8 +367,11 @@ class HttpDanmakuProvider(
     private fun readLimitedBody(response: Response): BodyResult {
         val body = response.body ?: return BodyResult.Failure(DanmakuError.INVALID_RESPONSE)
         if (body.contentLength() > maxBodyBytes) return BodyResult.Failure(DanmakuError.TOO_LARGE)
-        val stream = runCatching { body.byteStream() }.getOrNull()
-            ?: return BodyResult.Failure(DanmakuError.INVALID_RESPONSE)
+        val stream = try {
+            body.byteStream()
+        } catch (_: Throwable) {
+            return BodyResult.Failure(DanmakuError.INVALID_RESPONSE)
+        }
         val output = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8 * 1024)
         var total = 0L
@@ -442,12 +451,20 @@ class DanmakuRepository @Inject constructor(
     private val cache: DanmakuCacheStore,
     private val configStore: DanmakuConfigStore,
 ) {
+    private suspend fun configSnapshot(): DanmakuConfig = try {
+        configStore.snapshot()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Throwable) {
+        configStore.config.value
+    }
+
     suspend fun search(
         keyword: String,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
     ): DanmakuResult<List<DanmakuMatchCandidate>> {
-        val config = runCatching { configStore.snapshot() }.getOrDefault(configStore.config.value)
+        val config = configSnapshot()
         if (!config.configured) return DanmakuResult.Failure(DanmakuError.NOT_CONFIGURED)
         return provider.search(
             endpoint = DanmakuEndpoint(config.serverUrl, config.apiToken),
@@ -462,7 +479,7 @@ class DanmakuRepository @Inject constructor(
         candidate: DanmakuMatchCandidate,
     ): DanmakuResult<List<DanmakuComment>> {
         cache.get(itemId, candidate.id)?.let { return DanmakuResult.Success(it) }
-        val config = runCatching { configStore.snapshot() }.getOrDefault(configStore.config.value)
+        val config = configSnapshot()
         if (!config.configured) return DanmakuResult.Failure(DanmakuError.NOT_CONFIGURED)
         val result = provider.fetchComments(
             endpoint = DanmakuEndpoint(config.serverUrl, config.apiToken),
@@ -493,16 +510,14 @@ object DanmakuNetworkModule {
     @dagger.Provides
     @javax.inject.Singleton
     fun provideDanmakuProvider(
-        timeouts: NetworkTimeouts,
         limiter: ExternalRequestLimiter,
     ): DanmakuProvider {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(timeouts.connectSeconds.toLong(), TimeUnit.SECONDS)
-            .readTimeout(timeouts.readSeconds.toLong(), TimeUnit.SECONDS)
-            .writeTimeout(timeouts.writeSeconds.toLong(), TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .addInterceptor(SanitizedExternalLoggingInterceptor("DanmakuNetwork"))
-            .build()
+        val client = NetworkModule.buildExternalHttpClient(
+            connectSeconds = NetworkModule.EXTERNAL_CONNECT_TIMEOUT_SECONDS,
+            readSeconds = NetworkModule.EXTERNAL_READ_TIMEOUT_SECONDS,
+            writeSeconds = NetworkModule.EXTERNAL_WRITE_TIMEOUT_SECONDS,
+            tag = "DanmakuNetwork",
+        )
         return HttpDanmakuProvider(client, limiter)
     }
 }

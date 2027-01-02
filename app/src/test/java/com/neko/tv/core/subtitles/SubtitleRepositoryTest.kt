@@ -1,12 +1,15 @@
 package com.neko.tv.core.subtitles
 
+import com.neko.tv.core.network.ExternalRequestLimiter
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -121,6 +124,37 @@ class SubtitleRepositoryTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
         val result = repository().search(SubtitleSearchRequest("Dune"))
         assertEquals(SubtitleResult.Failure(SubtitleError.AUTH), result)
+    }
+
+    @Test
+    fun search_bodyReadFailure_resumesFailureAndReleasesLimiterPermit() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"data":[]}""")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+        )
+        val limiter = ExternalRequestLimiter()
+        val client = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+        val repo = OpenSubtitlesRepository(
+            client = client,
+            keyProvider = FakeKeyProvider("test-key"),
+            cacheDir = cacheDir,
+            json = OpenSubtitlesRepository.DEFAULT_JSON,
+            baseUrl = server.url("/api/v1/"),
+            userAgent = "NekoTV/test",
+            downloadClient = client,
+            limiter = limiter,
+        )
+
+        val result = withTimeout(3_000L) { repo.search(SubtitleSearchRequest("Dune")) }
+
+        assertTrue(result is SubtitleResult.Failure)
+        assertEquals(
+            "ok",
+            withTimeout(1_000L) { limiter.withPermit { "ok" } },
+        )
     }
 
     @Test

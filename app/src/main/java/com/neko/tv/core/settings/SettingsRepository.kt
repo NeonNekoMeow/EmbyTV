@@ -38,7 +38,7 @@ class SettingsRepository @Inject constructor(
     private val clock: MonotonicClock = MonotonicClock { System.nanoTime() / 1_000_000L },
 ) {
     suspend fun getSystemInfo(): Result<SystemInfoDto> {
-        val serverUrl = sessionProvider.currentSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
+        val serverUrl = sessionProvider.loadSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
         val key = cacheKey(serverUrl)
         (cache.get(key) as? SystemInfoDto)?.let { return Result.success(it) }
         return try {
@@ -53,13 +53,13 @@ class SettingsRepository @Inject constructor(
     }
 
     fun cachedSystemInfo(): SystemInfoDto? {
-        val serverUrl = sessionProvider.currentSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
+        val serverUrl = sessionProvider.peekSnapshot()?.session?.serverUrl.orEmpty().trimEnd('/')
         return cache.get(cacheKey(serverUrl)) as? SystemInfoDto
     }
 
     /** Current user lookup for the Account section; cached 120s per server+user. */
     suspend fun getCurrentUser(userId: String): Result<UserDto> {
-        val serverUrl = sessionProvider.currentSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
+        val serverUrl = sessionProvider.loadSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
         val key = userCacheKey(serverUrl, userId)
         (cache.get(key) as? UserDto)?.let { return Result.success(it) }
         return try {

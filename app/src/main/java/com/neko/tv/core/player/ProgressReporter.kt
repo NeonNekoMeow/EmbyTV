@@ -109,23 +109,20 @@ class ProgressReporter(
     }
 
     /**
-     * Throttled seek completion: only one `seek` Progress per second; the debounced seek already
-     * happened, so no extra post is emitted from the debounce callback itself. The next periodic
-     * timeupdate carries the new position.
+     * Throttled seek completion: at most one `seek` Progress per second after the debounced seek
+     * has been applied. Failures are silently discarded and the periodic loop continues.
      */
     fun markSeekReported() {
-        seekEventThrottle.tryAcquire()
+        if (!seekEventThrottle.tryAcquire()) return
+        scope.launch { reportProgressSafely("seek") }
     }
 
-    /** throttled pause/unpause event; failures are silently discarded. */
+    /** Throttled pause/unpause/seek event; failures are silently discarded. */
     suspend fun reportEvent(eventName: String) {
         when (eventName) {
             "pause" -> if (!pauseEventThrottle.tryAcquire()) return
             "unpause" -> if (!unpauseEventThrottle.tryAcquire()) return
-            "seek" -> {
-                if (!seekEventThrottle.tryAcquire()) return
-                return
-            }
+            "seek" -> if (!seekEventThrottle.tryAcquire()) return
         }
         reportProgressSafely(eventName)
     }
