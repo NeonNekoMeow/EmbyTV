@@ -395,6 +395,7 @@ class HttpDanmakuProvider(
                                 episodeNumber = episodeNumber ?: matched.episodeNumber,
                                 source = anime.source,
                                 fromDanmuApi = true,
+                                episodeTitle = matched.title.takeIf { it.isNotBlank() },
                             ),
                         )
                     } else {

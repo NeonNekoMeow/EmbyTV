@@ -1,6 +1,7 @@
 package com.neko.tv.core.danmaku
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,6 +31,32 @@ class DanmakuParserTest {
             """{"data":{"items":[{"cid":"11","animeTitle":"Nested"}]}}""",
         )
         assertEquals("Nested", nested.single().title)
+    }
+
+    @Test
+    fun parseSearch_readsOptionalEpisodeCountUpdatedAtAndMatchFields() {
+        val candidates = DanmakuParser.parseSearch(
+            """[
+                {"id":"1","title":"Show A","episodeTitle":"第 1 集","source":"弹弹play",
+                 "commentCount":3482,"updatedAt":1767225600,"match":0.96},
+                {"id":"2","name":"Show B","episode_title":"EP01","danmaku_count":"1205",
+                 "updated_at":"2026-01-01T00:00:00Z","matchScore":"88"},
+                {"id":"3","title":"Minimal"}
+            ]""",
+        )
+        assertEquals(3, candidates.size)
+        assertEquals("第 1 集", candidates[0].episodeTitle)
+        assertEquals(3482, candidates[0].commentCount)
+        assertEquals(1767225600000L, candidates[0].updatedAtMillis)
+        assertEquals(96, candidates[0].matchScore)
+        assertEquals("EP01", candidates[1].episodeTitle)
+        assertEquals(1205, candidates[1].commentCount)
+        assertEquals(1767225600000L, candidates[1].updatedAtMillis)
+        assertEquals(88, candidates[1].matchScore)
+        assertNull(candidates[2].episodeTitle)
+        assertNull(candidates[2].commentCount)
+        assertNull(candidates[2].updatedAtMillis)
+        assertNull(candidates[2].matchScore)
     }
 
     @Test
@@ -116,6 +143,7 @@ class DanmakuParserTest {
         assertEquals("生万物(2025) - 第1集", matches[0].title)
         assertEquals(1, matches[0].seasonNumber)
         assertEquals(1, matches[0].episodeNumber)
+        assertEquals("第1集", matches[0].episodeTitle)
         assertTrue(matches[0].fromDanmuApi)
 
         val animes = DanmakuParser.parseDanmuApiAnimes(

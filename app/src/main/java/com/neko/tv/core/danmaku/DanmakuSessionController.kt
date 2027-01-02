@@ -17,6 +17,7 @@ data class DanmakuItemRequest(
     val keyword: String,
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
+    val isMovie: Boolean = false,
 )
 
 /**
@@ -103,8 +104,14 @@ class DanmakuSessionController(
         val request = currentRequest ?: return
         searchJob?.cancel()
         searchJob = null
+        manualSearchJob?.cancel()
+        manualSearchJob = null
         manualGeneration.incrementAndGet()
+        val season = request.manualSeasonInput()
+        val episode = request.manualEpisodeInput()
         _state.update { current ->
+            val hasCandidates = current.loadState == DanmakuLoadState.NEEDS_SELECTION
+            val results = if (hasCandidates) current.candidates.sortedForDisplay() else emptyList()
             current.copy(
                 loadState = if (current.loadState == DanmakuLoadState.SEARCHING) {
                     DanmakuLoadState.NEEDS_SELECTION
@@ -113,13 +120,20 @@ class DanmakuSessionController(
                 },
                 manualSearch = DanmakuManualSearchState(
                     open = true,
+                    isMovie = request.isMovie,
                     query = request.keyword,
-                    season = request.seasonNumber?.toString().orEmpty(),
-                    episode = request.episodeNumber?.toString().orEmpty(),
-                    results = if (current.loadState == DanmakuLoadState.NEEDS_SELECTION) {
-                        current.candidates
+                    season = season,
+                    episode = episode,
+                    results = results,
+                    searched = if (results.isNotEmpty()) {
+                        DanmakuManualSearchSnapshot(
+                            query = request.keyword,
+                            season = season,
+                            episode = episode,
+                            isMovie = request.isMovie,
+                        )
                     } else {
-                        emptyList()
+                        null
                     },
                 ),
             )
@@ -131,22 +145,15 @@ class DanmakuSessionController(
         manualSearchJob = null
         manualGeneration.incrementAndGet()
         _state.update {
-            it.copy(
-                manualSearch = it.manualSearch.copy(
-                    open = false,
-                    isSearching = false,
-                    results = emptyList(),
-                    error = null,
-                ),
-            )
+            it.copy(manualSearch = DanmakuManualSearchState())
         }
     }
 
-    fun updateManualQuery(value: String) = updateManualField { it.copy(query = value.take(MAX_QUERY_LENGTH), error = null) }
+    fun updateManualQuery(value: String) = updateManualField { it.copy(query = value.take(MAX_QUERY_LENGTH)) }
 
-    fun updateManualSeason(value: String) = updateManualField { it.copy(season = value.filter(Char::isDigit).take(3), error = null) }
+    fun updateManualSeason(value: String) = updateManualField { it.copy(season = value.filter(Char::isDigit).take(3)) }
 
-    fun updateManualEpisode(value: String) = updateManualField { it.copy(episode = value.filter(Char::isDigit).take(4), error = null) }
+    fun updateManualEpisode(value: String) = updateManualField { it.copy(episode = value.filter(Char::isDigit).take(4)) }
 
     private inline fun updateManualField(transform: (DanmakuManualSearchState) -> DanmakuManualSearchState) {
         _state.update { current ->
@@ -160,37 +167,59 @@ class DanmakuSessionController(
         if (!manual.open || manual.isSearching) return
         val keyword = manual.query.trim()
         if (keyword.isEmpty()) {
-            _state.update { it.copy(manualSearch = it.manualSearch.copy(error = DanmakuError.EMPTY, results = emptyList())) }
+            manualSearchJob?.cancel()
+            manualSearchJob = null
+            manualGeneration.incrementAndGet()
+            _state.update { current ->
+                if (!current.manualSearch.open) current
+                else current.copy(
+                    manualSearch = current.manualSearch.copy(
+                        isSearching = false,
+                        results = emptyList(),
+                        error = null,
+                        searched = null,
+                    ),
+                )
+            }
             return
         }
         manualSearchJob?.cancel()
         val gen = manualGeneration.incrementAndGet()
-        _state.update {
-            it.copy(
-                manualSearch = it.manualSearch.copy(
+        val snapshot = DanmakuManualSearchSnapshot(
+            query = keyword,
+            season = manual.season.trim(),
+            episode = manual.episode.trim(),
+            isMovie = manual.isMovie,
+        )
+        _state.update { current ->
+            if (!current.manualSearch.open) current
+            else current.copy(
+                manualSearch = current.manualSearch.copy(
                     isSearching = true,
                     results = emptyList(),
                     error = null,
+                    searched = snapshot,
                 ),
             )
         }
         manualSearchJob = scope.launch {
             val result = repository.search(
                 keyword = keyword,
-                seasonNumber = manual.season.toIntOrNull(),
-                episodeNumber = manual.episode.toIntOrNull(),
+                seasonNumber = snapshot.season.toIntOrNull(),
+                episodeNumber = snapshot.episode.toIntOrNull(),
             )
             if (gen != manualGeneration.get()) return@launch
             when (result) {
                 is DanmakuResult.Success -> {
                     DiagnosticLog.i(TAG, "manual search ok candidates=${result.value.size}")
+                    val candidates = result.value.sortedForDisplay()
                     _state.update { current ->
                         if (!current.manualSearch.open) current
                         else current.copy(
                             manualSearch = current.manualSearch.copy(
                                 isSearching = false,
-                                results = result.value,
-                                error = if (result.value.isEmpty()) DanmakuError.EMPTY else null,
+                                results = candidates,
+                                error = if (candidates.isEmpty()) DanmakuError.EMPTY else null,
                             ),
                         )
                     }
@@ -219,14 +248,7 @@ class DanmakuSessionController(
         manualSearchJob = null
         manualGeneration.incrementAndGet()
         _state.update {
-            it.copy(
-                manualSearch = it.manualSearch.copy(
-                    open = false,
-                    isSearching = false,
-                    results = emptyList(),
-                    error = null,
-                ),
-            )
+            it.copy(manualSearch = DanmakuManualSearchState())
         }
         loadComments(request.itemId, candidate)
     }
@@ -408,7 +430,7 @@ class DanmakuSessionController(
             if (gen != itemGeneration.get()) return@launch
             when (result) {
                 is DanmakuResult.Success -> {
-                    val candidates = result.value
+                    val candidates = result.value.sortedForDisplay()
                     DiagnosticLog.i(TAG, "auto search ok candidates=${candidates.size}")
                     when {
                         candidates.isEmpty() -> _state.update {
@@ -425,20 +447,31 @@ class DanmakuSessionController(
                             }
                             loadCommentsInternal(request.itemId, candidates.single(), gen)
                         }
-                        else -> _state.update {
-                            it.copy(
-                                loadState = DanmakuLoadState.NEEDS_SELECTION,
-                                candidates = candidates,
-                                selectedCandidate = null,
-                                error = null,
-                                manualSearch = DanmakuManualSearchState(
-                                    open = true,
-                                    query = request.keyword,
-                                    season = request.seasonNumber?.toString().orEmpty(),
-                                    episode = request.episodeNumber?.toString().orEmpty(),
-                                    results = candidates,
-                                ),
-                            )
+                        else -> {
+                            val season = request.manualSeasonInput()
+                            val episode = request.manualEpisodeInput()
+                            _state.update {
+                                it.copy(
+                                    loadState = DanmakuLoadState.NEEDS_SELECTION,
+                                    candidates = candidates,
+                                    selectedCandidate = null,
+                                    error = null,
+                                    manualSearch = DanmakuManualSearchState(
+                                        open = true,
+                                        isMovie = request.isMovie,
+                                        query = request.keyword,
+                                        season = season,
+                                        episode = episode,
+                                        results = candidates,
+                                        searched = DanmakuManualSearchSnapshot(
+                                            query = request.keyword,
+                                            season = season,
+                                            episode = episode,
+                                            isMovie = request.isMovie,
+                                        ),
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -521,6 +554,19 @@ class DanmakuSessionController(
         manualSearchJob?.cancel()
         manualSearchJob = null
     }
+
+    private fun DanmakuItemRequest.manualSeasonInput(): String =
+        if (isMovie) "" else (seasonNumber ?: 1).toString()
+
+    private fun DanmakuItemRequest.manualEpisodeInput(): String =
+        if (isMovie) "" else (episodeNumber ?: 1).toString()
+
+    private fun List<DanmakuMatchCandidate>.sortedForDisplay(): List<DanmakuMatchCandidate> =
+        if (all { it.matchScore == null }) {
+            this
+        } else {
+            sortedWith(compareByDescending<DanmakuMatchCandidate> { it.matchScore ?: Int.MIN_VALUE })
+        }
 
     companion object {
         const val TAG: String = "Danmaku"

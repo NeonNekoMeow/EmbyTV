@@ -155,4 +155,24 @@ object PhosphorBoldIcons {
     val Plus: ImageVector = builder("PhosphorBoldPlus").apply {
         fill("M228,128a12,12,0,0,1-12,12H140v76a12,12,0,0,1-24,0V140H40a12,12,0,0,1,0-24h76V40a12,12,0,0,1,24,0v76h76A12,12,0,0,1,228,128Z")
     }.build()
+
+    /** Search glyph (danmaku search keyword field). */
+    val MagnifyingGlass: ImageVector = builder("PhosphorBoldMagnifyingGlass").apply {
+        stroke("M113,45a68,68,0,1,0,0,136a68,68,0,1,0,0,-136", width = 24f)
+        stroke("M163,163L213,213", width = 24f)
+    }.build()
+
+    /** Danmaku glyph: three uneven staggered horizontal lines (emby-danmaku-search.html). */
+    val Danmaku: ImageVector = builder("PhosphorBoldDanmaku").apply {
+        stroke("M81,68H222", width = 24f)
+        stroke("M32,128H151", width = 24f)
+        stroke("M100,188H222", width = 24f)
+    }.build()
+
+    /** Warning circle glyph (danmaku search failure state). */
+    val WarningCircle: ImageVector = builder("PhosphorBoldWarningCircle").apply {
+        stroke("M128,32a96,96,0,1,0,0,192a96,96,0,1,0,0,-192", width = 22f)
+        stroke("M128,81V143", width = 24f)
+        fill("M128,177m-12,0a12,12 0 1,0 24,0a12,12 0 1,0 -24,0")
+    }.build()
 }

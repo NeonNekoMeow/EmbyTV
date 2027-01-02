@@ -1611,6 +1611,8 @@ private fun PlayerSidePanelContent(
                 }
                 PlayerMenu.DANMAKU -> {
                     val config = danmakuState.config
+                    val manualUnloaded = config.configured && config.enabled &&
+                        danmakuState.loadState == com.neko.tv.core.danmaku.DanmakuLoadState.IDLE
                     playerDanmakuPanelKeys().forEach { key ->
                         val (labelRes, rightValue) = when (key) {
                             "danmaku:toggle" -> R.string.player_danmaku_toggle to context.getString(
@@ -1650,6 +1652,7 @@ private fun PlayerSidePanelContent(
                             focusKey = focusKey,
                             focusRequesters = focusRequesters,
                             onClick = { onActivate(key) },
+                            rightValueMuted = key == "danmaku:manual" && manualUnloaded,
                         )
                     }
                 }
@@ -1749,13 +1752,21 @@ private fun danmakuStatusText(
     if (!state.config.configured) return context.getString(R.string.player_danmaku_not_configured)
     if (!state.config.enabled) return context.getString(R.string.settings_off)
     return when (state.loadState) {
-        com.neko.tv.core.danmaku.DanmakuLoadState.IDLE -> null
+        com.neko.tv.core.danmaku.DanmakuLoadState.IDLE ->
+            context.getString(R.string.player_danmaku_status_unloaded)
         com.neko.tv.core.danmaku.DanmakuLoadState.SEARCHING ->
             context.getString(R.string.player_danmaku_searching)
         com.neko.tv.core.danmaku.DanmakuLoadState.LOADING_COMMENTS ->
             context.getString(R.string.player_danmaku_loading)
-        com.neko.tv.core.danmaku.DanmakuLoadState.READY ->
-            context.getString(R.string.player_danmaku_count, state.comments.size)
+        com.neko.tv.core.danmaku.DanmakuLoadState.READY -> {
+            val count = formatDanmakuCount(state.comments.size)
+            val source = state.selectedCandidate?.source?.trim()?.takeIf { it.isNotEmpty() }
+            if (source != null) {
+                context.getString(R.string.player_danmaku_status_loaded_source, source, count)
+            } else {
+                context.getString(R.string.player_danmaku_status_loaded, count)
+            }
+        }
         com.neko.tv.core.danmaku.DanmakuLoadState.NEEDS_SELECTION ->
             context.getString(R.string.player_danmaku_needs_selection)
         com.neko.tv.core.danmaku.DanmakuLoadState.EMPTY ->
@@ -1810,6 +1821,7 @@ private fun PanelOptionRow(
     trailingIcon: ImageVector? = null,
     forceActive: Boolean = false,
     onPositioned: ((LayoutCoordinates) -> Unit)? = null,
+    rightValueMuted: Boolean = false,
 ) {
     val interaction = remember(key) { MutableInteractionSource() }
     val focusedRaw by interaction.collectIsFocusedAsState()
@@ -1839,6 +1851,17 @@ private fun PanelOptionRow(
     val textColor = playerAnimatedColor(baseText, focusText, focused)
     val descColor = playerAnimatedColor(
         if (disabled) Color(0x47FFFFFF) else PlayerProtoColors.Text2,
+        if (disabled) Color(0x4D101014) else PlayerProtoColors.FocusDesc,
+        focused,
+    )
+    val rightValueColor = playerAnimatedColor(
+        if (disabled) {
+            Color(0x47FFFFFF)
+        } else if (rightValueMuted) {
+            PlayerProtoColors.Text3
+        } else {
+            PlayerProtoColors.Text2
+        },
         if (disabled) Color(0x4D101014) else PlayerProtoColors.FocusDesc,
         focused,
     )
@@ -1946,7 +1969,7 @@ private fun PanelOptionRow(
             if (!rightValue.isNullOrBlank()) {
                 Text(
                     text = rightValue,
-                    color = descColor,
+                    color = rightValueColor,
                     fontSize = metrics.s(26f),
                     style = TnumTextStyle,
                     maxLines = 1,

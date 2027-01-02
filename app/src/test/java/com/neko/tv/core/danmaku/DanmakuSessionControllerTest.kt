@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -260,6 +261,142 @@ class DanmakuSessionControllerTest {
         advanceUntilIdle()
         assertEquals(1, provider.searchCalls.size)
         assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
+        controllerScope.cancel()
+    }
+
+    @Test
+    fun manualSearch_recordsSearchedSnapshot_sortsByMatch_andEditsKeepResults() = runTest {
+        val provider = FakeProvider()
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
+        advanceUntilIdle()
+        controller.onPlaybackItem(item())
+        advanceUntilIdle()
+        controller.openManualSearch()
+        controller.updateManualQuery("Other Title")
+        controller.updateManualSeason("2")
+        controller.updateManualEpisode("5")
+        assertNull(controller.state.value.manualSearch.searched)
+        assertTrue(controller.state.value.manualSearch.results.isEmpty())
+
+        provider.searchResults = listOf(
+            DanmakuMatchCandidate("a", "A", matchScore = 80),
+            DanmakuMatchCandidate("b", "B", matchScore = 98),
+            DanmakuMatchCandidate("c", "C", matchScore = null),
+        )
+        controller.searchManual()
+        advanceUntilIdle()
+        val searched = controller.state.value.manualSearch
+        assertEquals(DanmakuLoadState.EMPTY, controller.state.value.loadState)
+        assertFalse(searched.isSearching)
+        assertEquals(listOf("b", "a", "c"), searched.results.map { it.id })
+        assertEquals(
+            DanmakuManualSearchSnapshot("Other Title", "2", "5", isMovie = false),
+            searched.searched,
+        )
+        assertNull(searched.error)
+
+        // Editing fields after a search keeps the old results and their searched snapshot.
+        controller.updateManualQuery("Edited Title")
+        controller.updateManualSeason("3")
+        controller.updateManualEpisode("6")
+        val edited = controller.state.value.manualSearch
+        assertEquals(listOf("b", "a", "c"), edited.results.map { it.id })
+        assertEquals(DanmakuManualSearchSnapshot("Other Title", "2", "5", isMovie = false), edited.searched)
+        controllerScope.cancel()
+    }
+
+    @Test
+    fun manualSearch_failureStaysUntilNextSearch_andBlankKeywordReturnsToIdle() = runTest {
+        val provider = FakeProvider()
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
+        advanceUntilIdle()
+        controller.onPlaybackItem(item())
+        advanceUntilIdle()
+        controller.openManualSearch()
+        provider.searchCalls.clear()
+        provider.searchError = DanmakuError.NETWORK
+        controller.searchManual()
+        advanceUntilIdle()
+        assertEquals(DanmakuError.NETWORK, controller.state.value.manualSearch.error)
+        assertEquals(
+            DanmakuManualSearchSnapshot("Show", "1", "2", isMovie = false),
+            controller.state.value.manualSearch.searched,
+        )
+
+        // Editing the query does not clear the previous failure state.
+        controller.updateManualQuery("Another")
+        assertEquals(DanmakuError.NETWORK, controller.state.value.manualSearch.error)
+
+        controller.updateManualQuery("   ")
+        controller.searchManual()
+        advanceUntilIdle()
+        assertTrue(provider.searchCalls.isEmpty())
+        val idle = controller.state.value.manualSearch
+        assertFalse(idle.isSearching)
+        assertTrue(idle.results.isEmpty())
+        assertNull(idle.error)
+        assertNull(idle.searched)
+        controllerScope.cancel()
+    }
+
+    @Test
+    fun manualSearch_movieModeAndSeriesDefaults() = runTest {
+        val provider = FakeProvider()
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
+        advanceUntilIdle()
+        controller.onPlaybackItem(
+            DanmakuItemRequest(itemId = "movie-1", keyword = "Film", isMovie = true),
+        )
+        advanceUntilIdle()
+        controller.openManualSearch()
+        val movie = controller.state.value.manualSearch
+        assertTrue(movie.isMovie)
+        assertEquals("Film", movie.query)
+        assertEquals("", movie.season)
+        assertEquals("", movie.episode)
+        controller.searchManual()
+        advanceUntilIdle()
+        assertEquals(Triple("Film", null, null), provider.searchCalls.last())
+
+        controller.onPlaybackItem(
+            DanmakuItemRequest(itemId = "ep-2", keyword = "Show", seasonNumber = null, episodeNumber = null),
+        )
+        advanceUntilIdle()
+        controller.openManualSearch()
+        val series = controller.state.value.manualSearch
+        assertFalse(series.isMovie)
+        assertEquals("1", series.season)
+        assertEquals("1", series.episode)
+        controller.searchManual()
+        advanceUntilIdle()
+        assertEquals(Triple("Show", 1, 1), provider.searchCalls.last())
+        controllerScope.cancel()
+    }
+
+    @Test
+    fun autoMultipleResults_sortsCandidatesAndSeedsSearchedSnapshot() = runTest {
+        val provider = FakeProvider().apply {
+            searchResults = listOf(
+                DanmakuMatchCandidate("low", "Show Low", 1, 2, matchScore = 70),
+                DanmakuMatchCandidate("high", "Show High", 1, 2, matchScore = 95),
+            )
+        }
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = controller(controllerScope, provider)
+        advanceUntilIdle()
+        controller.onPlaybackItem(item())
+        advanceUntilIdle()
+        val state = controller.state.value
+        assertEquals(DanmakuLoadState.NEEDS_SELECTION, state.loadState)
+        assertEquals(listOf("high", "low"), state.candidates.map { it.id })
+        assertEquals(listOf("high", "low"), state.manualSearch.results.map { it.id })
+        assertEquals(
+            DanmakuManualSearchSnapshot("Show", "1", "2", isMovie = false),
+            state.manualSearch.searched,
+        )
         controllerScope.cancel()
     }
 }

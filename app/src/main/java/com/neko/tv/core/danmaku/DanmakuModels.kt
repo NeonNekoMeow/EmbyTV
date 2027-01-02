@@ -81,6 +81,14 @@ data class DanmakuMatchCandidate(
     val source: String? = null,
     /** True when the candidate came from danmu_api's DanDanPlay-compatible endpoints. */
     val fromDanmuApi: Boolean = false,
+    /** Episode title reported by the search service (shown after the source). */
+    val episodeTitle: String? = null,
+    /** Danmaku comment count when the search service reports it. */
+    val commentCount: Int? = null,
+    /** Last update time in epoch milliseconds when the search service reports it. */
+    val updatedAtMillis: Long? = null,
+    /** Match percentage (0..100) when the search service reports it. */
+    val matchScore: Int? = null,
 )
 
 /** One anime entry returned by danmu_api `GET /api/v2/search/anime`. */
@@ -125,14 +133,24 @@ enum class DanmakuLoadState {
     ERROR,
 }
 
+/** Snapshot of the search conditions that produced the currently displayed manual results. */
+data class DanmakuManualSearchSnapshot(
+    val query: String,
+    val season: String,
+    val episode: String,
+    val isMovie: Boolean,
+)
+
 data class DanmakuManualSearchState(
     val open: Boolean = false,
+    val isMovie: Boolean = false,
     val query: String = "",
     val season: String = "",
     val episode: String = "",
     val isSearching: Boolean = false,
     val results: List<DanmakuMatchCandidate> = emptyList(),
     val error: DanmakuError? = null,
+    val searched: DanmakuManualSearchSnapshot? = null,
 )
 
 /** Full player-facing danmaku state; emitted by DanmakuSessionController. */

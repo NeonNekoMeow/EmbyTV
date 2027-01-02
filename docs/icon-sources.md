@@ -61,6 +61,7 @@
 | 播放器下一集提示 : 立即播放 / 取消 | 纯文本 | Phosphor Bold `SkipForward` / `X` |
 | 播放器底部按钮 : 上一集 / 下一集 | 纯文本 | Phosphor Bold `SkipBack` / `SkipForward` |
 | 播放器错误页 : 重试 / 切换内核播放 / 返回 | 纯文本 | Phosphor Bold `ArrowsClockwise` / `GearSix` / `ArrowLeft` |
+| 播放器搜索弹幕弹窗 : 关键词搜索图标 / 状态空态图标 / 失败警示图标 | 无 | Phosphor Bold `MagnifyingGlass` / `Danmaku` / `WarningCircle`（256 viewport 本地离线路径，样式对应 `emby-danmaku-search.html`） |
 
 说明：播放器底部按钮区已提供“上一集/下一集”按钮，按同一官方 Phosphor Bold 图标集补充了 `SkipBack`；当前没有独立“停止”按钮，因此仍未引入未使用的 `Stop` 资源。
 

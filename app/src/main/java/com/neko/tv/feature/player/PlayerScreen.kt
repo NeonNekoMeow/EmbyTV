@@ -143,6 +143,7 @@ fun PlayerScreen(
     var seekDeltaToken by remember { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf<PlayerToast?>(null) }
     var toastSeq by remember { mutableLongStateOf(0L) }
+    var pendingDanmakuLoadedToast by remember { mutableStateOf(false) }
 
     val topBackFocus = remember { FocusRequester() }
     val topInfoFocus = remember { FocusRequester() }
@@ -289,6 +290,26 @@ fun PlayerScreen(
     fun showToast(text: String) {
         toastSeq += 1L
         toast = PlayerToast(toastSeq, text)
+    }
+
+    LaunchedEffect(danmakuState.loadState, danmakuState.comments.size) {
+        if (!pendingDanmakuLoadedToast) return@LaunchedEffect
+        when (danmakuState.loadState) {
+            com.neko.tv.core.danmaku.DanmakuLoadState.READY -> {
+                pendingDanmakuLoadedToast = false
+                showToast(
+                    context.getString(
+                        R.string.player_danmaku_loaded_toast,
+                        formatDanmakuCount(danmakuState.comments.size),
+                    ),
+                )
+            }
+            com.neko.tv.core.danmaku.DanmakuLoadState.ERROR,
+            com.neko.tv.core.danmaku.DanmakuLoadState.EMPTY,
+            com.neko.tv.core.danmaku.DanmakuLoadState.IDLE,
+            -> pendingDanmakuLoadedToast = false
+            else -> Unit
+        }
     }
 
     fun applyStepperIndex(kind: PlayerStepperKind, index: Int) {
@@ -1261,11 +1282,14 @@ fun PlayerScreen(
         )
         PlayerDanmakuSearchDialog(
             state = danmakuState.manualSearch,
+            loadedCandidateId = danmakuState.selectedCandidate?.id
+                ?.takeIf { danmakuState.loadState == com.neko.tv.core.danmaku.DanmakuLoadState.READY },
             onQueryChange = viewModel::updateDanmakuManualQuery,
             onSeasonChange = viewModel::updateDanmakuManualSeason,
             onEpisodeChange = viewModel::updateDanmakuManualEpisode,
             onSearch = viewModel::searchDanmakuManual,
             onSelect = { candidate ->
+                pendingDanmakuLoadedToast = true
                 viewModel.selectDanmakuManualCandidate(candidate)
                 if (uiState.openMenu != PlayerMenu.NONE) viewModel.closeMenu()
             },

@@ -1,6 +1,11 @@
 package com.neko.tv.core.danmaku
 
 import java.io.StringReader
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -99,7 +104,88 @@ object DanmakuParser {
             seasonNumber = intOf("season", "seasonNumber", "season_number", "seasonNo"),
             episodeNumber = intOf("episode", "episodeNumber", "episode_number", "episodeNo", "ep"),
             source = stringOf("source", "platform", "site", "provider")?.trim()?.takeIf { it.isNotEmpty() },
+            episodeTitle = stringOf(
+                "episodeTitle",
+                "episode_title",
+                "episodeName",
+                "episode_name",
+            )?.trim()?.takeIf { it.isNotEmpty() },
+            commentCount = commentCountOf(),
+            updatedAtMillis = updatedAtMillisOf(),
+            matchScore = matchScoreOf(),
         )
+    }
+
+    private fun JsonObject.commentCountOf(): Int? =
+        longOf(
+            "commentCount",
+            "comment_count",
+            "danmakuCount",
+            "danmaku_count",
+            "count",
+            "totalComments",
+            "total_comments",
+        )?.takeIf { it >= 0L }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+
+    private fun JsonObject.updatedAtMillisOf(): Long? {
+        val keys = listOf(
+            "updatedAt",
+            "updated_at",
+            "updateTime",
+            "update_time",
+            "lastUpdated",
+            "last_updated",
+            "modified",
+            "mtime",
+            "updated",
+        )
+        for (key in keys) {
+            val primitive = this[key] as? JsonPrimitive ?: continue
+            val parsed = if (primitive.isString) {
+                parseTimeValue(primitive.content.trim())
+            } else {
+                primitive.doubleOrNull?.let(::epochToMillis)
+                    ?: primitive.longOrNull?.let { epochToMillis(it.toDouble()) }
+            }
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun parseTimeValue(raw: String): Long? {
+        if (raw.isEmpty()) return null
+        raw.toDoubleOrNull()?.let { return epochToMillis(it) }
+        runCatching { return Instant.parse(raw).toEpochMilli() }
+        runCatching { return OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+        runCatching {
+            return LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC).toEpochMilli()
+        }
+        return null
+    }
+
+    private fun epochToMillis(value: Double): Long? {
+        if (!value.isFinite() || value <= 0.0) return null
+        val millis = if (value < 100_000_000_000.0) {
+            (value * 1000.0).toLong()
+        } else {
+            value.toLong()
+        }
+        return millis.takeIf { it > 0L }
+    }
+
+    private fun JsonObject.matchScoreOf(): Int? {
+        val raw = doubleOf(
+            "match",
+            "matchScore",
+            "match_score",
+            "score",
+            "accuracy",
+            "relevance",
+            "similarity",
+        ) ?: return null
+        if (!raw.isFinite() || raw < 0.0) return null
+        val percent = if (raw <= 1.0) raw * 100.0 else raw
+        return percent.roundToInt().coerceIn(0, 100)
     }
 
     fun parseComments(body: String): List<DanmakuComment> {
@@ -245,8 +331,12 @@ object DanmakuParser {
                     title = title,
                     seasonNumber = seasonNumber,
                     episodeNumber = episodeNumber,
-                    source = null,
+                    source = obj.stringOf("source")?.trim()?.takeIf { it.isNotEmpty() },
                     fromDanmuApi = true,
+                    episodeTitle = episodeTitle.takeIf { it.isNotEmpty() },
+                    commentCount = obj.commentCountOf(),
+                    updatedAtMillis = obj.updatedAtMillisOf(),
+                    matchScore = obj.matchScoreOf(),
                 )
             }
             .distinctBy { it.id }

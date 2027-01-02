@@ -446,6 +446,7 @@ class PlayerViewModel @Inject constructor(
             keyword = keyword,
             seasonNumber = if (session.isEpisode) session.seasonNumber else null,
             episodeNumber = if (session.isEpisode) session.episodeNumber else null,
+            isMovie = !session.isEpisode,
         )
         if (request != lastDanmakuRequest) {
             lastDanmakuRequest = request
