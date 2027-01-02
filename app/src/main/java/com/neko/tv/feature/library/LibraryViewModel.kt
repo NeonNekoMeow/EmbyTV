@@ -99,7 +99,7 @@ class LibraryViewModel @Inject constructor(
         val state = _uiState.value
         if (state.items.isNotEmpty() && state.userId == userId) return
         val restored = if (settingsStore.current().rememberLibraryTab) {
-            libraryViewPreferenceStore.cachedQuery(userId, session.serverUrl, libraryId)?.toQuery()
+            libraryViewPreferenceStore.cachedQuery(userId, session.serverUrl, libraryId)
         } else {
             null
         }
