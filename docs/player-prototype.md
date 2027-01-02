@@ -24,7 +24,7 @@
 - 右侧面板：全屏 `rgba(0,0,0,.38)` 遮罩 + 贴右 800px 全高面板（padding 70/60/60、`rgba(26,26,31,.8)`、左侧 1px 白 10% 线、阴影），translateX 104%→0 0.38s。选项行 min-height 92px / radius 24px / 名称 32px / tag 19px / 右侧值 26px + 绿色对勾；当前项对勾常驻，danger 行 `#FF5A52`（聚焦 `#D92A22`）；焦点背景/文字/标签/对勾均使用同一 200ms `PlayerProtoEase` 动画同步过渡。
 - **轨道下拉选择（emby-dialog.html）**：仅字幕 / 音轨面板把原平铺轨道列表收进锚定下拉弹层。面板首行为触发器行（key `subtitle:select` / `audio:select`）：标题为当前选中轨道名（字幕无选中显示“关闭字幕”，音轨无选中显示“未选择音轨”），标签沿用所选轨道（强制/外挂），右侧 `PhosphorBoldIcons.CaretDown` 箭头；打开时触发器原位替换为白卡激活态副本（不缩放、不抢焦点），再次确认触发器或选完/返回后关闭并回焦触发器。字幕面板在触发器后保留“关闭字幕”普通行（`selectedSubtitleTrack == null` 选中），再排实时调节行；音轨面板触发器后直接排调节行。弹层与触发器同宽（680px）、圆角 24px、表面 `#26262B` + 1px 白 10% 描边，几何由纯函数 `computeSelectDropdownGeometry` 计算：距触发器 12px、默认向下、下方不足时向上翻转，两侧都不足取较大一侧并限高 560px；内边距 12/14。选项行固定高 88px（带标签 112px，`selectOptionHeight`）、圆角 20px、标题 32px、右侧绿色对勾常显于当前项；选中项仅白 8% 微亮底，焦点行沿用白卡 `#F5F5F7`/`#101014` + scale 1.015 与阴影快落规则；焦点上下夹紧不循环，弹层内按 `computeSelectScroll` 保持焦点项上下 24px 可见（内容 `translationY` 平移 + 视口 `clipToBounds`），上/下 22px 渐隐仅在仍有隐藏内容的一侧显示。`subtitleSelectOptions` 不含“关闭字幕”，`audioSelectOptions` 与 `buildAudioChoices` 一致；画面与倍速面板的倍速/画面比例复用同一弹层（`avSpeedSelectOptions` / `avAspectSelectOptions`，`PlayerTrackChoice.avChoice` 携带 `PlayerAvChoice`，标题经 `playerAvChoiceLabel` 解析）；`buildAudioChoices` 按 `engineId + embyIndex` 精确匹配选中项。选择轨道不再关闭侧面板，只关闭弹层并回焦触发器 + Toast（`player_toast_subtitle` / `player_toast_audio`）。空轨道时弹层显示“暂无可选轨道”（`player_track_select_empty`，`PlayerSelectLayout.EMPTY_CONTENT_HEIGHT`）。Compose 无 backdrop-filter，弹层用不透明深色 + 阴影近似原型模糊。
 - 播放信息浮层：右上 640px 卡片（top 152px/right 88px），显隐 opacity 0.26s + translateY -12px→0 0.3s，头部“播放信息”+ 内核胶囊（Media3/mpv），键值行仅展示真实字段（新增真实分辨率/视频编码/音频编码，来源为引擎状态 `videoWidth/videoHeight/videoCodec/audioCodec`；另新增 `动态范围`（引擎真实值优先，否则片源元数据标注“（片源）”）、`音频规格`（片源 profile/Atmos 标记）、`音频声道`、`音频直通`，详见 `docs/dolby-support.md`）。
-- 已移除跳过片头玻璃胶囊与 `PlayerSkipIntroButton`、`player_skip_intro` 文案；`MediaSegments`/Intro 请求彻底删除。下一集提示卡逻辑不变；错误页仍使用 `TvScreen` + `PlayerErrorState`；Media3 字幕覆盖层 `PlayerSubtitleOverlay` 保持兼容并读取实时字幕样式。
+- 已移除跳过片头玻璃胶囊与 `PlayerSkipIntroButton`、`player_skip_intro` 文案；`MediaSegments`/Intro 请求彻底删除。下一集提示卡逻辑不变；错误页由 `PlayerErrorUi.kt` 的 `PlayerErrorState` 按播放页原型重做：全屏固定 `#07070A` 底 + 左侧红警示环境光（`rgba(255,90,82,.22)` 径向）与右上中性雾光、底部暗角，内容位于 `metrics.horizontalInset/topInset/bottomInset` 安全区内左对齐居中；96 设计 px 警示徽章（`rgba(255,90,82,.14)` 底 + 2px `rgba(255,90,82,.50)` 描边 + 48px `#FF5A52` `PhosphorBoldIcons.WarningCircle`）、64/700 标题「播放失败」、28/500 白 62% 错误说明（最多 3 行省略）；动作行 3 个胶囊按钮（高 84、最小宽 320、圆角 999、padding 44、图标 30 + 文字 30/600，间距 20）：重试（primary 白 24%）/ 切换内核播放 / 返回（白 14% + 1px 白 10% 描边）；焦点白卡 `#F5F5F7`/`#101014` + scale 1.06 + 4px 白 42% 外环 + 阴影快落规则 + 200ms 前后景同步动画，`LocalTvMotionEnabled=false` 0ms；busy（重试中/切内核中）保持可聚焦但不触发；入场 0.32s 淡入上移 18 设计 px；初始焦点重试、失败回退返回；`BACK` 仍退出播放，Media3 字幕覆盖层 `PlayerSubtitleOverlay` 保持兼容并读取实时字幕样式。
 
 ## 3. 焦点模型与按键
 
@@ -67,7 +67,7 @@
 - 原型中的占位数据（4K HDR、Dolby Atmos、码率、解码器名、丢帧、睡眠定时、画质转码档位）不伪造；码率/解码器/丢帧仅在引擎上报真实值时展示，其余按上表替换为真实能力；顶部只显示真实音轨徽章。
 - 进度气泡按 `emby-player.html` 的 `.bubble { top: 76px }` 放在进度条与按钮行之间（空隙 100px 内），不遮挡元信息行。
 - 原型 4s 自动隐藏不采用，继续使用既有 5s 契约以通过既有测试。
-- 跳过片头玻璃胶囊与 `MediaSegments`/Intro 逻辑已彻底移除；下一集提示卡沿用既有布局与逻辑，错误页继续使用全局 `TvScreen`/`TvButton`（非原型覆盖范围）。
+- 跳过片头玻璃胶囊与 `MediaSegments`/Intro 逻辑已彻底移除；下一集提示卡沿用既有布局与逻辑，错误页改为 `PlayerErrorState` 固定深色环境光舞台 + 白卡焦点胶囊按钮（见 §2）。
 - 轨道下拉弹层（`emby-dialog.html`）：原型 `backdrop-filter` 模糊以不透明 `#26262B` + 1px 白 10% 描边 + 阴影近似；弹层不跨越触发器行之外对齐，内部滚动为手算平移（无惯性/回弹），选中项仅对勾 + 8% 白微亮底，焦点白卡与面板行同规则。`subtitle:off` 选择后保持面板打开（与下拉选择一致，仅 Toast）。
 
 ## 7. 在线字幕 / 弹幕搜索弹窗

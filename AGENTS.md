@@ -77,7 +77,7 @@
 - **TLS**：`TransportErrorClassifier` 将 `SSLHandshakeException(CertificateException)`/`SSLPeerUnverifiedException` 归 `TlsCertificate`（各错误枚举含此类，文案“服务器证书不受信任”）；不绕过证书校验。
 - **401 与会话过期**：`EmbyUnauthorizedInterceptor` 仅对带 token 的 401 发 `SessionExpiryEvents`；`SessionManager` 仅在 `Authenticated` 且 token 匹配时幂等清理（清会话 / `TtlCache.clear()` / `loginEpoch+1` / `Unauthenticated`）；旧 token 迟到 401 不影响新会话；登录 401 仍 `InvalidCredentials`。
 - **登出与上报超时**：`POST Sessions/Logout` 总体 3s 超时，失败/取消仍 `NonCancellable` 本地清理；`loggingOut` 在 `finally` 复位。媒体流（`/videos/` 路径不区分大小写）用独立客户端读超时 120s；`Sessions/Playing*` 每次整体 8s（`Stopped` 3s），超时静默丢弃不重试。
-- **限流**：Emby 核心请求经 `NetworkRequestLimiter` `Semaphore(4)`；终止 `Sessions/Playing/Stopped` 走独立 `Semaphore(1)` 专用路径（不排队共享许可，3s 总超时）；外部源（TMDB/MDBList/OpenSubtitles/IntroDB/Trakt）经 `ExternalRequestLimiter` `Semaphore(2)`。
+- **限流**：Emby 核心请求经 `NetworkRequestLimiter` `Semaphore(4)`；终止 `Sessions/Playing/Stopped` 走独立 `Semaphore(1)` 专用路径（不排队共享许可，3s 总超时）；外部源（TMDB/MDBList/OpenSubtitles/IntroDB/Trakt/豆瓣榜单）经 `ExternalRequestLimiter` `Semaphore(2)`。
 - **外部源独立栈**：无 Emby 拦截器、短超时（5/10/10s）、独立缓存；日志只记标签/方法/host/状态/异常类名/耗时（不记 URL/查询串/Key/头/体/message）；取消须取消 Call。
 - **错误分类**：`InvalidServerUrl/Unreachable/NotEmbyServer/Timeout/TlsCertificate/InvalidCredentials/ServerError/InvalidResponse`；不泄露密码/token。
 
@@ -89,7 +89,7 @@
 - **限流懒加载**：限流 4；首屏只并行 resume/nextup/前 5 库 latest；第 6+ 库由占位行可见触发（in-flight 去重）；单库失败不阻塞。
 - **分页**：以 `(列表, StartIndex, Limit)` 去重；空列表/不足 Limit/已加载 ≥ TotalRecordCount 置 `canLoadMore=false` 后不再请求；ViewModel 串行化。
 - **搜索与并发**：搜索 500ms debounce + `flatMapLatest` + `distinctUntilChanged`；trim 空零请求。禁 `GlobalScope`、无界 `while(true)` 重试；WebSocket 仅前台退避 5/10/30/60s。
-- **外部持久缓存**（`docs/external-cache.md`）：`filesDir/external_cache/*_v1.json`，≤500 LRU，24h 从写入起算不续期，损坏静默重建，失败不缓存。
+- **外部持久缓存**（`docs/external-cache.md`）：`filesDir/external_cache/*_v1.json`（tmdb/mdblist/leaderboards），≤500 LRU，24h 从写入起算不续期，损坏静默重建，失败/空/部分成功不缓存。
 
 ### 4.3 图片与日志
 - **`EmbyImageUrlBuilder` 唯一入口**：
@@ -255,6 +255,7 @@
 - 结构：一级 Tab；筛选仅全部/电影/电视剧（不做人物）。
 - 查询：追加 `StartIndex` 与 `SEARCH_FIELDS`；`LibraryRepository.search` 返回 `SearchPage`；`loadMore()` 预取/去重/单锁/旧页丢弃；`retryToken` 强制同词重发。
 - 历史：`SearchHistoryStore`（按 userId 隔离、≤12 条 MRU、0 网络）仅点击结果进详情时记录；空查询显示最近搜索回填；`clearSearch` 清当前用户历史。
+- 榜单（`core/leaderboard/`）：空查询最近搜索下方两行——豆瓣一周（`movie_weekly_best` + `tv_chinese_best_weekly` + `tv_global_best_weekly` 轮转合并去重，必须带 `Referer`）与 Trakt 热门（公开 films/shows trending，`TRAKT_CLIENT_ID` 空则零请求）；失败/空/未配置隐藏整行；`ExternalRequestLimiter` + 独立栈，`leaderboards_v1.json` 24h 缓存（部分成功展示但不写缓存）；点击按 provider id / 标题+年份解析 Emby 条目跳详情（`detail:external-match` 独立缓存 key），未入库/失败只页内 Toast，不写搜索历史；刷新强制重拉且单飞。
 - 输入与返回：短按 OK 软键盘、长按 ≥500ms 系统 IME；BACK 软键盘→搜索页签→首页。
 
 ### 8.5 启动页（`docs/splash-prototype.md`）
@@ -268,6 +269,6 @@
 
 ## 9. 测试与文档索引
 - **测试**：依赖 JUnit4、coroutines-test、MockWebServer；改动网络/缓存/分页/搜索/重试/播放保护/焦点模型必须新增或更新 JVM 单测；既有测试类清单见 `docs/agents-archive.md` §16。
-- **关键实现**：`core/{datastore,auth,common,network,logging,home,detail,library,player,settings,subtitles,skip,trakt,tmdb,mdblist,designsystem}`、`feature/{home,login,detail,library,search,splash,player,settings}`、`navigation/`、`MainActivity.kt`、`EmbyTvApplication.kt`。
+- **关键实现**：`core/{datastore,auth,common,network,logging,home,detail,library,leaderboard,player,settings,subtitles,skip,trakt,tmdb,mdblist,designsystem}`、`feature/{home,login,detail,library,search,splash,player,settings}`、`navigation/`、`MainActivity.kt`、`EmbyTvApplication.kt`。
 - **文档索引**（`docs/`）：`git-workflow.md`、`player-prototype.md`、`media-detail-tmdb.md`、`search-prototype.md`、`splash-prototype.md`、`home-prototype.md`、`library-prototype.md`、`recent-prototype.md`、`about-prototype.md`、`api-key-dialog.md`、`skip-segments.md`、`trakt-scrobble.md`、`mpv-engine-fixes.md`、`jellyfin-media3-ffmpeg.md`、`stage6-2-fixes.md`、`ui-polish-fixes.md`、`external-cache.md`、`dolby-support.md`、`icon-sources.md`、`danmaku.md`、`akdanmaku-fork.md`、`agents-archive.md`（归档）。
 - **真机自检**：登录/会话/切服；各页面；双内核/切换/兜底/字幕/上报/Stopped/面板/BACK；设置分区/弹窗/Key/Trakt/日志/缓存/退出；关于页；logcat 无凭据。

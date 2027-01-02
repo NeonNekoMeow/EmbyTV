@@ -1,10 +1,17 @@
 package com.neko.tv.feature.search
 
+import com.neko.tv.R
 import com.neko.tv.core.auth.AuthRepository
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.home.HomeRepository
+import com.neko.tv.core.leaderboard.LeaderboardItem
+import com.neko.tv.core.leaderboard.LeaderboardItemResolver
+import com.neko.tv.core.leaderboard.LeaderboardRepository
+import com.neko.tv.core.leaderboard.LeaderboardResolveResult
+import com.neko.tv.core.leaderboard.LeaderboardSource
+import com.neko.tv.core.library.InMemorySearchHistoryStore
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
 import com.neko.tv.core.library.SearchFilter
@@ -476,6 +483,161 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun start_loadsDoubanAndTraktLeaderboardsIndependently() = runTest(mainRule.testDispatcher) {
+        val repo = FakeLeaderboardRepository().apply {
+            douban = listOf(leaderboardItem("d1"))
+            trakt = listOf(leaderboardItem("t1", LeaderboardSource.TRAKT))
+        }
+        viewModel = SearchViewModel(
+            manager,
+            libraryRepository,
+            homeRepository,
+            leaderboardRepository = repo,
+        )
+        viewModel.start()
+        runCurrent()
+        assertEquals(listOf("d1"), viewModel.uiState.value.doubanWeekly.map { it.sourceId })
+        assertEquals(listOf("t1"), viewModel.uiState.value.traktTrending.map { it.sourceId })
+        assertEquals(1, repo.doubanCalls)
+        assertEquals(1, repo.traktCalls)
+    }
+
+    @Test
+    fun leaderboardFailure_hidesOnlyFailedRow() = runTest(mainRule.testDispatcher) {
+        val repo = FakeLeaderboardRepository().apply {
+            douban = null
+            trakt = listOf(leaderboardItem("t1", LeaderboardSource.TRAKT))
+        }
+        viewModel = SearchViewModel(
+            manager,
+            libraryRepository,
+            homeRepository,
+            leaderboardRepository = repo,
+        )
+        viewModel.start()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.doubanWeekly.isEmpty())
+        assertEquals(1, viewModel.uiState.value.traktTrending.size)
+    }
+
+    @Test
+    fun refresh_forcesLeaderboardReload_andIgnoresConcurrentRefresh() = runTest(mainRule.testDispatcher) {
+        val refreshGate = CompletableDeferred<Unit>()
+        val repo = FakeLeaderboardRepository().apply {
+            douban = listOf(leaderboardItem("d1"))
+            trakt = listOf(leaderboardItem("t1", LeaderboardSource.TRAKT))
+            this.refreshGate = refreshGate
+        }
+        viewModel = SearchViewModel(
+            manager,
+            libraryRepository,
+            homeRepository,
+            leaderboardRepository = repo,
+        )
+        viewModel.start()
+        runCurrent()
+        assertEquals(1, repo.doubanCalls)
+        assertEquals(1, repo.traktCalls)
+
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(1, repo.doubanForceCalls)
+        assertEquals(1, repo.traktForceCalls)
+
+        // While the refresh job is still active, repeated refreshes are ignored.
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(1, repo.doubanForceCalls)
+        assertEquals(1, repo.traktForceCalls)
+
+        refreshGate.complete(Unit)
+        runCurrent()
+        assertEquals(2, repo.doubanCalls)
+        assertEquals(2, repo.traktCalls)
+    }
+
+    @Test
+    fun leaderboardClick_found_opensItem_andDoesNotRecordSearchHistory() = runTest(mainRule.testDispatcher) {
+        val history = InMemorySearchHistoryStore()
+        val repo = FakeLeaderboardRepository().apply { douban = listOf(leaderboardItem("d1")) }
+        val resolver = FakeLeaderboardResolver().apply {
+            result = LeaderboardResolveResult.Found("emby-1")
+        }
+        viewModel = SearchViewModel(
+            manager,
+            libraryRepository,
+            homeRepository,
+            searchHistoryStore = history,
+            leaderboardRepository = repo,
+            leaderboardResolver = resolver,
+        )
+        viewModel.start()
+        runCurrent()
+        viewModel.onLeaderboardItemClick(viewModel.uiState.value.doubanWeekly.single())
+        runCurrent()
+        assertEquals("emby-1", viewModel.uiState.value.pendingOpenItemId)
+        assertEquals(null, viewModel.uiState.value.noticeRes)
+        assertEquals(emptyList<String>(), history.historyForUser(USER_ID).first())
+
+        viewModel.consumePendingOpenItem()
+        assertEquals(null, viewModel.uiState.value.pendingOpenItemId)
+    }
+
+    @Test
+    fun leaderboardClick_notFoundAndFailed_emitDistinctNotices() = runTest(mainRule.testDispatcher) {
+        val item = leaderboardItem("d1")
+        val resolver = FakeLeaderboardResolver().apply {
+            result = LeaderboardResolveResult.NotFound
+        }
+        viewModel = SearchViewModel(
+            manager,
+            libraryRepository,
+            homeRepository,
+            leaderboardResolver = resolver,
+        )
+        viewModel.start()
+        runCurrent()
+        viewModel.onLeaderboardItemClick(item)
+        runCurrent()
+        assertEquals(R.string.search_toast_leaderboard_not_in_library, viewModel.uiState.value.noticeRes)
+        val firstSeq = viewModel.uiState.value.noticeSeq
+        viewModel.consumeNotice(firstSeq)
+        assertEquals(null, viewModel.uiState.value.noticeRes)
+
+        resolver.result = LeaderboardResolveResult.Failed
+        viewModel.onLeaderboardItemClick(item)
+        runCurrent()
+        assertEquals(R.string.search_toast_leaderboard_open_failed, viewModel.uiState.value.noticeRes)
+        assertTrue(viewModel.uiState.value.noticeSeq > firstSeq)
+    }
+
+    @Test
+    fun leaderboardClick_whileResolving_ignoresRepeatedClicks() = runTest(mainRule.testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val resolver = FakeLeaderboardResolver().apply {
+            result = LeaderboardResolveResult.Found("emby-1")
+            this.gate = gate
+        }
+        viewModel = SearchViewModel(
+            manager,
+            libraryRepository,
+            homeRepository,
+            leaderboardResolver = resolver,
+        )
+        viewModel.start()
+        runCurrent()
+        val item = leaderboardItem("d1")
+        viewModel.onLeaderboardItemClick(item)
+        runCurrent()
+        viewModel.onLeaderboardItemClick(item)
+        runCurrent()
+        assertEquals(1, resolver.calls)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("emby-1", viewModel.uiState.value.pendingOpenItemId)
+    }
+
+    @Test
     fun searchRepository_retrofitContract_usesExactQueryParameters() = runBlocking {
         val server = MockWebServer()
         server.start()
@@ -542,6 +704,62 @@ class SearchViewModelTest {
         productionYear = 2024,
         genres = listOf("科幻"),
     )
+
+    private fun leaderboardItem(
+        id: String,
+        source: LeaderboardSource = LeaderboardSource.DOUBAN,
+    ) = LeaderboardItem(
+        source = source,
+        sourceId = id,
+        lookupKey = "${source.name.lowercase()}:$id",
+        rank = 1,
+        title = "Title $id",
+        year = 2024,
+        mediaType = if (source == LeaderboardSource.TRAKT) "tv" else "movie",
+    )
+
+    private class FakeLeaderboardRepository : LeaderboardRepository {
+        var douban: List<LeaderboardItem>? = emptyList()
+        var trakt: List<LeaderboardItem>? = emptyList()
+        var doubanCalls = 0
+        var traktCalls = 0
+        var doubanForceCalls = 0
+        var traktForceCalls = 0
+        var refreshGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun loadDouban(forceRefresh: Boolean): List<LeaderboardItem>? {
+            doubanCalls++
+            if (forceRefresh) {
+                doubanForceCalls++
+                refreshGate?.await()
+            }
+            return douban
+        }
+
+        override suspend fun loadTrakt(forceRefresh: Boolean): List<LeaderboardItem>? {
+            traktCalls++
+            if (forceRefresh) {
+                traktForceCalls++
+                refreshGate?.await()
+            }
+            return trakt
+        }
+    }
+
+    private class FakeLeaderboardResolver : LeaderboardItemResolver {
+        var result: LeaderboardResolveResult = LeaderboardResolveResult.Failed
+        var calls = 0
+        var gate: CompletableDeferred<Unit>? = null
+
+        override suspend fun resolve(
+            userId: String,
+            item: LeaderboardItem,
+        ): LeaderboardResolveResult {
+            calls++
+            gate?.await()
+            return result
+        }
+    }
 
     private companion object {
         const val USER_ID = "user-1"

@@ -167,8 +167,48 @@ class DetailRepository @Inject constructor(
         excludeItemIds: Set<String> = emptySet(),
     ): DetailResult<String?> {
         val mediaType = if (recommendation.mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
-        val expectedType = RecommendationMatcher.expectedItemType(mediaType)
         val key = DetailCacheKeys.recommendationMatch(userId, mediaType, recommendation.tmdbId)
+        return resolveLibraryMatch(userId, key, recommendation, excludeItemIds)
+    }
+
+    /**
+     * Resolves an external leaderboard item (Douban/Trakt) on demand. Uses provider-id lookup
+     * first when a TMDB id is known, then title (+ original title) search with year/type matching.
+     * The cache key is scoped by [lookupKey] so items without a TMDB id never collide on `0`.
+     */
+    suspend fun findLibraryItemForExternalItem(
+        userId: String,
+        lookupKey: String,
+        mediaType: String,
+        tmdbId: Int?,
+        title: String,
+        originalTitle: String?,
+        year: Int?,
+    ): DetailResult<String?> {
+        val normalizedMediaType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val effectiveKey = lookupKey.trim().ifEmpty {
+            "fallback:$normalizedMediaType:${RecommendationMatcher.normalizeTitle(title)}:${year ?: ""}"
+        }
+        val key = DetailCacheKeys.externalMatch(userId, effectiveKey)
+        val recommendation = TmdbRecommendation(
+            tmdbId = tmdbId?.takeIf { it > 0 } ?: 0,
+            mediaType = normalizedMediaType,
+            title = title,
+            originalTitle = originalTitle?.trim()?.takeIf { it.isNotEmpty() },
+            year = year,
+        )
+        return resolveLibraryMatch(userId, key, recommendation, emptySet())
+    }
+
+    private suspend fun resolveLibraryMatch(
+        userId: String,
+        cacheKey: String,
+        recommendation: TmdbRecommendation,
+        excludeItemIds: Set<String>,
+    ): DetailResult<String?> {
+        val mediaType = if (recommendation.mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val expectedType = RecommendationMatcher.expectedItemType(mediaType)
+        val key = cacheKey
         (cache.get(key) as? String)?.let { cached ->
             return DetailResult.Success(cached.ifEmpty { null })
         }

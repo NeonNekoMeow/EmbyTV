@@ -229,6 +229,16 @@
     <string name="search_kb_clear">清空</string>
     <string name="search_kb_done">完成</string>
     <string name="search_kb_placeholder">输入片名、演员或类型</string>
+    <string name="search_leaderboard_douban_title">豆瓣一周</string>
+    <string name="search_leaderboard_trakt_title">Trakt 热门</string>
+    <string name="search_leaderboard_douban_tag_movie">电影</string>
+    <string name="search_leaderboard_douban_tag_tv_chinese">华语剧</string>
+    <string name="search_leaderboard_douban_tag_tv_global">全球剧</string>
+    <string name="search_leaderboard_douban_score">豆瓣 %1$s</string>
+    <string name="search_leaderboard_watchers">%1$d 人在看</string>
+    <string name="search_leaderboard_rank_badge">#%1$d</string>
+    <string name="search_toast_leaderboard_not_in_library">媒体库中未找到该条目</string>
+    <string name="search_toast_leaderboard_open_failed">打开失败，请重试</string>
 
     <string name="player_title">正在播放</string>
     <string name="player_unsupported_ass_hint">当前内核暂不支持 ass/ssa 字幕，可切换为 mpv 播放</string>

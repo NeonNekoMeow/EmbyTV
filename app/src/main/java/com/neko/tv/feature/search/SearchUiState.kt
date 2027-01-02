@@ -3,6 +3,7 @@ package com.neko.tv.feature.search
 import androidx.annotation.StringRes
 import com.neko.tv.R
 import com.neko.tv.core.home.LibraryView
+import com.neko.tv.core.leaderboard.LeaderboardItem
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.SearchFilter
@@ -27,6 +28,13 @@ data class SearchUiState(
     /** TMDB CDN base URL and resolved artwork for visible cards (empty when TMDB is off/failing). */
     val tmdbArtworkBaseUrl: String? = null,
     val tmdbImages: Map<String, com.neko.tv.core.tmdb.TmdbImagePaths> = emptyMap(),
+    /** Empty-query leaderboard rows; empty lists hide their row. */
+    val doubanWeekly: List<LeaderboardItem> = emptyList(),
+    val traktTrending: List<LeaderboardItem> = emptyList(),
+    /** One-shot events produced by leaderboard actions. */
+    val pendingOpenItemId: String? = null,
+    @StringRes val noticeRes: Int? = null,
+    val noticeSeq: Int = 0,
 ) {
     /** True while the server reports more matches than currently loaded. */
     val hasMore: Boolean

@@ -197,4 +197,7 @@ object DetailCacheKeys {
 
     fun recommendationMatch(userId: String, mediaType: String, tmdbId: Int): String =
         "detail:recommendation-match:$userId:$mediaType:$tmdbId"
+
+    fun externalMatch(userId: String, lookupKey: String): String =
+        "detail:external-match:$userId:$lookupKey"
 }

@@ -1,11 +1,19 @@
 package com.neko.tv.feature.search
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.neko.tv.R
 import com.neko.tv.core.auth.AuthState
 import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.home.HomeResult
+import com.neko.tv.core.leaderboard.LeaderboardItem
+import com.neko.tv.core.leaderboard.LeaderboardItemResolver
+import com.neko.tv.core.leaderboard.LeaderboardRepository
+import com.neko.tv.core.leaderboard.LeaderboardResolveResult
+import com.neko.tv.core.leaderboard.NoOpLeaderboardItemResolver
+import com.neko.tv.core.leaderboard.NoOpLeaderboardRepository
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.LibraryRepository
 import com.neko.tv.core.library.LibraryResult
@@ -14,6 +22,7 @@ import com.neko.tv.core.library.SearchPage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -30,6 +39,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 /**
  * Unified search query flow:
@@ -48,6 +58,8 @@ class SearchViewModel @Inject constructor(
     private val searchHistoryStore: com.neko.tv.core.library.SearchHistoryStore =
         com.neko.tv.core.library.InMemorySearchHistoryStore(),
     private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
+    private val leaderboardRepository: LeaderboardRepository = NoOpLeaderboardRepository,
+    private val leaderboardResolver: LeaderboardItemResolver = NoOpLeaderboardItemResolver,
 ) : ViewModel() {
 
     private val artworkLoader by lazy {
@@ -72,8 +84,11 @@ class SearchViewModel @Inject constructor(
 
     private var searchJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var leaderboardRefreshJob: Job? = null
+    private var resolveLeaderboardJob: Job? = null
     private var nextStartIndex: Int = 0
     private val searchSeq = AtomicInteger(0)
+    private val leaderboardLoadSeq = AtomicInteger(0)
 
     fun start() {
         val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
@@ -86,6 +101,7 @@ class SearchViewModel @Inject constructor(
         }
         val userId = session.userId
         loadLibraries(userId)
+        loadLeaderboards(forceRefresh = false)
 
         // Local per-user history collection; only ever updates recentSearches (0 network).
         viewModelScope.launch {
@@ -309,6 +325,116 @@ class SearchViewModel @Inject constructor(
             retryTick.value += 1
         }
         loadLibraries(session.userId)
+        loadLeaderboards(forceRefresh = true)
+    }
+
+    private fun loadLeaderboards(forceRefresh: Boolean) {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        if (forceRefresh && leaderboardRefreshJob?.isActive == true) return
+        val userId = session.userId
+        val serverUrl = session.serverUrl
+        val generation = leaderboardLoadSeq.incrementAndGet()
+        if (forceRefresh) {
+            leaderboardRefreshJob = viewModelScope.launch {
+                supervisorScope {
+                    launch { loadDoubanLeaderboard(userId, serverUrl, generation, forceRefresh = true) }
+                    launch { loadTraktLeaderboard(userId, serverUrl, generation, forceRefresh = true) }
+                }
+            }
+        } else {
+            viewModelScope.launch {
+                loadDoubanLeaderboard(userId, serverUrl, generation, forceRefresh = false)
+            }
+            viewModelScope.launch {
+                loadTraktLeaderboard(userId, serverUrl, generation, forceRefresh = false)
+            }
+        }
+    }
+
+    private suspend fun loadDoubanLeaderboard(
+        userId: String,
+        serverUrl: String,
+        generation: Int,
+        forceRefresh: Boolean,
+    ) {
+        val items = try {
+            leaderboardRepository.loadDouban(forceRefresh)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
+        if (items == null || generation != leaderboardLoadSeq.get()) return
+        if (!isCurrentSession(userId, serverUrl)) return
+        _uiState.update { it.copy(doubanWeekly = items) }
+    }
+
+    private suspend fun loadTraktLeaderboard(
+        userId: String,
+        serverUrl: String,
+        generation: Int,
+        forceRefresh: Boolean,
+    ) {
+        val items = try {
+            leaderboardRepository.loadTrakt(forceRefresh)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
+        if (items == null || generation != leaderboardLoadSeq.get()) return
+        if (!isCurrentSession(userId, serverUrl)) return
+        _uiState.update { it.copy(traktTrending = items) }
+    }
+
+    private fun isCurrentSession(userId: String, serverUrl: String): Boolean {
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session
+            ?: return false
+        return session.userId == userId && session.serverUrl == serverUrl
+    }
+
+    /** Resolves a leaderboard card to an Emby item and emits a one-shot open or toast event. */
+    fun onLeaderboardItemClick(item: LeaderboardItem) {
+        if (resolveLeaderboardJob?.isActive == true) return
+        val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
+        val userId = session.userId
+        val serverUrl = session.serverUrl
+        resolveLeaderboardJob = viewModelScope.launch {
+            val result = try {
+                leaderboardResolver.resolve(userId, item)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                LeaderboardResolveResult.Failed
+            }
+            if (!isCurrentSession(userId, serverUrl)) return@launch
+            when (result) {
+                is LeaderboardResolveResult.Found ->
+                    _uiState.update { it.copy(pendingOpenItemId = result.itemId) }
+                LeaderboardResolveResult.NotFound ->
+                    postNotice(R.string.search_toast_leaderboard_not_in_library)
+                LeaderboardResolveResult.Failed ->
+                    postNotice(R.string.search_toast_leaderboard_open_failed)
+            }
+        }
+    }
+
+    fun consumePendingOpenItem() {
+        _uiState.update { current ->
+            if (current.pendingOpenItemId == null) current else current.copy(pendingOpenItemId = null)
+        }
+    }
+
+    fun consumeNotice(seq: Int) {
+        _uiState.update { current ->
+            if (current.noticeSeq == seq) current.copy(noticeRes = null) else current
+        }
+    }
+
+    private fun postNotice(@StringRes resId: Int) {
+        _uiState.update { current ->
+            current.copy(noticeRes = resId, noticeSeq = current.noticeSeq + 1)
+        }
     }
 
     /** Top-bar 媒体库 tab opens the first library; failures degrade silently to no libraries. */

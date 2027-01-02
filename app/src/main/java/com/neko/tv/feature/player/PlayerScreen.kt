@@ -73,12 +73,9 @@ import androidx.media3.common.text.Cue
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.neko.tv.R
-import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvOverscan
-import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.icon.PhosphorBoldIcons
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.modifier.tvFocusable
@@ -1131,9 +1128,12 @@ fun PlayerScreen(
         )
 
         if (uiState.error != null) {
-            TvScreen {
-                PlayerErrorState(uiState = uiState, viewModel = viewModel, onBack = onBack)
-            }
+            PlayerErrorState(
+                metrics = metrics,
+                uiState = uiState,
+                viewModel = viewModel,
+                onBack = onBack,
+            )
         } else {
             // Panels are a modal layer: the whole HUD (top bar/badge/info button, bottom bar,
             // progress bar, dock buttons) is removed while a side panel is open so nothing leaks
@@ -1819,65 +1819,3 @@ private fun MenuButton(
     }
 }
 
-@Composable
-private fun PlayerErrorState(
-    uiState: PlayerUiState,
-    viewModel: PlayerViewModel,
-    onBack: () -> Unit,
-) {
-    val retryFocus = remember { FocusRequester() }
-    val backFocus = remember { FocusRequester() }
-    LaunchedEffect(uiState.error) {
-        try {
-            retryFocus.requestFocus()
-        } catch (_: IllegalStateException) {
-            try {
-                backFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                Unit
-            }
-        }
-    }
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.Start,
-    ) {
-        Text(
-            text = stringResource(R.string.player_error_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource((uiState.error ?: com.neko.tv.core.player.PlayerErrorKind.PLAYBACK_FAILED).textRes()),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(28.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            TvButton(
-                text = stringResource(
-                    if (uiState.isRetrying) R.string.player_retrying else R.string.player_retry,
-                ),
-                icon = PhosphorBoldIcons.ArrowsClockwise,
-                onClick = viewModel::retry,
-                enabled = !uiState.isRetrying,
-                modifier = Modifier.focusRequester(retryFocus),
-            )
-            TvButton(
-                text = stringResource(R.string.player_switch_engine_play),
-                icon = PhosphorBoldIcons.GearSix,
-                onClick = viewModel::switchEngine,
-                enabled = !uiState.isSwitchingEngine,
-            )
-            TvButton(
-                text = stringResource(R.string.player_back),
-                icon = PhosphorBoldIcons.ArrowLeft,
-                onClick = onBack,
-                enabled = true,
-                modifier = Modifier.focusRequester(backFocus),
-            )
-        }
-    }
-}

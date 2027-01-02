@@ -16,7 +16,7 @@
   - 搜索栏（top 152/高 88）：搜索框 1200×88 圆角 24（Lucide `Search` 34 + 查询文字 30/500 或 34% 白占位符 + 聚焦时闪烁光标 + 有内容时显示 48 圆形清空图标）+ 语音圆按钮 88（Lucide `Mic` 40）。
   - 筛选行（top 268/高 60、间距 14）：全部 / 电影 / 电视剧（`SearchFilter` 三项）；当前项白底黑字，焦点在本行时当前项降为 `rgba(245,245,247,.46)` 白字；焦点胶囊白底黑字 1.06 + 4px 白 42% 外环 + 深投影。
 - 内容区（top 368，整体按滚动偏移上移）：行块 = 行头（标题 38/700 + 24/500 计数，仅当前行激活时显示计数；行头与卡片间距 14）+ 行轨道（上下 16/48 预留焦点放大与投影）。首行无 56 间距，后续行块间距 56。
-  - 无查询：`最近搜索` 行（最多 8 条，胶囊高 64/padding 28/26sp + 时钟 `History` 图标，行尾「清空历史」胶囊 + `X` 图标）；无历史时居中显示 `search_hint`。
+  - 无查询：`最近搜索` 行（最多 8 条，胶囊高 64/padding 28/26sp + 时钟 `History` 图标，行尾「清空历史」胶囊 + `X` 图标）；其下方依次为 `豆瓣一周`、`Trakt 热门` 两行榜单（见 §7），空行隐藏；最近搜索与榜单均为空时居中显示 `search_hint`。
   - 有结果：`最佳匹配`（560×315、圆角 20、30/600 + 22 副行，仅「全部」筛选）、`电影` / `电视剧`（380×214、圆角 16、26/600 + 21 副行）。卡片 1.06 缩放 + 4px 白描边 + 投影，文字提亮；缩略图 Coil `AsyncImage`（加载前渐变占位）。
   - 加载中（`search_loading`）、错误（图标 + `search_error_title` + 既有 `searchErrorTextRes` 文案 +「重试」按钮）、无结果（`SearchX` 96 圆 + 「没有找到与「{q}」相关的内容」 + 提示 +「清空搜索」按钮）。
   - 垂直滚动：`contentScrollOffset` 把焦点行标题固定到画布 y=420，底部保留 140；未进入内容行时偏移 0。
@@ -24,7 +24,7 @@
 
 ## 3. 焦点模型与按键（`SearchPrototypeModels.kt`）
 
-- 区域顺序：`TOP`（7 项：服务器 0、首页 1、媒体库 2、搜索 3、最近播放 4、刷新 5、设置 6）→ `SEARCH`（搜索框 0、语音 1）→ `FILTER`（3 项）→ 内容区动态行（`RECENT` 含清空历史、`BEST`、`MOVIE`、`SHOW`）或 `MESSAGE`（错误重试 / 空态清空搜索）。`searchTopAction` 映射顶栏动作；从搜索框按 UP 默认落到当前「搜索」页签。
+- 区域顺序：`TOP`（7 项：服务器 0、首页 1、媒体库 2、搜索 3、最近播放 4、刷新 5、设置 6）→ `SEARCH`（搜索框 0、语音 1）→ `FILTER`（3 项）→ 内容区动态行（空查询：`RECENT` 含清空历史、`DOUBAN`、`TRAKT`；有查询：`BEST`、`MOVIE`、`SHOW`）或 `MESSAGE`（错误重试 / 空态清空搜索）。`searchTopAction` 映射顶栏动作；从搜索框按 UP 默认落到当前「搜索」页签。
 - `moveSearchFocus`：UP/DOWN 跨区域并夹紧不循环，恢复目标区域上次 index；LEFT/RIGHT 区域内夹紧；搜索栏左右只在搜索框/语音间切换，不移动文本光标（方向键由根 `onPreviewKeyEvent` 消费）。
 - 初始焦点搜索框；筛选切换后焦点留在当前胶囊；查询/筛选变化重建内容区行但焦点保持（区域不存在或被夹紧时回退）。
 - OK：顶栏服务器→`onOpenServers`；首页→`onOpenHome`；媒体库→首个媒体库（`SearchViewModel` 经 `HomeRepository.getLibraryViews` 120s 缓存加载，无库 Toast「暂无媒体库」）；搜索→Toast「已在搜索」；最近播放→`onOpenRecent`；刷新→Toast「已刷新搜索」+ `SearchViewModel.refresh()` 重发当前查询并刷新媒体库；设置→`onOpenSettings`；语音→Toast「语音搜索暂不可用」（不伪造语音识别）；筛选→切换；最近搜索→`onRecentSearchClick` + 回焦搜索框 + Toast「搜索：{词}」；清空历史→`viewModel.clearHistory` 并 Toast 真实清除条数；结果卡片→`onOpenItem`（由 `onResultItemClick` 记录历史）；错误→`onRetry`；空态→清空查询并回焦搜索框。
@@ -62,3 +62,12 @@
 - 搜索页已改为一级 Tab 页：顶栏不再是返回胶囊+单项设置，而是与首页/媒体库/最近播放一致的 7 项一级导航（`LibraryTopBar` 风格在 search 包内独立实现，不跨 feature 依赖）；硬件 BACK 在顶栏时回首页；原型 JS 的「逐级回到上一个区域」由物理键盘 Escape 承担。
 - 原型 Toast（打开设置/打开条目/筛选提示等）未逐条复刻，仅保留语音不可用、搜索词回填、历史清除真实计数反馈。
 - 最近搜索展示 8 条（原型要求），存储仍为每用户 12 条（仓库既有契约不变）。
+
+## 7. 最近搜索下方榜单
+
+- 仅空查询时展示，位于 `RECENT` 之后，最多 10 条/行，使用与结果卡片相同的 380×214 卡片与白底反色焦点样式，左上角显示名次角标，标题单行省略。
+- **豆瓣一周**：`m.douban.com/rexxar/api/v2/subject_collection/{movie_weekly_best,tv_chinese_best_weekly,tv_global_best_weekly}/items`，请求必须带 `Referer: https://m.douban.com/movie/`；三集合按 rank 轮转合并（电影 → 华语剧 → 全球剧）、按豆瓣 id 去重并重排连续名次；副行 `来源标签 · 年份 · 豆瓣评分`；封面来自 `cover_url`，Coil 仅对 `*.doubanio.com` 逐请求附加豆瓣 `Referer`，失败走渐变占位。
+- **Trakt 热门**：公开 `api.trakt.tv/{movies,shows}/trending?limit=10`，只带 `trakt-api-key`（`BuildConfig.TRAKT_CLIENT_ID`）与 `trakt-api-version: 2`，不带 OAuth token；`TRAKT_CLIENT_ID` 为空时零请求且隐藏该行；电影+剧集按 `watchers` 降序合并，副行 `年份 · 电影/电视剧 · N 人在看`；封面复用 TMDB 海报加载（`tmdbId > 0`），无图走占位。
+- 网络：各自独立外部栈（5/10/10s + 15s callTimeout、无 Emby 拦截器、脱敏日志、`ExternalRequestLimiter` Semaphore(2)）；豆瓣三集合或 Trakt 两端点任意一个失败仍展示已成功部分，但只有全部成功才写入 `external_cache/leaderboards_v1.json`（24h，读取不续期）。
+- 点击：`SearchViewModel.onLeaderboardItemClick` 单飞解析（`DetailRepository.findLibraryItemForExternalItem`，provider id 优先、标题+年份回退，`detail:external-match:{userId}:{lookupKey}` 独立缓存），成功发 `pendingOpenItemId` 打开详情；未入库 Toast「媒体库中未找到该条目」，失败 Toast「打开失败，请重试」；不记录最近搜索历史。
+- 刷新：顶栏刷新在原有逻辑外强制重拉两榜单（绕过缓存、刷新中忽略重复触发、失败保留当前行）；任何来源失败/为空/未配置时整行隐藏，不伪造数据。

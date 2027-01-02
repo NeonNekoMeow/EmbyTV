@@ -343,4 +343,52 @@ class SearchPrototypeModelsTest {
     fun groupEmpty_isTrueWhenNoRowsExist() {
         assertTrue(groupSearchResults(emptyList(), SearchFilter.ALL, "q").isEmpty)
     }
+
+    @Test
+    fun emptyQueryLeaderboards_moveFocusAcrossRows_andBackReturnsToTopSearchTab() {
+        val leaderboardCounts = mapOf(
+            SearchArea.TOP to SEARCH_TOP_COUNT,
+            SearchArea.SEARCH to 2,
+            SearchArea.FILTER to 3,
+            SearchArea.RECENT to 2,
+            SearchArea.DOUBAN to 3,
+            SearchArea.TRAKT to 4,
+        )
+        val leaderboardOrder = listOf(
+            SearchArea.TOP,
+            SearchArea.SEARCH,
+            SearchArea.FILTER,
+            SearchArea.RECENT,
+            SearchArea.DOUBAN,
+            SearchArea.TRAKT,
+        )
+        var state = focusSearchArea(initialSearchFocusState(), SearchArea.FILTER, 0, leaderboardCounts)
+        state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchArea.RECENT, state.position.area)
+        state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchArea.DOUBAN, state.position.area)
+        assertEquals(0, state.position.index)
+        state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
+        assertEquals(1, state.position.index)
+        state = moveSearchFocus(state, SearchDirection.DOWN, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchArea.TRAKT, state.position.area)
+        assertEquals(0, state.position.index)
+        state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
+        assertEquals(3, state.position.index)
+
+        state = moveSearchFocus(state, SearchDirection.UP, leaderboardOrder, leaderboardCounts)
+        assertEquals(SearchFocusPosition(SearchArea.DOUBAN, 1), state.position)
+        assertEquals(
+            SearchFocusPosition(SearchArea.TOP, SEARCH_TOP_TAB_SEARCH),
+            searchBackFocus(state, leaderboardCounts)?.position,
+        )
+
+        // Missing rows are simply absent from the order: FILTER clamps to itself when empty.
+        val onlyFilter = listOf(SearchArea.TOP, SearchArea.SEARCH, SearchArea.FILTER)
+        val filterFocus = focusSearchArea(initialSearchFocusState(), SearchArea.FILTER, 1, leaderboardCounts)
+        assertEquals(
+            SearchFocusPosition(SearchArea.FILTER, 1),
+            moveSearchFocus(filterFocus, SearchDirection.DOWN, onlyFilter, leaderboardCounts).position,
+        )
+    }
 }

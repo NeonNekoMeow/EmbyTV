@@ -15,6 +15,7 @@ filesDir/
 ├── external_cache/
 │   ├── tmdb_v1.json              # TmdbCacheStore，最多 500 条 LRU
 │   ├── mdblist_v1.json           # MdblistCacheStore，最多 500 条 LRU
+│   ├── leaderboards_v1.json      # LeaderboardCacheStore，douban/trakt 两个 key，最多 20 条 LRU
 │   └── image_freshness_v1.json   # ImageCacheFreshnessIndex，sha256(url)->fetchedAt，最多 5000 条 LRU
 └── emby_image_cache/             # Coil DiskCache，256 MiB
 ```
@@ -24,6 +25,9 @@ filesDir/
 - 过期条目在加载时校验：`storedAt <= now`、`now < expiresAt`、`expiresAt - storedAt <= 24h`、
   `now - storedAt < 24h`；回拨时钟导致的未来条目丢弃。
 - 保存/清除 TMDB 或 MDBList Key 时 `invalidateCache()` 清空对应内存并删除磁盘文件。
+- `leaderboards_v1.json` 只缓存搜索页榜单展示数据（`douban`、`trakt` 两个 key），写入起 24h 失效、读取不续期；
+  豆瓣三个集合或 Trakt 两个端点只要有一个失败，虽仍展示已成功的部分，但不写缓存；全部失败/空结果不缓存；
+  Trakt Client ID 为空时不读缓存、不发请求；缓存不随换服/登出/重置设置清除。
 
 ## 图片策略
 
@@ -36,6 +40,6 @@ filesDir/
 
 ## 测试入口
 
-- `TmdbRepositoryTest` / `MdblistRepositoryTest`：24h 边界、重启命中、失效后重拉、失败/无 Key 行为。
-- `TmdbCacheStoreTest` / `MdblistCacheStoreTest`：边界过期、读取不续期、时钟回拨、LRU、损坏文件容错。
+- `TmdbRepositoryTest` / `MdblistRepositoryTest` / `LeaderboardRepositoryTest`：24h 边界、重启命中、失效后重拉、失败/无 Key 行为。
+- `TmdbCacheStoreTest` / `MdblistCacheStoreTest` / `LeaderboardCacheStoreTest`：边界过期、读取不续期、时钟回拨、LRU、损坏文件容错。
 - `ImageCacheFreshnessIndexTest`：图片新鲜度策略、索引持久化、清空、LRU、损坏文件容错。

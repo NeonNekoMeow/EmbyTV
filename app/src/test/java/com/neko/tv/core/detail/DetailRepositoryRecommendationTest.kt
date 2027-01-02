@@ -184,4 +184,85 @@ class DetailRepositoryRecommendationTest {
             ),
         )
     }
+
+    @Test
+    fun externalLookup_usesProviderIdWhenTmdbIdPresent() = runBlocking {
+        val api = FakeEmbyApi().apply {
+            onProviderIdItems = {
+                ItemsResultDto(items = listOf(item("movie-9", name = "Batman", type = "Movie", year = 2022)))
+            }
+        }
+        val repo = repository(api)
+        val result = repo.findLibraryItemForExternalItem(
+            userId = "user-1",
+            lookupKey = "trakt:movie:trakt:100",
+            mediaType = "movie",
+            tmdbId = 603,
+            title = "Batman",
+            originalTitle = null,
+            year = 2022,
+        )
+        assertEquals(DetailResult.Success("movie-9"), result)
+        val call = api.providerIdCalls.single()
+        assertEquals("tmdb.603", call.providerId)
+        assertEquals("Movie", call.includeItemTypes)
+        assertTrue(api.searchCalls.isEmpty())
+    }
+
+    @Test
+    fun externalLookup_withoutTmdbId_isolatesCacheByLookupKey() = runBlocking {
+        val api = FakeEmbyApi().apply {
+            onSearchItems = { call ->
+                when (call.searchTerm) {
+                    "电影甲" -> ItemsResultDto(
+                        items = listOf(item("movie-a", name = "电影甲", type = "Movie", year = 2024)),
+                    )
+                    else -> ItemsResultDto()
+                }
+            }
+        }
+        val repo = repository(api)
+        assertEquals(
+            DetailResult.Success("movie-a"),
+            repo.findLibraryItemForExternalItem(
+                userId = "user-1",
+                lookupKey = "douban:1",
+                mediaType = "movie",
+                tmdbId = null,
+                title = "电影甲",
+                originalTitle = null,
+                year = 2024,
+            ),
+        )
+        // A second title-only item must not reuse the tmdbId=0 cache entry of the first one.
+        assertEquals(
+            DetailResult.Success(null),
+            repo.findLibraryItemForExternalItem(
+                userId = "user-1",
+                lookupKey = "douban:2",
+                mediaType = "movie",
+                tmdbId = null,
+                title = "电影乙",
+                originalTitle = null,
+                year = 2024,
+            ),
+        )
+        assertEquals(listOf("电影甲", "电影乙"), api.searchCalls.map { it.searchTerm })
+        assertTrue(api.providerIdCalls.isEmpty())
+
+        // Repeated lookup of the same external item hits its cache.
+        assertEquals(
+            DetailResult.Success("movie-a"),
+            repo.findLibraryItemForExternalItem(
+                userId = "user-1",
+                lookupKey = "douban:1",
+                mediaType = "movie",
+                tmdbId = null,
+                title = "电影甲",
+                originalTitle = null,
+                year = 2024,
+            ),
+        )
+        assertEquals(2, api.searchCalls.size)
+    }
 }

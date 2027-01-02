@@ -106,11 +106,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.icon.errorIconFor
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
+import com.neko.tv.core.leaderboard.DOUBAN_REFERER
+import com.neko.tv.core.leaderboard.LeaderboardItem
+import com.neko.tv.core.leaderboard.LeaderboardSource
+import com.neko.tv.core.leaderboard.LeaderboardTag
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.SearchFilter
 import com.neko.tv.core.network.EmbyImageUrlBuilder
@@ -118,6 +125,7 @@ import com.neko.tv.core.network.rememberEmbyImageFailures
 import com.neko.tv.core.tmdb.TmdbImagePaths
 import com.neko.tv.core.tmdb.tmdbArtworkKey
 import com.neko.tv.core.tmdb.tmdbArtworkUrl
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 private val SearchEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
@@ -241,6 +249,9 @@ fun SearchRoute(
         onLoadMore = viewModel::loadMore,
         onRetry = viewModel::retry,
         onCardVisible = viewModel::onCardVisible,
+        onLeaderboardClick = viewModel::onLeaderboardItemClick,
+        onPendingOpenItemConsumed = viewModel::consumePendingOpenItem,
+        onNoticeConsumed = viewModel::consumeNotice,
         modifier = modifier,
     )
 }
@@ -269,6 +280,9 @@ fun SearchScreen(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
+    onLeaderboardClick: (LeaderboardItem) -> Unit = {},
+    onPendingOpenItemConsumed: () -> Unit = {},
+    onNoticeConsumed: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -279,6 +293,8 @@ fun SearchScreen(
     val trimmedQuery = uiState.query.trim()
     val queryActive = trimmedQuery.isNotEmpty()
     val recent = remember(uiState.recentSearches) { displayRecentSearches(uiState.recentSearches) }
+    val douban = uiState.doubanWeekly
+    val trakt = uiState.traktTrending
     val groups = remember(uiState.results, uiState.filter, trimmedQuery) {
         groupSearchResults(uiState.results, uiState.filter, trimmedQuery)
     }
@@ -288,7 +304,7 @@ fun SearchScreen(
     val showMessage = showErrorState || showEmptyState
     val showLoading = queryActive && uiState.error == null && groups.isEmpty &&
         (uiState.isSearching || !uiState.hasSearched)
-    val showHint = !queryActive && recent.isEmpty()
+    val showHint = !queryActive && recent.isEmpty() && douban.isEmpty() && trakt.isEmpty()
 
     val order = buildList {
         add(SearchArea.TOP)
@@ -302,8 +318,10 @@ fun SearchScreen(
                 if (groups.movies.isNotEmpty()) add(SearchArea.MOVIE)
                 if (groups.shows.isNotEmpty()) add(SearchArea.SHOW)
             }
-        } else if (recent.isNotEmpty()) {
-            add(SearchArea.RECENT)
+        } else {
+            if (recent.isNotEmpty()) add(SearchArea.RECENT)
+            if (douban.isNotEmpty()) add(SearchArea.DOUBAN)
+            if (trakt.isNotEmpty()) add(SearchArea.TRAKT)
         }
     }
     val clearVisible = uiState.query.isNotEmpty()
@@ -314,6 +332,8 @@ fun SearchScreen(
         SearchArea.SEARCH to if (clearVisible) 3 else 2,
         SearchArea.FILTER to SearchFilter.entries.size,
         SearchArea.RECENT to (recent.size + 1),
+        SearchArea.DOUBAN to douban.size,
+        SearchArea.TRAKT to trakt.size,
         SearchArea.BEST to if (groups.best != null) 1 else 0,
         SearchArea.MOVIE to groups.movies.size,
         SearchArea.SHOW to groups.shows.size,
@@ -332,6 +352,8 @@ fun SearchScreen(
 
     val contentAreas = listOf(
         SearchArea.RECENT,
+        SearchArea.DOUBAN,
+        SearchArea.TRAKT,
         SearchArea.BEST,
         SearchArea.MOVIE,
         SearchArea.SHOW,
@@ -356,6 +378,19 @@ fun SearchScreen(
 
     fun postToast(message: String) {
         toast = message
+    }
+
+    LaunchedEffect(uiState.pendingOpenItemId) {
+        val itemId = uiState.pendingOpenItemId ?: return@LaunchedEffect
+        onPendingOpenItemConsumed()
+        onOpenItem(itemId)
+    }
+
+    LaunchedEffect(uiState.noticeSeq, uiState.noticeRes) {
+        val res = uiState.noticeRes ?: return@LaunchedEffect
+        val seq = uiState.noticeSeq
+        postToast(context.getString(res))
+        onNoticeConsumed(seq)
     }
 
     fun openKeyboard() {
@@ -428,6 +463,14 @@ fun SearchScreen(
                     focus = focusSearchArea(activeFocus, SearchArea.SEARCH, 0, counts)
                     postToast(context.getString(R.string.search_toast_search_term, term))
                 }
+            }
+            SearchArea.DOUBAN -> {
+                val item = douban.getOrNull(focusPosition.index) ?: return
+                onLeaderboardClick(item)
+            }
+            SearchArea.TRAKT -> {
+                val item = trakt.getOrNull(focusPosition.index) ?: return
+                onLeaderboardClick(item)
             }
             SearchArea.BEST, SearchArea.MOVIE, SearchArea.SHOW -> {
                 val item = rowItems(focusPosition.area)?.getOrNull(focusPosition.index) ?: return
@@ -720,6 +763,78 @@ fun SearchScreen(
                                     )
                                 },
                             )
+                        }
+                        firstBlock = false
+                    }
+
+                    if (!queryActive && douban.isNotEmpty()) {
+                        SearchRowBlock(
+                            metrics = metrics,
+                            title = stringResource(R.string.search_leaderboard_douban_title),
+                            countText = stringResource(R.string.search_count_items, douban.size),
+                            active = focusedArea == SearchArea.DOUBAN,
+                            shiftPx = rowShifts[SearchArea.DOUBAN] ?: 0f,
+                            unit = unit,
+                            isFirst = firstBlock,
+                            onTopMeasured = { top -> recordRowTop(SearchArea.DOUBAN, top) },
+                            onTotalMeasured = { width -> recordRowTotal(SearchArea.DOUBAN, width) },
+                        ) {
+                            douban.forEachIndexed { index, item ->
+                                SearchLeaderboardCard(
+                                    metrics = metrics,
+                                    item = item,
+                                    tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                    tmdbImages = uiState.tmdbImages,
+                                    onCardVisible = onCardVisible,
+                                    focused = focusedArea == SearchArea.DOUBAN &&
+                                        focusedIndex == index,
+                                    motion = motion,
+                                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                                        recordItem(
+                                            SearchArea.DOUBAN,
+                                            index,
+                                            coordinates.positionInParent().x,
+                                            coordinates.size.width.toFloat(),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        firstBlock = false
+                    }
+
+                    if (!queryActive && trakt.isNotEmpty()) {
+                        SearchRowBlock(
+                            metrics = metrics,
+                            title = stringResource(R.string.search_leaderboard_trakt_title),
+                            countText = stringResource(R.string.search_count_items, trakt.size),
+                            active = focusedArea == SearchArea.TRAKT,
+                            shiftPx = rowShifts[SearchArea.TRAKT] ?: 0f,
+                            unit = unit,
+                            isFirst = firstBlock,
+                            onTopMeasured = { top -> recordRowTop(SearchArea.TRAKT, top) },
+                            onTotalMeasured = { width -> recordRowTotal(SearchArea.TRAKT, width) },
+                        ) {
+                            trakt.forEachIndexed { index, item ->
+                                SearchLeaderboardCard(
+                                    metrics = metrics,
+                                    item = item,
+                                    tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                    tmdbImages = uiState.tmdbImages,
+                                    onCardVisible = onCardVisible,
+                                    focused = focusedArea == SearchArea.TRAKT &&
+                                        focusedIndex == index,
+                                    motion = motion,
+                                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                                        recordItem(
+                                            SearchArea.TRAKT,
+                                            index,
+                                            coordinates.positionInParent().x,
+                                            coordinates.size.width.toFloat(),
+                                        )
+                                    },
+                                )
+                            }
                         }
                         firstBlock = false
                     }
@@ -1780,6 +1895,192 @@ private fun SearchRecentChip(
             maxLines = 1,
         )
     }
+}
+
+@Composable
+private fun SearchLeaderboardCard(
+    metrics: SearchMetrics,
+    item: LeaderboardItem,
+    tmdbArtworkBaseUrl: String?,
+    tmdbImages: Map<String, TmdbImagePaths>,
+    onCardVisible: (mediaType: String, tmdbId: Int) -> Unit,
+    focused: Boolean,
+    motion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val tmdbKey = remember(item.source, item.mediaType, item.tmdbId) {
+        val tmdbId = item.tmdbId
+        if (item.source != LeaderboardSource.TRAKT || tmdbId == null || tmdbId <= 0) {
+            null
+        } else {
+            tmdbArtworkKey(item.mediaType, tmdbId)
+        }
+    }
+    LaunchedEffect(tmdbKey) {
+        val tmdbId = item.tmdbId
+        if (tmdbKey != null && tmdbId != null && tmdbId > 0) {
+            onCardVisible(item.mediaType, tmdbId)
+        }
+    }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(if (motion) 260 else 0, easing = SearchEase),
+        label = "leaderboardCardScale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(if (motion && focused) 260 else 0, easing = SearchEase),
+        label = "leaderboardCardShadow",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (focused) Color.White else Color(0xDBFFFFFF),
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "leaderboardCardTitle",
+    )
+    val subtitleColor by animateColorAsState(
+        targetValue = if (focused) Color(0xDBFFFFFF) else SearchColors.TEXT_2,
+        animationSpec = tween(if (motion) 200 else 0, easing = SearchEase),
+        label = "leaderboardCardSubtitle",
+    )
+    val tagLabel = when (item.tag) {
+        LeaderboardTag.DOUBAN_MOVIE -> stringResource(R.string.search_leaderboard_douban_tag_movie)
+        LeaderboardTag.DOUBAN_TV_CHINESE ->
+            stringResource(R.string.search_leaderboard_douban_tag_tv_chinese)
+        LeaderboardTag.DOUBAN_TV_GLOBAL ->
+            stringResource(R.string.search_leaderboard_douban_tag_tv_global)
+        null -> null
+    }
+    val scoreLabel = item.rating?.let { value ->
+        val formatted = String.format(Locale.US, "%.1f", value)
+        when (item.source) {
+            LeaderboardSource.DOUBAN ->
+                stringResource(R.string.search_leaderboard_douban_score, formatted)
+            LeaderboardSource.TRAKT -> null
+        }
+    }
+    val watchersLabel = item.extra?.toIntOrNull()?.takeIf { it > 0 }?.let {
+        stringResource(R.string.search_leaderboard_watchers, it)
+    }
+    val typeLabel = if (item.source == LeaderboardSource.TRAKT) {
+        stringResource(
+            if (item.mediaType.equals("tv", ignoreCase = true)) {
+                R.string.search_filter_series
+            } else {
+                R.string.search_filter_movie
+            },
+        )
+    } else {
+        null
+    }
+    val subtitle = listOfNotNull(tagLabel, item.year?.toString(), typeLabel, scoreLabel, watchersLabel)
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ")
+
+    val directUrl = remember(item.coverUrl) { item.coverUrl }
+    val tmdbPaths = tmdbKey?.let { tmdbImages[it] }
+    val tmdbUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
+        tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.posterPath)
+            ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
+    }
+    val failedImageUrls = rememberEmbyImageFailures(item.lookupKey)
+    val imageUrl = listOfNotNull(directUrl, tmdbUrl).firstOrNull { candidate ->
+        !failedImageUrls.isFailed(candidate)
+    }
+    val imageModel: Any? = remember(context, imageUrl, item.source) {
+        imageUrl?.let { url ->
+            if (item.source == LeaderboardSource.DOUBAN && isDoubanImageHost(url)) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .httpHeaders(
+                        NetworkHeaders.Builder()
+                            .set("Referer", DOUBAN_REFERER)
+                            .build(),
+                    )
+                    .build()
+            } else {
+                url
+            }
+        }
+    }
+    val shape = RoundedCornerShape(metrics.d(16f))
+    val placeholder = remember(item.lookupKey) { placeholderBrush(item.lookupKey) }
+    Column(
+        modifier = modifier
+            .width(metrics.d(380f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.d(214f))
+                .searchRing(focused, metrics.d(16f), metrics.d(4f), color = Color.White)
+                .shadow(shadow, shape, clip = false)
+                .clip(shape)
+                .background(placeholder)
+                .border(metrics.d(1f), Color(0x14FFFFFF), shape),
+        ) {
+            if (imageModel != null) {
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    onError = { state ->
+                        imageUrl?.let { failedImageUrls.recordFailure(it, state.result.throwable) }
+                    },
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(metrics.d(10f))
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0x99000000))
+                    .padding(horizontal = metrics.d(12f), vertical = metrics.d(4f)),
+            ) {
+                Text(
+                    text = stringResource(R.string.search_leaderboard_rank_badge, item.rank),
+                    color = Color.White,
+                    fontSize = metrics.s(20f),
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = HarmonyOsFontFamily,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            text = item.title,
+            color = titleColor,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = HarmonyOsFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = metrics.d(14f)),
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                color = subtitleColor,
+                fontSize = metrics.s(21f),
+                fontWeight = FontWeight.Medium,
+                fontFamily = HarmonyOsFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = metrics.d(4f)),
+            )
+        }
+    }
+}
+
+private fun isDoubanImageHost(url: String): Boolean {
+    val host = android.net.Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
+    return host == "doubanio.com" || host.endsWith(".doubanio.com")
 }
 
 @Composable

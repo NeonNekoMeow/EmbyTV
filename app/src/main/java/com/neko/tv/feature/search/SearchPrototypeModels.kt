@@ -15,6 +15,8 @@ enum class SearchArea {
     SEARCH,
     FILTER,
     RECENT,
+    DOUBAN,
+    TRAKT,
     BEST,
     MOVIE,
     SHOW,
