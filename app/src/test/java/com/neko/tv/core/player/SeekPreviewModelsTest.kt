@@ -70,8 +70,9 @@ class SeekPreviewModelsTest {
         assertEquals(60_000L, tracker.nextStepMs(1, 10_000L, 1_000L))
         assertEquals(100_000L, tracker.nextStepMs(1, 10_000L, 1_500L))
         assertEquals(10_000L, tracker.nextStepMs(1, 10_000L, 2_500L))
-        assertEquals(30_000L, tracker.nextStepMs(-1, 10_000L, 3_000L))
-        assertEquals(10_000L, tracker.nextStepMs(1, 10_000L, 3_100L))
+        assertEquals(10_000L, tracker.nextStepMs(-1, 10_000L, 3_000L))
+        assertEquals(30_000L, tracker.nextStepMs(-1, 10_000L, 3_500L))
+        assertEquals(10_000L, tracker.nextStepMs(1, 10_000L, 4_500L))
         assertEquals(
             listOf(1, 3, 6, 10, 10),
             (1..5).map { RepeatedSeekStepTracker.seekStepMultiplierForPressCount(it) },
