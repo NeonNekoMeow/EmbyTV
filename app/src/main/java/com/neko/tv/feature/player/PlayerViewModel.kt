@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     repository: PlaybackRepository,
-    engineFactory: PlayerEngineFactory,
+    private val engineFactory: PlayerEngineFactory,
     private val preferences: PlayerPreferencesStore,
     private val extrasSource: PlayerExtrasSource,
     private val settingsStore: SettingsStore,
