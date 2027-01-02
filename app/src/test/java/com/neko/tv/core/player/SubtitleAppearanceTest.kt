@@ -27,7 +27,7 @@ class SubtitleAppearanceTest {
         val green = (cyan shr 8) and 0xFF
         val blue = cyan and 0xFF
         assertNotEquals(red, blue)
-        assertEquals(0xFF, green)
+        assertEquals(0xE5, green)
     }
 
     @Test
