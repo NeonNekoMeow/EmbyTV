@@ -244,6 +244,27 @@ class EnginePlaybackConfigTest {
         // Zero-width container returns the container unchanged (no division by zero).
         assertEquals(0f to 1080f, EngineConfigMappers.media3VideoContainerSize(0f, 1080f, AspectSetting.RATIO_16_9, 150))
 
+        // AUTO/ORIGINAL fit the surface to the source aspect instead of stretching to the screen.
+        val source43 = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 100, 1440, 1080)
+        assertEquals(1440f, source43.first, 0.01f)
+        assertEquals(1080f, source43.second, 0.01f)
+        val original43 = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.ORIGINAL, 100, 1440, 1080)
+        assertEquals(1440f, original43.first, 0.01f)
+        assertEquals(1080f, original43.second, 0.01f)
+        val scope = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 100, 1920, 804)
+        assertEquals(1920f, scope.first, 0.01f)
+        assertEquals(804f, scope.second, 0.01f)
+        val portrait = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.ORIGINAL, 100, 1080, 1920)
+        assertEquals(607.5f, portrait.first, 0.01f)
+        assertEquals(1080f, portrait.second, 0.01f)
+        val source43Zoom = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 150, 1440, 1080)
+        assertEquals(2160f, source43Zoom.first, 0.01f)
+        assertEquals(1620f, source43Zoom.second, 0.01f)
+        // Explicit 16:9 override still ignores the source aspect and stretches to 16:9.
+        val forced169 = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.RATIO_16_9, 100, 1440, 1080)
+        assertEquals(1920f, forced169.first, 0.01f)
+        assertEquals(1080f, forced169.second, 0.01f)
+
         assertEquals(0f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.MATCH_SOURCE), 0.001f)
         assertEquals(60f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.FORCE_60), 0.001f)
         assertEquals(50f, EngineConfigMappers.refreshTargetHz(RefreshRateMode.FORCE_50), 0.001f)

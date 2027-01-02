@@ -54,8 +54,9 @@
 ### 5. 死设置处置
 - 真实接线：
   - `videoRenderSurface`：`PlayerScreen` 按起播快照在 `SurfaceView` / `TextureView` 间切换。
-  - `aspect` / `zoomPercent`：Media3 画面容器尺寸（`media3VideoContainerSize`）；mpv
-    `video-aspect-override` / `video-zoom`。
+  - `aspect` / `zoomPercent`：Media3 画面容器尺寸（`media3VideoContainerSize`；AUTO/原画按
+    引擎上报的片源宽高比适配 Surface 容器，避免 MediaCodec `SCALE_TO_FIT` 被 16:9 屏幕拉伸，
+    ZOOM 仍全屏裁剪）；mpv `video-aspect-override` / `video-zoom`。
   - `refreshRateMode`：`PlayerScreen` 根据 `videoFrameRate` 选择并设置
     `Display.Mode.preferredDisplayModeId`，离开恢复；mpv `video-sync`。
   - `audioDelayMs`：mpv `audio-delay`（Media3 无公开接口，标注仅 mpv 生效）。

@@ -357,20 +357,30 @@ object EngineConfigMappers {
 
     /**
      * Media3 video container size (in the same unit as the inputs) for the configured picture
-     * aspect and zoom. AUTO/ORIGINAL keep the full container; 16:9 / 4:3 are fit inside the
-     * container (letterbox/pillarbox) and then scaled by zoomPercent. Pure and testable.
+     * aspect and zoom. AUTO/ORIGINAL fit the container to the source video aspect ratio
+     * (letterbox/pillarbox) when the engine reported valid dimensions, so the video is never
+     * stretched to the screen aspect; unknown dimensions keep the full container. 16:9 / 4:3
+     * fit the container to that ratio. The fitted size is then scaled by zoomPercent. Pure and
+     * testable.
      */
     fun media3VideoContainerSize(
         containerWidth: Float,
         containerHeight: Float,
         aspect: AspectSetting,
         zoomPercent: Int,
+        videoWidth: Int = 0,
+        videoHeight: Int = 0,
     ): Pair<Float, Float> {
         if (containerWidth <= 0f || containerHeight <= 0f) return containerWidth to containerHeight
+        val sourceAspect = if (videoWidth > 0 && videoHeight > 0) {
+            videoWidth.toFloat() / videoHeight.toFloat()
+        } else {
+            null
+        }
         val targetAspect = when (aspect) {
             AspectSetting.RATIO_16_9 -> 16f / 9f
             AspectSetting.RATIO_4_3 -> 4f / 3f
-            AspectSetting.AUTO, AspectSetting.ORIGINAL -> null
+            AspectSetting.AUTO, AspectSetting.ORIGINAL -> sourceAspect
         }
         val zoom = zoomPercent.coerceIn(50, 200) / 100f
         val fitted = if (targetAspect == null) {

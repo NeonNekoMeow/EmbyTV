@@ -91,6 +91,7 @@ import com.neko.tv.core.player.PlayerMenu
 import com.neko.tv.core.player.PlayerTrack
 import com.neko.tv.core.player.SkipPrompt
 import com.neko.tv.core.player.SubtitleCue
+import com.neko.tv.core.player.VideoResizeMode
 import com.neko.tv.core.skip.SkipSegmentKind
 import com.neko.tv.core.settings.AspectSetting
 import com.neko.tv.core.settings.AssOverrideMode
@@ -1103,8 +1104,16 @@ private fun PlayerVideoLayer(
 ) {
     val useTextureView = uiState.videoSurfaceType == VideoRenderSurfaceMode.TEXTURE_VIEW.preferenceValue
     val aspect = AspectSetting.fromPreference(uiState.videoAspect)
-    val applyContainer = uiState.engineType == PlayerEngineType.MEDIA3 &&
-        (aspect != AspectSetting.AUTO || uiState.videoZoomPercent != 100)
+    val isMedia3 = uiState.engineType == PlayerEngineType.MEDIA3
+    // ZOOM on Media3 fills the screen and crops (MediaCodec WITH_CROPPING); AUTO/ORIGINAL let the
+    // full container drive the crop. FIT resizes the surface to the source aspect so the codec's
+    // SCALE_TO_FIT never stretches the picture to the screen (e.g. 4:3 -> 16:9).
+    val cropToFill = isMedia3 && uiState.resizeMode == VideoResizeMode.ZOOM &&
+        (aspect == AspectSetting.AUTO || aspect == AspectSetting.ORIGINAL)
+    val applyContainer = isMedia3 && !cropToFill && (
+        aspect != AspectSetting.AUTO || uiState.videoZoomPercent != 100 ||
+            (uiState.videoWidth > 0 && uiState.videoHeight > 0)
+        )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1118,6 +1127,8 @@ private fun PlayerVideoLayer(
                 containerHeight = maxHeight.value,
                 aspect = aspect,
                 zoomPercent = uiState.videoZoomPercent,
+                videoWidth = uiState.videoWidth,
+                videoHeight = uiState.videoHeight,
             )
             Modifier.requiredSize(w.coerceAtLeast(1f).dp, h.coerceAtLeast(1f).dp)
         } else {
