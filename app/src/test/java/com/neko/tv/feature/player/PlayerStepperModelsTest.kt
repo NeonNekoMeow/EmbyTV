@@ -18,7 +18,7 @@ class PlayerStepperModelsTest {
         assertEquals(1, delay.step)
         assertEquals(0, delay.default)
         assertEquals(100, delay.steps)
-        assertEquals(0, delay.defaultIndex)
+        assertEquals(50, delay.defaultIndex)
         assertEquals("s", delay.unit)
         assertTrue(delay.signed)
         assertTrue(delay.unitSpace)
@@ -63,11 +63,11 @@ class PlayerStepperModelsTest {
     @Test
     fun indexAndRaw_roundTripAndClamp() {
         val delay = playerStepperSpec(PlayerStepperKind.SUBTITLE_DELAY)
-        assertEquals(0, stepperRawAt(delay, 0))
-        assertEquals(50, stepperRawAt(delay, 50))
-        assertEquals(-50, stepperRawAt(delay, 100))
+        assertEquals(-50, stepperRawAt(delay, 0))
+        assertEquals(0, stepperRawAt(delay, 50))
+        assertEquals(50, stepperRawAt(delay, 100))
         assertEquals(0, delay.indexOf(-50))
-        assertEquals(50, delay.indexOf(5))
+        assertEquals(55, delay.indexOf(5))
         assertEquals(100, delay.indexOf(50))
         assertEquals(100, delay.indexOf(999))
         assertEquals(0, delay.indexOf(-999))
@@ -150,7 +150,7 @@ class PlayerStepperModelsTest {
             ),
         )
         assertEquals(
-            spec.indexOf(0),
+            playerStepperSpec(PlayerStepperKind.SUBTITLE_DELAY).indexOf(0),
             playerStepperIndexOfState(PlayerStepperKind.SUBTITLE_DELAY, PlayerUiState(subtitleDelayTenths = 0)),
         )
     }
