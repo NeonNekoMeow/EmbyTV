@@ -374,6 +374,10 @@ class SearchPrototypeModelsTest {
         assertEquals(SearchArea.TRAKT, state.position.area)
         assertEquals(0, state.position.index)
         state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
+        assertEquals(1, state.position.index)
+        repeat(3) {
+            state = moveSearchFocus(state, SearchDirection.RIGHT, leaderboardOrder, leaderboardCounts)
+        }
         assertEquals(3, state.position.index)
 
         state = moveSearchFocus(state, SearchDirection.UP, leaderboardOrder, leaderboardCounts)
