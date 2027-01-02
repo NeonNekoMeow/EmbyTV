@@ -434,15 +434,15 @@ class DetailViewModelTest {
         dispatcher = DetailDispatcher(movieWithSourcesJson())
         server.dispatcher = dispatcher
         startViewModel()
-        val fakeTrakt = FakeTraktDataSource(
+        val fakeTrakt = FakeTraktDataSource().apply {
             detailData = TraktDetailData(
                 watchlisted = false,
                 collected = false,
                 watched = false,
                 userRating = null,
                 communityRating = 8.8,
-            ),
-        )
+            )
+        }
         viewModel = DetailViewModel(manager, detailRepository, trakt = fakeTrakt)
         viewModel.load("movie-1")
         val loaded = awaitState { it.item?.id == "movie-1" && it.traktDetail != null }
