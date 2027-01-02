@@ -1,12 +1,12 @@
 package com.neko.tv.feature.settings
 
 import com.neko.tv.core.datastore.AuthSession
-import com.neko.tv.core.library.ClearHistoryResult
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.network.ItemsResultDto
 import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.TtlCache
+import com.neko.tv.core.settings.ClearHistoryResult
 import com.neko.tv.core.settings.SettingsRepository
 import com.neko.tv.testutil.FakeEmbyApi
 import com.neko.tv.testutil.FakeSessionPersistence

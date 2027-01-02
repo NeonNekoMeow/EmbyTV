@@ -1,6 +1,6 @@
 package com.neko.tv.feature.settings
 
-import com.neko.tv.core.library.ClearHistoryResult
+import com.neko.tv.core.settings.ClearHistoryResult
 import com.neko.tv.core.logging.DiagnosticLog
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
