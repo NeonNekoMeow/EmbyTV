@@ -8,9 +8,15 @@ import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -60,6 +66,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -98,8 +105,6 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
-import com.neko.tv.core.designsystem.component.TvButton
-import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
@@ -3517,7 +3522,10 @@ private fun DetailToastPill(metrics: DetailMetrics, toast: DetailToast) {
     }
 }
 
-// --- Loading / error (existing behavior preserved) ---
+// --- Loading / error (prototype stage style) ---
+
+private val DetailSkeleton = Color(0xFF1D1D24)
+private val DetailPlaceholder = Color(0xFF15151B)
 
 @Composable
 private fun DetailStatusScreen(
@@ -3526,95 +3534,451 @@ private fun DetailStatusScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val error = uiState.error
+    val backFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(uiState.error) {
-        if (uiState.error != null) {
-            runCatching { retryFocus.requestFocus() }
-        }
+    var backFocused by remember { mutableStateOf(error == null) }
+    var retryFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(error) {
+        withFrameNanos { }
+        runCatching { (if (error != null) retryFocus else backFocus).requestFocus() }
     }
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        TvScreen {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvButton(
-                        text = stringResource(R.string.detail_action_back),
-                        icon = LucideIcons.ArrowLeft,
-                        onClick = onBack,
-                        modifier = Modifier.width(200.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.detail_title),
-                        color = DetailText2,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-                if (uiState.error != null) {
-                    DetailErrorBody(
-                        error = uiState.error ?: com.neko.tv.core.detail.DetailLoadError.Unknown,
-                        retryFocus = retryFocus,
-                        onRetry = onRetry,
-                    )
-                } else {
-                    DetailLoadingBody()
-                }
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        val scale = minOf(maxWidth.value / DetailLayoutPx.STAGE_WIDTH, maxHeight.value / DetailLayoutPx.STAGE_HEIGHT)
+            .coerceAtLeast(0.1f)
+        val metrics = remember(scale) { DetailMetrics(scale) }
+        Box(
+            modifier = Modifier
+                .size(metrics.d(DetailLayoutPx.STAGE_WIDTH), metrics.d(DetailLayoutPx.STAGE_HEIGHT))
+                .clipToBounds()
+                .background(Color.Black),
+        ) {
+            DetailStatusBackdrop()
+            DetailStatusTopBar(
+                metrics = metrics,
+                backFocused = backFocused,
+                backFocus = backFocus,
+                onBackFocusChange = { backFocused = it },
+                onBack = onBack,
+            )
+            if (error != null) {
+                DetailStatusErrorBody(
+                    metrics = metrics,
+                    error = error,
+                    retryFocused = retryFocused,
+                    retryFocus = retryFocus,
+                    onRetryFocusChange = { retryFocused = it },
+                    onRetry = onRetry,
+                )
+            } else {
+                DetailLoadingBody(metrics = metrics)
             }
         }
     }
 }
 
 @Composable
-private fun DetailLoadingBody() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun DetailStatusBackdrop() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(Color(0xFF0A0A0D))
+                val w = size.width
+                val h = size.height
+                val maxDim = maxOf(w, h)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0xFF25252A),
+                            0.48f to Color(0xFF141416),
+                            1f to Color(0xFF0A0A0D),
+                        ),
+                        center = Offset(w * 0.24f, h * 0.16f),
+                        radius = maxDim * 0.9f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0x1FFFFFFF),
+                            0.55f to Color(0x0AFFFFFF),
+                            1f to Color(0x00FFFFFF),
+                        ),
+                        center = Offset(w * 0.78f, h * 0.30f),
+                        radius = maxDim * 0.5f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0x99000000),
+                            0.28f to Color(0x26000000),
+                            0.66f to Color(0x4D000000),
+                            1f to Color(0xE6000000),
+                        ),
+                    ),
+                )
+            },
+    )
+}
+
+@Composable
+private fun Modifier.detailStatusFocusable(
+    requester: FocusRequester,
+    onFocusChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    return this
+        .focusRequester(requester)
+        .onFocusChanged { onFocusChange(it.isFocused) }
+        .onPreviewKeyEvent { event ->
+            val code = event.nativeKeyEvent.keyCode
+            val confirm = code == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+                code == AndroidKeyEvent.KEYCODE_ENTER ||
+                code == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ||
+                code == AndroidKeyEvent.KEYCODE_BUTTON_A
+            if (!confirm) return@onPreviewKeyEvent false
+            if (event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) onClick()
+            true
+        }
+        .focusable(interactionSource = interaction)
+}
+
+@Composable
+private fun DetailStatusTopBar(
+    metrics: DetailMetrics,
+    backFocused: Boolean,
+    backFocus: FocusRequester,
+    onBackFocusChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = metrics.safeX, end = metrics.safeX, top = metrics.topInset)
+            .height(metrics.d(64f))
+            .zIndex(12f),
+    ) {
+        val scale by animateFloatAsState(
+            targetValue = if (backFocused) 1.08f else 1f,
+            animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+            label = "detailStatusBackScale",
+        )
+        val elevation by animateDpAsState(
+            targetValue = if (backFocused) metrics.d(20f) else 0.dp,
+            animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+            label = "detailStatusBackElevation",
+        )
+        val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, backFocused)
+        val content = detailAnimatedColor(Color.White, DetailFocusText, backFocused)
+        val shape = RoundedCornerShape(percent = 50)
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .height(metrics.d(64f))
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin.Center
+                }
+                .zIndex(if (backFocused) 3f else 0f)
+                .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                .detailOuterRing(backFocused, radius = metrics.d(32f))
+                .background(bg, shape)
+                .border(metrics.d(1f), DetailGlassBorder, shape)
+                .detailStatusFocusable(backFocus, onBackFocusChange, onBack)
+                .padding(start = metrics.d(18f), end = metrics.d(26f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = LucideIcons.ArrowLeft,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(metrics.d(28f)),
+            )
+            Spacer(Modifier.width(metrics.d(12f)))
+            Text(
+                text = stringResource(R.string.detail_action_back),
+                color = content,
+                fontSize = metrics.s(26f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
         Text(
-            text = stringResource(R.string.detail_loading),
+            text = stringResource(R.string.detail_title),
             color = DetailText2,
-            fontSize = 20.sp,
+            fontSize = metrics.s(26f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.align(Alignment.CenterEnd),
         )
     }
 }
 
 @Composable
-private fun DetailErrorBody(
+private fun DetailLoadingBody(metrics: DetailMetrics) {
+    Column(
+        modifier = Modifier
+            .padding(start = metrics.safeX, top = metrics.d(DetailLayoutPx.HERO_TOP))
+            .width(metrics.d(1180f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(metrics.d(180f))
+                .height(metrics.d(22f))
+                .clip(RoundedCornerShape(metrics.d(8f)))
+                .background(DetailSkeleton),
+        )
+        Spacer(Modifier.height(metrics.d(18f)))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(560f))
+                .height(metrics.d(112f))
+                .clip(RoundedCornerShape(metrics.d(18f)))
+                .background(DetailSkeleton),
+        )
+        Spacer(Modifier.height(metrics.d(22f)))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(640f))
+                .height(metrics.d(76f))
+                .clip(RoundedCornerShape(metrics.d(18f)))
+                .background(DetailSkeleton),
+        )
+        Spacer(Modifier.height(metrics.d(22f)))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(440f))
+                .height(metrics.d(26f))
+                .clip(RoundedCornerShape(metrics.d(10f)))
+                .background(DetailPlaceholder),
+        )
+        Spacer(Modifier.height(metrics.d(22f)))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(900f))
+                .height(metrics.d(24f))
+                .clip(RoundedCornerShape(metrics.d(10f)))
+                .background(DetailPlaceholder),
+        )
+        Spacer(Modifier.height(metrics.d(12f)))
+        Box(
+            modifier = Modifier
+                .width(metrics.d(760f))
+                .height(metrics.d(24f))
+                .clip(RoundedCornerShape(metrics.d(10f)))
+                .background(DetailPlaceholder),
+        )
+        Spacer(Modifier.height(metrics.d(30f)))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(20f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(metrics.d(240f))
+                    .height(metrics.d(80f))
+                    .clip(RoundedCornerShape(metrics.d(20f)))
+                    .background(DetailSkeleton),
+            )
+            repeat(3) {
+                Box(
+                    modifier = Modifier
+                        .width(metrics.d(170f))
+                        .height(metrics.d(64f))
+                        .clip(RoundedCornerShape(metrics.d(20f)))
+                        .background(DetailPlaceholder),
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.d(40f)))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.d(18f)),
+        ) {
+            DetailLoadingSpinner(metrics = metrics)
+            Text(
+                text = stringResource(R.string.detail_loading),
+                color = Color(0xC7FFFFFF),
+                fontSize = metrics.s(26f),
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+    Box(
+        modifier = Modifier
+            .offset(x = metrics.safeX, y = metrics.d(DetailLayoutPx.BELOW_TOP + 52f))
+            .width(metrics.d(240f))
+            .height(metrics.d(36f))
+            .clip(RoundedCornerShape(metrics.d(12f)))
+            .background(DetailSkeleton),
+    )
+    Row(
+        modifier = Modifier
+            .offset(x = metrics.safeX, y = metrics.d(DetailLayoutPx.BELOW_TOP + 112f)),
+        horizontalArrangement = Arrangement.spacedBy(metrics.d(DetailLayoutPx.CARD_GAP)),
+    ) {
+        repeat(4) {
+            Box(
+                modifier = Modifier
+                    .width(metrics.d(DetailLayoutPx.EPISODE_CARD_WIDTH))
+                    .height(metrics.d(DetailLayoutPx.EPISODE_CARD_HEIGHT))
+                    .clip(RoundedCornerShape(metrics.d(24f)))
+                    .background(DetailPlaceholder),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailLoadingSpinner(metrics: DetailMetrics) {
+    val rotation by rememberInfiniteTransition(label = "detailLoadingSpinner")
+        .animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "detailLoadingSpinnerRotation",
+        )
+    Canvas(
+        modifier = Modifier
+            .size(metrics.d(44f))
+            .graphicsLayer { rotationZ = rotation },
+    ) {
+        val strokeWidth = metrics.d(4f).toPx()
+        val inset = strokeWidth / 2f
+        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+        val topLeft = Offset(inset, inset)
+        drawArc(
+            color = Color(0x29FFFFFF),
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth),
+        )
+        drawArc(
+            color = Color.White,
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth),
+        )
+    }
+}
+
+@Composable
+private fun DetailStatusErrorBody(
+    metrics: DetailMetrics,
     error: com.neko.tv.core.detail.DetailLoadError,
+    retryFocused: Boolean,
     retryFocus: FocusRequester,
+    onRetryFocusChange: (Boolean) -> Unit,
     onRetry: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.Start,
+        modifier = Modifier
+            .offset(x = metrics.safeX, y = metrics.d(280f))
+            .width(metrics.d(1000f)),
     ) {
         Icon(
             imageVector = com.neko.tv.core.designsystem.icon.errorIconFor(error.name),
             contentDescription = null,
-            tint = DetailText2,
-            modifier = Modifier.size(40.dp),
+            tint = Color(0x9EFFFFFF),
+            modifier = Modifier.size(metrics.d(64f)),
         )
-        Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.detail_error_title),
             color = Color.White,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = metrics.s(48f),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(top = metrics.d(24f)),
         )
-        Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(detailErrorTextRes(error)),
             color = DetailText2,
-            fontSize = 18.sp,
+            fontSize = metrics.s(26f),
+            lineHeight = metrics.s(38f),
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(top = metrics.d(14f)),
         )
-        Spacer(Modifier.height(20.dp))
-        TvButton(
-            text = stringResource(R.string.detail_retry),
-            icon = LucideIcons.RotateCcw,
+        Spacer(Modifier.height(metrics.d(36f)))
+        DetailStatusRetryPill(
+            metrics = metrics,
+            focused = retryFocused,
+            focusRequester = retryFocus,
+            onFocusChange = onRetryFocusChange,
             onClick = onRetry,
-            modifier = Modifier.focusRequester(retryFocus),
+        )
+    }
+}
+
+@Composable
+private fun DetailStatusRetryPill(
+    metrics: DetailMetrics,
+    focused: Boolean,
+    focusRequester: FocusRequester,
+    onFocusChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailStatusRetryScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) metrics.d(26f) else 0.dp,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailStatusRetryElevation",
+    )
+    val bg = detailAnimatedColor(Color(0x29FFFFFF), DetailFocusBg, focused, 200)
+    val content = detailAnimatedColor(Color.White, DetailFocusText, focused, 200)
+    val shape = RoundedCornerShape(metrics.d(20f))
+    Row(
+        modifier = Modifier
+            .height(metrics.d(80f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .detailOuterRing(focused, radius = metrics.d(20f), color = Color(0x66FFFFFF))
+            .background(bg, shape)
+            .border(metrics.d(1f), DetailGlassBorder, shape)
+            .detailStatusFocusable(focusRequester, onFocusChange, onClick)
+            .padding(horizontal = metrics.d(36f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = LucideIcons.RotateCcw,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(metrics.d(28f)),
+        )
+        Spacer(Modifier.width(metrics.d(12f)))
+        Text(
+            text = stringResource(R.string.detail_retry),
+            color = content,
+            fontSize = metrics.s(30f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
     }
 }

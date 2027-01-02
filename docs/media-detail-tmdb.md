@@ -87,7 +87,7 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   - 写入在返回结果前 await 落盘；回拨时钟/`storedAt > now` 或超 24h 的条目加载时丢弃；文件只保存领域快照，不保存 API Key/请求 URL；
   - 失败不缓存；焦点移动、版本切换、演职人员聚焦、复制详情均不触发任何网络请求。
 - 相关推荐库内匹配（仅点击时发生，不预取）：先 `GET Users/{userId}/Items?AnyProviderIdEquals=tmdb.{id}&Recursive=true&IncludeItemTypes=Movie|Series`（`NetworkRequestLimiter`），无匹配/异常时回退 `searchItems` 标题搜索与原名搜索，由纯函数 `RecommendationMatcher.selectBestMatch` 按类型 + 年份 ±1 选优并排除当前条目（单集同时排除所属剧集）；命中 `detail:recommendation-match:{userId}:{type}:{tmdbId}` 缓存 10 分钟、确认未找到缓存 2 分钟，失败不缓存不重试；命中通过 `detail/recommendationOpenItemId` 一次性事件调用路由 `onOpenItem` 打开 Emby 详情，未找到/失败分别 Toast，不触发 `PlaybackInfo`。
-- TMDB 失败只降级隐藏对应字段，不会把详情页切到错误态；Emby 详情/季/集失败仍沿用原错误页与手动重试（不自动重试）。
+- TMDB 失败只降级隐藏对应字段，不会把详情页切到错误态；Emby 详情/季/集失败仍沿用原型舞台风格错误页与手动重试（不自动重试）。
 
 ## 4. 视觉 / 焦点实现要点
 
@@ -112,6 +112,7 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
 - 焦点态仅白/中性色：顶栏胶囊与圆形按钮 1.08 白卡黑字 + 4px 外环；主按钮 1.06（三点“更多”按钮暂时移除）；图片类卡片 1.06 + 4px 白环 +
   投影 + 文字提亮（不用白底）；版本信息卡 1.05 白底黑字；详情信息面板 1.004 白色外环。`LocalTvMotionEnabled=false` 时
   所有过渡 0ms。
+- 加载/错误态（`DetailStatusScreen`）使用同一 1920×1080 舞台与舞台内径向暗底渐变：顶栏为玻璃返回胶囊（聚焦 1.08 白卡黑字 + 4px 外环）与右上“媒体详情”标题；加载态在标题区位置渲染 Logo/标题/元信息/操作行与下方选集行的骨架占位（`#1D1D24`/`#15151B`），下方为纯 Canvas 旋转加载弧（44px）与“正在加载详情…”；错误态在左侧（x 96 / y 280）显示错误图标（64px）+ 48/700 标题 + 26/38 说明 + 白卡反色焦点重试胶囊（默认焦点，UP 回返回胶囊），BACK 正常返回上一页；`LocalTvMotionEnabled=false` 时过渡 0ms。
 - 跳过原型的“每集约 X GB”/假评分/假 4K 等占位：只有真实数据才显示；界面不出现按键提示条；Toast 位于右下角
   （right 96 / bottom 64 设计 px）停留 1.6s。
 - 行内横向滚动按纯函数 `updateRowShiftPx()`：焦点卡片在 1824 设计 px 视口内两侧保留 56px，末张卡片右侧保留 56px；
