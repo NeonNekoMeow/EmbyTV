@@ -20,6 +20,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -275,24 +276,23 @@ class HomeViewModel @Inject constructor(
         pending.forEach(::onLatestLibraryVisible)
     }
 
+    // Last focus position reported by the UI. Kept outside uiState on purpose: D-pad focus moves
+    // happen many times per second and must not invalidate the whole home composition / rows flow.
+    private var lastFocusedRowKey: String? = null
+    private var lastFocusedItemId: String? = null
+    private var lastFocusedItemIndex: Int = -1
+
     /** Remembers the last focused card so returning to home restores it without stealing focus. */
     fun onItemFocused(rowKey: String, itemId: String, index: Int) {
-        val current = _uiState.value
-        if (current.focusedRowKey == rowKey &&
-            current.focusedItemId == itemId &&
-            current.focusedItemIndex == index &&
-            !current.topBarFocus
+        if (lastFocusedRowKey == rowKey &&
+            lastFocusedItemId == itemId &&
+            lastFocusedItemIndex == index
         ) {
             return
         }
-        _uiState.update {
-            it.copy(
-                focusedRowKey = rowKey,
-                focusedItemId = itemId,
-                focusedItemIndex = index,
-                topBarFocus = false,
-            )
-        }
+        lastFocusedRowKey = rowKey
+        lastFocusedItemId = itemId
+        lastFocusedItemIndex = index
         val userId = _uiState.value.userId
         if (userId.isNotBlank()) {
             focusMemoryStore.saveHomeFocus(
@@ -302,10 +302,11 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** Called when any top-bar button receives D-pad focus; DOWN from top bar returns to rows. */
+    /** Called when any top-bar button receives D-pad focus; focus state is memory-only now. */
     fun onTopBarFocused() {
-        if (_uiState.value.topBarFocus) return
-        _uiState.update { it.copy(topBarFocus = true) }
+        lastFocusedRowKey = null
+        lastFocusedItemId = null
+        lastFocusedItemIndex = -1
     }
 
     /**
@@ -600,7 +601,7 @@ class HomeViewModel @Inject constructor(
             layout = settings.homeLayout,
             hideWatched = settings.hideWatched,
         )
-    }
+    }.distinctUntilChanged()
 
     /** Downstream settings combine: layout/hideWatched re-filter locally, 0 network, no reload. */
     val displayRows: kotlinx.coroutines.flow.Flow<List<HomeRow>> = displayRowsFlow

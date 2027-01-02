@@ -37,9 +37,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -101,6 +103,9 @@ import com.neko.tv.core.tmdb.tmdbArtworkUrl
 import kotlinx.coroutines.delay
 
 private val HomeEase = CubicBezierEasing(0.22f, 0.9f, 0.26f, 1f)
+
+/** Slightly longer than the 500ms rowsShift animation so the old window stays until it settles. */
+private const val HOME_ROW_TRAIL_MILLIS = 550L
 
 private object HomeColors {
     val FOCUS_BG = Color(0xFFF5F5F7)
@@ -344,12 +349,14 @@ fun HomeScreen(
     val heroItem = heroCandidate?.item
 
     val isDeep = hasContent && isRowsDeep(activeFocus)
-    val deepProgress by animateFloatAsState(
+    // Kept as State (not delegated values) so animation frames are only read in draw/placement
+    // lambdas instead of recomposing the hero/backdrop/rows on every frame.
+    val deepProgress = animateFloatAsState(
         targetValue = if (isDeep) 1f else 0f,
         animationSpec = tween(if (motion) 450 else 0, easing = HomeEase),
         label = "homeDeep",
     )
-    val backdropDim by animateFloatAsState(
+    val backdropDim = animateFloatAsState(
         targetValue = if (isDeep) 1f else 0f,
         animationSpec = tween(if (motion) 500 else 0, easing = HomeEase),
         label = "homeDim",
@@ -359,6 +366,27 @@ fun HomeScreen(
         animationSpec = tween(if (motion) 500 else 0, easing = HomeEase),
         label = "homeRowsShift",
     )
+
+    // Only rows near the viewport are composed; rows outside the canvas are clipped anyway.
+    // The trailing row keeps the previous window alive until the shift animation has finished.
+    val shiftRow = activeFocus.position.row.coerceAtLeast(0)
+    var trailShiftRow by remember { mutableIntStateOf(shiftRow) }
+    LaunchedEffect(shiftRow) {
+        if (trailShiftRow != shiftRow) {
+            if (motion) delay(HOME_ROW_TRAIL_MILLIS)
+            trailShiftRow = shiftRow
+        }
+    }
+    val rowWindow = remember(rows.size, shiftRow, trailShiftRow) {
+        homeRowWindowRange(
+            rowCount = rows.size,
+            currentShiftRow = shiftRow,
+            trailShiftRow = trailShiftRow,
+        )
+    }
+    // Horizontal scroll offsets hoisted per row key so a row leaving/re-entering the window
+    // resumes at its remembered shift instead of animating from zero again.
+    val rowShifts = remember { mutableStateMapOf<String, Float>() }
 
     fun activateTop(index: Int) {
         when (homeTopAction(index)) {
@@ -585,31 +613,36 @@ fun HomeScreen(
                         // Only the anchored row and the one below it can be on screen after the
                         // row container shifts; other rows never request TMDB artwork.
                         val artworkAnchorRow = focusedRow ?: 0
-                        rows.forEachIndexed { rowIndex, row ->
+                        for (rowIndex in rowWindow) {
+                            if (rowIndex !in rows.indices) continue
+                            val row = rows[rowIndex]
                             val focusedCard = if (focusedRow == rowIndex) {
                                 activeFocus.position.index
                             } else {
                                 null
                             }
-                            HomeRowBlock(
-                                metrics = metrics,
-                                row = row,
-                                rowIndex = rowIndex,
-                                serverUrl = uiState.serverUrl,
-                                focusedCardIndex = focusedCard,
-                                rowActive = focusedRow == rowIndex,
-                                artworkVisible = rowIndex in artworkAnchorRow..(artworkAnchorRow + 1),
-                                tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
-                                tmdbImages = uiState.tmdbImages,
-                                showItemTitles = showItemTitles,
-                                motion = motion,
-                                unit = unit,
-                                onCardVisible = onCardVisible,
-                                onCardClick = { item -> onItemClick(homeDetailTargetId(item)) },
-                                onPlaceholderClick = { libraryId ->
-                                    libraryId?.let(onLatestLibraryVisible)
-                                },
-                            )
+                            key(row.key) {
+                                HomeRowBlock(
+                                    metrics = metrics,
+                                    row = row,
+                                    rowIndex = rowIndex,
+                                    serverUrl = uiState.serverUrl,
+                                    focusedCardIndex = focusedCard,
+                                    rowActive = focusedRow == rowIndex,
+                                    artworkVisible = rowIndex in artworkAnchorRow..(artworkAnchorRow + 1),
+                                    tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                                    tmdbImages = uiState.tmdbImages,
+                                    showItemTitles = showItemTitles,
+                                    motion = motion,
+                                    unit = unit,
+                                    rowShifts = rowShifts,
+                                    onCardVisible = onCardVisible,
+                                    onCardClick = { item -> onItemClick(homeDetailTargetId(item)) },
+                                    onPlaceholderClick = { libraryId ->
+                                        libraryId?.let(onLatestLibraryVisible)
+                                    },
+                                )
+                            }
                         }
                     }
                 } else {
@@ -704,7 +737,7 @@ private fun HomeBackdropLayer(
     tmdbArtworkBaseUrl: String? = null,
     tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
-    dim: Float,
+    dim: State<Float>,
     motion: Boolean,
 ) {
     val heroTmdbKey = remember(item?.tmdbMediaType, item?.tmdbId) {
@@ -822,13 +855,14 @@ private fun HomeBackdropLayer(
                     ),
                 ),
         )
-        if (dim > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.5f * dim)),
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val alpha = (0.5f * dim.value).coerceIn(0f, 0.5f)
+                    if (alpha > 0f) drawRect(Color.Black, alpha = alpha)
+                },
+        )
     }
 }
 
@@ -1117,7 +1151,7 @@ private fun HomeHeroLayer(
     item: HomeItem?,
     focusArea: HomeArea,
     focusIndex: Int,
-    deep: Float,
+    deep: State<Float>,
     motion: Boolean,
     onPlay: (HomeItem) -> Unit,
     onDetail: (HomeItem) -> Unit,
@@ -1142,8 +1176,9 @@ private fun HomeHeroLayer(
             .offset(x = metrics.safeX, y = metrics.d(HOME_HERO_TOP))
             .width(metrics.d(HOME_HERO_WIDTH))
             .graphicsLayer {
-                alpha = 1f - deep
-                translationY = -30f * deep
+                val progress = deep.value
+                alpha = 1f - progress
+                translationY = -30f * progress
             },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1397,7 +1432,7 @@ private fun HomeHeroArrow(
     metrics: HomeMetrics,
     left: Boolean,
     focused: Boolean,
-    deep: Float,
+    deep: State<Float>,
     motion: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1431,7 +1466,7 @@ private fun HomeHeroArrow(
             .offset(x = x, y = metrics.d(HOME_HERO_ARROW_TOP))
             .size(metrics.d(HOME_HERO_ARROW_SIZE))
             .graphicsLayer {
-                val visibility = (1f - deep).coerceIn(0f, 1f)
+                val visibility = (1f - deep.value).coerceIn(0f, 1f)
                 alpha = (if (focused) 1f else 0.62f) * visibility
                 scaleX = scale
                 scaleY = scale
@@ -1470,14 +1505,17 @@ private fun HomeRowBlock(
     showItemTitles: Boolean,
     motion: Boolean,
     unit: Float,
+    rowShifts: MutableMap<String, Float>,
     onCardVisible: (String, Int) -> Unit = { _, _ -> },
     onCardClick: (HomeItem) -> Unit,
     onPlaceholderClick: (String?) -> Unit,
 ) {
     val itemCount = if (row.isPlaceholder) 1 else row.items.size.coerceAtLeast(1)
-    var shift by remember(row.key) { mutableFloatStateOf(0f) }
+    // Horizontal shift is remembered in the parent map so recycling a row keeps its scroll offset.
+    val shift = rowShifts[row.key] ?: 0f
     LaunchedEffect(focusedCardIndex, itemCount, row.key) {
-        shift = rowShiftForFocus(shift, focusedCardIndex, itemCount)
+        val next = rowShiftForFocus(shift, focusedCardIndex, itemCount)
+        if (next != shift) rowShifts[row.key] = next
     }
     val animatedShift = animateFloatAsState(
         targetValue = shift,
@@ -1543,32 +1581,49 @@ private fun HomeRowBlock(
                 )
             }
         } else {
-            row.items.forEachIndexed { index, item ->
-                val focused = focusedCardIndex == index
-                val cardLeft = HOME_SAFE_X + index * (HOME_CARD_WIDTH + HOME_CARD_GAP)
-                Box(
-                    modifier = Modifier
-                        .offset(x = metrics.d(cardLeft), y = cardTop)
-                        .graphicsLayer { translationX = -animatedShift.value * unit }
-                        .zIndex(if (focused) 3f else 0f),
-                ) {
-                    HomeCard(
-                        metrics = metrics,
-                        item = item,
-                        serverUrl = serverUrl,
-                        artworkVisible = artworkVisible,
-                        tmdbArtworkBaseUrl = tmdbArtworkBaseUrl,
-                        tmdbImages = tmdbImages,
-                        showItemTitles = showItemTitles,
-                        focused = focused,
-                        motion = motion,
-                        onCardVisible = onCardVisible,
-                        onClick = { onCardClick(item) },
-                    )
+            // One translation layer per row (instead of one per card) for the horizontal scroll.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationX = -animatedShift.value * unit },
+            ) {
+                row.items.forEachIndexed { index, item ->
+                    val focused = focusedCardIndex == index
+                    val cardLeft = HOME_SAFE_X + index * (HOME_CARD_WIDTH + HOME_CARD_GAP)
+                    Box(
+                        modifier = Modifier
+                            .offset(x = metrics.d(cardLeft), y = cardTop)
+                            .zIndex(if (focused) 3f else 0f),
+                    ) {
+                        HomeCard(
+                            metrics = metrics,
+                            item = item,
+                            serverUrl = serverUrl,
+                            artworkVisible = artworkVisible,
+                            tmdbArtworkBaseUrl = tmdbArtworkBaseUrl,
+                            tmdbPaths = homeTmdbPaths(item, tmdbImages),
+                            showItemTitles = showItemTitles,
+                            focused = focused,
+                            motion = motion,
+                            onCardVisible = onCardVisible,
+                            onClick = { onCardClick(item) },
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/** Resolves the TMDB artwork for one card so unrelated map changes do not invalidate it. */
+private fun homeTmdbPaths(
+    item: HomeItem,
+    tmdbImages: Map<String, TmdbImagePaths>,
+): TmdbImagePaths? {
+    val mediaType = item.tmdbMediaType
+    val tmdbId = item.tmdbId
+    if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) return null
+    return tmdbImages[tmdbArtworkKey(mediaType, tmdbId)]
 }
 
 @Composable
@@ -1603,7 +1658,7 @@ private fun HomeCard(
     serverUrl: String,
     artworkVisible: Boolean = true,
     tmdbArtworkBaseUrl: String? = null,
-    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    tmdbPaths: TmdbImagePaths? = null,
     showItemTitles: Boolean,
     focused: Boolean,
     motion: Boolean,
@@ -1634,7 +1689,6 @@ private fun HomeCard(
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
     val palette = remember(item.id) { cardPlaceholderColors(item.id) }
 
-    val tmdbPaths = tmdbKey?.let { tmdbImages[it] }
     val tmdbImageUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
         tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", tmdbPaths?.backdropPath)
             ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.posterPath)
@@ -1670,7 +1724,14 @@ private fun HomeCard(
             .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
-            .shadow(shadow, shape, clip = false)
+            .then(
+                // A 0dp shadow layer is invisible; only attach it while focused or animating out.
+                if (focused || shadow > 0.dp) {
+                    Modifier.shadow(shadow, shape, clip = false)
+                } else {
+                    Modifier
+                },
+            )
             .clip(shape)
             .background(Brush.verticalGradient(listOf(palette.first, palette.second)))
             .homeClickable(onClick),
@@ -1800,7 +1861,13 @@ private fun HomePlaceholderCard(
             .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
-            .shadow(shadow, shape, clip = false)
+            .then(
+                if (focused || shadow > 0.dp) {
+                    Modifier.shadow(shadow, shape, clip = false)
+                } else {
+                    Modifier
+                },
+            )
             .clip(shape)
             .background(HomeColors.PLACEHOLDER)
             .homeClickable(onClick),

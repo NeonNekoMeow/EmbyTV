@@ -37,6 +37,12 @@ const val HOME_CARD_HEIGHT = 196f
 const val HOME_CARD_GAP = 24f
 const val HOME_CARD_RADIUS = 18f
 const val HOME_FOCUS_PAD = 36f
+/** Drawn height of one row block: head + gap + card (the trailing row gap is empty). */
+const val HOME_ROW_BLOCK_HEIGHT = HOME_ROW_HEAD_HEIGHT + HOME_ROW_HEAD_GAP + HOME_CARD_HEIGHT
+/** Extra design px around the viewport so focus scale/ring/shadow overflow stays inside the window. */
+const val HOME_ROW_WINDOW_MARGIN = 48f
+/** Rows kept composed just outside the visible area so the next row is ready before it scrolls in. */
+const val HOME_ROW_WINDOW_PREFETCH = 1
 
 /** Visible width used for the focus scroll rule (1920 - safe-x). */
 const val HOME_ROW_VIEW_WIDTH = HOME_CANVAS_WIDTH - HOME_SAFE_X
@@ -420,6 +426,72 @@ fun rowsTranslateY(focus: HomeFocusState): Float = -max(0, focus.position.row) *
 
 fun isRowsDeep(focus: HomeFocusState): Boolean =
     focus.position.area == HomeArea.ROWS && focus.position.row > 0
+
+/**
+ * Row indices whose block can intersect the 1920x1080 canvas for a given vertical shift
+ * (`rowsTranslateY` for [shiftRow]), expanded by [prefetchRows] on both sides. Rows outside the
+ * returned range are clipped by the canvas, so not composing them looks identical while keeping
+ * the composition tree bounded as the user scrolls down.
+ */
+fun visibleHomeRowRange(
+    rowCount: Int,
+    shiftRow: Int,
+    prefetchRows: Int = HOME_ROW_WINDOW_PREFETCH,
+    margin: Float = HOME_ROW_WINDOW_MARGIN,
+): IntRange {
+    if (rowCount <= 0) return IntRange.EMPTY
+    val shift = -max(0, shiftRow) * HOME_ROW_PITCH
+    val minY = -margin
+    val maxY = HOME_CANVAS_HEIGHT + margin
+    var first = Int.MAX_VALUE
+    var last = Int.MIN_VALUE
+    for (index in 0 until rowCount) {
+        val top = HOME_ROWS_TOP + index * HOME_ROW_PITCH + shift
+        val bottom = top + HOME_ROW_BLOCK_HEIGHT
+        if (bottom > minY && top < maxY) {
+            if (index < first) first = index
+            if (index > last) last = index
+        }
+    }
+    if (first == Int.MAX_VALUE) {
+        val clamped = shiftRow.coerceIn(0, rowCount - 1)
+        first = clamped
+        last = clamped
+    }
+    val safePrefetch = prefetchRows.coerceAtLeast(0)
+    return (first - safePrefetch).coerceAtLeast(0)..(last + safePrefetch).coerceAtMost(rowCount - 1)
+}
+
+/**
+ * Window covering both the current shift row and the previous (trailing) one, plus every row in
+ * between, so a multi-row shift animation never exposes an uncomposed row while it sweeps across
+ * the canvas. For the common single-row move this equals the union of the two visible ranges.
+ */
+fun homeRowWindowRange(
+    rowCount: Int,
+    currentShiftRow: Int,
+    trailShiftRow: Int = currentShiftRow,
+    prefetchRows: Int = HOME_ROW_WINDOW_PREFETCH,
+    margin: Float = HOME_ROW_WINDOW_MARGIN,
+): IntRange {
+    if (rowCount <= 0) return IntRange.EMPTY
+    val current = visibleHomeRowRange(rowCount, currentShiftRow, prefetchRows = 0, margin = margin)
+    val trail = visibleHomeRowRange(rowCount, trailShiftRow, prefetchRows = 0, margin = margin)
+    val shiftLo = minOf(currentShiftRow, trailShiftRow).coerceIn(0, rowCount - 1)
+    val shiftHi = maxOf(currentShiftRow, trailShiftRow).coerceIn(0, rowCount - 1)
+    var first = shiftLo
+    var last = shiftHi
+    if (!current.isEmpty()) {
+        if (current.first < first) first = current.first
+        if (current.last > last) last = current.last
+    }
+    if (!trail.isEmpty()) {
+        if (trail.first < first) first = trail.first
+        if (trail.last > last) last = trail.last
+    }
+    val safePrefetch = prefetchRows.coerceAtLeast(0)
+    return (first - safePrefetch).coerceAtLeast(0)..(last + safePrefetch).coerceAtMost(rowCount - 1)
+}
 
 fun rowTotalWidth(itemCount: Int): Float = if (itemCount <= 0) {
     0f

@@ -521,4 +521,36 @@ class HomePrototypeModelsTest {
 
         assertTrue(homeCardImageCandidates("", thumb).isEmpty())
     }
+
+    @Test
+    fun visibleHomeRowRange_matchesCanvasGeometryWithPrefetch() {
+        assertTrue(visibleHomeRowRange(0, 0).isEmpty())
+        assertTrue(homeRowWindowRange(0, 0).isEmpty())
+
+        // Row 0: rows 0 (y 772) and 1 (y 1074, 6px sliver below) intersect the canvas.
+        assertEquals(0..1, visibleHomeRowRange(8, 0, prefetchRows = 0))
+        assertEquals(0..2, visibleHomeRowRange(8, 0))
+
+        // Row 3: canvas shows rows 0..4 (row 0 ends at 128, row 4 starts at 1074).
+        assertEquals(0..4, visibleHomeRowRange(8, 3, prefetchRows = 0))
+        assertEquals(0..5, visibleHomeRowRange(8, 3))
+
+        // Row 6: rows above scroll off, only rows 3..7 remain on screen.
+        assertEquals(3..7, visibleHomeRowRange(8, 6, prefetchRows = 0))
+        assertEquals(2..7, visibleHomeRowRange(8, 6))
+    }
+
+    @Test
+    fun homeRowWindowRange_coversTrailRowAndSweepBetweenRows() {
+        // A single-row move with matching trail equals the plain visible window.
+        assertEquals(visibleHomeRowRange(12, 4), homeRowWindowRange(12, 4, 4))
+
+        // Moving from row 1 to row 5 keeps both windows and every row in between composed so
+        // the shift animation never reveals an uncomposed row.
+        assertEquals(0..7, homeRowWindowRange(12, 5, 1))
+
+        // Shrinking the row list can leave the trailing window row farther down than current;
+        // the result is still clamped to the remaining rows.
+        assertEquals(0..2, homeRowWindowRange(3, 0, 5))
+    }
 }
