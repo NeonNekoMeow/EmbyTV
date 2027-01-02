@@ -31,10 +31,10 @@ class ExternalHttpClientSharingTest {
         val base = NetworkModule.externalBaseClient
 
         assertNotSame(first, second)
-        assertSame(first.connectionPool(), second.connectionPool())
-        assertSame(first.dispatcher(), second.dispatcher())
-        assertSame(base.connectionPool(), first.connectionPool())
-        assertSame(base.dispatcher(), first.dispatcher())
+        assertSame(first.connectionPool, second.connectionPool)
+        assertSame(first.dispatcher, second.dispatcher)
+        assertSame(base.connectionPool, first.connectionPool)
+        assertSame(base.dispatcher, first.dispatcher)
 
         assertEquals(5_000, first.connectTimeoutMillis)
         assertEquals(10_000, first.readTimeoutMillis)
@@ -86,8 +86,8 @@ class ExternalHttpClientSharingTest {
         )
         val upload = NetworkModule.buildLogUploadHttpClient()
 
-        assertSame(external.connectionPool(), upload.connectionPool())
-        assertSame(external.dispatcher(), upload.dispatcher())
+        assertSame(external.connectionPool, upload.connectionPool)
+        assertSame(external.dispatcher, upload.dispatcher)
         assertNotSame(external, upload)
 
         assertEquals(5_000, upload.connectTimeoutMillis)
