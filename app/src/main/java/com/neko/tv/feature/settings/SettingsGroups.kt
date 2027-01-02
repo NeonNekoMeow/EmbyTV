@@ -874,12 +874,13 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
             else -> R.string.settings_trakt_status_disconnected
         },
     )
+    val traktHubValue = stringResource(R.string.settings_trakt_hub_value)
     return remember(uiState.userName, uiState.isAdmin, uiState.recentSearches,
         uiState.isLoadingUser, uiState.userLoadFailed,
         uiState.tmdbKeyConfigured, uiState.mdblistKeyConfigured, uiState.subtitleKeyConfigured,
         uiState.traktConfigured, uiState.traktConnected, uiState.traktScrobbleEnabled,
         adminDisplay, searchCountDisplay, loadingText, retryText,
-        tmdbKeyDisplay, mdblistKeyDisplay, subtitleKeyDisplay, traktDisplay,
+        tmdbKeyDisplay, mdblistKeyDisplay, subtitleKeyDisplay, traktDisplay, traktHubValue,
     ) {
         listOf(
             SettingsGroup(
@@ -956,7 +957,7 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                     SettingsRow.Action(
                         key = "trakt/hub",
                         titleRes = R.string.settings_trakt_hub_title,
-                        displayValue = stringResource(R.string.settings_trakt_hub_value),
+                        displayValue = traktHubValue,
                         isEnabled = uiState.traktConnected,
                     ),
                 ),

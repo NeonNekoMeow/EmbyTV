@@ -373,10 +373,11 @@ private fun TraktEntryRow(
 ) {
     val media = entry.media
     val isEpisode = media.type == TraktContentType.EPISODE
+    val untitled = stringResource(R.string.trakt_hub_untitled)
     val title = if (isEpisode) {
         entry.showTitle?.takeIf { it.isNotBlank() } ?: media.title
     } else {
-        media.title.ifBlank { stringResource(R.string.trakt_hub_untitled) }
+        media.title.ifBlank { untitled }
     }
     val typeLabel = stringResource(
         if (media.type == TraktContentType.MOVIE) {
@@ -390,19 +391,21 @@ private fun TraktEntryRow(
     } else {
         null
     }
-    val ratingLabel = media.rating?.takeIf { it > 0.0 }?.let { rating ->
-        stringResource(R.string.trakt_hub_rating, String.format(Locale.US, "%.1f", rating))
+    val ratingText = media.rating
+        ?.takeIf { it > 0.0 }
+        ?.let { String.format(Locale.US, "%.1f", it) }
+    val ratingLabel = if (ratingText != null) {
+        stringResource(R.string.trakt_hub_rating, ratingText)
+    } else {
+        null
     }
-    val extraLabel = when (tab) {
-        TraktHubTab.CONTINUE -> entry.extra?.let {
-            stringResource(R.string.trakt_hub_progress, it)
-        }
-        TraktHubTab.TRENDING -> entry.extra?.let {
-            stringResource(R.string.trakt_hub_watchers, it)
-        }
-        TraktHubTab.CALENDAR -> entry.extra?.let {
-            stringResource(R.string.trakt_hub_calendar_air, it)
-        }
+    val extraLabel = when {
+        tab == TraktHubTab.CONTINUE && entry.extra != null ->
+            stringResource(R.string.trakt_hub_progress, entry.extra)
+        tab == TraktHubTab.TRENDING && entry.extra != null ->
+            stringResource(R.string.trakt_hub_watchers, entry.extra)
+        tab == TraktHubTab.CALENDAR && entry.extra != null ->
+            stringResource(R.string.trakt_hub_calendar_air, entry.extra)
         else -> null
     }
     val details = buildList {
