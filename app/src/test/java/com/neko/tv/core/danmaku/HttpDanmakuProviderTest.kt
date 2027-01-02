@@ -448,9 +448,7 @@ class HttpDanmakuProviderTest {
         DiagnosticLog.clear()
         val endpoint = DanmakuEndpoint(server.url("/").toString())
         server.enqueue(
-            MockResponse().setBody(
-                "\uFEFF<i><d p=\"1.0,1,25,16777215,0,0,[x],1\">secret danmaku text</d></i>",
-            ),
+            MockResponse().setBody("\uFEFFnot json secret danmaku text"),
         )
         val result = provider.fetchComments(endpoint, DanmakuMatchCandidate("55", "Show"))
         assertEquals(DanmakuResult.Failure(DanmakuError.INVALID_RESPONSE), result)
