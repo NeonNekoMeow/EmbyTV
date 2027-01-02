@@ -232,6 +232,7 @@
 - 显示偏好：`applyHomeDisplayPreferences(rows, layout, hideWatched, mergeContinueWatching)` 纯函数；`LIBRARY_FIRST` 仅移非空非占位 latest 行；`mergeContinueWatching` 本地按 `seriesId` 合并继续观看中的同一剧集，保留最近一条；`hideWatched` 本地过滤 `isPlayed` 并隐藏空行。settings combine 在网络 flow 下游，绝不触发 `loadHome()`。
 - 顶栏：服务器胶囊→`servers`、媒体库→首库或 Toast、搜索、最近播放→`recent`、刷新 3s 冷却、设置、关于。
 - 焦点：`dataVersionForFocus` 只恢复一次焦点。
+- Hero 播放：电影与分集映射候选直接以 `playItemId` 起播；Series 且 `playItemId` 仍为剧集 id 时先经 `DetailRepository.getSeriesEpisodes`（60s 缓存）解析可播放分集（进行中→首个未看→首集，正片季优先）再起播，解析中防连点，失败回退详情页。
 - 详情跳转：`Episode && seriesId!=null` 详情跳所属剧集（`homeDetailTargetId`）。
 - Hero 元信息：分集映射出的剧集 Hero 元信息按需经 `DetailRepository.getItem` 补齐（每剧一次、in-flight 去重、失败不重试，写 `heroSeriesMetadata` 合并）。
 - Hero Logo：以 TMDB Logo 为主（`images.logos` 选 PNG，中文→英文→无语言→其他，失败/无则回退 Emby Logo，均无用文字 Logo），Logo 下方显示片名；不显示分辨率徽标。

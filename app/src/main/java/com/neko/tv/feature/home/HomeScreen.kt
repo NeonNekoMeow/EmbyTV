@@ -219,7 +219,13 @@ fun HomeRoute(
         onSettingsClick = onOpenSettings,
         onServersClick = onOpenServers,
         onItemClick = onItemClick,
-        onPlayItem = onPlayItem,
+        onPlayHero = { candidate ->
+            viewModel.playHero(
+                candidate = candidate,
+                onPlay = onPlayItem,
+                onOpenDetail = { onItemClick(homeDetailTargetId(candidate.item)) },
+            )
+        },
         onItemFocused = viewModel::onItemFocused,
         onTopBarFocused = viewModel::onTopBarFocused,
         onLatestLibraryVisible = viewModel::onLatestLibraryVisible,
@@ -248,7 +254,7 @@ fun HomeScreen(
     onSettingsClick: () -> Unit,
     onServersClick: () -> Unit,
     onItemClick: (String) -> Unit,
-    onPlayItem: (String) -> Unit = onItemClick,
+    onPlayHero: (HomeHeroCandidate) -> Unit,
     onItemFocused: (rowKey: String, itemId: String, index: Int) -> Unit,
     onTopBarFocused: () -> Unit,
     onLatestLibraryVisible: (libraryId: String) -> Unit,
@@ -461,7 +467,7 @@ fun HomeScreen(
         when (homeHeroAction(index)) {
             HomeHeroAction.PREV -> stepHero(-1)
             HomeHeroAction.NEXT -> stepHero(1)
-            HomeHeroAction.PLAY -> onPlayItem(candidate.playItemId)
+            HomeHeroAction.PLAY -> onPlayHero(candidate)
             HomeHeroAction.DETAIL -> onItemClick(homeDetailTargetId(item))
             null -> Unit
         }
@@ -615,7 +621,7 @@ fun HomeScreen(
                         tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
                         tmdbImagesState = tmdbImagesState,
                         onPlay = { item ->
-                            onPlayItem(heroCandidate?.playItemId ?: item.id)
+                            onPlayHero(heroCandidate ?: HomeHeroCandidate(item = item, playItemId = item.id))
                         },
                         onDetail = { item -> onItemClick(homeDetailTargetId(item)) },
                     )

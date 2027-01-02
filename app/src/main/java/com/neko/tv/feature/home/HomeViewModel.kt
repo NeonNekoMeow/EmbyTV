@@ -78,6 +78,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private val logoutInFlight = AtomicBoolean(false)
+    private val heroPlayInFlight = AtomicBoolean(false)
     private val requestInFlight = AtomicBoolean(false)
     private val heroSeriesInFlight = HashSet<String>()
     private val heroSeriesFailed = HashSet<String>()
@@ -372,6 +373,52 @@ class HomeViewModel @Inject constructor(
                 }
             } finally {
                 heroSeriesInFlight -= seriesId
+            }
+        }
+    }
+
+    /**
+     * Hero play CTA. Movies and episode-derived heroes (playItemId is already an episode) launch
+     * immediately. A Series hero whose play target is still the series id resolves a concrete
+     * episode first (in-progress, else first unplayed, else first) via the shared 60s series
+     * episode cache; when resolution fails it opens the detail page instead of playing a Series
+     * id (which PlaybackInfo answers with no media sources).
+     */
+    fun playHero(
+        candidate: HomeHeroCandidate,
+        onPlay: (String) -> Unit,
+        onOpenDetail: () -> Unit,
+    ) {
+        if (!candidate.needsEpisodeResolution()) {
+            onPlay(candidate.playItemId)
+            return
+        }
+        val userId = _uiState.value.userId
+        val seriesId = candidate.item.id
+        if (seriesId.isBlank()) {
+            onOpenDetail()
+            return
+        }
+        if (userId.isBlank()) return
+        if (!heroPlayInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val episode = when (val result = detailRepository.getSeriesEpisodes(userId, seriesId)) {
+                    is DetailResult.Success -> pickHeroPlayEpisode(result.value)
+                    is DetailResult.Failure -> null
+                }
+                if (_uiState.value.userId != userId) return@launch
+                if (episode != null) {
+                    onPlay(episode.id)
+                } else {
+                    onOpenDetail()
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                if (_uiState.value.userId == userId) onOpenDetail()
+            } finally {
+                heroPlayInFlight.set(false)
             }
         }
     }

@@ -6,6 +6,7 @@ import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.common.FocusMemoryStore
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.datastore.AuthSession
+import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.network.ImageTagsDto
@@ -920,6 +921,130 @@ class HomeViewModelTest {
             assertEquals(1, connected.recommendedCalls)
             assertEquals(1, connected.trendingCalls)
         }
+    }
+
+    @Test
+    fun playHero_movieLaunchesImmediately_withoutNetwork() = startTest {
+        val candidate = HomeHeroCandidate(
+            item = HomeItem(id = "movie-1", name = "电影", type = "Movie"),
+            playItemId = "movie-1",
+        )
+        var played: String? = null
+        var openedDetail = 0
+        viewModel.playHero(candidate, onPlay = { played = it }, onOpenDetail = { openedDetail++ })
+        assertEquals("movie-1", played)
+        assertEquals(0, openedDetail)
+        assertEquals(0, totalHomeRequests())
+    }
+
+    @Test
+    fun playHero_seriesResolvesInProgressEpisode_andReusesCachedEpisodes() = startTest {
+        var seriesEpisodeCalls = 0
+        api.onSeriesEpisodes = { seriesId, userId ->
+            seriesEpisodeCalls++
+            assertEquals("series-only", seriesId)
+            assertEquals(USER_ID, userId)
+            ItemsResultDto(
+                items = listOf(
+                    MediaItemDto(
+                        id = "ep-1",
+                        name = "第一集",
+                        type = "Episode",
+                        parentIndexNumber = 1,
+                        indexNumber = 1,
+                        runTimeTicks = 2_000L,
+                        userData = UserItemDataDto(played = true, playbackPositionTicks = 500L),
+                    ),
+                    MediaItemDto(
+                        id = "ep-2",
+                        name = "第二集",
+                        type = "Episode",
+                        parentIndexNumber = 1,
+                        indexNumber = 2,
+                        runTimeTicks = 2_000L,
+                        userData = UserItemDataDto(playbackPositionTicks = 500L),
+                    ),
+                    MediaItemDto(
+                        id = "ep-3",
+                        name = "第三集",
+                        type = "Episode",
+                        parentIndexNumber = 1,
+                        indexNumber = 3,
+                        runTimeTicks = 2_000L,
+                    ),
+                ),
+            )
+        }
+        val series = HomeHeroCandidate(
+            item = HomeItem(id = "series-only", name = "新剧", type = "Series"),
+            playItemId = "series-only",
+        )
+
+        var played: String? = null
+        var openedDetail = 0
+        viewModel.playHero(series, onPlay = { played = it }, onOpenDetail = { openedDetail++ })
+        runCurrent()
+        assertEquals("ep-2", played)
+        assertEquals(0, openedDetail)
+        assertEquals(1, seriesEpisodeCalls)
+
+        // The 60s series episode cache serves the second launch without another request.
+        played = null
+        viewModel.playHero(series, onPlay = { played = it }, onOpenDetail = { openedDetail++ })
+        runCurrent()
+        assertEquals("ep-2", played)
+        assertEquals(1, seriesEpisodeCalls)
+    }
+
+    @Test
+    fun playHero_seriesResolutionFailure_fallsBackToDetail() = startTest {
+        api.onSeriesEpisodes = { _, _ -> throw httpError(500) }
+        val series = HomeHeroCandidate(
+            item = HomeItem(id = "series-only", name = "新剧", type = "Series"),
+            playItemId = "series-only",
+        )
+        var played: String? = null
+        var openedDetail = 0
+        viewModel.playHero(series, onPlay = { played = it }, onOpenDetail = { openedDetail++ })
+        runCurrent()
+        assertNull(played)
+        assertEquals(1, openedDetail)
+    }
+
+    @Test
+    fun playHero_seriesDoubleClick_isGuardedWhileResolving() = startTest {
+        val gate = CompletableDeferred<Unit>()
+        var seriesEpisodeCalls = 0
+        api.onSeriesEpisodes = { _, _ ->
+            seriesEpisodeCalls++
+            gate.await()
+            ItemsResultDto(
+                items = listOf(
+                    MediaItemDto(
+                        id = "ep-1",
+                        name = "第一集",
+                        type = "Episode",
+                        parentIndexNumber = 1,
+                        indexNumber = 1,
+                    ),
+                ),
+            )
+        }
+        val series = HomeHeroCandidate(
+            item = HomeItem(id = "series-only", name = "新剧", type = "Series"),
+            playItemId = "series-only",
+        )
+        val played = mutableListOf<String>()
+        var openedDetail = 0
+        viewModel.playHero(series, onPlay = { played += it }, onOpenDetail = { openedDetail++ })
+        viewModel.playHero(series, onPlay = { played += it }, onOpenDetail = { openedDetail++ })
+        runCurrent()
+        assertEquals(1, seriesEpisodeCalls)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("ep-1"), played)
+        assertEquals(0, openedDetail)
     }
 
     private fun traktHeroEntry(type: TraktContentType, tmdb: Int, title: String): TraktEntry =

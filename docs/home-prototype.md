@@ -37,7 +37,7 @@
 
 - 三区域：`TOP`（服务器 0、首页 1、媒体库 2、搜索 3、最近播放 4、刷新 5、设置 6）→ `HERO`（左箭头 0、播放 1、详情 2、右箭头 3）→ `ROWS`（逐行卡片）。
 - `moveHomeFocus`：UP：行内上移一行并夹紧列，首行 → Hero 播放；Hero → 顶栏恢复 `lastTopIndex`；顶栏不动。DOWN：顶栏 → Hero 播放；Hero → 行区域恢复上次记住的行/卡片（`rememberedRow` / `rememberedCardIndex`）；行内下移一行并夹紧列，末行不动。LEFT/RIGHT：区域内夹紧不循环（顶栏/箭头/卡片）。初始焦点第一行第一张卡，`lastTopIndex` 初始为首页页签。
-- OK：顶栏各控件 / 左右箭头切换精选 / 播放 `onPlayItem(itemId)` / 详情 `onItemClick(itemId)` / 卡片 `onItemClick(itemId)` / 占位卡触发懒加载。
+- OK：顶栏各控件 / 左右箭头切换精选 / 播放 `onPlayHero(candidate)` / 详情 `onItemClick(itemId)` / 卡片 `onItemClick(itemId)` / 占位卡触发懒加载。
 - 硬件 BACK 由 `BackHandler` 消费（仅内容态）：行 → Hero 播放；Hero → 顶栏上次索引；顶栏 → Toast「已在首页」不退出。物理键盘 Escape 同 BACK。加载/错误/空态不拦截 BACK（交系统退出）。
 - 无内容状态焦点（`HomeStatusFocus`）：初始在消息按钮（错误=重试，空=刷新）；UP 进入顶栏（恢复上次顶栏索引，初始刷新 5），DOWN 回到消息按钮；顶栏内 LEFT/RIGHT 夹紧。加载中仅顶栏可用，消息按钮仅空/错误态响应。
 - 焦点变化上报：聚焦顶栏调用 `onTopBarFocused()`，聚焦真实卡片调用 `onItemFocused(rowKey, itemId, index)`（沿用 `FocusMemoryStore` 记忆与恢复）；`dataVersionForFocus` 变化时若记住的卡片仍存在则回到它，否则夹紧到首行首卡。指针点击对应元素也触发同样动作。
@@ -69,14 +69,14 @@
   - 页签「媒体库」打开第一个媒体库（无库 Toast「暂无媒体库」）；「最近播放」进入真实最近播放/观看历史页（`recent`，数据为已播放的 Movie/Episode 按 DatePlayed 倒序，分页 50）。
   - 分辨率徽标（4K 等）不显示：首页接口不返回 `MediaSources`，保持诚实隐藏。
   - 原型 Hero 候选为演示数据；真实实现优先使用 Trakt 个性化推荐混杂热门（解析为库内条目），未连接 Trakt 或没有可用条目时回退为所有行条目按 id 去重；刷新后保留当前索引并夹紧。
-  - 原型主按钮点击「开始播放」只弹 Toast；本应用 Hero 播放直接拉起播放器（`PlayerActivity.newIntent`，无 mediaSourceId，由播放器解析默认版本），详情与卡片进入详情页。
+  - 原型主按钮点击「开始播放」只弹 Toast；本应用 Hero 播放拉起播放器（`PlayerActivity.newIntent`，无 mediaSourceId，由播放器解析默认版本），详情与卡片进入详情页。电影与分集映射出的剧集候选直接以 `playItemId` 起播；`needsEpisodeResolution` 为真（Series 且 `playItemId` 仍是剧集自身 id）时由 `HomeViewModel.playHero` 经 `DetailRepository.getSeriesEpisodes`（共享 60s 分集缓存）按 `pickHeroPlayEpisode`（进行中 → 首个未看 → 首集，正片季优先于特别篇）解析出分集 id 再起播；解析失败/无分集时回退打开详情页。解析中防连点（atomic in-flight 锁）。
   - 顶栏「关于」入口从旧首页按钮移入服务器胶囊（见上），旧「退出登录」继续在设置页「关于/账户」中提供。
   - 原型 `backdrop-filter` 用半透明深色近似；无 `mask-image` 行边缘淡出；无按键提示条。
 - 旧首页的「查看全部」卡片随原型移除（行尾不再追加）；媒体库入口改由顶栏「媒体库」承担。
 
 ## 6. 测试
 
-- `HomePrototypeModelsTest`：初始焦点、上下跨区域与记忆、左右夹紧、行记忆恢复、BACK 逐级、Hero 候选去重/循环、Trakt 候选优先与行回退、行位移与 rows-deep、横向滚动焦点留白与右侧安全边距、时长/剩余时间/评分格式、类型与分集副标题、Logo 字号自适应、无内容状态焦点。
-- `HomeViewModelTest`：精确 URL 更新 + 新增 `loadHome_exposesLibraries_andHeroMetadataFields`；新增 Trakt Hero 混合解析（交错顺序/TMDB 与媒体类型/重复加载不重发/刷新重发）、未连接零请求、库内无匹配静默跳过。
+- `HomePrototypeModelsTest`：初始焦点、上下跨区域与记忆、左右夹紧、行记忆恢复、BACK 逐级、Hero 候选去重/循环、Trakt 候选优先与行回退、行位移与 rows-deep、横向滚动焦点留白与右侧安全边距、时长/剩余时间/评分格式、类型与分集副标题、Logo 字号自适应、无内容状态焦点、Hero 播放目标判断（`needsEpisodeResolution`）与分集选择（`pickHeroPlayEpisode`）。
+- `HomeViewModelTest`：精确 URL 更新 + 新增 `loadHome_exposesLibraries_andHeroMetadataFields`；新增 Trakt Hero 混合解析（交错顺序/TMDB 与媒体类型/重复加载不重发/刷新重发）、未连接零请求、库内无匹配静默跳过；`playHero` 电影零请求直接起播、剧集解析分集并复用 60s 缓存、失败回退详情页、解析中防连点。
 - `TraktHeroMixTest`：个性化与热门交错、共享 provider id 去重、单源耗尽/缺失继续、上限截断与忽略分集/空条目。
 - `EmbyImageUrlBuilderTest`：新增 `logo` URL 用例；`AuthRepositoryErrorMappingTest` 的 `FakeEmbyApi` 补齐新增默认参数。

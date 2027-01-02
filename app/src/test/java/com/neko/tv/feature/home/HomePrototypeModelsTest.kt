@@ -1,5 +1,7 @@
 package com.neko.tv.feature.home
 
+import com.neko.tv.core.detail.DetailUserData
+import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.home.HomeItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -610,6 +612,82 @@ class HomePrototypeModelsTest {
         // Row 6: rows above scroll off, only rows 3..7 remain on screen.
         assertEquals(3..7, visibleHomeRowRange(8, 6, prefetchRows = 0))
         assertEquals(2..7, visibleHomeRowRange(8, 6))
+    }
+
+    @Test
+    fun heroCandidate_needsEpisodeResolution_onlyForSeriesContainerTarget() {
+        val bareSeries = HomeHeroCandidate(
+            item = item("series-1", type = "Series"),
+            playItemId = "series-1",
+        )
+        assertTrue(bareSeries.needsEpisodeResolution())
+
+        val episodeDerived = HomeHeroCandidate(
+            item = item("series-1", type = "Series"),
+            playItemId = "ep-1",
+            derivedFromEpisode = true,
+        )
+        assertFalse(episodeDerived.needsEpisodeResolution())
+
+        val movie = HomeHeroCandidate(item = item("movie-1"), playItemId = "movie-1")
+        assertFalse(movie.needsEpisodeResolution())
+    }
+
+    @Test
+    fun pickHeroPlayEpisode_prefersInProgress_thenFirstUnplayed_thenFirst() {
+        assertNull(pickHeroPlayEpisode(emptyList()))
+
+        fun episode(
+            id: String,
+            season: Int,
+            number: Int,
+            runtime: Long = 2_000L,
+            position: Long = 0L,
+            played: Boolean = false,
+        ) = EpisodeInfo(
+            id = id,
+            name = id,
+            seasonNumber = season,
+            episodeNumber = number,
+            runTimeTicks = runtime,
+            userData = DetailUserData(played = played, playbackPositionTicks = position),
+        )
+
+        // In-progress episode wins over earlier unplayed ones.
+        assertEquals(
+            "s1e2",
+            pickHeroPlayEpisode(
+                listOf(
+                    episode("s1e1", 1, 1),
+                    episode("s1e2", 1, 2, position = 1_000L),
+                    episode("s1e3", 1, 3, position = 200L),
+                ),
+            )?.id,
+        )
+
+        // No progress: first unplayed episode in season/episode order.
+        assertEquals(
+            "s1e2",
+            pickHeroPlayEpisode(
+                listOf(
+                    episode("s2e1", 2, 1),
+                    episode("s1e2", 1, 2),
+                    episode("s1e1", 1, 1, played = true, position = 1_000L),
+                ),
+            )?.id,
+        )
+
+        // Everything played: replay the first episode, specials after regular seasons.
+        assertEquals(
+            "s1e1",
+            pickHeroPlayEpisode(
+                listOf(
+                    episode("s0e1", 0, 1, played = true),
+                    episode("s1e1", 1, 1, played = true),
+                    episode("s1e2", 1, 2, played = true),
+                ),
+            )?.id,
+        )
     }
 
     @Test

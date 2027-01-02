@@ -1,5 +1,6 @@
 package com.neko.tv.feature.home
 
+import com.neko.tv.core.detail.EpisodeInfo
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.network.EmbyImageUrlBuilder
 import java.util.Locale
@@ -393,6 +394,35 @@ fun heroCandidates(rows: List<HomeRow>): List<HomeHeroCandidate> {
             derivedFromEpisode = id in derivedIds,
         )
     }
+}
+
+/**
+ * True when this hero's play target is still the series container itself (a Series item with
+ * no known episode id): playing it directly would send a Series id to PlaybackInfo, which
+ * returns no media sources. Such candidates must resolve a concrete episode first.
+ */
+fun HomeHeroCandidate.needsEpisodeResolution(): Boolean =
+    playItemId == item.id && item.type.equals("Series", ignoreCase = true)
+
+/**
+ * Picks the episode a series hero starts with: the in-progress episode first, then the first
+ * unplayed episode, then the first episode. Regular seasons sort before specials (season 0).
+ */
+fun pickHeroPlayEpisode(episodes: List<EpisodeInfo>): EpisodeInfo? {
+    if (episodes.isEmpty()) return null
+    val ordered = episodes.sortedWith(
+        compareBy<EpisodeInfo>(
+            { episode -> episode.seasonNumber?.takeIf { it > 0 } ?: Int.MAX_VALUE },
+            { episode -> episode.episodeNumber ?: Int.MAX_VALUE },
+        ),
+    )
+    return ordered.firstOrNull { episode ->
+        val data = episode.userData
+        val runtime = episode.runTimeTicks
+        !data.played &&
+            data.playbackPositionTicks > 0L &&
+            (runtime <= 0L || data.playbackPositionTicks < runtime)
+    } ?: ordered.firstOrNull { !it.userData.played } ?: ordered.first()
 }
 
 /**
