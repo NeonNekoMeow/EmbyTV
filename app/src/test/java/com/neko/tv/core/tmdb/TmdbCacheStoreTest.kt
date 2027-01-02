@@ -22,6 +22,8 @@ class TmdbCacheStoreTest {
         store.putMetadata("detail", metadata)
         store.putSeason("season", episodes)
         store.putSearchId("search", 603)
+        val paths = TmdbImagePaths(posterPath = "/p.jpg", backdropPath = "/b.jpg", logoPath = "/l.png")
+        store.putImagePaths("art", paths)
 
         clock.now = start + TmdbCacheStore.TTL_MILLIS - 1_000L
         val restarted = TmdbCacheStore(file, clock)
@@ -29,6 +31,7 @@ class TmdbCacheStoreTest {
         assertEquals(metadata, restarted.getMetadata("detail"))
         assertEquals(episodes, restarted.getSeason("season"))
         assertEquals(603, restarted.getSearchId("search"))
+        assertEquals(paths, restarted.getImagePaths("art"))
 
         // Reading at 23h59m must not extend the 24h window.
         clock.now = start + TmdbCacheStore.TTL_MILLIS
@@ -104,6 +107,7 @@ class TmdbCacheStoreTest {
         imdbId = "tt1234567",
         backdropPath = "/b.jpg",
         posterPath = "/p.jpg",
+        logoPath = "/l.png",
         cast = listOf(TmdbCastMember("林栖", "领航员", "/a.jpg", 0, 12)),
         directors = listOf("许知远"),
         writers = listOf("苏白"),

@@ -590,6 +590,8 @@ fun HomeScreen(
                         focusIndex = activeFocus.position.index,
                         deep = deepProgress,
                         motion = motion,
+                        tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
+                        tmdbImages = uiState.tmdbImages,
                         onPlay = { item ->
                             onPlayItem(heroCandidate?.playItemId ?: item.id)
                         },
@@ -1169,11 +1171,34 @@ private fun HomeHeroLayer(
     focusIndex: Int,
     deep: State<Float>,
     motion: Boolean,
+    tmdbArtworkBaseUrl: String? = null,
+    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
     onPlay: (HomeItem) -> Unit,
     onDetail: (HomeItem) -> Unit,
 ) {
     if (item == null) return
-    val hasLogoImage = !item.logoTag.isNullOrBlank()
+    val tmdbPaths = homeTmdbPaths(item, tmdbImages)
+    val tmdbLogoUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
+        tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.logoPath)
+    }
+    val embyLogoUrl = remember(serverUrl, item.id, item.logoTag) {
+        if (serverUrl.isBlank() || item.logoTag.isNullOrBlank()) {
+            null
+        } else {
+            EmbyImageUrlBuilder.logo(
+                serverUrl = serverUrl,
+                itemId = item.id,
+                imageTag = item.logoTag,
+                maxWidth = 800,
+            )
+        }
+    }
+    var failedLogoUrls by remember(item.id, tmdbLogoUrl, embyLogoUrl) { mutableStateOf(emptySet<String>()) }
+    // TMDB logo is primary; the Emby logo is the fallback when TMDB has none or it fails to load.
+    val logoUrl = listOfNotNull(tmdbLogoUrl, embyLogoUrl).firstOrNull { candidate ->
+        candidate !in failedLogoUrls && !EmbyImageFailureCache.isFailed(candidate)
+    }
+    val hasLogoImage = logoUrl != null
     val original = item.originalTitle?.trim()?.takeIf { it.isNotEmpty() }
     val distinctOriginal = original?.takeIf { !it.equals(item.name, ignoreCase = true) }
     val bigText = (distinctOriginal ?: item.name).uppercase()
@@ -1198,30 +1223,20 @@ private fun HomeHeroLayer(
             },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (hasLogoImage) {
-                val logoUrl = remember(serverUrl, item.id, item.logoTag) {
-                    if (serverUrl.isBlank()) {
-                        null
-                    } else {
-                        EmbyImageUrlBuilder.logo(
-                            serverUrl = serverUrl,
-                            itemId = item.id,
-                            imageTag = item.logoTag,
-                            maxWidth = 800,
-                        )
-                    }
-                }
-                if (logoUrl != null) {
-                    AsyncImage(
-                        model = logoUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.CenterStart,
-                        modifier = Modifier
-                            .width(metrics.d(HOME_HERO_WIDTH))
-                            .height(metrics.d(150f)),
-                    )
-                }
+            if (logoUrl != null) {
+                AsyncImage(
+                    model = logoUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    onError = {
+                        EmbyImageFailureCache.markFailed(logoUrl)
+                        failedLogoUrls = failedLogoUrls + logoUrl
+                    },
+                    modifier = Modifier
+                        .width(metrics.d(HOME_HERO_WIDTH))
+                        .height(metrics.d(150f)),
+                )
             } else if (showBigText) {
                 Text(
                     text = bigText,

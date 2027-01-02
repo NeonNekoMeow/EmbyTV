@@ -996,6 +996,8 @@ private fun DetailStage(
                     isSeriesLike = isSeriesLike,
                     item = item,
                     tmdb = tmdb,
+                    serverUrl = uiState.serverUrl,
+                    imageBase = imageBase,
                     selectedSource = if (isSeries) item.mediaSources.firstOrNull() else selectedVersion,
                     playUi = buildPlayButtonUi(
                         item = item,
@@ -1323,6 +1325,8 @@ private fun DetailHero(
     isSeriesLike: Boolean,
     item: DetailItem,
     tmdb: TmdbMetadata?,
+    serverUrl: String,
+    imageBase: String?,
     selectedSource: MediaSourceInfo?,
     playUi: PlayButtonUi,
     deepAlpha: Float,
@@ -1353,6 +1357,30 @@ private fun DetailHero(
         isSeriesLike -> context.getString(R.string.detail_kind_series)
         else -> context.getString(R.string.detail_kind_movie)
     }
+    val tmdbLogoUrl = remember(imageBase, tmdb?.logoPath, item.isEpisode) {
+        if (item.isEpisode) null else tmdbImageUrl(imageBase, "w500", tmdb?.logoPath)
+    }
+    val embyLogoUrl = remember(serverUrl, item.id, item.logoTag, item.isEpisode) {
+        if (item.isEpisode || serverUrl.isBlank() || item.logoTag.isNullOrBlank()) {
+            null
+        } else {
+            runCatching {
+                EmbyImageUrlBuilder.logo(
+                    serverUrl = serverUrl,
+                    itemId = item.id,
+                    imageTag = item.logoTag,
+                    maxWidth = 800,
+                )
+            }.getOrNull()
+        }
+    }
+    var failedLogoUrls by remember(item.id, tmdbLogoUrl, embyLogoUrl) {
+        mutableStateOf(emptySet<String>())
+    }
+    // TMDB logo is primary; the Emby logo is the fallback when TMDB has none or it fails to load.
+    val logoUrl = listOfNotNull(tmdbLogoUrl, embyLogoUrl).firstOrNull { candidate ->
+        candidate !in failedLogoUrls && !EmbyImageFailureCache.isFailed(candidate)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1374,11 +1402,27 @@ private fun DetailHero(
                 maxLines = 1,
             )
             Spacer(Modifier.height(metrics.d(12f)))
+            if (logoUrl != null) {
+                AsyncImage(
+                    model = logoUrl,
+                    contentDescription = hero.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    onError = {
+                        EmbyImageFailureCache.markFailed(logoUrl)
+                        failedLogoUrls = failedLogoUrls + logoUrl
+                    },
+                    modifier = Modifier
+                        .width(metrics.d(820f))
+                        .height(metrics.d(120f)),
+                )
+                Spacer(Modifier.height(metrics.d(10f)))
+            }
             Text(
                 text = hero.title,
                 color = Color.White,
-                fontSize = metrics.s(92f),
-                lineHeight = metrics.s(92f * 1.08f),
+                fontSize = metrics.s(if (logoUrl != null) 52f else 92f),
+                lineHeight = metrics.s(if (logoUrl != null) 56f else 92f * 1.08f),
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

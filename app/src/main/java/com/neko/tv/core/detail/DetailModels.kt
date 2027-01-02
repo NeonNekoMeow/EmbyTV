@@ -103,6 +103,7 @@ data class DetailItem(
     val childCount: Int = 0,
     val imageTag: String? = null,
     val backdropTag: String? = null,
+    val logoTag: String? = null,
     val primaryImageAspectRatio: Double? = null,
     val mediaSourceIds: List<String> = emptyList(),
     val chapters: List<ChapterInfo> = emptyList(),

@@ -349,6 +349,7 @@ class DetailRepository @Inject constructor(
             childCount = childCount,
             imageTag = imageTags?.primary?.takeIf { it.isNotBlank() },
             backdropTag = backdropImageTags.firstOrNull { it.isNotBlank() },
+            logoTag = imageTags?.logo?.takeIf { it.isNotBlank() },
             primaryImageAspectRatio = primaryImageAspectRatio,
             mediaSourceIds = mediaSources.mapNotNull { it.id.takeIf(String::isNotBlank) },
             chapters = chapters.map { chapter ->

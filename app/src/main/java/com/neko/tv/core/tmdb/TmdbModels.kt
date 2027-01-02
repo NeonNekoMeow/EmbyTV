@@ -33,6 +33,7 @@ data class TmdbMetadata(
     val imdbId: String? = null,
     val backdropPath: String? = null,
     val posterPath: String? = null,
+    val logoPath: String? = null,
     val cast: List<TmdbCastMember> = emptyList(),
     val directors: List<String> = emptyList(),
     val writers: List<String> = emptyList(),
@@ -47,8 +48,39 @@ data class TmdbMetadata(
 data class TmdbImagePaths(
     val posterPath: String? = null,
     val backdropPath: String? = null,
+    val logoPath: String? = null,
 ) {
-    val hasAny: Boolean get() = !posterPath.isNullOrBlank() || !backdropPath.isNullOrBlank()
+    val hasAny: Boolean
+        get() = !posterPath.isNullOrBlank() || !backdropPath.isNullOrBlank() || !logoPath.isNullOrBlank()
+}
+
+private data class TmdbLogoCandidate(val path: String, val language: String, val votes: Double)
+
+private fun tmdbLogoLanguageRank(language: String): Int = when {
+    language.startsWith("zh") -> 0
+    language.startsWith("en") -> 1
+    language.isEmpty() || language == "xx" -> 2
+    else -> 3
+}
+
+/**
+ * Picks the hero logo from TMDB `images.logos`: PNG only (Coil has no SVG decoder), preferring
+ * Chinese, then English, then language-neutral art, then other languages, highest vote first.
+ */
+fun selectTmdbLogoPath(logos: List<TmdbLogoDto>): String? {
+    val candidates = logos.mapNotNull { logo ->
+        val path = logo.filePath?.trim()?.takeIf {
+            it.startsWith("/") && it.endsWith(".png", ignoreCase = true)
+        } ?: return@mapNotNull null
+        val language = logo.iso6391?.trim()?.lowercase().orEmpty()
+        TmdbLogoCandidate(path, language, logo.voteAverage ?: 0.0)
+    }
+    if (candidates.isEmpty()) return null
+    return candidates.minWith(
+        compareBy<TmdbLogoCandidate> { tmdbLogoLanguageRank(it.language) }
+            .thenByDescending { it.votes }
+            .thenBy { it.path },
+    ).path
 }
 
 /** Builds a TMDB image URL from the configured base URL; null when any input is missing. */
@@ -329,6 +361,20 @@ data class TmdbDetailsDto(
     @SerialName("spoken_languages") val spokenLanguages: List<TmdbLanguageDto> = emptyList(),
     // Present when `append_to_response` includes `recommendations`.
     val recommendations: TmdbRecommendationsDto? = null,
+    // Present when `append_to_response` includes `images`.
+    val images: TmdbMediaImagesDto? = null,
+)
+
+@Serializable
+data class TmdbMediaImagesDto(
+    val logos: List<TmdbLogoDto> = emptyList(),
+)
+
+@Serializable
+data class TmdbLogoDto(
+    @SerialName("file_path") val filePath: String? = null,
+    @SerialName("iso_639_1") val iso6391: String? = null,
+    @SerialName("vote_average") val voteAverage: Double? = null,
 )
 
 @Serializable
@@ -430,6 +476,7 @@ object TmdbMappers {
             imdbId = dto.externalIds?.imdbId?.trim()?.takeIf { it.isNotEmpty() },
             backdropPath = dto.backdropPath?.takeIf { it.isNotBlank() },
             posterPath = dto.posterPath?.takeIf { it.isNotBlank() },
+            logoPath = selectTmdbLogoPath(dto.images?.logos.orEmpty()),
             cast = cast,
             directors = directors,
             writers = writers,

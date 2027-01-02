@@ -91,6 +91,7 @@ interface TmdbApi {
     companion object {
         const val TV_APPEND = "credits,external_ids,content_ratings,images,recommendations"
         const val MOVIE_APPEND = "credits,external_ids,release_dates,images,recommendations"
+        const val IMAGES_APPEND = "images"
     }
 }
 
@@ -196,6 +197,7 @@ class TmdbRepository @Inject constructor(
                 val fromMetadata = TmdbImagePaths(
                     posterPath = metadata.posterPath,
                     backdropPath = metadata.backdropPath,
+                    logoPath = metadata.logoPath,
                 )
                 if (fromMetadata.hasAny) {
                     cache.putImagePaths(key, fromMetadata)
@@ -210,20 +212,21 @@ class TmdbRepository @Inject constructor(
                         id = tmdbId,
                         apiKey = auth.apiKeyQuery,
                         authorization = auth.authorizationHeader,
-                        appendToResponse = "",
+                        appendToResponse = TmdbApi.IMAGES_APPEND,
                     )
                 } else {
                     api.getMovieDetails(
                         id = tmdbId,
                         apiKey = auth.apiKeyQuery,
                         authorization = auth.authorizationHeader,
-                        appendToResponse = "",
+                        appendToResponse = TmdbApi.IMAGES_APPEND,
                     )
                 }
             }
             val paths = TmdbImagePaths(
                 posterPath = dto.posterPath?.takeIf { it.isNotBlank() },
                 backdropPath = dto.backdropPath?.takeIf { it.isNotBlank() },
+                logoPath = selectTmdbLogoPath(dto.images?.logos.orEmpty()),
             )
             if (paths.hasAny) {
                 cache.putImagePaths(key, paths)

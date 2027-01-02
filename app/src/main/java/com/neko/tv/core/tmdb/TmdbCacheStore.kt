@@ -209,6 +209,7 @@ class TmdbCacheStore internal constructor(
                 expiresAtEpochMs = expiresAtEpochMs,
                 imagePosterPath = value.paths.posterPath,
                 imageBackdropPath = value.paths.backdropPath,
+                imageLogoPath = value.paths.logoPath,
             )
         }
     }
@@ -220,15 +221,20 @@ class TmdbCacheStore internal constructor(
             season.episodes.associate { it.episodeNumber to it.toDomain() },
         )
         searchTmdbId != null -> searchTmdbId.takeIf { it > 0 }?.let { TmdbCachedValue.SearchId(it) }
-        imagePosterPath != null || imageBackdropPath != null -> TmdbCachedValue.ImagePaths(
-            TmdbImagePaths(posterPath = imagePosterPath, backdropPath = imageBackdropPath),
-        )
+        imagePosterPath != null || imageBackdropPath != null || imageLogoPath != null ->
+            TmdbCachedValue.ImagePaths(
+                TmdbImagePaths(
+                    posterPath = imagePosterPath,
+                    backdropPath = imageBackdropPath,
+                    logoPath = imageLogoPath,
+                ),
+            )
         else -> null
     }
 
     companion object {
         const val FILE_RELATIVE_PATH = "external_cache/tmdb_v1.json"
-        const val VERSION = 1
+        const val VERSION = 2
         const val TTL_MILLIS: Long = 24L * 60L * 60L * 1000L
         const val MAX_ENTRIES = 500
     }
@@ -251,6 +257,7 @@ internal data class TmdbCacheEntry(
     val searchTmdbId: Int? = null,
     val imagePosterPath: String? = null,
     val imageBackdropPath: String? = null,
+    val imageLogoPath: String? = null,
 )
 
 @Serializable
@@ -273,6 +280,7 @@ internal data class TmdbMetadataSnapshot(
     val imdbId: String? = null,
     val backdropPath: String? = null,
     val posterPath: String? = null,
+    val logoPath: String? = null,
     val cast: List<TmdbCastSnapshot> = emptyList(),
     val directors: List<String> = emptyList(),
     val writers: List<String> = emptyList(),
@@ -354,6 +362,7 @@ private fun TmdbMetadata.toSnapshot(): TmdbMetadataSnapshot = TmdbMetadataSnapsh
     imdbId = imdbId,
     backdropPath = backdropPath,
     posterPath = posterPath,
+    logoPath = logoPath,
     cast = cast.map { TmdbCastSnapshot(it.name, it.character, it.profilePath, it.order, it.id) },
     directors = directors,
     writers = writers,
@@ -395,7 +404,8 @@ private fun TmdbMetadataSnapshot.toDomain(): TmdbMetadata = TmdbMetadata(
     imdbId = imdbId,
     backdropPath = backdropPath,
     posterPath = posterPath,
-    cast = cast.map { TmdbCastMember(it.name, it.character, it.profilePath, it.order, it.id) },
+    logoPath = logoPath,
+    cast = cast.map { TmdbCastSnapshot(it.name, it.character, it.profilePath, it.order, it.id) },
     directors = directors,
     writers = writers,
     seasons = seasons.map {

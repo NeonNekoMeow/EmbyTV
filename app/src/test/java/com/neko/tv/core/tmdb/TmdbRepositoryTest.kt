@@ -360,6 +360,25 @@ class TmdbRepositoryTest {
         assertEquals(1, clearedApi.tvDetailCalls)
     }
 
+    @Test
+    fun repository_lookupImagePaths_requestsImages_andMapsPngLogo() = runBlocking {
+        val api = FakeTmdbApi()
+        api.detailLogos = listOf(
+            TmdbLogoDto(filePath = "/logo.svg", iso6391 = "zh", voteAverage = 9.0),
+            TmdbLogoDto(filePath = "/logo-zh.png", iso6391 = "zh", voteAverage = 6.0),
+            TmdbLogoDto(filePath = "/logo-en.png", iso6391 = "en", voteAverage = 8.0),
+        )
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), newCacheStore())
+
+        val paths = repo.lookupImagePaths("tv", 100)
+
+        assertEquals("images", api.lastAppendToResponse)
+        assertEquals("/logo-zh.png", paths?.logoPath)
+        // Second lookup is served from the memory/persistent cache without another request.
+        assertEquals("/logo-zh.png", repo.lookupImagePaths("tv", 100)?.logoPath)
+        assertEquals(1, api.tvDetailCalls + api.movieDetailCalls)
+    }
+
     private fun tempCacheFile(): File =
         File.createTempFile("tmdb-cache-", ".json").also { it.delete() }
 
@@ -378,6 +397,8 @@ class TmdbRepositoryTest {
         var configCalls = 0
         var searchTvCalls = 0
         var tvDetailCalls = 0
+        var movieDetailCalls = 0
+        var detailLogos: List<TmdbLogoDto> = emptyList()
         var seasonCalls = 0
         var similarCalls = 0
         var lastApiKey: String? = null
@@ -427,6 +448,7 @@ class TmdbRepositoryTest {
                 } else {
                     null
                 },
+                images = detailLogos.takeIf { it.isNotEmpty() }?.let { TmdbMediaImagesDto(it) },
             )
         }
 
@@ -436,7 +458,17 @@ class TmdbRepositoryTest {
             authorization: String?,
             appendToResponse: String,
             language: String,
-        ): TmdbDetailsDto = TmdbDetailsDto(id = id, title = "电影", runtime = 120, voteAverage = 7.0)
+        ): TmdbDetailsDto {
+            movieDetailCalls += 1
+            lastAppendToResponse = appendToResponse
+            return TmdbDetailsDto(
+                id = id,
+                title = "电影",
+                runtime = 120,
+                voteAverage = 7.0,
+                images = detailLogos.takeIf { it.isNotEmpty() }?.let { TmdbMediaImagesDto(it) },
+            )
+        }
 
         override suspend fun searchTv(
             query: String,

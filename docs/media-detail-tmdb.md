@@ -99,6 +99,7 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
 - 舞台以 `BoxWithConstraints` 计算 `scale = min(w/1920, h/1080)`，全部尺寸/字号按设计 px × scale 换算 dp/sp；
   字体统一 HarmonyOS Sans SC，数值使用 `tnum` 的 `TextStyle(fontFamily = HarmonyOsFontFamily, ...)`。
 - 全幅 TMDB 剧照/Emby 背景 + 左侧与底部双层渐变压暗；无蓝色、无彩色渐变占位。
+- 标题区 Logo：非单集条目以 TMDB `images.logos` 选中的 PNG（`w500`，中文 → 英文 → 无语言 → 其他，取 vote 最高，跳过 SVG）为主，失败或无 TMDB Logo 时回退 Emby `ImageTags.Logo`（`EmbyImageUrlBuilder.logo(maxWidth=800)`）；Logo 下方显示片名（52/700，无 Logo 时保持原 92/700 大标题）；单集详情不显示 Logo。
 - 固定顶栏（返回胶囊 / 设置；收藏与分享入口已移除）、首屏标题区、右侧只读署名、下方可滚动内容（top 852）：
   - 剧集：选集行（季下拉胶囊、420×236 缩略图 + 标题 + 两行简介 + 左上集号 + 右下时长 + 底部进度 + 已看绿勾）；
   - 电影：播放版本行（460×150 信息卡、当前徽标按真实 `MediaSource.id`）；

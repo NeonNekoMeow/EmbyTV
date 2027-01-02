@@ -20,6 +20,7 @@ filesDir/
 ```
 
 - 每个文件带 `version`，版本不匹配 / JSON 损坏静默丢弃重建；写入为临时文件 + 原子替换。
+- `tmdb_v1.json` 当前 `version=2`（新增 Logo 路径后旧缓存整体失效重建）；`TmdbImagePaths`/`TmdbMetadata` 均保存选中的 `logoPath`。
 - 过期条目在加载时校验：`storedAt <= now`、`now < expiresAt`、`expiresAt - storedAt <= 24h`、
   `now - storedAt < 24h`；回拨时钟导致的未来条目丢弃。
 - 保存/清除 TMDB 或 MDBList Key 时 `invalidateCache()` 清空对应内存并删除磁盘文件。

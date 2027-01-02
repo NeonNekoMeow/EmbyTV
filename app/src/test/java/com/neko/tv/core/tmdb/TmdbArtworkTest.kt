@@ -41,6 +41,38 @@ class TmdbArtworkTest {
     }
 
     @Test
+    fun selectTmdbLogoPath_prefersChinesePng_andSkipsSvg() {
+        val logos = listOf(
+            TmdbLogoDto(filePath = "/en.svg", iso6391 = "en", voteAverage = 9.0),
+            TmdbLogoDto(filePath = "/en.png", iso6391 = "en", voteAverage = 8.0),
+            TmdbLogoDto(filePath = "/zh-low.png", iso6391 = "zh", voteAverage = 4.0),
+            TmdbLogoDto(filePath = "/zh-high.png", iso6391 = "zh", voteAverage = 7.0),
+            TmdbLogoDto(filePath = "/ja.png", iso6391 = "ja", voteAverage = 10.0),
+        )
+        assertEquals("/zh-high.png", selectTmdbLogoPath(logos))
+        assertEquals(
+            "/en.png",
+            selectTmdbLogoPath(
+                listOf(
+                    TmdbLogoDto(filePath = "/en.png", iso6391 = "en", voteAverage = 1.0),
+                    TmdbLogoDto(filePath = "/ja.png", iso6391 = "ja", voteAverage = 9.0),
+                ),
+            ),
+        )
+        assertEquals(
+            "/neutral.png",
+            selectTmdbLogoPath(
+                listOf(
+                    TmdbLogoDto(filePath = "/ja.png", iso6391 = "ja", voteAverage = 9.0),
+                    TmdbLogoDto(filePath = "/neutral.png", iso6391 = null, voteAverage = 1.0),
+                ),
+            ),
+        )
+        assertNull(selectTmdbLogoPath(listOf(TmdbLogoDto(filePath = "/only.svg", iso6391 = "zh"))))
+        assertNull(selectTmdbLogoPath(emptyList()))
+    }
+
+    @Test
     fun loader_deduplicatesRequests_andReportsResolvedArtwork() = runTest {
         val fake = object : TmdbDataSource {
             var imageLookups = 0

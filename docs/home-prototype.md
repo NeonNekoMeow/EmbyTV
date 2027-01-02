@@ -17,7 +17,7 @@
   - 右：刷新 / 设置圆形按钮（64，圆角 999，图标 30）。刷新：Toast「刷新首页内容」并调用 `onRefreshClick()`（沿用 3s 冷却与 in-flight 忽略）；设置：`onSettingsClick()`。
 - **背景**：全屏 `Crossfade` 双层剧照（`EmbyImageUrlBuilder.backdrop(maxWidth=1920)`，0.6s 交叉淡入不闪黑），叠三层统一暗角（左→右 86%→62%@34%→0@66%、上→下 45%→0@30%→35%@70%→92%、上→下 60%→0@24%→0@52%→90%）。
 - **Hero**（left 96、top 196、宽 860）：
-  - 标题区：有 `Logo` 图（`EmbyImageUrlBuilder.logo(maxWidth=800)`，高 150、Fit、左对齐）时优先显示 Logo 图，下方 62/700 片名；无 Logo 图时用片名（优先 `originalTitle`，全大写）按原型 132px Thin + 0.3em 字距自动等比缩小到 860 内（`fittedLogoFontSize`），与原片名不同时再显示 62/700 片名。
+  - 标题区：**TMDB Logo 为主**（`images.logos` 选中的 PNG，`w500`，高 150、Fit、左对齐；中文 → 英文 → 无语言 → 其他，同语言取 vote 最高，跳过 SVG），加载失败或无 TMDB Logo 时回退 Emby `Logo` 图（`EmbyImageUrlBuilder.logo(maxWidth=800)`）；有 Logo 图时下方 62/700 片名；无任何 Logo 时用片名（优先 `originalTitle`，全大写）按原型 132px Thin + 0.3em 字距自动等比缩小到 860 内（`fittedLogoFontSize`），与原片名不同时再显示 62/700 片名。
   - 元信息行（28/500，间距 20，分隔点 5px 白 40%）：评分（1 位小数 + `#FFB020` 星标 26，仅真实 `CommunityRating > 0`）、年份、前 2 个类型（` / ` 连接）、时长（`N小时M分钟` / `N小时` / `N分钟`，缺项整段隐藏）；**不显示 4K 等分辨率徽标**（首页接口没有 MediaSources 字段，不伪造）。
   - 简介（28、行高 1.5、白 78%、最大宽 780、最多 3 行省略），空则隐藏。
   - 按钮行（top 36，间距 22）：主按钮「播放 / 继续播放」（有进度时用「继续播放」）白底黑字 + Play 图标；次按钮「详情」白 16% 玻璃 + 白 14% 描边 + Info 图标；高 76、圆角 18、30/600、padding 0/40。焦点 1.06 + 深投影，主按钮额外 4px 白 40% 外环。
@@ -49,7 +49,7 @@
 | 继续观看 / 接下来看 / 最新添加 | `HomeViewModel` 原有三行（`resume` / `nextup` / `latest:{libId}`），展示顺序仍受 `HomeDisplayPreferences`（LIBRARY_FIRST / hideWatched / mergeContinueWatching）控制；`mergeContinueWatching=true` 时继续观看按 `seriesId` 合并同一剧集，保留最近一条（本地 0 网络） |
 | 卡片画面 | `ImageTags.Thumb` → `Backdrop` → 无 tag Thumb，`EmbyImageUrlBuilder.thumb/backdrop(maxWidth=720)` |
 | 背景剧照 | `BackdropImageTags[0]` → `EmbyImageUrlBuilder.backdrop(maxWidth=1920)` |
-| Hero Logo | `ImageTags.Logo` → `EmbyImageUrlBuilder.logo(maxWidth=800)`；无则用标题文字（`HomePrototypeIcons`/文本按 860 自适应） |
+| Hero Logo | TMDB `images.logos` 选中的 PNG（`TmdbArtworkLoader` 的 `TmdbImagePaths.logoPath`，`w500`）为主；无/失败回退 Emby `ImageTags.Logo` → `EmbyImageUrlBuilder.logo(maxWidth=800)`；仍无则用标题文字（`HomePrototypeIcons`/文本按 860 自适应） |
 | 评分 / 年份 / 类型 / 时长 / 简介 | `CommunityRating` / `ProductionYear` / `Genres` / `RunTimeTicks` / `Overview`（`HomeItem` 新增字段，来自 `HomeRepository.toHomeItem`） |
 | 原始片名 | `OriginalTitle` → `HomeItem.originalTitle`（仅用于 Hero 标题区分） |
 | 剩余时间 | `RunTimeTicks - PlaybackPositionTicks` 的分钟数向上取整（仅 Continue Watching 进度项） |
