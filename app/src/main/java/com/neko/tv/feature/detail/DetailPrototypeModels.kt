@@ -43,7 +43,7 @@ object DetailLayoutPx {
     const val STAGE_WIDTH = 1920f
     const val STAGE_HEIGHT = 1080f
     const val SAFE_X = 96f
-    const val HERO_TOP = 236f
+    const val HERO_TOP = 224f
     const val BELOW_TOP = 852f
     const val DEEP_ROW_TOP = 168f
     const val BOTTOM_PAD = 140f

@@ -268,7 +268,7 @@ private fun detailAnimatedColor(
 private fun Modifier.detailOuterRing(
     focused: Boolean,
     radius: Dp,
-    ringWidth: Dp = 4.dp,
+    ringWidth: Dp,
     color: Color = DetailRing,
 ): Modifier = drawBehind {
     if (!focused) return@drawBehind
@@ -1336,7 +1336,7 @@ private fun DetailTopPill(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(32f))
+            .detailOuterRing(focused, radius = metrics.d(32f), ringWidth = metrics.d(4f))
             .background(bg, shape)
             .border(1.dp, Color(0x1AFFFFFF), shape)
             .detailFocusTarget(key, focusRequesters, enabled)
@@ -1380,7 +1380,7 @@ private fun DetailTopRound(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(32f))
+            .detailOuterRing(focused, radius = metrics.d(32f), ringWidth = metrics.d(4f))
             .background(bg, CircleShape)
             .border(1.dp, Color(0x1AFFFFFF), CircleShape)
             .detailFocusTarget(key, focusRequesters, enabled),
@@ -1562,7 +1562,7 @@ private fun DetailHero(
                 }
             }
             hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                Spacer(Modifier.height(metrics.d(20f)))
+                Spacer(Modifier.height(metrics.d(14f)))
                 Text(
                     text = overview,
                     color = Color(0xC7FFFFFF),
@@ -1574,7 +1574,7 @@ private fun DetailHero(
                     modifier = Modifier.width(metrics.d(940f)),
                 )
             }
-            Spacer(Modifier.height(metrics.d(28f)))
+            Spacer(Modifier.height(metrics.d(14f)))
             Row(
                 modifier = Modifier.height(metrics.d(80f)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1778,7 +1778,7 @@ private fun DetailPlayButton(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(20f), color = Color(0x66FFFFFF))
+            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
             .background(DetailFocusBg, shape)
             .clip(shape)
             .detailFocusTarget(key, focusRequesters, enabled),
@@ -1865,7 +1865,7 @@ private fun DetailActionChip(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailOuterRing(focused, radius = metrics.d(20f), color = Color(0x66FFFFFF))
+            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
             .background(chipBackground, shape)
             .clip(shape)
             .detailFocusTarget(key, focusRequesters, enabled),
@@ -2527,7 +2527,7 @@ private fun DetailSeasonPill(
                 transformOrigin = TransformOrigin.Center
             }
             .zIndex(if (focused) 3f else 0f)
-            .detailOuterRing(focused, radius = metrics.d(28f))
+            .detailOuterRing(focused, radius = metrics.d(28f), ringWidth = metrics.d(4f))
             .background(bg, shape)
             .border(1.dp, Color(0x1AFFFFFF), shape)
             .detailFocusTarget(key, focusRequesters, enabled)
@@ -2615,7 +2615,7 @@ private fun DetailEpisodeCard(
                 .width(metrics.d(DetailLayoutPx.EPISODE_CARD_WIDTH))
                 .height(metrics.d(236f))
                 .shadow(elevation, thumbShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(focused, radius = metrics.d(16f))
+                .detailOuterRing(focused, radius = metrics.d(16f), ringWidth = metrics.d(4f))
                 .clip(thumbShape)
                 .background(Color(0xFF15161B)),
         ) {
@@ -2788,7 +2788,7 @@ private fun DetailRecommendationCard(
                 .width(metrics.d(DetailLayoutPx.RECOMMENDATION_CARD_WIDTH))
                 .height(metrics.d(236f))
                 .shadow(elevation, thumbShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(focused, radius = metrics.d(16f))
+                .detailOuterRing(focused, radius = metrics.d(16f), ringWidth = metrics.d(4f))
                 .clip(thumbShape)
                 .background(Color(0xFF15161B)),
         ) {
@@ -2934,7 +2934,7 @@ private fun DetailVersionCard(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(20f))
+            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f))
             .background(bg, shape)
             .border(
                 width = if (current && !focused) 2.dp else 1.dp,
@@ -3079,7 +3079,7 @@ private fun DetailCastCard(
             modifier = Modifier
                 .size(metrics.d(176f))
                 .shadow(elevation, CircleShape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(focused, radius = metrics.d(88f))
+                .detailOuterRing(focused, radius = metrics.d(88f), ringWidth = metrics.d(4f))
                 .clip(CircleShape)
                 .background(Color(0xFF1B1D22)),
             contentAlignment = Alignment.Center,
@@ -3172,7 +3172,7 @@ private fun DetailInfoPanel(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(28f), color = Color(0x6BFFFFFF))
+            .detailOuterRing(focused, radius = metrics.d(28f), ringWidth = metrics.d(4f), color = Color(0x6BFFFFFF))
             .background(Color(0x0FFFFFFF), shape)
             .border(1.dp, Color(0x14FFFFFF), shape)
             .detailFocusTarget(key, focusRequesters, enabled)
@@ -3690,7 +3690,7 @@ private fun DetailStatusTopBar(
                 }
                 .zIndex(if (backFocused) 3f else 0f)
                 .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-                .detailOuterRing(backFocused, radius = metrics.d(32f))
+                .detailOuterRing(backFocused, radius = metrics.d(32f), ringWidth = metrics.d(4f))
                 .background(bg, shape)
                 .border(metrics.d(1f), DetailGlassBorder, shape)
                 .detailStatusFocusable(backFocus, onBackFocusChange, onBack)
@@ -3959,7 +3959,7 @@ private fun DetailStatusRetryPill(
             }
             .zIndex(if (focused) 3f else 0f)
             .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-            .detailOuterRing(focused, radius = metrics.d(20f), color = Color(0x66FFFFFF))
+            .detailOuterRing(focused, radius = metrics.d(20f), ringWidth = metrics.d(4f), color = Color(0x66FFFFFF))
             .background(bg, shape)
             .border(metrics.d(1f), DetailGlassBorder, shape)
             .detailStatusFocusable(focusRequester, onFocusChange, onClick)
