@@ -9,6 +9,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1054,7 +1055,7 @@ private fun HomeServerPill(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
         label = "serverPillShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1062,8 +1063,8 @@ private fun HomeServerPill(
         modifier = Modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .homeRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .homeRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), HomeColors.GLASS_LINE, shape)
@@ -1144,7 +1145,7 @@ private fun HomeTabChip(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
         label = "tabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1152,8 +1153,8 @@ private fun HomeTabChip(
         modifier = Modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .homeRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .homeRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .homeClickable(onClick)
@@ -1197,15 +1198,15 @@ private fun HomeRoundButton(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
         label = "roundShadow",
     )
     Box(
         modifier = Modifier
             .size(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .homeRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, CircleShape, clip = false)
+            .homeRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(CircleShape)
             .background(bg)
             .border(metrics.d(1f), HomeColors.GLASS_LINE, CircleShape)
@@ -1503,7 +1504,7 @@ private fun HomeHeroCta(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(24f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
         label = "ctaShadow",
     )
     val shape = RoundedCornerShape(metrics.d(18f))
@@ -1511,8 +1512,8 @@ private fun HomeHeroCta(
         modifier = Modifier
             .height(metrics.d(76f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .homeRing(focused && primary, metrics.d(18f), metrics.d(4f), HomeColors.PRIMARY_RING)
             .shadow(shadow, shape, clip = false)
+            .homeRing(focused && primary, metrics.d(18f), metrics.d(4f), HomeColors.PRIMARY_RING)
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), if (primary) Color.Transparent else HomeColors.CTA_LINE, shape)
@@ -1564,7 +1565,7 @@ private fun HomeHeroArrow(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(240, easing = HomeEase) else snap(),
         label = "arrowShadow",
     )
     val x = if (left) {
@@ -1790,7 +1791,7 @@ private fun HomeCard(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(260, easing = HomeEase) else snap(),
         label = "cardShadow",
     )
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
@@ -1830,15 +1831,8 @@ private fun HomeCard(
         modifier = Modifier
             .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .shadow(shadow, shape, clip = false)
             .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
-            .then(
-                // A 0dp shadow layer is invisible; only attach it while focused or animating out.
-                if (focused || shadow > 0.dp) {
-                    Modifier.shadow(shadow, shape, clip = false)
-                } else {
-                    Modifier
-                },
-            )
             .clip(shape)
             .background(Brush.verticalGradient(listOf(palette.first, palette.second)))
             .homeClickable(onClick),
@@ -1958,7 +1952,7 @@ private fun HomePlaceholderCard(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) (if (focused) 260 else 240) else 0, easing = HomeEase),
+        animationSpec = if (focused && motion) tween(260, easing = HomeEase) else snap(),
         label = "placeholderShadow",
     )
     val shape = RoundedCornerShape(metrics.d(HOME_CARD_RADIUS))
@@ -1966,14 +1960,8 @@ private fun HomePlaceholderCard(
         modifier = Modifier
             .size(metrics.d(HOME_CARD_WIDTH), metrics.d(HOME_CARD_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .shadow(shadow, shape, clip = false)
             .homeRing(focused, metrics.d(HOME_CARD_RADIUS), metrics.d(4f), Color.White)
-            .then(
-                if (focused || shadow > 0.dp) {
-                    Modifier.shadow(shadow, shape, clip = false)
-                } else {
-                    Modifier
-                },
-            )
             .clip(shape)
             .background(HomeColors.PLACEHOLDER)
             .homeClickable(onClick),

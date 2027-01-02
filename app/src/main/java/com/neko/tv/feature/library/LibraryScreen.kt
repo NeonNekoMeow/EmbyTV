@@ -8,6 +8,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -949,7 +950,7 @@ private fun LibraryServerPill(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "serverPillShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -957,8 +958,8 @@ private fun LibraryServerPill(
         modifier = Modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.GLASS_LINE, shape)
@@ -1039,7 +1040,7 @@ private fun LibraryTabChip(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "tabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1047,8 +1048,8 @@ private fun LibraryTabChip(
         modifier = Modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .libraryClickable(onClick)
@@ -1092,7 +1093,7 @@ private fun LibraryRoundButton(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "roundShadow",
     )
     val shape = CircleShape
@@ -1100,8 +1101,8 @@ private fun LibraryRoundButton(
         modifier = Modifier
             .size(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.GLASS_LINE, shape)
@@ -1334,7 +1335,7 @@ private fun LibraryKindChip(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "chipShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -1342,8 +1343,8 @@ private fun LibraryKindChip(
         modifier = Modifier
             .height(metrics.d(LIBRARY_CHIPS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(30f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(30f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -1393,7 +1394,7 @@ private fun LibraryToolButton(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "toolShadow",
     )
     val shape = RoundedCornerShape(metrics.d(16f))
@@ -1401,8 +1402,8 @@ private fun LibraryToolButton(
         modifier = Modifier
             .height(metrics.d(LIBRARY_TOOLS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(16f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(16f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -1474,7 +1475,7 @@ private fun LibraryViewButton(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "viewShadow",
     )
     val shape = RoundedCornerShape(metrics.d(16f))
@@ -1483,8 +1484,8 @@ private fun LibraryViewButton(
             .width(metrics.d(64f))
             .height(metrics.d(LIBRARY_TOOLS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(16f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(16f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -1532,7 +1533,7 @@ internal fun LibraryPosterCard(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 260 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(260, easing = LibraryEase) else snap(),
         label = "cardShadow",
     )
     val subtitleColor by animateColorAsState(
@@ -1574,8 +1575,8 @@ internal fun LibraryPosterCard(
             .height(metrics.d(LIBRARY_CARD_HEIGHT))
             .zIndex(if (focused) 3f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
             .clip(shape)
             .background(Brush.linearGradient(listOf(LibraryColors.PLACEHOLDER, Color(0xFF0B0B0E))))
             .libraryClickable(onClick),
@@ -1730,7 +1731,7 @@ private fun LibraryListRow(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(30f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "rowShadow",
     )
     val shape = RoundedCornerShape(metrics.d(LIBRARY_LIST_RADIUS))
@@ -2278,7 +2279,7 @@ private fun LibraryPrimaryButton(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "primaryShadow",
     )
     val shape = RoundedCornerShape(metrics.d(18f))
@@ -2286,8 +2287,8 @@ private fun LibraryPrimaryButton(
         modifier = Modifier
             .height(metrics.d(76f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(18f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(18f), metrics.d(4f))
             .clip(shape)
             .background(LibraryColors.FOCUS_BG)
             .libraryClickable(onClick)

@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -1325,7 +1326,7 @@ private fun DetailTopPill(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
         label = "detailTopPillElevation",
     )
     val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
@@ -1369,7 +1370,7 @@ private fun DetailTopRound(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
         label = "detailTopRoundElevation",
     )
     val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, focused)
@@ -1743,7 +1744,7 @@ private fun DetailPlayButton(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(24f) else 0.dp,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
         label = "detailPlayElevation",
     )
     val playLabel = buildPlayButtonLabel(
@@ -2577,7 +2578,7 @@ private fun DetailEpisodeCard(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        animationSpec = if (focused && motion) tween(260, easing = DetailProtoEase) else snap(),
         label = "epCardElev",
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
@@ -2752,7 +2753,7 @@ private fun DetailRecommendationCard(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        animationSpec = if (focused && motion) tween(260, easing = DetailProtoEase) else snap(),
         label = "recCardElev",
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
@@ -2901,7 +2902,7 @@ private fun DetailVersionCard(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        animationSpec = if (focused && motion) tween(240, easing = DetailProtoEase) else snap(),
         label = "verCardElev",
     )
     val bg = detailAnimatedColor(Color(0x14FFFFFF), DetailFocusBg, focused)
@@ -3037,7 +3038,7 @@ private fun DetailCastCard(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 260 else 0, easing = DetailProtoEase),
+        animationSpec = if (focused && motion) tween(260, easing = DetailProtoEase) else snap(),
         label = "castCardElev",
     )
     val titleColor = detailAnimatedColor(Color(0xDBFFFFFF), Color.White, focused)
@@ -3150,7 +3151,7 @@ private fun DetailInfoPanel(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = DetailProtoEase),
+        animationSpec = if (focused && motion) tween(240, easing = DetailProtoEase) else snap(),
         label = "infoPanelElev",
     )
     val swapAlpha by animateFloatAsState(
@@ -3673,7 +3674,7 @@ private fun DetailStatusTopBar(
         )
         val elevation by animateDpAsState(
             targetValue = if (backFocused) metrics.d(20f) else 0.dp,
-            animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+            animationSpec = if (backFocused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
             label = "detailStatusBackElevation",
         )
         val bg = detailAnimatedColor(DetailGlass, DetailFocusBg, backFocused)
@@ -3943,7 +3944,7 @@ private fun DetailStatusRetryPill(
     )
     val elevation by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        animationSpec = if (focused) tween(detailMotion(240), easing = DetailProtoEase) else snap(),
         label = "detailStatusRetryElevation",
     )
     val bg = detailAnimatedColor(Color(0x29FFFFFF), DetailFocusBg, focused, 200)

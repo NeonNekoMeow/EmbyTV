@@ -54,7 +54,7 @@
 ## 3. 全局 UI / 焦点 / 安全区
 - **可聚焦性**：全部控件 D-pad 可聚焦，OK/DPAD_CENTER/Enter 触发。
 - **文案**：全部 `values/strings.xml`，仅简体中文（无语言切换；`ResourceStringsCompletenessTest`）。
-- **默认焦点** `Modifier.tvFocusable(...)`：聚焦 1.05x + 2dp 纯白边框（浅色经 `LocalTvDarkTheme`/`LocalTvPalette` 用 `0xFF101014`）+ 同 shape + 轻阴影，未聚焦无框无阴影；`indication=null`、无蓝、120ms；`LocalTvMotionEnabled=false` 时 0ms。
+- **默认焦点** `Modifier.tvFocusable(...)`：聚焦 1.05x + 2dp 纯白边框（浅色经 `LocalTvDarkTheme`/`LocalTvPalette` 用 `0xFF101014`）+ 同 shape + 轻阴影，未聚焦无框无阴影；`indication=null`、无蓝、120ms；`LocalTvMotionEnabled=false` 时 0ms。焦点阴影仅聚焦时按原时长升起、失焦当帧 `snap()` 归零；各页原型焦点外环（`homeRing`/`libraryRing`/`searchRing`/`splashRing`/`detailOuterRing`）必须在 `.shadow(...)` 之后绘制，避免阴影压暗白环。
 - **安全区**：非原型例外页必须包 `TvScreen`（overscan 48dp/32dp）；播放器画面全屏，控制层/提示/对话框/错误页用 `TvOverscan`/`TvScreen`。
 - **原型例外**：仅作用于对应页面私有组件，不改 `TvFocusable`/`TvScreen`/全局主题。共性：白卡黑字反色焦点（`#F5F5F7`/`#101014`）+ 缩放、无蓝无波纹；焦点前景色与背景同动画；`LocalTvMotionEnabled=false` 0ms；显式 TextStyle 带 `HarmonyOsFontFamily`、数字 `tnum`；缺失数据诚实隐藏。各页规范见 §5/§7 与 `docs/` 对应文档。
 - **Compose 副作用与并发**：`LaunchedEffect`/`collectAsStateWithLifecycle` 只用稳定原始值/ID key，禁止 lambda 或重组新建对象；新加载取消旧 Job，过期结果不覆盖；点击网络调用须 in-flight 锁；局部更新不抢焦点。Toast 用页内自绘胶囊，设置页禁 `android.widget.Toast`。

@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -758,7 +759,7 @@ private fun WatchTabChip(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(20f) else 0.dp,
-        animationSpec = tween(if (motion) 240 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(240, easing = LibraryEase) else snap(),
         label = "watchTabShadow",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -766,8 +767,8 @@ private fun WatchTabChip(
         modifier = Modifier
             .height(metrics.d(WATCH_TABS_HEIGHT))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(30f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(30f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), LibraryColors.CARD_LINE, shape)
@@ -817,7 +818,7 @@ private fun TraktPosterCard(
     )
     val shadow by animateDpAsState(
         targetValue = if (focused) metrics.d(26f) else 0.dp,
-        animationSpec = tween(if (motion) 260 else 0, easing = LibraryEase),
+        animationSpec = if (focused && motion) tween(260, easing = LibraryEase) else snap(),
         label = "traktCardShadow",
     )
     val shape = RoundedCornerShape(metrics.d(LIBRARY_CARD_RADIUS))
@@ -867,8 +868,8 @@ private fun TraktPosterCard(
             .height(metrics.d(LIBRARY_CARD_HEIGHT))
             .zIndex(if (focused) 3f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .libraryRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
             .shadow(shadow, shape, clip = false)
+            .libraryRing(focused, metrics.d(LIBRARY_CARD_RADIUS), metrics.d(4f), Color.White)
             .clip(shape)
             .background(Brush.linearGradient(listOf(LibraryColors.PLACEHOLDER, Color(0xFF0B0B0E))))
             .libraryClickable(onClick),

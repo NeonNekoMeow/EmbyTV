@@ -141,6 +141,12 @@
 - `LocalTvMotionEnabled=false` 时聚焦升起同样 0ms 立即到位；背景 200ms、缩放 240/200ms、边框/文字颜色、`clip = false`、shape 与 modifier 顺序均保持不变；`PlayerSkipIntroButton` 仍为瞬时 `if (focused) 18dp else 0.dp`。
 - 播放页原型同名规则同样记录于 `docs/player-prototype.md` 的动画/焦点约定章节。
 
+## 焦点阴影失焦归零与焦点环绘制顺序统一（首页/媒体库/片单/搜索/详情/启动页/全局焦点）
+
+- 首页（`HomeScreen.kt`：服务胶囊、页签、圆形按钮、Hero 主按钮、Hero 左右箭头、内容卡与占位卡）、媒体库（`LibraryScreen.kt` 9 处焦点阴影）、片单（`WatchHubScreen.kt` 页签与 Trakt 海报卡）、详情（`DetailScreen.kt` 所有 `elevation` 焦点阴影）的阴影 elevation 改为：仅聚焦时按原时长（220/240/260ms）tween 升起，**失焦当帧 `snap()` 到 `0.dp`**（与设置/登录/播放页一致，消除失焦 240ms 内残留的深色圆角阴影）；`SearchScreen.kt` 与 `SplashScreen.kt` 原已按 `focused` 条件使用 0ms，保持不变。首页内容卡与占位卡移除 `if (focused || shadow > 0.dp)` 条件挂载 `.shadow(...)`，改为恒定挂载（失焦时 0dp 不可见）。
+- 焦点外环绘制顺序：首页 `homeRing`、媒体库 `libraryRing`（含片单复用）、搜索 `searchRing`、启动页 `splashRing` 全部由 `.shadow(...)` **之前**移到之后（`.graphicsLayer → .shadow → *Ring → .clip → .background`），避免硬件阴影层绘制在白色焦点环之上把环压暗，与 `detailOuterRing`/`loginHtmlFocusCard` 的顺序一致。
+- 全局 `TvFocusable.kt` `tvFocusChrome` 的焦点阴影同样改为仅聚焦时 `tween(duration)`、失焦 `snap()`（边框与底色本来就即时切换）。
+
 ## 设置页 UI 修正（列表边缘、卡片圆角、标题/参数胶囊）
 
 - 删除 `SettingsContent` 中 `TvLazyColumn` 的 `drawWithContent` 顶部 17dp / 底部 24dp 不透明 `STAGE_BG` 覆盖渐变：该遮罩与 `SettingsAmbientBackground` 环境渐变颜色不一致且只覆盖列表宽度，滚动/静止时形成硬边黑色矩形带；现仅依靠列表自身视口裁剪与 `SettingsTopBar` 分隔，保留 `contentPadding(top=13dp, end=5dp, bottom=30dp)`，且不引入 `Offscreen`/`DstIn`。

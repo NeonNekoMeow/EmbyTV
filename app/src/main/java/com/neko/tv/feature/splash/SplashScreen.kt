@@ -772,8 +772,8 @@ private fun SplashButton(
             .height(metrics.d(84f))
             .widthIn(min = metrics.d(320f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .splashRing(focused, metrics.d(42f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .splashRing(focused, metrics.d(42f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SplashColors.BTN_LINE, shape)

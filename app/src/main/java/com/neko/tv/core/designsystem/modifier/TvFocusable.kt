@@ -2,6 +2,7 @@ package com.neko.tv.core.designsystem.modifier
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,7 +68,7 @@ internal fun Modifier.tvFocusChrome(
     )
     val shadowElevation by animateDpAsState(
         targetValue = if (isFocused) TvFocusDefaults.FOCUSED_SHADOW_ELEVATION else 0.dp,
-        animationSpec = tween(durationMillis = duration),
+        animationSpec = if (isFocused) tween(durationMillis = duration) else snap(),
         label = "tvFocusShadow",
     )
 

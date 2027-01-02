@@ -1378,8 +1378,8 @@ private fun SearchServerPill(
         modifier = Modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .searchRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
@@ -1468,8 +1468,8 @@ private fun SearchTopTabChip(
         modifier = Modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .searchRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
@@ -1523,8 +1523,8 @@ private fun SearchRoundButton(
         modifier = Modifier
             .size(metrics.d(diameterPx))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(diameterPx / 2f), metrics.d(4f))
             .shadow(shadow, CircleShape, clip = false)
+            .searchRing(focused, metrics.d(diameterPx / 2f), metrics.d(4f))
             .clip(CircleShape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, CircleShape)
@@ -1584,8 +1584,8 @@ private fun SearchFilterChip(
         modifier = Modifier
             .height(metrics.d(60f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(30f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .searchRing(focused, metrics.d(30f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
@@ -1648,8 +1648,8 @@ private fun SearchInputBox(
         modifier = Modifier
             .size(metrics.d(1200f), metrics.d(88f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(24f), metrics.d(4f), color = Color.White)
             .shadow(shadow, shape, clip = false)
+            .searchRing(focused, metrics.d(24f), metrics.d(4f), color = Color.White)
             .clip(shape)
             .background(bg)
             .border(
@@ -1871,8 +1871,8 @@ private fun SearchRecentChip(
         modifier = modifier
             .height(metrics.d(64f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(32f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .searchRing(focused, metrics.d(32f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
@@ -2018,8 +2018,8 @@ private fun SearchLeaderboardCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(metrics.d(214f))
-                .searchRing(focused, metrics.d(16f), metrics.d(4f), color = Color.White)
                 .shadow(shadow, shape, clip = false)
+                .searchRing(focused, metrics.d(16f), metrics.d(4f), color = Color.White)
                 .clip(shape)
                 .background(placeholder)
                 .border(metrics.d(1f), Color(0x14FFFFFF), shape),
@@ -2146,8 +2146,8 @@ private fun SearchResultCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(metrics.d(thumbHeightPx))
-                .searchRing(focused, metrics.d(radiusPx), metrics.d(4f), color = Color.White)
                 .shadow(shadow, shape, clip = false)
+                .searchRing(focused, metrics.d(radiusPx), metrics.d(4f), color = Color.White)
                 .clip(shape)
                 .background(placeholder)
                 .border(metrics.d(1f), Color(0x14FFFFFF), shape),
@@ -2293,8 +2293,8 @@ private fun SearchMessageBlock(
             modifier = Modifier
                 .height(metrics.d(76f))
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .searchRing(actionFocused, metrics.d(38f), metrics.d(4f))
                 .shadow(shadow, shape, clip = false)
+                .searchRing(actionFocused, metrics.d(38f), metrics.d(4f))
                 .clip(shape)
                 .background(bg)
                 .border(metrics.d(1f), SearchColors.GLASS_LINE, shape)
@@ -2413,8 +2413,8 @@ private fun SearchKeyboardKey(
             )
             .height(metrics.d(76f))
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .searchRing(focused, metrics.d(18f), metrics.d(4f))
             .shadow(shadow, shape, clip = false)
+            .searchRing(focused, metrics.d(18f), metrics.d(4f))
             .clip(shape)
             .background(bg)
             .border(metrics.d(1f), Color(0x14FFFFFF), shape)
