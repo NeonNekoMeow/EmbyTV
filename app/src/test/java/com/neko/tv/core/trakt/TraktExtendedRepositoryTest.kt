@@ -505,7 +505,7 @@ class TraktExtendedRepositoryTest {
         val cache = TraktSnapshotCache(maxEntries = 2, ttlMillis = 60_000L)
         cache.put("a", 1, 0L)
         cache.put("b", 2, 0L)
-        assertEquals(2, cache.get("a", 1_000L))
+        assertEquals(1, cache.get("a", 1_000L))
         cache.put("c", 3, 2_000L)
         assertNull(cache.get("b", 2_000L))
         assertEquals(1, cache.get("a", 2_000L))

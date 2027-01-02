@@ -68,7 +68,7 @@ internal class DanmakuConfigController(
     }
 
     fun openEditor() {
-        val config = state().danmakuConfig
+        val config = danmakuConfigStore.config.value
         updateState {
             it.copy(
                 dialog = SettingsDialog.DanmakuEditor,

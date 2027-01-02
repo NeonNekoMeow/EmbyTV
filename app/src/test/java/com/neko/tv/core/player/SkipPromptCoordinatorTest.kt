@@ -297,20 +297,28 @@ class SkipPromptCoordinatorTest {
         runCurrent()
         assertNotNull(state.value.skipPrompt)
 
-        val busyStates = listOf(
-            readyState().copy(isPreparing = true),
-            readyState().copy(isReloadingStream = true),
-            readyState().copy(isSwitchingEngine = true),
-            readyState().copy(isEpisodeSwitching = true),
-            readyState().copy(isTrackSwitching = true),
+        val busyTransforms: List<(PlayerSessionState) -> PlayerSessionState> = listOf(
+            { it.copy(isPreparing = true) },
+            { it.copy(isReloadingStream = true) },
+            { it.copy(isSwitchingEngine = true) },
+            { it.copy(isEpisodeSwitching = true) },
+            { it.copy(isTrackSwitching = true) },
         )
-        busyStates.forEach { busy ->
-            state.value = busy
+        busyTransforms.forEach { transform ->
+            state.update(transform)
             coordinator.reconcile()
             assertEquals("intro-1", state.value.skipPrompt?.segmentId)
             assertEquals(8, state.value.skipPrompt?.secondsRemaining)
         }
-        state.value = readyState()
+        state.update {
+            it.copy(
+                isPreparing = false,
+                isReloadingStream = false,
+                isSwitchingEngine = false,
+                isEpisodeSwitching = false,
+                isTrackSwitching = false,
+            )
+        }
         coordinator.reconcile()
         assertNotNull(state.value.skipPrompt)
         assertTrue(engine.seekCalls.isEmpty())

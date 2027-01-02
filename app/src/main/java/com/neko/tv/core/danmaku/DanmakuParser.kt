@@ -209,7 +209,8 @@ object DanmakuParser {
 
     private fun isXmlBody(body: String): Boolean {
         for (ch in body) {
-            if (!ch.isWhitespace()) return ch == '<'
+            if (ch == '\uFEFF' || ch.isWhitespace()) continue
+            return ch == '<'
         }
         return false
     }
