@@ -35,6 +35,16 @@ object DanmakuParser {
     private const val MAX_TIME_MS = 24L * 60L * 60L * 1000L
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val EPISODE_NUMBER_PATTERNS = listOf(
+        Regex("""第\s*(\d+)\s*[集话期]"""),
+        Regex("""(?i)Episode\s*(\d+)"""),
+        Regex("""(?i)(?:^|[\s_\-])E(\d+)(?:$|[\s_\-])"""),
+    )
+
+    private fun extractEpisodeNumber(title: String): Int? =
+        EPISODE_NUMBER_PATTERNS.firstNotNullOfOrNull { pattern ->
+            pattern.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
 
     fun parseSearch(body: String): List<DanmakuMatchCandidate> {
         val root = runCatching { json.parseToJsonElement(body) }.getOrElse {
@@ -140,6 +150,19 @@ object DanmakuParser {
     }
 
     private fun JsonObject.toComment(fallbackId: Long): DanmakuComment? {
+        // danmu_api JSON (DanDanPlay-compatible): {"p":"time,mode,color,[source]","m":"text","cid":1}
+        val pValue = stringOf("p")
+        val mValue = stringOf("m")
+        if (pValue != null && mValue != null) {
+            val text = sanitizeText(mValue)
+            if (text.isEmpty()) return null
+            return parsePComment(
+                p = pValue,
+                text = text,
+                fallbackId = fallbackId,
+                explicitId = longOf("cid", "id", "danmakuId", "commentId"),
+            )
+        }
         val text = stringOf("text", "content", "message", "msg", "body")
             ?.let(::sanitizeText)
             ?: return null
@@ -159,6 +182,117 @@ object DanmakuParser {
             fontSize = size,
             userId = userId,
         )
+    }
+
+    /**
+     * Parses danmu_api / DanDanPlay `p` values: `time,mode,color,[source]` (4 fields) or the
+     * Bilibili-style `time,mode,font,color,...` (8+ fields).
+     */
+    private fun parsePComment(
+        p: String,
+        text: String,
+        fallbackId: Long,
+        explicitId: Long?,
+    ): DanmakuComment? {
+        val parts = p.split(',')
+        val seconds = parts.getOrNull(0)?.trim()?.toDoubleOrNull() ?: return null
+        val mode = parseModeValue(parts.getOrNull(1)?.trim()?.toIntOrNull())
+        val colorIndex = when {
+            parts.size >= 8 -> 3
+            parts.size == 4 -> 2
+            parts.size >= 3 -> 2
+            else -> -1
+        }
+        val color = if (colorIndex >= 0) {
+            parseColorValue(parts.getOrNull(colorIndex)?.trim()?.toLongOrNull()) ?: DEFAULT_COLOR
+        } else {
+            DEFAULT_COLOR
+        }
+        val userId = if (parts.size >= 8) parts.getOrNull(4)?.trim()?.toLongOrNull() else null
+        val id = explicitId ?: -fallbackId
+        return DanmakuComment(
+            id = id,
+            timeMs = (seconds * 1000.0).toLong().coerceIn(0L, MAX_TIME_MS),
+            text = text,
+            mode = mode,
+            color = color,
+            fontSize = DEFAULT_FONT_SIZE,
+            userId = userId,
+        )
+    }
+
+    fun parseDanmuApiMatch(
+        body: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+    ): List<DanmakuMatchCandidate> {
+        val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
+        val matches = root["matches"] as? JsonArray ?: return emptyList()
+        return matches.asSequence()
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull { obj ->
+                val episodeId = obj.stringOf("episodeId", "episode_id")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                val animeTitle = obj.stringOf("animeTitle", "anime_title").orEmpty().trim()
+                val episodeTitle = obj.stringOf("episodeTitle", "episode_title").orEmpty().trim()
+                val title = listOf(animeTitle, episodeTitle)
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .joinToString(" - ")
+                    .ifBlank { episodeId }
+                DanmakuMatchCandidate(
+                    id = episodeId,
+                    title = title,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    source = null,
+                    fromDanmuApi = true,
+                )
+            }
+            .distinctBy { it.id }
+            .take(MAX_CANDIDATES)
+            .toList()
+    }
+
+    fun parseDanmuApiAnimes(body: String): List<DanmuApiAnime> {
+        val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
+        val animes = root["animes"] as? JsonArray ?: return emptyList()
+        return animes.asSequence()
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull { obj ->
+                val id = obj.stringOf("animeId", "bangumiId", "anime_id")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                val title = obj.stringOf("animeTitle", "title", "name").orEmpty().trim().ifBlank { id }
+                DanmuApiAnime(
+                    id = id,
+                    title = title,
+                    source = obj.stringOf("source")?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            }
+            .take(MAX_CANDIDATES)
+            .toList()
+    }
+
+    fun parseDanmuApiEpisodes(body: String): List<DanmuApiEpisode> {
+        val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
+        val bangumi = root["bangumi"] as? JsonObject ?: return emptyList()
+        val episodes = bangumi["episodes"] as? JsonArray ?: return emptyList()
+        return episodes.asSequence()
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull { obj ->
+                val id = obj.stringOf("episodeId", "episode_id", "id")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                val title = obj.stringOf("episodeTitle", "episode_title", "title").orEmpty().trim()
+                val rawNumber = obj.stringOf("episodeNumber", "episode_number", "episode")
+                val number = rawNumber?.trim()?.toIntOrNull() ?: extractEpisodeNumber(title)
+                DanmuApiEpisode(
+                    id = id,
+                    title = title.ifBlank { id },
+                    episodeNumber = number,
+                )
+            }
+            .take(MAX_CANDIDATES)
+            .toList()
     }
 
     private fun JsonObject.timeMsOf(): Long {

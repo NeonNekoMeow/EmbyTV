@@ -26,6 +26,19 @@
 - 认证：配置了 Token 时发送 `X-API-Token` 请求头；不发送任何 Emby 凭据
 - 限制：响应体 ≤ 10MB，评论 ≤ 20000 条，单条文本 ≤ 500 字符；失败不缓存、不自动重试
 
+### danmu_api（DanDanPlay 兼容）自动适配
+
+当通用契约搜索返回 404（或自定义 Token 时返回 401）时，Provider 自动切换到 `huangxd-/danmu_api` 的真实接口：
+
+- 搜索/匹配：`POST {base}/api/v2/match`（body `{"fileName":"标题 S01E01"}`）；未命中时回退
+  `GET {base}/api/v2/search/anime?keyword=&season=&episode=` + `GET {base}/api/v2/bangumi/{animeId}`，
+  并按请求的集号过滤候选（候选 `id` = `episodeId`）
+- 弹幕：`GET {base}/api/v2/comment/{episodeId}?format=xml`，复用 B 站 XML 解析；
+  JSON 的 `comments[].p/m/cid` 字段也支持解析
+- 鉴权：自定义 `TOKEN` 作为 URL 路径段 `/{TOKEN}/api/...` 拼接（默认 `87654321` 可省略），
+  自动去掉 serverUrl 末尾的 `/api/v2` 并避免重复 token 段
+- 路径解析集中在 `DanmuApiUrlResolver`，流程单测见 `HttpDanmakuProviderTest`
+
 ## 匹配流程
 
 1. 播放开始且弹幕启用、服务已配置时，按标题 + 季集自动搜索：

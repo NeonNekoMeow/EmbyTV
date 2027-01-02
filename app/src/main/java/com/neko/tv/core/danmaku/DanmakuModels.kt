@@ -54,6 +54,22 @@ data class DanmakuMatchCandidate(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val source: String? = null,
+    /** True when the candidate came from danmu_api's DanDanPlay-compatible endpoints. */
+    val fromDanmuApi: Boolean = false,
+)
+
+/** One anime entry returned by danmu_api `GET /api/v2/search/anime`. */
+data class DanmuApiAnime(
+    val id: String,
+    val title: String,
+    val source: String? = null,
+)
+
+/** One episode entry returned by danmu_api `GET /api/v2/bangumi/{animeId}`. */
+data class DanmuApiEpisode(
+    val id: String,
+    val title: String,
+    val episodeNumber: Int? = null,
 )
 
 enum class DanmakuError {

@@ -81,6 +81,65 @@ class DanmakuParserTest {
     }
 
     @Test
+    fun parseComments_danmuApiPAndMFields() {
+        val body = """
+            {"count":3,"comments":[
+              {"p":"12.34,5,16711680,[qiyi]","m":"顶部弹幕","cid":7},
+              {"p":"3.0,4,255,[360]","m":"底部弹幕","cid":8},
+              {"p":"bad","m":"ignored","cid":9}
+            ]}
+        """.trimIndent()
+        val comments = DanmakuParser.parseComments(body)
+        assertEquals(2, comments.size)
+        assertEquals(12340L, comments[0].timeMs)
+        assertEquals(DanmakuCommentMode.TOP, comments[0].mode)
+        assertEquals(0xFF0000, comments[0].color)
+        assertEquals("顶部弹幕", comments[0].text)
+        assertEquals(7L, comments[0].id)
+        assertEquals(3000L, comments[1].timeMs)
+        assertEquals(DanmakuCommentMode.BOTTOM, comments[1].mode)
+        assertEquals(0xFF, comments[1].color)
+        assertEquals(8L, comments[1].id)
+    }
+
+    @Test
+    fun parseDanmuApiMatchSearchAndBangumiResponses() {
+        val matches = DanmakuParser.parseDanmuApiMatch(
+            """{"isMatched":true,"matches":[{"episodeId":10038,"animeTitle":"生万物(2025)","episodeTitle":"第1集"}]}""",
+            seasonNumber = 1,
+            episodeNumber = 1,
+        )
+        assertEquals(1, matches.size)
+        assertEquals("10038", matches[0].id)
+        assertEquals("生万物(2025) - 第1集", matches[0].title)
+        assertEquals(1, matches[0].seasonNumber)
+        assertEquals(1, matches[0].episodeNumber)
+        assertTrue(matches[0].fromDanmuApi)
+
+        val animes = DanmakuParser.parseDanmuApiAnimes(
+            """{"success":true,"animes":[{"animeId":6525375,"animeTitle":"剧名","source":"iqiyi"}]}""",
+        )
+        assertEquals("6525375", animes.single().id)
+        assertEquals("iqiyi", animes.single().source)
+
+        val episodes = DanmakuParser.parseDanmuApiEpisodes(
+            """{"success":true,"bangumi":{"episodes":[
+              {"episodeId":10038,"episodeTitle":"【qiyi】 第1集","episodeNumber":"1"},
+              {"episodeId":10039,"episodeTitle":"第2集标题","episodeNumber":"2"}
+            ]}}""",
+        )
+        assertEquals(2, episodes.size)
+        assertEquals("10038", episodes[0].id)
+        assertEquals(1, episodes[0].episodeNumber)
+        assertEquals(2, episodes[1].episodeNumber)
+        // Missing episodeNumber falls back to the title's episode number.
+        val parsedTitle = DanmakuParser.parseDanmuApiEpisodes(
+            """{"bangumi":{"episodes":[{"episodeId":"e3","episodeTitle":"第3集"}]}}""",
+        )
+        assertEquals(3, parsedTitle.single().episodeNumber)
+    }
+
+    @Test
     fun maxLimits_areApplied() {
         val many = (0 until 50).joinToString(",") { index ->
             """{"id":$index,"timeMs":${index * 10},"text":"c$index"}"""
