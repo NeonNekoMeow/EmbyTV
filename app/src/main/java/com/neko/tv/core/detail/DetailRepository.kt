@@ -278,6 +278,18 @@ class DetailRepository @Inject constructor(
             DetailResult.Failure(mapError(throwable))
         }
 
+    suspend fun setFavorite(userId: String, itemId: String, favorite: Boolean): DetailResult<Unit> =
+        try {
+            limiter.withPermit {
+                if (favorite) api.markFavorite(userId, itemId) else api.unmarkFavorite(userId, itemId)
+            }
+            DetailResult.Success(Unit)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            DetailResult.Failure(mapError(throwable))
+        }
+
     /**
      * Exact invalidation after a successful local user-data update:
      * - this item's detail cache

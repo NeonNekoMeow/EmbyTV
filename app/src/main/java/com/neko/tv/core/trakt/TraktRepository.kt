@@ -9,6 +9,10 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -27,8 +31,11 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
+import retrofit2.http.Query
 
 /** OAuth endpoints hosted on auth.trakt.tv (device code, token poll/refresh, revoke). */
 interface TraktAuthApi {
@@ -70,6 +77,233 @@ interface TraktApi {
         @Header("trakt-api-version") apiVersion: String,
         @Body body: TraktScrobbleRequestDto,
     ): Response<ResponseBody>
+
+    @GET("users/settings")
+    suspend fun getUserSettings(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<TraktUserSettingsDto>
+
+    @GET("users/me/stats")
+    suspend fun getUserStats(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<TraktStatsDto>
+
+    @GET("sync/watchlist/movies")
+    suspend fun getWatchlistMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktListEntryDto>>
+
+    @GET("sync/watchlist/shows")
+    suspend fun getWatchlistShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktListEntryDto>>
+
+    @POST("sync/watchlist")
+    suspend fun addToWatchlist(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @POST("sync/watchlist/remove")
+    suspend fun removeFromWatchlist(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @GET("sync/watched/movies")
+    suspend fun getWatchedMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktWatchedMovieDto>>
+
+    @GET("sync/watched/shows")
+    suspend fun getWatchedShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("extended") extended: String = "progress",
+    ): Response<List<TraktWatchedShowDto>>
+
+    @POST("sync/history")
+    suspend fun addHistory(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @POST("sync/history/remove")
+    suspend fun removeHistory(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @GET("sync/ratings/movies")
+    suspend fun getRatingsMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktRatingItemDto>>
+
+    @GET("sync/ratings/shows")
+    suspend fun getRatingsShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktRatingItemDto>>
+
+    @GET("sync/ratings/episodes")
+    suspend fun getRatingsEpisodes(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktRatingItemDto>>
+
+    @POST("sync/ratings")
+    suspend fun addRatings(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @POST("sync/ratings/remove")
+    suspend fun removeRatings(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @GET("sync/collection/movies")
+    suspend fun getCollectionMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktWatchedMovieDto>>
+
+    @GET("sync/collection/shows")
+    suspend fun getCollectionShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktWatchedShowDto>>
+
+    @POST("sync/collection")
+    suspend fun addCollection(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @POST("sync/collection/remove")
+    suspend fun removeCollection(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Body body: TraktSyncWriteRequest,
+    ): Response<ResponseBody>
+
+    @GET("sync/playback")
+    suspend fun getPlayback(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktPlaybackItemDto>>
+
+    @GET("users/me/lists")
+    suspend fun getLists(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+    ): Response<List<TraktListSummaryDto>>
+
+    @GET("users/me/lists/{listSlug}/items/{itemType}")
+    suspend fun getListItems(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Path("listSlug") listSlug: String,
+        @Path("itemType") itemType: String,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktListEntryDto>>
+
+    @GET("calendars/my/shows")
+    suspend fun getCalendarShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("start_date") startDate: String,
+        @Query("days") days: Int = 14,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktCalendarItemDto>>
+
+    @GET("movies/trending")
+    suspend fun getTrendingMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("limit") limit: Int = 20,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktTrendingItemDto>>
+
+    @GET("shows/trending")
+    suspend fun getTrendingShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("limit") limit: Int = 20,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktTrendingItemDto>>
+
+    @GET("movies/{id}/related")
+    suspend fun getRelatedMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Path("id") traktId: Long,
+        @Query("limit") limit: Int = 12,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktMediaItemDto>>
+
+    @GET("shows/{id}/related")
+    suspend fun getRelatedShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Path("id") traktId: Long,
+        @Query("limit") limit: Int = 12,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktMediaItemDto>>
+
+    @GET("search/{idType}/{id}")
+    suspend fun searchById(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Path("idType") idType: String,
+        @Path("id") id: String,
+        @Query("type") type: String,
+        @Query("extended") extended: String = "full",
+    ): Response<List<TraktSearchResultDto>>
 }
 
 /** Trakt account + scrobble boundary; production impl is [TraktRepository]. */
@@ -88,6 +322,21 @@ interface TraktDataSource {
     ): TraktScrobbleResult
     val scrobbleEnabled: Flow<Boolean>
     suspend fun setScrobbleEnabled(enabled: Boolean)
+
+    // Extended Trakt features; default no-ops keep existing test doubles source compatible.
+    suspend fun fetchAccount(): TraktAccount? = null
+    suspend fun fetchStats(): TraktStats? = null
+    suspend fun fetchPlaybackEntries(): List<TraktEntry>? = null
+    suspend fun fetchWatchlistEntries(): List<TraktEntry>? = null
+    suspend fun fetchTrendingEntries(): List<TraktEntry>? = null
+    suspend fun fetchCalendarEntries(): List<TraktEntry>? = null
+    suspend fun fetchLists(): List<TraktListSummary>? = null
+    suspend fun fetchListItems(listSlug: String): List<TraktEntry>? = null
+    suspend fun fetchDetailData(target: TraktDetailTarget): TraktDetailData? = null
+    suspend fun setWatchlist(target: TraktDetailTarget, enabled: Boolean): Boolean = false
+    suspend fun setCollection(target: TraktDetailTarget, enabled: Boolean): Boolean = false
+    suspend fun setWatched(target: TraktDetailTarget, watched: Boolean): Boolean = false
+    suspend fun setRating(target: TraktDetailTarget, rating: Int?): Boolean = false
 }
 
 /** No-op default for ViewModel tests and previews; issues zero network calls. */
@@ -198,6 +447,7 @@ class TraktRepository @Inject constructor(
                 fallbackRefreshToken = "",
             ) ?: return TraktTokenPollResult.Invalid
             tokenStore.write(session)
+            clearSnapshots()
             DiagnosticLog.i(TAG, "Device authorization completed")
             return TraktTokenPollResult.Success(session)
         }
@@ -264,6 +514,7 @@ class TraktRepository @Inject constructor(
             if (code == 400 || code == 401 || code == 403) {
                 DiagnosticLog.w(TAG, "Refresh rejected status=$code; clearing Trakt session")
                 tokenStore.clear()
+                clearSnapshots()
                 return@withLock TraktTokenResult.NotConnected
             }
             DiagnosticLog.w(TAG, "Token refresh failed status=$code")
@@ -296,6 +547,7 @@ class TraktRepository @Inject constructor(
             }
         }
         tokenStore.clear()
+        clearSnapshots()
         DiagnosticLog.i(TAG, "Trakt session cleared locally")
     }
 
@@ -336,6 +588,520 @@ class TraktRepository @Inject constructor(
     override val scrobbleEnabled: Flow<Boolean> get() = tokenStore.scrobbleEnabled
 
     override suspend fun setScrobbleEnabled(enabled: Boolean) = tokenStore.setScrobbleEnabled(enabled)
+
+    // ---------------------------------------------------------------------------------------
+    // Extended Trakt features: 60s in-memory snapshots, failures never cached.
+    // ---------------------------------------------------------------------------------------
+
+    private data class SnapshotEntry(val storedAtMs: Long, val value: Any)
+
+    private val snapshotCache = ConcurrentHashMap<String, SnapshotEntry>()
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T : Any> cachedSnapshot(key: String, loader: suspend () -> T?): T? {
+        val now = wallClock.nowMillis()
+        snapshotCache[key]?.let { entry ->
+            val age = now - entry.storedAtMs
+            if (age in 0 until SNAPSHOT_TTL_MILLIS) return entry.value as T
+            snapshotCache.remove(key, entry)
+        }
+        val value = loader() ?: return null
+        snapshotCache[key] = SnapshotEntry(now, value)
+        return value
+    }
+
+    private fun clearSnapshots(vararg prefixes: String) {
+        if (prefixes.isEmpty()) {
+            snapshotCache.clear()
+            return
+        }
+        snapshotCache.keys.removeIf { key -> prefixes.any { key.startsWith(it) } }
+    }
+
+    private suspend fun <T> authorizedCall(
+        call: suspend (accessToken: String, clientId: String) -> Response<T>,
+    ): Response<T>? {
+        val creds = credentials()
+        if (!creds.isConfigured) return null
+        val token = (refreshAccessToken(force = false) as? TraktTokenResult.Success)?.accessToken
+            ?: return null
+        val first = try {
+            limiter.withPermit { call(token, creds.clientId) }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            DiagnosticLog.w(TAG, "Trakt request network error: ${error.javaClass.simpleName}")
+            return null
+        }
+        if (first.code() != 401) return first
+        val refreshed = refreshAccessToken(force = true) as? TraktTokenResult.Success ?: return null
+        return try {
+            limiter.withPermit { call(refreshed.accessToken, creds.clientId) }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            DiagnosticLog.w(TAG, "Trakt retry network error: ${error.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private suspend fun <T : Any> fetchAuthorizedBody(
+        call: suspend (accessToken: String, clientId: String) -> Response<T>,
+    ): T? {
+        val response = authorizedCall(call) ?: return null
+        if (!response.isSuccessful) {
+            DiagnosticLog.w(TAG, "Trakt read failed status=${response.code()}")
+            return null
+        }
+        return response.body()
+    }
+
+    private fun authHeader(token: String): String = "Bearer $token"
+
+    private suspend fun postSync(
+        call: suspend (
+            authorization: String,
+            apiKey: String,
+            body: TraktSyncWriteRequest,
+        ) -> Response<ResponseBody>,
+        body: TraktSyncWriteRequest,
+        clearPrefixes: Array<String>,
+    ): Boolean {
+        val response = authorizedCall { token, key -> call(authHeader(token), key, body) } ?: return false
+        if (!response.isSuccessful) {
+            DiagnosticLog.w(TAG, "Trakt sync write failed status=${response.code()}")
+            return false
+        }
+        clearSnapshots(*clearPrefixes)
+        return true
+    }
+
+    private suspend fun watchlistMoviesRaw(): List<TraktListEntryDto>? = cachedSnapshot("watchlist:movies") {
+        fetchAuthorizedBody { token, key -> api.getWatchlistMovies(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun watchlistShowsRaw(): List<TraktListEntryDto>? = cachedSnapshot("watchlist:shows") {
+        fetchAuthorizedBody { token, key -> api.getWatchlistShows(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun watchedMoviesRaw(): List<TraktWatchedMovieDto>? = cachedSnapshot("watched:movies") {
+        fetchAuthorizedBody { token, key -> api.getWatchedMovies(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun watchedShowsRaw(): List<TraktWatchedShowDto>? = cachedSnapshot("watched:shows") {
+        fetchAuthorizedBody { token, key -> api.getWatchedShows(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun ratingsMoviesRaw(): List<TraktRatingItemDto>? = cachedSnapshot("ratings:movies") {
+        fetchAuthorizedBody { token, key -> api.getRatingsMovies(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun ratingsShowsRaw(): List<TraktRatingItemDto>? = cachedSnapshot("ratings:shows") {
+        fetchAuthorizedBody { token, key -> api.getRatingsShows(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun ratingsEpisodesRaw(): List<TraktRatingItemDto>? = cachedSnapshot("ratings:episodes") {
+        fetchAuthorizedBody { token, key -> api.getRatingsEpisodes(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun collectionMoviesRaw(): List<TraktWatchedMovieDto>? = cachedSnapshot("collection:movies") {
+        fetchAuthorizedBody { token, key -> api.getCollectionMovies(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun collectionShowsRaw(): List<TraktWatchedShowDto>? = cachedSnapshot("collection:shows") {
+        fetchAuthorizedBody { token, key -> api.getCollectionShows(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun playbackRaw(): List<TraktPlaybackItemDto>? = cachedSnapshot("playback") {
+        fetchAuthorizedBody { token, key -> api.getPlayback(authHeader(token), key, API_VERSION) }
+    }
+
+    private suspend fun fetchMediaMetadata(
+        type: TraktContentType,
+        ids: TraktIds,
+    ): TraktMediaRef? {
+        if (type == TraktContentType.EPISODE) return null
+        val candidates = buildList {
+            ids.trakt?.let { add("trakt" to it.toString()) }
+            ids.tmdb?.let { add("tmdb" to it.toString()) }
+            ids.imdb?.let { add("imdb" to it) }
+            ids.tvdb?.let { add("tvdb" to it.toString()) }
+        }
+        if (candidates.isEmpty()) return null
+        val queryType = if (type == TraktContentType.SHOW) "show" else "movie"
+        val key = "meta:${type.name}:${candidates.joinToString("|")}"
+        return cachedSnapshot(key) {
+            for ((idType, id) in candidates) {
+                val results = fetchAuthorizedBody { token, apiKey ->
+                    api.searchById(authHeader(token), apiKey, API_VERSION, idType, id, queryType)
+                } ?: continue
+                val match = results.firstOrNull { it.type.equals(queryType, ignoreCase = true) }
+                    ?: results.firstOrNull()
+                val item = match?.movie ?: match?.show
+                if (item != null) {
+                    return@cachedSnapshot if (type == TraktContentType.SHOW) {
+                        item.toShowRef()
+                    } else {
+                        item.toMovieRef()
+                    }
+                }
+            }
+            null
+        }
+    }
+
+    private suspend fun fetchRelatedRaw(
+        type: TraktContentType,
+        traktId: Long,
+    ): List<TraktMediaItemDto>? = cachedSnapshot("related:${type.name}:$traktId") {
+        fetchAuthorizedBody { token, key ->
+            if (type == TraktContentType.SHOW) {
+                api.getRelatedShows(authHeader(token), key, API_VERSION, traktId)
+            } else {
+                api.getRelatedMovies(authHeader(token), key, API_VERSION, traktId)
+            }
+        }
+    }
+
+    override suspend fun fetchAccount(): TraktAccount? = cachedSnapshot("account") {
+        val dto = fetchAuthorizedBody { token, key ->
+            api.getUserSettings(authHeader(token), key, API_VERSION)
+        } ?: return@cachedSnapshot null
+        val user = dto.user ?: return@cachedSnapshot null
+        val username = user.username.trim()
+        if (username.isEmpty()) return@cachedSnapshot null
+        TraktAccount(
+            username = username,
+            displayName = user.name.trim().takeIf { it.isNotEmpty() && it != username },
+            avatarUrl = user.images?.avatar?.full?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    override suspend fun fetchStats(): TraktStats? = cachedSnapshot("stats") {
+        val dto = fetchAuthorizedBody { token, key ->
+            api.getUserStats(authHeader(token), key, API_VERSION)
+        } ?: return@cachedSnapshot null
+        TraktStats(
+            moviesWatched = dto.movies.watched,
+            showsWatched = dto.shows.watched,
+            episodesWatched = dto.episodes.watched,
+            moviesMinutes = dto.movies.minutes,
+            episodesMinutes = dto.episodes.minutes,
+            totalMinutes = dto.totalMinutes.takeIf { it > 0 } ?: (dto.movies.minutes + dto.episodes.minutes),
+            totalPlays = dto.totalPlays.takeIf { it > 0 } ?: (dto.movies.plays + dto.episodes.plays),
+            lists = dto.lists,
+        )
+    }
+
+    override suspend fun fetchPlaybackEntries(): List<TraktEntry>? {
+        val items = playbackRaw() ?: return null
+        return items.mapNotNull { item ->
+            when {
+                item.movie != null -> TraktEntry(
+                    media = item.movie.toMovieRef(),
+                    extra = item.progress.coerceIn(0.0, 100.0).let {
+                        String.format(Locale.US, "%.0f%%", it)
+                    },
+                )
+                item.episode != null -> TraktEntry(
+                    media = item.episode.toEpisodeRef(),
+                    showTitle = item.show?.title?.takeIf { it.isNotBlank() },
+                    extra = item.progress.coerceIn(0.0, 100.0).let {
+                        String.format(Locale.US, "%.0f%%", it)
+                    },
+                    showIds = item.show?.ids?.toIds(),
+                )
+                else -> null
+            }
+        }
+    }
+
+    override suspend fun fetchWatchlistEntries(): List<TraktEntry>? {
+        val movies = watchlistMoviesRaw() ?: return null
+        val shows = watchlistShowsRaw() ?: return null
+        return (movies + shows).mapNotNull { entry ->
+            when {
+                entry.movie != null -> TraktEntry(entry.movie.toMovieRef())
+                entry.show != null -> TraktEntry(entry.show.toShowRef())
+                entry.episode != null -> TraktEntry(entry.episode.toEpisodeRef())
+                else -> null
+            }
+        }
+    }
+
+    override suspend fun fetchTrendingEntries(): List<TraktEntry>? = cachedSnapshot("trending") {
+        val movies = fetchAuthorizedBody { token, key ->
+            api.getTrendingMovies(authHeader(token), key, API_VERSION)
+        } ?: return@cachedSnapshot null
+        val shows = fetchAuthorizedBody { token, key ->
+            api.getTrendingShows(authHeader(token), key, API_VERSION)
+        } ?: return@cachedSnapshot null
+        movies.mapNotNull { item ->
+            item.movie?.let { TraktEntry(it.toMovieRef(), extra = item.watchers.toString()) }
+        } + shows.mapNotNull { item ->
+            item.show?.let { TraktEntry(it.toShowRef(), extra = item.watchers.toString()) }
+        }
+    }
+
+    override suspend fun fetchCalendarEntries(): List<TraktEntry>? = cachedSnapshot("calendar") {
+        val startDate = Instant.ofEpochMilli(wallClock.nowMillis())
+            .atZone(ZoneOffset.UTC)
+            .toLocalDate()
+            .toString()
+        val items = fetchAuthorizedBody { token, key ->
+            api.getCalendarShows(authHeader(token), key, API_VERSION, startDate)
+        } ?: return@cachedSnapshot null
+        items.mapNotNull { item ->
+            val episode = item.episode ?: return@mapNotNull null
+            TraktEntry(
+                media = episode.toEpisodeRef(),
+                showTitle = item.show?.title?.takeIf { it.isNotBlank() },
+                extra = item.firstAired.takeIf { it.isNotBlank() },
+                showIds = item.show?.ids?.toIds(),
+            )
+        }
+    }
+
+    override suspend fun fetchLists(): List<TraktListSummary>? = cachedSnapshot("lists") {
+        val items = fetchAuthorizedBody { token, key ->
+            api.getLists(authHeader(token), key, API_VERSION)
+        } ?: return@cachedSnapshot null
+        items.map { dto ->
+            TraktListSummary(
+                name = dto.name.ifBlank { dto.slug },
+                description = dto.description,
+                slug = dto.slug.ifBlank { dto.ids.slug },
+                itemCount = dto.itemCount,
+                privacy = dto.privacy,
+            )
+        }
+    }
+
+    override suspend fun fetchListItems(listSlug: String): List<TraktEntry>? =
+        cachedSnapshot("listitems:$listSlug") {
+            val movies = fetchAuthorizedBody { token, key ->
+                api.getListItems(authHeader(token), key, API_VERSION, listSlug, "movies")
+            } ?: return@cachedSnapshot null
+            val shows = fetchAuthorizedBody { token, key ->
+                api.getListItems(authHeader(token), key, API_VERSION, listSlug, "shows")
+            } ?: return@cachedSnapshot null
+            (movies + shows).mapNotNull { entry ->
+                when {
+                    entry.movie != null -> TraktEntry(entry.movie.toMovieRef())
+                    entry.show != null -> TraktEntry(entry.show.toShowRef())
+                    entry.episode != null -> TraktEntry(entry.episode.toEpisodeRef())
+                    else -> null
+                }
+            }
+        }
+
+    override suspend fun fetchDetailData(target: TraktDetailTarget): TraktDetailData? {
+        if (!target.isUsable) return null
+        val isEpisode = target.type == TraktContentType.EPISODE
+        val watchType = if (isEpisode) TraktContentType.SHOW else target.type
+        val watchIds = if (isEpisode) target.showIds ?: TraktIds() else target.ids
+        val watchMatches = { ids: TraktIds? ->
+            ids != null && (ids.matchesTrakt(watchIds) || ids.matchesTrakt(target.ids))
+        }
+
+        val watchlistItems = if (watchType == TraktContentType.MOVIE) {
+            watchlistMoviesRaw()
+        } else {
+            watchlistShowsRaw()
+        }
+        val watchlisted = watchlistItems?.any { entry ->
+            watchMatches((entry.movie ?: entry.show)?.ids?.toIds())
+        } ?: false
+
+        val collected = if (watchType == TraktContentType.MOVIE) {
+            collectionMoviesRaw()?.any { entry ->
+                watchMatches(entry.movie?.ids?.toIds())
+            } ?: false
+        } else {
+            collectionShowsRaw()?.any { entry ->
+                watchMatches(entry.show?.ids?.toIds())
+            } ?: false
+        }
+
+        var watched = false
+        var showProgress: TraktShowProgress? = null
+        when (target.type) {
+            TraktContentType.MOVIE -> {
+                watched = watchedMoviesRaw()?.any { entry ->
+                    entry.movie?.ids?.toIds()?.matchesTrakt(target.ids) == true
+                } ?: false
+            }
+            TraktContentType.SHOW -> {
+                val showEntry = watchedShowsRaw()?.firstOrNull { entry ->
+                    entry.show?.ids?.toIds()?.matchesTrakt(target.ids) == true
+                }
+                val progress = showEntry?.progress
+                watched = if (progress != null && progress.aired > 0) {
+                    progress.completed >= progress.aired
+                } else {
+                    showEntry != null
+                }
+                showProgress = progress?.toProgress()
+            }
+            TraktContentType.EPISODE -> {
+                val showEntry = watchedShowsRaw()?.firstOrNull { entry ->
+                    val ids = entry.show?.ids?.toIds()
+                    ids != null && (ids.matchesTrakt(target.showIds) || ids.matchesTrakt(target.ids))
+                }
+                val seasonNumber = target.seasonNumber
+                val episodeNumber = target.episodeNumber
+                watched = showEntry?.seasons?.any { season ->
+                    (seasonNumber == null || season.number == seasonNumber) &&
+                        season.episodes.any { episode ->
+                            episodeNumber != null && episode.number == episodeNumber
+                        }
+                } ?: false
+                showProgress = showEntry?.progress?.toProgress()
+            }
+        }
+
+        val ratingItems = when (target.type) {
+            TraktContentType.MOVIE -> ratingsMoviesRaw()
+            TraktContentType.SHOW -> ratingsShowsRaw()
+            TraktContentType.EPISODE -> ratingsEpisodesRaw()
+        }
+        val userRating = ratingItems?.firstOrNull { item ->
+            val ids = when (target.type) {
+                TraktContentType.MOVIE -> item.movie?.ids?.toIds()
+                TraktContentType.SHOW -> item.show?.ids?.toIds()
+                TraktContentType.EPISODE -> item.episode?.ids?.toIds()
+            }
+            ids != null && ids.matchesTrakt(target.ids)
+        }?.rating?.takeIf { it in 1..10 }
+
+        val playbackProgress = playbackRaw()?.firstOrNull { item ->
+            when (target.type) {
+                TraktContentType.MOVIE -> item.movie?.ids?.toIds()?.matchesTrakt(target.ids) == true
+                TraktContentType.SHOW -> false
+                TraktContentType.EPISODE -> item.episode?.ids?.toIds()?.matchesTrakt(target.ids) == true
+            }
+        }?.progress?.takeIf { it > 0.0 }?.coerceAtMost(100.0)
+
+        val metaType = if (isEpisode) TraktContentType.SHOW else target.type
+        val metaIds = if (isEpisode) target.showIds ?: target.ids else target.ids
+        val metadata = fetchMediaMetadata(metaType, metaIds)
+        val related = metadata?.ids?.trakt?.let { traktId ->
+            fetchRelatedRaw(metaType, traktId)?.map { item ->
+                if (metaType == TraktContentType.SHOW) item.toShowRef() else item.toMovieRef()
+            }
+        }.orEmpty()
+
+        return TraktDetailData(
+            watchlisted = watchlisted,
+            collected = collected,
+            watched = watched,
+            userRating = userRating,
+            communityRating = metadata?.rating,
+            showProgress = showProgress,
+            playbackProgress = playbackProgress,
+            related = related,
+        )
+    }
+
+    private fun TraktContentType.toWriteBody(ids: TraktIds, rating: Int? = null): TraktSyncWriteRequest {
+        val item = TraktSyncWriteItemDto(ids = ids.toDto(), rating = rating)
+        return when (this) {
+            TraktContentType.MOVIE -> TraktSyncWriteRequest(movies = listOf(item))
+            TraktContentType.SHOW -> TraktSyncWriteRequest(shows = listOf(item))
+            TraktContentType.EPISODE -> TraktSyncWriteRequest(episodes = listOf(item))
+        }
+    }
+
+    override suspend fun setWatchlist(target: TraktDetailTarget, enabled: Boolean): Boolean {
+        val (type, ids) = when {
+            target.type == TraktContentType.MOVIE && !target.ids.isEmpty ->
+                TraktContentType.MOVIE to target.ids
+            target.type == TraktContentType.SHOW && !target.ids.isEmpty ->
+                TraktContentType.SHOW to target.ids
+            target.type == TraktContentType.EPISODE && target.showIds?.isEmpty == false ->
+                TraktContentType.SHOW to (target.showIds ?: return false)
+            target.type == TraktContentType.EPISODE && !target.ids.isEmpty ->
+                TraktContentType.EPISODE to target.ids
+            else -> return false
+        }
+        val body = type.toWriteBody(ids)
+        return postSync(
+            call = if (enabled) {
+                { authorization, apiKey, request ->
+                    api.addToWatchlist(authorization, apiKey, API_VERSION, request)
+                }
+            } else {
+                { authorization, apiKey, request ->
+                    api.removeFromWatchlist(authorization, apiKey, API_VERSION, request)
+                }
+            },
+            body = body,
+            clearPrefixes = arrayOf("watchlist:"),
+        )
+    }
+
+    override suspend fun setCollection(target: TraktDetailTarget, enabled: Boolean): Boolean {
+        val (type, ids) = when {
+            target.type == TraktContentType.MOVIE && !target.ids.isEmpty ->
+                TraktContentType.MOVIE to target.ids
+            target.type == TraktContentType.SHOW && !target.ids.isEmpty ->
+                TraktContentType.SHOW to target.ids
+            target.type == TraktContentType.EPISODE && target.showIds?.isEmpty == false ->
+                TraktContentType.SHOW to (target.showIds ?: return false)
+            else -> return false
+        }
+        val body = type.toWriteBody(ids)
+        return postSync(
+            call = if (enabled) {
+                { authorization, apiKey, request ->
+                    api.addCollection(authorization, apiKey, API_VERSION, request)
+                }
+            } else {
+                { authorization, apiKey, request ->
+                    api.removeCollection(authorization, apiKey, API_VERSION, request)
+                }
+            },
+            body = body,
+            clearPrefixes = arrayOf("collection:"),
+        )
+    }
+
+    override suspend fun setWatched(target: TraktDetailTarget, watched: Boolean): Boolean {
+        if (target.ids.isEmpty) return false
+        val body = target.type.toWriteBody(target.ids)
+        return postSync(
+            call = if (watched) {
+                { authorization, apiKey, request ->
+                    api.addHistory(authorization, apiKey, API_VERSION, request)
+                }
+            } else {
+                { authorization, apiKey, request ->
+                    api.removeHistory(authorization, apiKey, API_VERSION, request)
+                }
+            },
+            body = body,
+            clearPrefixes = arrayOf("watched:", "playback"),
+        )
+    }
+
+    override suspend fun setRating(target: TraktDetailTarget, rating: Int?): Boolean {
+        if (target.ids.isEmpty) return false
+        val clean = rating?.coerceIn(1, 10)
+        val body = target.type.toWriteBody(target.ids, clean)
+        return postSync(
+            call = if (clean != null) {
+                { authorization, apiKey, request ->
+                    api.addRatings(authorization, apiKey, API_VERSION, request)
+                }
+            } else {
+                { authorization, apiKey, request ->
+                    api.removeRatings(authorization, apiKey, API_VERSION, request)
+                }
+            },
+            body = body,
+            clearPrefixes = arrayOf("ratings:"),
+        )
+    }
 
     private suspend fun callScrobble(
         action: TraktScrobbleAction,
@@ -403,6 +1169,7 @@ class TraktRepository @Inject constructor(
         const val REFRESH_REDIRECT_URI: String = "urn:ietf:wg:oauth:2.0:oob"
         const val REFRESH_GRANT_TYPE: String = "refresh_token"
         const val REFRESH_BUFFER_MILLIS: Long = 10 * 60 * 1_000L
+        const val SNAPSHOT_TTL_MILLIS: Long = 60 * 1_000L
         private const val TAG: String = "Trakt"
     }
 }

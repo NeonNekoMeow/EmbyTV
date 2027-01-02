@@ -67,6 +67,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -108,6 +109,7 @@ import androidx.tv.foundation.lazy.list.items
 import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.common.TrackModalDialog
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
@@ -140,6 +142,7 @@ import java.util.Locale
 fun SettingsRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenTrakt: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -178,7 +181,9 @@ fun SettingsRoute(
             }
         },
         onSliderDelta = { rowKey, delta -> viewModel.updateSettings { applySliderDelta(it, rowKey, delta) } },
-        onRowAction = { rowKey -> handleRowAction(viewModel, rowKey) },
+        onRowAction = { rowKey ->
+            if (rowKey == "trakt/hub") onOpenTrakt() else handleRowAction(viewModel, rowKey)
+        },
         onDismissDanmakuEditor = viewModel::dismissDanmakuEditor,
         onDanmakuUrlChange = viewModel::updateDanmakuEditorUrl,
         onDanmakuTokenChange = viewModel::updateDanmakuEditorToken,
@@ -226,6 +231,7 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "sources/mdblist_key" -> viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
         "sources/opensubtitles_key" -> viewModel.openApiKeyEditor(ApiKeyKind.OPENSUBTITLES)
         "trakt/account" -> viewModel.openTraktDialog()
+        "trakt/hub" -> Unit
         "about/check_update" -> viewModel.requestUpdateCheck()
         "about/licenses" -> viewModel.openLicenseDialog()
         "about/export_logs" -> viewModel.exportLogs()
@@ -1873,6 +1879,53 @@ private fun TraktAuthDialog(
                 Spacer(Modifier.height(8.dp))
                 when {
                     uiState.traktConnected -> {
+                        if (uiState.traktUsername.isNotBlank() || uiState.traktAvatarUrl != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                val avatarUrl = uiState.traktAvatarUrl
+                                if (avatarUrl != null) {
+                                    AsyncImage(
+                                        model = avatarUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2A2D34)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = uiState.traktUsername.take(1).uppercase(),
+                                            color = Color.White,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                if (uiState.traktUsername.isNotBlank()) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_trakt_connected_user,
+                                            uiState.traktUsername,
+                                        ),
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        }
                         Text(
                             text = stringResource(R.string.settings_trakt_connected_body),
                             color = SettingsHtmlColors.TEXT_2,

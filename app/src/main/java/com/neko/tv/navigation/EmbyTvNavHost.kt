@@ -26,6 +26,7 @@ import com.neko.tv.feature.player.PlayerActivity
 import com.neko.tv.feature.search.SearchRoute
 import com.neko.tv.feature.settings.AboutRoute
 import com.neko.tv.feature.settings.SettingsRoute
+import com.neko.tv.feature.trakt.TraktHubRoute
 
 /**
  * Authenticated navigation graph. Login/restore gating lives above this NavHost in MainActivity,
@@ -148,10 +149,21 @@ fun EmbyTvNavHost(
             )
         }
         composable(AppRoutes.SETTINGS) {
-            SettingsRoute(onBack = { navController.popBackStack() })
+            SettingsRoute(
+                onBack = { navController.popBackStack() },
+                onOpenTrakt = { navController.navigateTo(AppRoutes.TRAKT) },
+            )
         }
         composable(AppRoutes.ABOUT) {
             AboutRoute(onBack = { navController.popBackStack() })
+        }
+        composable(AppRoutes.TRAKT) {
+            TraktHubRoute(
+                onBack = { navController.popBackStack() },
+                onOpenItem = { itemId ->
+                    navController.navigateTo(AppRoutes.detailRoute(itemId))
+                },
+            )
         }
     }
 }

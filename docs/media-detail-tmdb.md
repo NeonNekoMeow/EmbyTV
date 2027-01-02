@@ -15,8 +15,8 @@
 | 分级 | TMDB `content_ratings`（剧集，CN → US → 第一项）或 `release_dates`（电影，CN → US → 其他，优先 type=3 院线） | 缺失回退 Emby `OfficialRating` |
 | 首播/上映日期、国家地区、语言 | TMDB `first_air_date` / `release_date`、`production_countries`、`spoken_languages` | 缺失隐藏对应行 |
 | 播放版本 / 媒体规格 | Emby `MediaSources` + `MediaStreams` | 版本名、分辨率、帧率、编码、HDR、色彩空间/范围、音频编码/声道/采样率、大小、容器、字幕（内封/外挂计数） |
-| 已看、播放进度 | Emby `UserData` | 播放按钮文案/绿色进度条、已看完对勾；收藏与分享功能已移除 |
-| 播放流与播放写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity`；仅保留已看写操作 |
+| 已看、播放进度 | Emby `UserData` + Trakt 快照 | 播放按钮文案/绿色进度条、已看完对勾；Trakt 已看/进度仅作真实补充展示；收藏/已看/想看/评分接入 Trakt 双向同步（分享仍移除，详见 `docs/trakt-scrobble.md` §8） |
+| 播放流与播放写操作 | Emby | `onPlay(itemId, mediaSourceId)` 打开现有 `PlayerActivity`；已看写 Emby `PlayedItems` + Trakt `sync/history`，收藏写 Emby `FavoriteItems` + Trakt collection |
 | 相关推荐（横版剧照卡） | TMDB `recommendations`（空时 `/similar` 兜底）+ Emby 库内匹配 | 详情 `append_to_response` 附带推荐，随 `TmdbCacheStore` 详情缓存（24h）保存；点击 OK 时按 `tmdb.{id}` ProviderId 优先、标题+原名/年份 ±1 回退匹配 Emby 条目，命中跳转详情页，未找到/失败仅 Toast |
 
 ### 评分来源说明（MDBList 聚合 + 诚实降级）
@@ -100,7 +100,7 @@ TMDB 客户端（`NetworkModule.provideTmdbApi`）使用独立 OkHttp/Retrofit �
   字体统一 HarmonyOS Sans SC，数值使用 `tnum` 的 `TextStyle(fontFamily = HarmonyOsFontFamily, ...)`。
 - 全幅 TMDB 剧照/Emby 背景 + 左侧与底部双层渐变压暗；无蓝色、无彩色渐变占位。
 - 标题区 Logo：非单集条目以 TMDB `images.logos` 选中的 PNG（`w500`，中文 → 英文 → 无语言 → 其他，取 vote 最高，跳过 SVG）为主，失败或无 TMDB Logo 时回退 Emby `ImageTags.Logo`（`EmbyImageUrlBuilder.logo(maxWidth=800)`）；Logo 下方显示片名（52/700，无 Logo 时保持原 92/700 大标题）；单集详情不显示 Logo。
-- 固定顶栏（返回胶囊 / 设置；收藏与分享入口已移除）、首屏标题区、右侧只读署名、下方可滚动内容（top 852）：
+- 固定顶栏（返回胶囊 / 设置；分享入口仍移除）、首屏标题区（评分行可含 Trakt 社区评分，操作行含 播放/想看/收藏/已看/评分）、右侧只读署名、下方可滚动内容（top 852）：
   - 剧集：选集行（季下拉胶囊、420×236 缩略图 + 标题 + 两行简介 + 左上集号 + 右下时长 + 底部进度 + 已看绿勾）；
   - 电影：播放版本行（460×150 信息卡、当前徽标按真实 `MediaSource.id`）；
   - 演职人员行（176 圆形头像 + 居中姓名 + 角色/职能）；

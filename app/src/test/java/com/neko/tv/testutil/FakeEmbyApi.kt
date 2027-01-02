@@ -112,6 +112,8 @@ class FakeEmbyApi : EmbyApi {
     var onProviderIdItems: suspend (ProviderIdApiCall) -> ItemsResultDto = { ItemsResultDto() }
     var onMarkPlayed: suspend (String, String) -> Response<Unit> = { _, _ -> Response.success(Unit) }
     var onMarkUnplayed: suspend (String, String) -> Response<Unit> = { _, _ -> Response.success(Unit) }
+    var onMarkFavorite: suspend (String, String) -> Response<Unit> = { _, _ -> Response.success(Unit) }
+    var onUnmarkFavorite: suspend (String, String) -> Response<Unit> = { _, _ -> Response.success(Unit) }
     var onPing: suspend () -> Response<ResponseBody> = {
         Response.success(200, "PONG".toResponseBody("text/plain".toMediaType()))
     }
@@ -297,6 +299,12 @@ class FakeEmbyApi : EmbyApi {
 
     override suspend fun markUnplayed(userId: String, itemId: String): Response<Unit> =
         onMarkUnplayed(userId, itemId)
+
+    override suspend fun markFavorite(userId: String, itemId: String): Response<Unit> =
+        onMarkFavorite(userId, itemId)
+
+    override suspend fun unmarkFavorite(userId: String, itemId: String): Response<Unit> =
+        onUnmarkFavorite(userId, itemId)
 
     override suspend fun pingServer(): Response<ResponseBody> = onPing()
 

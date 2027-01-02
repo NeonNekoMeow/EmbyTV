@@ -114,6 +114,7 @@ class SettingsViewModel @Inject constructor(
     private var started = false
     private var currentUserLoadedFor: String? = null
     private var traktAuthJob: Job? = null
+    private var traktAccountJob: Job? = null
 
     @Volatile
     private var lastClearCacheAcceptedAt: Long? = null
@@ -195,7 +196,33 @@ class SettingsViewModel @Inject constructor(
                 ),
             )
         }
-        if (configured && !_uiState.value.traktConnected) startTraktDeviceAuth()
+        if (configured && !_uiState.value.traktConnected) {
+            startTraktDeviceAuth()
+        } else if (configured && _uiState.value.traktConnected) {
+            loadTraktAccount()
+        }
+    }
+
+    /** Loads the connected Trakt username/avatar after the user opens the Trakt dialog. */
+    private fun loadTraktAccount() {
+        if (traktAccountJob?.isActive == true) return
+        traktAccountJob = viewModelScope.launch {
+            val account = try {
+                traktDataSource.fetchAccount()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
+            }
+            if (account != null) {
+                _uiState.update {
+                    it.copy(
+                        traktUsername = account.username,
+                        traktAvatarUrl = account.avatarUrl,
+                    )
+                }
+            }
+        }
     }
 
     /** Cancel polling and close the Trakt dialog (BACK / outside tap / 取消). */
@@ -307,6 +334,7 @@ class SettingsViewModel @Inject constructor(
                             ),
                         )
                     }
+                    loadTraktAccount()
                     return
                 }
                 TraktTokenPollResult.Pending -> Unit
@@ -366,11 +394,15 @@ class SettingsViewModel @Inject constructor(
             } finally {
                 traktAuthJob?.cancel()
                 traktAuthJob = null
+                traktAccountJob?.cancel()
+                traktAccountJob = null
                 _uiState.update { state ->
                     state.copy(
                         traktConnected = false,
                         dialog = if (state.dialog == SettingsDialog.TraktAuth) null else state.dialog,
                         traktAuth = null,
+                        traktUsername = "",
+                        traktAvatarUrl = null,
                         toast = SettingsToast(
                             incrementToastId(),
                             textProvider.traktDisconnected(),

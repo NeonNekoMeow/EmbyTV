@@ -1,7 +1,6 @@
 # Trakt 播放 Scrobble 接入
 
-本阶段只做 **Emby → Trakt 的单向播放 Scrobble**：开始、暂停（含切后台）与停止/播完时上报进度；
-不拉取 Trakt 历史/评分/Watchlist，`stop` 进度达到 80% 时由 Trakt 自动记为已看。
+包含 **Emby → Trakt 的单向播放 Scrobble**（开始、暂停含切后台与停止/播完时上报进度，`stop` 进度达到 80% 时由 Trakt 自动记为已看），以及 Trakt 数据中心与详情页的评分/已看/想看/收藏同步等双向能力（见 §6–§8）。
 
 ## 1. 配置 Trakt 应用凭据
 
@@ -85,3 +84,46 @@ TRAKT_CLIENT_SECRET=...
   无 ID 跳过、自然结束 100%。
 - `feature/settings/SettingsTest.kt`：设备码弹窗与取消、连接/断开/开关、未配置与拒绝错误、
   全程零 Emby 请求。
+- `core/trakt/TraktExtendedRepositoryTest.kt`（MockWebServer）：账户/统计解析与 60s 快照缓存、
+  详情聚合（watchlist/collection/watched/ratings/playback/搜索元数据/related）、剧集 show 进度与分集已看匹配、
+  watchlist/collection/history/rating 写入请求体与失效、playback/watchlist/trending/calendar/lists/list items 映射、
+  未配置/未连接零请求。
+- `feature/detail/DetailViewModelTest.kt`：Trakt 详情加载、想看/评分/已看（Emby+Trakt）/收藏（Emby 收藏+Trakt collection）
+  双写与失败提示；`feature/trakt/TraktHubRoute` 由导航 `trakt` 路由承载。
+
+## 6. 扩展数据读取（60 秒内存快照）
+
+- `TraktRepository` 对 `api.trakt.tv` 的只读端点做 60s 内存快照缓存（失败不缓存，写入成功后按前缀精确失效，
+  断开连接/切换账户清空）：`users/settings`、`users/me/stats`、`sync/watchlist/{movies,shows}`、
+  `sync/watched/{movies,shows?extended=progress}`、`sync/ratings/{movies,shows,episodes}`、
+  `sync/collection/{movies,shows}`、`sync/playback`、`users/me/lists`、
+  `users/me/lists/{slug}/items/{movies,shows}`、`calendars/my/shows`、`{movies,shows}/trending`、
+  `movies/{id}/related`、`shows/{id}/related`、`search/{idType}/{id}?type=movie|show&extended=full`。
+- 所有读取走同一独立外部栈（无 Emby 拦截器、`ExternalRequestLimiter` Semaphore(2)、5/10/10s 短超时），
+  每个请求都带 `Authorization: Bearer`、`trakt-api-key: <client_id>`、`trakt-api-version: 2`；
+  401 时刷新一次并重试一次，其余失败返回 null、UI 降级为空/重试态，不缓存、不无限重试、不记录 token/URL/请求体。
+- 应用启动/进入设置页不发起 Trakt HTTP；账户信息仅在打开已连接的 Trakt 弹窗时读取一次，统计/日历/列表/热门
+  仅在进入 Trakt 数据中心对应页签时读取。
+
+## 7. Trakt 数据中心（`feature/trakt/`，路由 `trakt`）
+
+- 入口：设置 → 账户 → Trakt →「Trakt 数据中心」（仅已连接可操作）；顶部返回 + 6 个页签：
+  继续观看（`sync/playback` 进度）、想看（`sync/watchlist`）、我的列表（`users/me/lists`，可进入列表项）、
+  热门（`movies|shows/trending`）、播出日历（`calendars/my/shows` 14 天）、观看统计（`users/me/stats`）。
+- 列表项点击 OK 时按 TMDB/标题解析为 Emby 媒体库条目并跳转详情页；未找到或失败仅页内 Toast，
+  不打开外部链接、不发起猜测请求；失败态可聚焦重试。页面使用 `TvScreen`、`tvFocusable`、
+  `HarmonyOsFontFamily`/纯文本布局，无蓝色、无系统 Toast。
+
+## 8. 详情页 Trakt 操作与展示
+
+- 详情加载后异步读取当前条目的 Trakt 快照（watchlist/collection/watched/ratings/playback/搜索结果元数据/related），
+  不阻塞 Emby/TMDB/MDBList，不触发 `PlaybackInfo`；剧集/单集额外读取父剧 ProviderIds 用于 show 级 wanted/collection/progress。
+- 标题区评分行追加 Trakt 社区评分（`RatingSource.TRAKT`，固定排在 MDBList 四源之后，缺失隐藏）；
+  元数据行追加真实 `Trakt 已看 x/y 集` 与 `Trakt 进度 n%`；相关推荐行合并 Trakt related（按 TMDB id 去重，
+  通过既有 `resolveRecommendation` 解析 Emby 条目）。
+- ACTIONS 依次为：播放、想看（Trakt watchlist，单集映射到父剧）、收藏（Emby `FavoriteItems` + Trakt collection 双写，
+  状态取二者并集）、已看（Emby `PlayedItems` + Trakt `sync/history` 双写）、评分（Trakt `sync/ratings`，1–10 分或清除）。
+  每个写操作有 in-flight 锁、永不自动重试；成功后本地更新 StateFlow 与精确失效相关缓存，失败仅页内 Toast；
+  未连接 Trakt 时想看/评分置灰不可触发，收藏/已看仍可操作 Emby。评分弹窗为全屏遮罩 Dialog，D-pad 可选择 1–10/清除/取消。
+- Emby 用户元数据写操作新增 `FavoriteItems`（POST/DELETE），沿用既有 `PlayedItems` 精确失效策略；
+  Trakt 写操作不会改变 Emby `PlaybackInfo/Playing/Progress/Stopped` 次数。

@@ -21,6 +21,24 @@ class FakeTraktDataSource(
     var disconnectCalls = 0
     var lastDisconnectRevoke: Boolean? = null
     val enabledState = MutableStateFlow(initialScrobbleEnabled)
+    var accountResult: TraktAccount? = null
+    var statsResult: TraktStats? = null
+    var playbackEntries: List<TraktEntry>? = null
+    var watchlistEntries: List<TraktEntry>? = null
+    var trendingEntries: List<TraktEntry>? = null
+    var calendarEntries: List<TraktEntry>? = null
+    var listsResult: List<TraktListSummary>? = null
+    var listItemsResult: List<TraktEntry>? = null
+    var detailData: TraktDetailData? = null
+    var watchlistResult: Boolean = true
+    var collectionResult: Boolean = true
+    var watchedResult: Boolean = true
+    var ratingResult: Boolean = true
+    var accountCalls = 0
+    val watchlistCalls = mutableListOf<Pair<TraktDetailTarget, Boolean>>()
+    val collectionCalls = mutableListOf<Pair<TraktDetailTarget, Boolean>>()
+    val watchedCalls = mutableListOf<Pair<TraktDetailTarget, Boolean>>()
+    val ratingCalls = mutableListOf<Pair<TraktDetailTarget, Int?>>()
 
     override fun credentials(): TraktClientCredentials = credentials
 
@@ -62,5 +80,46 @@ class FakeTraktDataSource(
 
     override suspend fun setScrobbleEnabled(enabled: Boolean) {
         enabledState.value = enabled
+    }
+
+    override suspend fun fetchAccount(): TraktAccount? {
+        accountCalls += 1
+        return accountResult
+    }
+
+    override suspend fun fetchStats(): TraktStats? = statsResult
+
+    override suspend fun fetchPlaybackEntries(): List<TraktEntry>? = playbackEntries
+
+    override suspend fun fetchWatchlistEntries(): List<TraktEntry>? = watchlistEntries
+
+    override suspend fun fetchTrendingEntries(): List<TraktEntry>? = trendingEntries
+
+    override suspend fun fetchCalendarEntries(): List<TraktEntry>? = calendarEntries
+
+    override suspend fun fetchLists(): List<TraktListSummary>? = listsResult
+
+    override suspend fun fetchListItems(listSlug: String): List<TraktEntry>? = listItemsResult
+
+    override suspend fun fetchDetailData(target: TraktDetailTarget): TraktDetailData? = detailData
+
+    override suspend fun setWatchlist(target: TraktDetailTarget, enabled: Boolean): Boolean {
+        watchlistCalls += target to enabled
+        return watchlistResult
+    }
+
+    override suspend fun setCollection(target: TraktDetailTarget, enabled: Boolean): Boolean {
+        collectionCalls += target to enabled
+        return collectionResult
+    }
+
+    override suspend fun setWatched(target: TraktDetailTarget, watched: Boolean): Boolean {
+        watchedCalls += target to watched
+        return watchedResult
+    }
+
+    override suspend fun setRating(target: TraktDetailTarget, rating: Int?): Boolean {
+        ratingCalls += target to rating
+        return ratingResult
     }
 }

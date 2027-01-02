@@ -9,6 +9,8 @@ import com.neko.tv.core.detail.SeasonInfo
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbEpisode
 import com.neko.tv.core.tmdb.TmdbMetadata
+import com.neko.tv.core.tmdb.TmdbRecommendation
+import com.neko.tv.core.trakt.TraktDetailData
 
 data class DetailUiState(
     val itemId: String = "",
@@ -34,6 +36,14 @@ data class DetailUiState(
     @param:StringRes val recommendationMessageRes: Int? = null,
     val recommendationMessageSeq: Int = 0,
     val recommendationOpenItemId: String? = null,
+    // Trakt enrichment/actions (all null/false when unconfigured/disconnected; never blocks Emby).
+    val traktConnected: Boolean = false,
+    val traktDetail: TraktDetailData? = null,
+    val traktRecommendations: List<TmdbRecommendation> = emptyList(),
+    val traktActionInFlight: Boolean = false,
+    val traktRatingDialogVisible: Boolean = false,
+    @param:StringRes val traktMessageRes: Int? = null,
+    val traktMessageSeq: Int = 0,
 )
 
 @StringRes

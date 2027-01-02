@@ -953,6 +953,12 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                         checked = uiState.traktScrobbleEnabled,
                         isEnabled = uiState.traktConnected,
                     ),
+                    SettingsRow.Action(
+                        key = "trakt/hub",
+                        titleRes = R.string.settings_trakt_hub_title,
+                        displayValue = stringResource(R.string.settings_trakt_hub_value),
+                        isEnabled = uiState.traktConnected,
+                    ),
                 ),
             ),
             SettingsGroup(

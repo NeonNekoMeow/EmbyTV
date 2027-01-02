@@ -24,6 +24,8 @@ import com.neko.tv.core.tmdb.TmdbLookupRequest
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.tmdb.TmdbSeason
+import com.neko.tv.core.trakt.FakeTraktDataSource
+import com.neko.tv.core.trakt.TraktDetailData
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -428,6 +430,49 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun traktDetail_loadsEnrichment_andActionsSyncBothSides() = runBlocking {
+        dispatcher = DetailDispatcher(movieWithSourcesJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        val fakeTrakt = FakeTraktDataSource(
+            detailData = TraktDetailData(
+                watchlisted = false,
+                collected = false,
+                watched = false,
+                userRating = null,
+                communityRating = 8.8,
+            ),
+        )
+        viewModel = DetailViewModel(manager, detailRepository, trakt = fakeTrakt)
+        viewModel.load("movie-1")
+        val loaded = awaitState { it.item?.id == "movie-1" && it.traktDetail != null }
+        assertTrue(loaded.traktConnected)
+        assertEquals(8.8, loaded.traktDetail?.communityRating ?: 0.0, 0.001)
+
+        viewModel.toggleTraktWatchlist()
+        val watchlisted = awaitState { it.traktDetail?.watchlisted == true && !it.traktActionInFlight }
+        assertTrue(watchlisted.traktDetail?.watchlisted == true)
+        assertEquals(true, fakeTrakt.watchlistCalls.single().second)
+
+        viewModel.openTraktRatingDialog()
+        awaitState { it.traktRatingDialogVisible }
+        viewModel.setTraktRating(9)
+        awaitState { it.traktDetail?.userRating == 9 && !it.traktActionInFlight }
+        assertEquals(9, fakeTrakt.ratingCalls.single().second)
+
+        viewModel.togglePlayed()
+        val played = awaitState { it.item?.userData?.played == true && !it.playedInFlight }
+        assertTrue(played.item?.userData?.played == true)
+        assertEquals(true, fakeTrakt.watchedCalls.single().second)
+
+        viewModel.toggleTraktCollection()
+        val collected = awaitState { it.item?.userData?.isFavorite == true && !it.traktActionInFlight }
+        assertTrue(collected.item?.userData?.isFavorite == true)
+        assertTrue(collected.traktDetail?.collected == true)
+        assertEquals(true, fakeTrakt.collectionCalls.single().second)
+    }
+
+    @Test
     fun tmdbUnconfigured_mdblistStillLoadsFromProviderIds() {
         dispatcher = DetailDispatcher(movieWithSourcesJson())
         server.dispatcher = dispatcher
@@ -696,6 +741,9 @@ class DetailViewModelTest {
                     writeStarted.countDown()
                     writeGate.await(5, TimeUnit.SECONDS)
                 }
+                return MockResponse().setResponseCode(200).setBody("{}")
+            }
+            if (path.startsWith("/Users/$USER_ID/FavoriteItems/")) {
                 return MockResponse().setResponseCode(200).setBody("{}")
             }
 

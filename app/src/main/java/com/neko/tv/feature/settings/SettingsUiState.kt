@@ -135,4 +135,6 @@ data class SettingsUiState(
     val traktConnected: Boolean = false,
     val traktScrobbleEnabled: Boolean = true,
     val traktAuth: TraktAuthUiState? = null,
+    val traktUsername: String = "",
+    val traktAvatarUrl: String? = null,
 )

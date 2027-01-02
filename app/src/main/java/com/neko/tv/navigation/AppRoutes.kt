@@ -12,6 +12,7 @@ object AppRoutes {
     const val SERVERS = "servers"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
+    const val TRAKT = "trakt"
 
     const val ARG_LIBRARY_ID = "libraryId"
     const val ARG_LIBRARY_NAME = "libraryName"

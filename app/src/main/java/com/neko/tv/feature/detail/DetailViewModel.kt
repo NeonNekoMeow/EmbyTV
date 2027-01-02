@@ -16,9 +16,17 @@ import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbDataSource
 import com.neko.tv.core.tmdb.TmdbLookupRequest
 import com.neko.tv.core.tmdb.TmdbRecommendation
+import com.neko.tv.core.trakt.NoOpTraktDataSource
+import com.neko.tv.core.trakt.TraktContentType
+import com.neko.tv.core.trakt.TraktDataSource
+import com.neko.tv.core.trakt.TraktDetailData
+import com.neko.tv.core.trakt.TraktDetailTarget
+import com.neko.tv.core.trakt.TraktIds
+import com.neko.tv.core.trakt.traktIdsFromProviderIds
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +54,7 @@ class DetailViewModel @Inject constructor(
     private val detailRepository: DetailRepository,
     private val tmdb: TmdbDataSource = NoOpTmdbDataSource,
     private val mdblist: MdblistDataSource = NoOpMdblistDataSource,
+    private val trakt: TraktDataSource = NoOpTraktDataSource,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DetailUiState())
@@ -59,6 +68,8 @@ class DetailViewModel @Inject constructor(
     private var mdblistJob: Job? = null
     private var mdblistFallbackJob: Job? = null
     private var recommendationJob: Job? = null
+    private var traktJob: Job? = null
+    private var traktTarget: TraktDetailTarget? = null
     private val detailSeq = AtomicInteger(0)
     private val episodesSeq = AtomicInteger(0)
 
@@ -131,6 +142,8 @@ class DetailViewModel @Inject constructor(
         mdblistJob?.cancel()
         mdblistFallbackJob?.cancel()
         recommendationJob?.cancel()
+        traktJob?.cancel()
+        traktTarget = null
         tmdbSeasonKey = null
         val seq = detailSeq.incrementAndGet()
         val userId = session.userId
@@ -156,6 +169,12 @@ class DetailViewModel @Inject constructor(
                 recommendationResolving = false,
                 recommendationMessageRes = null,
                 recommendationOpenItemId = null,
+                traktConnected = false,
+                traktDetail = null,
+                traktRecommendations = emptyList(),
+                traktActionInFlight = false,
+                traktRatingDialogVisible = false,
+                traktMessageRes = null,
             )
         }
         loadJob = viewModelScope.launch {
@@ -264,12 +283,14 @@ class DetailViewModel @Inject constructor(
         maybeLoadTmdbSeason(seasonId)
     }
 
-    /** Toggles played state with an in-flight lock; updates local state without refetching. */
+    /** Toggles played state with an in-flight lock; also syncs Trakt history when connected. */
     fun togglePlayed() {
         val state = _uiState.value
         val item = state.item ?: return
         if (state.playedInFlight) return
         val target = !item.userData.played
+        val syncTarget = traktTarget
+        val syncTrakt = state.traktConnected && syncTarget != null
         _uiState.update { it.copy(playedInFlight = true, actionErrorRes = null) }
         viewModelScope.launch {
             try {
@@ -304,6 +325,20 @@ class DetailViewModel @Inject constructor(
                             )
                         }
                         detailRepository.invalidateAfterUserDataChange(state.userId, updated)
+                        if (syncTrakt && syncTarget != null) {
+                            val ok = try {
+                                trakt.setWatched(syncTarget, target)
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Throwable) {
+                                false
+                            }
+                            if (ok) {
+                                updateTraktDetail { it.copy(watched = target) }
+                            } else {
+                                postTraktMessage(R.string.detail_trakt_action_failed)
+                            }
+                        }
                     }
                     is DetailResult.Failure -> _uiState.update {
                         it.copy(actionErrorRes = detailErrorTextRes(result.error))
@@ -313,6 +348,192 @@ class DetailViewModel @Inject constructor(
                 _uiState.update { it.copy(playedInFlight = false) }
             }
         }
+    }
+
+    /** Toggles Trakt watchlist membership for the current movie/show (episode maps to its show). */
+    fun toggleTraktWatchlist() {
+        val state = _uiState.value
+        if (!state.traktConnected || state.traktActionInFlight) return
+        val target = traktTarget
+        if (target == null) {
+            postTraktMessage(R.string.detail_trakt_action_failed)
+            return
+        }
+        val desired = !(state.traktDetail?.watchlisted ?: false)
+        _uiState.update { it.copy(traktActionInFlight = true) }
+        viewModelScope.launch {
+            val ok = try {
+                trakt.setWatchlist(target, desired)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) {
+                updateTraktDetail { it.copy(watchlisted = desired) }
+            } else {
+                postTraktMessage(R.string.detail_trakt_action_failed)
+            }
+            _uiState.update { it.copy(traktActionInFlight = false) }
+        }
+    }
+
+    /** Toggles Emby favorite + Trakt collection membership together (收藏同步). */
+    fun toggleTraktCollection() {
+        val state = _uiState.value
+        val item = state.item ?: return
+        if (state.traktActionInFlight) return
+        val desired = !((state.traktDetail?.collected == true) || item.userData.isFavorite)
+        val target = traktTarget
+        val syncTrakt = state.traktConnected && target != null
+        _uiState.update { it.copy(traktActionInFlight = true) }
+        viewModelScope.launch {
+            var traktOk = true
+            if (syncTrakt && target != null) {
+                traktOk = try {
+                    trakt.setCollection(target, desired)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            val embyOk = detailRepository.setFavorite(state.userId, item.id, desired) is DetailResult.Success
+            if (embyOk) {
+                val updated = item.copy(userData = item.userData.copy(isFavorite = desired))
+                _uiState.update { current ->
+                    if (current.item?.id == updated.id) current.copy(item = updated) else current
+                }
+                detailRepository.invalidateAfterUserDataChange(state.userId, updated)
+            }
+            if (traktOk && syncTrakt) {
+                updateTraktDetail { it.copy(collected = desired) }
+            }
+            if (!embyOk || (syncTrakt && !traktOk)) {
+                postTraktMessage(R.string.detail_trakt_action_failed)
+            }
+            _uiState.update { it.copy(traktActionInFlight = false) }
+        }
+    }
+
+    fun openTraktRatingDialog() {
+        val state = _uiState.value
+        if (!state.traktConnected) return
+        _uiState.update { it.copy(traktRatingDialogVisible = true) }
+    }
+
+    fun dismissTraktRatingDialog() {
+        _uiState.update { it.copy(traktRatingDialogVisible = false) }
+    }
+
+    /** Saves a 1..10 Trakt rating, or removes it when [rating] is null. */
+    fun setTraktRating(rating: Int?) {
+        _uiState.update { it.copy(traktRatingDialogVisible = false) }
+        val state = _uiState.value
+        if (!state.traktConnected || state.traktActionInFlight) return
+        val target = traktTarget
+        if (target == null) {
+            postTraktMessage(R.string.detail_trakt_action_failed)
+            return
+        }
+        _uiState.update { it.copy(traktActionInFlight = true) }
+        viewModelScope.launch {
+            val ok = try {
+                trakt.setRating(target, rating)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) {
+                updateTraktDetail { it.copy(userRating = rating) }
+            } else {
+                postTraktMessage(R.string.detail_trakt_action_failed)
+            }
+            _uiState.update { it.copy(traktActionInFlight = false) }
+        }
+    }
+
+    private fun updateTraktDetail(transform: (TraktDetailData) -> TraktDetailData) {
+        _uiState.update { state ->
+            state.copy(traktDetail = transform(state.traktDetail ?: TraktDetailData()))
+        }
+    }
+
+    private fun postTraktMessage(res: Int) {
+        _uiState.update {
+            it.copy(traktMessageRes = res, traktMessageSeq = it.traktMessageSeq + 1)
+        }
+    }
+
+    private fun startTraktLoad(item: DetailItem, userId: String, seq: Int) {
+        traktJob?.cancel()
+        traktJob = viewModelScope.launch {
+            val connected = try {
+                trakt.isConnected()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            if (seq != detailSeq.get()) return@launch
+            _uiState.update { it.copy(traktConnected = connected) }
+            if (!connected) return@launch
+            val type = when {
+                item.isMovie -> TraktContentType.MOVIE
+                item.isSeries -> TraktContentType.SHOW
+                item.isEpisode -> TraktContentType.EPISODE
+                else -> return@launch
+            }
+            val showIds = if (item.isEpisode && !item.seriesId.isNullOrBlank()) {
+                when (val parent = detailRepository.getItem(userId, item.seriesId)) {
+                    is DetailResult.Success -> traktIdsFromProviderIds(parent.value.providerIds)
+                    is DetailResult.Failure -> null
+                }
+            } else {
+                null
+            }
+            if (seq != detailSeq.get()) return@launch
+            val ids = traktIdsFromProviderIds(item.providerIds) ?: TraktIds()
+            val target = TraktDetailTarget(
+                type = type,
+                ids = ids,
+                showIds = showIds,
+                seasonNumber = item.seasonNumber,
+                episodeNumber = item.episodeNumber,
+            )
+            if (!target.isUsable) return@launch
+            traktTarget = target
+            val data = try {
+                trakt.fetchDetailData(target)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
+            }
+            if (seq != detailSeq.get() || data == null) return@launch
+            _uiState.update {
+                it.copy(
+                    traktDetail = data,
+                    traktRecommendations = traktRelatedRecommendations(data.related),
+                )
+            }
+        }
+    }
+
+    private fun traktRelatedRecommendations(
+        related: List<com.neko.tv.core.trakt.TraktMediaRef>,
+    ): List<TmdbRecommendation> = related.mapNotNull { ref ->
+        val tmdbId = ref.ids.tmdb ?: return@mapNotNull null
+        if (tmdbId <= 0) return@mapNotNull null
+        TmdbRecommendation(
+            tmdbId = tmdbId,
+            mediaType = if (ref.type == TraktContentType.SHOW) "tv" else "movie",
+            title = ref.title,
+            year = ref.year,
+            overview = ref.overview,
+            rating = ref.rating,
+        )
     }
 
     private suspend fun applyItem(item: DetailItem, userId: String, seq: Int) {
@@ -325,6 +546,7 @@ class DetailViewModel @Inject constructor(
             )
         }
         startTmdbLoad(item, userId, seq)
+        startTraktLoad(item, userId, seq)
         if (!item.isSeries) return
         when (val result = detailRepository.getSeasons(userId, item.id)) {
             is DetailResult.Success -> {

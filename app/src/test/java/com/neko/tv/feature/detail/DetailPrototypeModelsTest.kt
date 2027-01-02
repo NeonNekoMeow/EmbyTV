@@ -151,10 +151,14 @@ class DetailPrototypeModelsTest {
             DetailFocusPosition(DetailFocusArea.TOP, 1),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 0), DetailDirection.UP, areas, counts, 1, 0),
         )
-        // ACTIONS keeps only the play button: horizontal movement clamps at index 0.
+        // ACTIONS has play + watchlist/collection/played/rating: horizontal clamps at both ends.
         assertEquals(
-            DetailFocusPosition(DetailFocusArea.ACTIONS, 0),
+            DetailFocusPosition(DetailFocusArea.ACTIONS, 1),
             moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 0), DetailDirection.RIGHT, areas, counts, 1, 0),
+        )
+        assertEquals(
+            DetailFocusPosition(DetailFocusArea.ACTIONS, 4),
+            moveDetailFocus(DetailFocusPosition(DetailFocusArea.ACTIONS, 4), DetailDirection.RIGHT, areas, counts, 1, 0),
         )
         assertEquals(
             DetailFocusPosition(DetailFocusArea.ACTIONS, 0),

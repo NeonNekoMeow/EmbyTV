@@ -189,7 +189,7 @@ fun detailFocusAreas(
 
 fun detailAreaItemCount(area: DetailFocusArea, counts: Map<DetailFocusArea, Int>): Int = when (area) {
     DetailFocusArea.TOP -> 2
-    DetailFocusArea.ACTIONS -> 1
+    DetailFocusArea.ACTIONS -> 5
     DetailFocusArea.SEASON -> 1
     DetailFocusArea.INFO -> 1
     else -> (counts[area] ?: 0).coerceAtLeast(0)
@@ -294,6 +294,7 @@ enum class RatingSource {
     TMDB,
     ROTTEN_TOMATOES,
     METACRITIC,
+    TRAKT,
 }
 
 data class DetailRating(
@@ -316,12 +317,13 @@ fun recommendationMetaParts(recommendation: TmdbRecommendation, typeLabel: Strin
             ?.let { add(formatOneDecimal(it.coerceAtMost(10.0))) }
     }
 
-/** Fixed order IMDb / TMDB / RottenTomatoes / Metacritic; missing sources are omitted. */
+/** Fixed order IMDb / TMDB / RottenTomatoes / Metacritic / Trakt; missing sources are omitted. */
 fun buildRatings(
     imdb: Double?,
     tmdb: Double?,
     rottenTomatoes: Double?,
     metacritic: Double?,
+    trakt: Double? = null,
 ): List<DetailRating> = buildList {
     imdb?.takeIf { it > 0.0 }?.let {
         add(DetailRating(RatingSource.IMDB, formatOneDecimal(it.coerceAtMost(10.0)), "/10"))
@@ -346,6 +348,9 @@ fun buildRatings(
                 "/100",
             ),
         )
+    }
+    trakt?.takeIf { it > 0.0 }?.let {
+        add(DetailRating(RatingSource.TRAKT, formatOneDecimal(it.coerceAtMost(10.0)), "/10"))
     }
 }
 
@@ -399,6 +404,7 @@ fun buildDetailHeroData(
     seasonsCount: Int,
     isSeriesLike: Boolean,
     mdblist: MdblistRatings? = null,
+    traktCommunityRating: Double? = null,
 ): DetailHeroData {
     val heroTitle = if (item.isEpisode) {
         item.name
@@ -464,6 +470,7 @@ fun buildDetailHeroData(
                 tmdb = merged.tmdb,
                 rottenTomatoes = merged.rottenTomatoes,
                 metacritic = merged.metacritic,
+                trakt = traktCommunityRating,
             )
         },
         directors = directors,

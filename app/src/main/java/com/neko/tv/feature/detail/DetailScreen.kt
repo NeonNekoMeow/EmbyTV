@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -98,6 +100,7 @@ import coil3.compose.AsyncImage
 import com.neko.tv.R
 import com.neko.tv.core.designsystem.component.TvButton
 import com.neko.tv.core.designsystem.component.TvScreen
+import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
@@ -108,6 +111,7 @@ import com.neko.tv.core.network.EmbyImageUrlBuilder
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbRecommendation
+import com.neko.tv.core.trakt.TraktDetailData
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -142,6 +146,12 @@ fun DetailRoute(
         onSeasonSelect = viewModel::selectSeason,
         onOpenSettings = onOpenSettings,
         onRecommendationClick = viewModel::resolveRecommendation,
+        onTogglePlayed = viewModel::togglePlayed,
+        onToggleTraktWatchlist = viewModel::toggleTraktWatchlist,
+        onToggleTraktCollection = viewModel::toggleTraktCollection,
+        onOpenTraktRating = viewModel::openTraktRatingDialog,
+        onDismissTraktRating = viewModel::dismissTraktRatingDialog,
+        onSetTraktRating = viewModel::setTraktRating,
         modifier = modifier,
     )
 }
@@ -156,6 +166,12 @@ fun DetailScreen(
     onSeasonSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onRecommendationClick: (TmdbRecommendation) -> Unit = {},
+    onTogglePlayed: () -> Unit = {},
+    onToggleTraktWatchlist: () -> Unit = {},
+    onToggleTraktCollection: () -> Unit = {},
+    onOpenTraktRating: () -> Unit = {},
+    onDismissTraktRating: () -> Unit = {},
+    onSetTraktRating: (Int?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val item = uiState.item
@@ -185,7 +201,18 @@ fun DetailScreen(
             onSeasonSelect = onSeasonSelect,
             onOpenSettings = onOpenSettings,
             onRecommendationClick = onRecommendationClick,
+            onTogglePlayed = onTogglePlayed,
+            onToggleTraktWatchlist = onToggleTraktWatchlist,
+            onToggleTraktCollection = onToggleTraktCollection,
+            onOpenTraktRating = onOpenTraktRating,
         )
+        if (uiState.traktRatingDialogVisible) {
+            TraktRatingDialog(
+                currentRating = uiState.traktDetail?.userRating,
+                onDismiss = onDismissTraktRating,
+                onSelect = onSetTraktRating,
+            )
+        }
     }
 }
 
@@ -312,6 +339,7 @@ private fun ratingSourceText(context: Context, source: RatingSource): String = w
     RatingSource.TMDB -> context.getString(R.string.detail_rating_tmdb)
     RatingSource.ROTTEN_TOMATOES -> context.getString(R.string.detail_rating_rt)
     RatingSource.METACRITIC -> context.getString(R.string.detail_rating_metacritic)
+    RatingSource.TRAKT -> context.getString(R.string.detail_rating_trakt)
 }
 
 private fun castRoleText(context: Context, cast: DetailCastUi): String? {
@@ -350,6 +378,10 @@ private fun DetailStage(
     onSeasonSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onRecommendationClick: (TmdbRecommendation) -> Unit,
+    onTogglePlayed: () -> Unit,
+    onToggleTraktWatchlist: () -> Unit,
+    onToggleTraktCollection: () -> Unit,
+    onOpenTraktRating: () -> Unit,
 ) {
     val context = LocalContext.current
     val motion = LocalTvMotionEnabled.current
@@ -357,11 +389,42 @@ private fun DetailStage(
     val imageBase = uiState.tmdbImageBase
     val isSeries = item.isSeries
     val isSeriesLike = item.isSeries || item.isEpisode
-    val recommendations = remember(tmdb) { tmdb?.recommendations.orEmpty() }
+    val recommendations = remember(tmdb, uiState.traktRecommendations) {
+        (tmdb?.recommendations.orEmpty() + uiState.traktRecommendations).distinctBy { it.key }
+    }
 
     val mdblist = uiState.mdblist
-    val hero = remember(item, tmdb, uiState.seasons.size, mdblist) {
-        buildDetailHeroData(item, tmdb, uiState.seasons.size, isSeriesLike, mdblist)
+    val traktDetail = uiState.traktDetail
+    val hero = remember(item, tmdb, uiState.seasons.size, mdblist, traktDetail?.communityRating) {
+        buildDetailHeroData(
+            item = item,
+            tmdb = tmdb,
+            seasonsCount = uiState.seasons.size,
+            isSeriesLike = isSeriesLike,
+            mdblist = mdblist,
+            traktCommunityRating = traktDetail?.communityRating,
+        )
+    }
+    val traktMetaText = remember(traktDetail, context) {
+        buildList {
+            traktDetail?.showProgress?.takeIf { it.aired > 0 }?.let { progress ->
+                add(
+                    context.getString(
+                        R.string.detail_trakt_show_progress,
+                        progress.completed,
+                        progress.aired,
+                    ),
+                )
+            }
+            traktDetail?.playbackProgress?.let { progress ->
+                add(
+                    context.getString(
+                        R.string.detail_trakt_playback_progress,
+                        progress.roundToInt().coerceIn(0, 100),
+                    ),
+                )
+            }
+        }.joinToString(" · ").takeIf { it.isNotBlank() }
     }
     val seasonsUi = remember(uiState.seasons, tmdb) {
         mergeSeasons(uiState.seasons, tmdb?.seasons.orEmpty())
@@ -631,6 +694,10 @@ private fun DetailStage(
                         onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
                     }
                 }
+                1 -> if (uiState.traktConnected) onToggleTraktWatchlist()
+                2 -> onToggleTraktCollection()
+                3 -> onTogglePlayed()
+                4 -> if (uiState.traktConnected) onOpenTraktRating()
             }
             DetailFocusArea.SEASON -> openSeasonSheet()
             DetailFocusArea.EPISODES -> {
@@ -721,6 +788,12 @@ private fun DetailStage(
     LaunchedEffect(uiState.recommendationMessageSeq) {
         if (uiState.recommendationMessageSeq == 0) return@LaunchedEffect
         val messageRes = uiState.recommendationMessageRes ?: return@LaunchedEffect
+        showToast(context.getString(messageRes))
+    }
+
+    LaunchedEffect(uiState.traktMessageSeq) {
+        if (uiState.traktMessageSeq == 0) return@LaunchedEffect
+        val messageRes = uiState.traktMessageRes ?: return@LaunchedEffect
         showToast(context.getString(messageRes))
     }
 
@@ -1011,6 +1084,9 @@ private fun DetailStage(
                     sheetOpen = sheetOpen,
                     deep = deep,
                     focusRequesters = focusRequesters,
+                    traktMetaText = traktMetaText,
+                    traktConnected = uiState.traktConnected,
+                    traktDetail = traktDetail,
                     onPlayClick = {
                         if (isSeries && !item.isEpisode) {
                             val episode = playEpisode
@@ -1335,6 +1411,9 @@ private fun DetailHero(
     sheetOpen: Boolean,
     deep: Boolean,
     focusRequesters: MutableMap<String, FocusRequester>,
+    traktMetaText: String?,
+    traktConnected: Boolean,
+    traktDetail: TraktDetailData?,
     onPlayClick: () -> Unit,
 ) {
     val metaParts = buildList {
@@ -1351,6 +1430,7 @@ private fun DetailHero(
                 },
             )
         }
+        traktMetaText?.takeIf { it.isNotBlank() }?.let(::add)
     }
     val badgeFlags = buildBadgeFlags(selectedSource, item, tmdb)
     val kicker = when {
@@ -1506,6 +1586,64 @@ private fun DetailHero(
                     focusRequesters = focusRequesters,
                     enabled = !sheetOpen && !deep,
                     onClickRequesterUnused = onPlayClick,
+                )
+                val actionsEnabled = !sheetOpen && !deep
+                val watchlisted = traktDetail?.watchlisted == true
+                val collected = traktDetail?.collected == true || item.userData.isFavorite
+                val played = item.userData.played
+                val userRating = traktDetail?.userRating
+                DetailActionChip(
+                    metrics = metrics,
+                    label = context.getString(
+                        if (watchlisted) R.string.detail_trakt_action_watchlist_remove
+                        else R.string.detail_trakt_action_watchlist_add,
+                    ),
+                    selected = watchlisted,
+                    enabledVisual = traktConnected,
+                    focused = actionsEnabled && focus.area == DetailFocusArea.ACTIONS && focus.index == 1,
+                    key = "ACTIONS:1",
+                    focusRequesters = focusRequesters,
+                    enabled = actionsEnabled,
+                )
+                DetailActionChip(
+                    metrics = metrics,
+                    label = context.getString(
+                        if (collected) R.string.detail_trakt_action_collection_remove
+                        else R.string.detail_trakt_action_collection_add,
+                    ),
+                    selected = collected,
+                    enabledVisual = true,
+                    focused = actionsEnabled && focus.area == DetailFocusArea.ACTIONS && focus.index == 2,
+                    key = "ACTIONS:2",
+                    focusRequesters = focusRequesters,
+                    enabled = actionsEnabled,
+                )
+                DetailActionChip(
+                    metrics = metrics,
+                    label = context.getString(
+                        if (played) R.string.detail_action_mark_unplayed
+                        else R.string.detail_action_mark_played,
+                    ),
+                    selected = played,
+                    enabledVisual = true,
+                    focused = actionsEnabled && focus.area == DetailFocusArea.ACTIONS && focus.index == 3,
+                    key = "ACTIONS:3",
+                    focusRequesters = focusRequesters,
+                    enabled = actionsEnabled,
+                )
+                DetailActionChip(
+                    metrics = metrics,
+                    label = if (userRating != null) {
+                        context.getString(R.string.detail_trakt_rating_value, userRating)
+                    } else {
+                        context.getString(R.string.detail_trakt_action_rating)
+                    },
+                    selected = userRating != null,
+                    enabledVisual = traktConnected,
+                    focused = actionsEnabled && focus.area == DetailFocusArea.ACTIONS && focus.index == 4,
+                    key = "ACTIONS:4",
+                    focusRequesters = focusRequesters,
+                    enabled = actionsEnabled,
                 )
             }
         }
@@ -1678,6 +1816,174 @@ private fun DetailPlayButton(
                             .fillMaxHeight()
                             .background(DetailGreen),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailActionChip(
+    metrics: DetailMetrics,
+    label: String,
+    selected: Boolean,
+    enabledVisual: Boolean,
+    focused: Boolean,
+    key: String,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    enabled: Boolean,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(detailMotion(240), easing = DetailProtoEase),
+        label = "detailActionScale",
+    )
+    val shape = RoundedCornerShape(metrics.d(20f))
+    val chipBackground = when {
+        focused -> DetailFocusBg
+        selected && enabledVisual -> Color(0xFF1E3D29)
+        enabledVisual -> Color(0x6614161B)
+        else -> Color(0x3314161B)
+    }
+    val textColor = when {
+        focused -> DetailFocusText
+        !enabledVisual -> Color(0x66FFFFFF)
+        selected -> DetailGreen
+        else -> Color(0xE6FFFFFF)
+    }
+    Box(
+        modifier = Modifier
+            .height(metrics.d(64f))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .zIndex(if (focused) 3f else 0f)
+            .detailOuterRing(focused, radius = metrics.d(20f), color = Color(0x66FFFFFF))
+            .background(chipBackground, shape)
+            .clip(shape)
+            .detailFocusTarget(key, focusRequesters, enabled),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = metrics.s(24f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = metrics.d(22f)),
+        )
+    }
+}
+
+@Composable
+private fun TraktRatingDialog(
+    currentRating: Int?,
+    onDismiss: () -> Unit,
+    onSelect: (Int?) -> Unit,
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        repeat(20) {
+            withFrameNanos { }
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x80000000)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(560.dp)
+                    .background(Color(0xFF26262B), RoundedCornerShape(22.dp))
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_trakt_rating_title),
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(18.dp))
+                for (rowStart in listOf(1, 6)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (rating in rowStart until rowStart + 5) {
+                            val isSelected = currentRating == rating
+                            val focusModifier = if (rating == 1) {
+                                Modifier.focusRequester(firstFocus)
+                            } else {
+                                Modifier
+                            }
+                            Box(
+                                modifier = focusModifier
+                                    .tvFocusable(
+                                        shape = RoundedCornerShape(12.dp),
+                                        onClick = { onSelect(rating) },
+                                        containerColor = if (isSelected) {
+                                            Color(0xFF1E3D29)
+                                        } else {
+                                            Color(0xFF1A1C21)
+                                        },
+                                        focusedContainerColor = Color(0xFF2E323B),
+                                    )
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = rating.toString(),
+                                    color = if (isSelected) DetailGreen else Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .tvFocusable(
+                                shape = RoundedCornerShape(12.dp),
+                                onClick = { onSelect(null) },
+                                containerColor = Color(0xFF1A1C21),
+                                focusedContainerColor = Color(0xFF2E323B),
+                            )
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.detail_trakt_rating_clear),
+                            color = Color(0xFFFF5A52),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .tvFocusable(
+                                shape = RoundedCornerShape(12.dp),
+                                onClick = onDismiss,
+                                containerColor = Color(0xFF1A1C21),
+                                focusedContainerColor = Color(0xFF2E323B),
+                            )
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_cancel),
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }

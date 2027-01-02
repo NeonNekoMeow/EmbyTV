@@ -223,6 +223,20 @@ interface EmbyApi {
         @Path("itemId") itemId: String,
     ): Response<Unit>
 
+    /** Marks an item as a favorite (synced with Trakt collection). Never retried. */
+    @POST("Users/{userId}/FavoriteItems/{itemId}")
+    suspend fun markFavorite(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
+
+    /** Removes an item from favorites. Never retried. */
+    @DELETE("Users/{userId}/FavoriteItems/{itemId}")
+    suspend fun unmarkFavorite(
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
+
     /** Server liveness probe for the settings network section; latency measured by the caller. */
     @GET("System/Ping")
     suspend fun pingServer(): Response<ResponseBody>
