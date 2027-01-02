@@ -148,6 +148,39 @@ class TraktRepositoryTest {
     }
 
     @Test
+    fun publicClientWithoutSecret_omitsClientSecretFromTokenRequests() = runBlocking {
+        server.enqueue(jsonResponse(tokenJson("access-1", "refresh-1", createdAtSeconds = 1_000L)))
+        val repository = createRepository(TraktClientCredentials("cid", ""))
+        assertEquals(
+            "access-1",
+            (repository.pollDeviceToken("device-1") as TraktTokenPollResult.Success).session.accessToken,
+        )
+        val pollBody = server.takeRequest().body.readUtf8()
+        assertTrue(pollBody.contains("\"client_id\":\"cid\""))
+        assertFalse(pollBody.contains("client_secret"))
+
+        tokenStore.write(
+            TraktStoredSession(
+                accessToken = "old-access",
+                refreshToken = "old-refresh",
+                createdAtEpochMs = nowMs - 10_000L,
+                expiresAtEpochMs = nowMs - 1_000L,
+            ),
+        )
+        server.enqueue(jsonResponse(tokenJson("new-access", "new-refresh")))
+        assertEquals(TraktTokenResult.Success("new-access"), repository.refreshAccessToken(force = false))
+        val refreshBody = server.takeRequest().body.readUtf8()
+        assertTrue(refreshBody.contains("\"client_id\":\"cid\""))
+        assertFalse(refreshBody.contains("client_secret"))
+
+        server.enqueue(MockResponse().setResponseCode(200))
+        repository.disconnect(revoke = true)
+        val revokeBody = server.takeRequest().body.readUtf8()
+        assertTrue(revokeBody.contains("\"client_id\":\"cid\""))
+        assertFalse(revokeBody.contains("client_secret"))
+    }
+
+    @Test
     fun pollDeviceToken_mapsStatusCodes() = runBlocking {
         val repository = createRepository()
         val cases = listOf(

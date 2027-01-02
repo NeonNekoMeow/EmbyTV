@@ -51,6 +51,8 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build debug + release and run unit tests
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease testDebugUnitTest
 
       - name: Upload test reports

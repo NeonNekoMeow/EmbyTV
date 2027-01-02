@@ -180,7 +180,7 @@ class TraktRepository @Inject constructor(
                     TraktDeviceTokenRequest(
                         code = deviceCode,
                         clientId = creds.clientId,
-                        clientSecret = creds.clientSecret,
+                        clientSecret = creds.clientSecret.ifBlank { null },
                     ),
                 )
             }
@@ -231,7 +231,7 @@ class TraktRepository @Inject constructor(
                         TraktRefreshTokenRequest(
                             refreshToken = stored.refreshToken,
                             clientId = creds.clientId,
-                            clientSecret = creds.clientSecret,
+                            clientSecret = creds.clientSecret.ifBlank { null },
                             redirectUri = REFRESH_REDIRECT_URI,
                             grantType = REFRESH_GRANT_TYPE,
                         ),
@@ -284,7 +284,7 @@ class TraktRepository @Inject constructor(
                         TraktRevokeRequest(
                             token = stored.accessToken,
                             clientId = creds.clientId,
-                            clientSecret = creds.clientSecret,
+                            clientSecret = creds.clientSecret.ifBlank { null },
                         ),
                     )
                 }

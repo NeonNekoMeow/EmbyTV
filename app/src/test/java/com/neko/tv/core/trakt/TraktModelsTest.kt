@@ -69,11 +69,12 @@ class TraktModelsTest {
     }
 
     @Test
-    fun credentials_requireBothClientIdAndSecret() {
+    fun credentials_requireClientId_whileSecretIsOptional() {
         assertTrue(resolveTraktCredentials(" id ", " secret ").isConfigured)
         assertEquals("id", resolveTraktCredentials(" id ", " secret ").clientId)
         assertFalse(resolveTraktCredentials("", "secret").isConfigured)
-        assertFalse(resolveTraktCredentials("id", "  ").isConfigured)
+        assertTrue(resolveTraktCredentials("id", "  ").isConfigured)
+        assertTrue(resolveTraktCredentials("id", null).isConfigured)
         assertFalse(resolveTraktCredentials(null, null).isConfigured)
     }
 }

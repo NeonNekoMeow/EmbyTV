@@ -5,23 +5,25 @@
 
 ## 1. 配置 Trakt 应用凭据
 
-在 <https://app.trakt.tv/settings/apps> 创建 Trakt API 应用后，通过 Gradle 属性或环境变量注入：
+在 <https://developer.trakt.tv/apps> 创建 Trakt API 应用后，通过 Gradle 属性或环境变量注入：
 
 ```properties
 # ~/.gradle/gradle.properties 或环境变量
 TRAKT_CLIENT_ID=...
+# 旧版 Confidential 应用才需要；新版门户签发 PKCE 公共应用，只有 Client ID
 TRAKT_CLIENT_SECRET=...
 ```
 
 `app/build.gradle.kts` 会写入 BuildConfig 字段 `TRAKT_CLIENT_ID` / `TRAKT_CLIENT_SECRET`，默认空字符串。
-为空时设置页显示「未配置」，不发起任何 Trakt 请求；真实密钥绝不提交到仓库。
+`TRAKT_CLIENT_ID` 为必填（为空时设置页显示「未配置」，不发起任何 Trakt 请求）；
+`TRAKT_CLIENT_SECRET` 可选，仅非空时才随设备码/刷新/撤销请求发送。真实密钥绝不提交到仓库。
 
 ## 2. OAuth 设备码流程
 
 - `POST https://auth.trakt.tv/oauth/device/code` `{ "client_id": ... }`
   → `device_code / user_code / verification_url / expires_in / interval`
 - 设置页「账户 → Trakt」打开弹窗展示 `user_code` 与 `verification_url`，按 `interval` 秒轮询
-  `POST https://auth.trakt.tv/oauth/device/token`：
+  `POST https://auth.trakt.tv/oauth/device/token`（`client_secret` 仅在已配置时发送）：
   - `200` 成功，保存 token 对并 Toast「已连接 Trakt」
   - `400` 继续等待；`429` 额外等待一个间隔后继续
   - `404` / `409` 设备码无效；`410` 已过期；`418` 用户拒绝

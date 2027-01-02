@@ -1114,7 +1114,7 @@
     <string name="settings_trakt_waiting">等待授权…</string>
     <string name="settings_trakt_regenerate">重新生成</string>
     <string name="settings_trakt_retry">重试</string>
-    <string name="settings_trakt_error_not_configured">未配置 Trakt 应用凭据（TRAKT_CLIENT_ID / TRAKT_CLIENT_SECRET），无法连接。</string>
+    <string name="settings_trakt_error_not_configured">未配置 Trakt 应用凭据（TRAKT_CLIENT_ID），无法连接。</string>
     <string name="settings_trakt_error_expired">设备码已过期，请重新生成。</string>
     <string name="settings_trakt_error_denied">授权已被拒绝。</string>
     <string name="settings_trakt_error_invalid">设备码无效或已被使用，请重新生成。</string>

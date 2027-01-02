@@ -26,14 +26,14 @@ data class TraktDeviceCodeResponseDto(
 data class TraktDeviceTokenRequest(
     val code: String,
     @SerialName("client_id") val clientId: String,
-    @SerialName("client_secret") val clientSecret: String,
+    @SerialName("client_secret") val clientSecret: String? = null,
 )
 
 @Serializable
 data class TraktRefreshTokenRequest(
     @SerialName("refresh_token") val refreshToken: String,
     @SerialName("client_id") val clientId: String,
-    @SerialName("client_secret") val clientSecret: String,
+    @SerialName("client_secret") val clientSecret: String? = null,
     @SerialName("redirect_uri") val redirectUri: String,
     @SerialName("grant_type") val grantType: String,
 )
@@ -116,13 +116,17 @@ data class TraktScrobbleEvent(
     val progress: Double,
 )
 
-/** Runtime client credentials injected through BuildConfig (blank = not configured). */
+/**
+ * Runtime client credentials injected through BuildConfig (blank client id = not configured).
+ * Trakt's developer portal now issues PKCE public apps with only a Client ID; the optional
+ * client secret is still sent for legacy confidential apps when present.
+ */
 data class TraktClientCredentials(
     val clientId: String,
     val clientSecret: String,
 ) {
     val isConfigured: Boolean
-        get() = clientId.isNotBlank() && clientSecret.isNotBlank()
+        get() = clientId.isNotBlank()
 }
 
 /** Persisted OAuth token pair; treats the refresh token as single-use. */
