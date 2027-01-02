@@ -45,7 +45,7 @@ Key/完整 URL 不写入日志、异常信息或 DiagnosticLog。MDBList 结果�
 **推荐入口：设置页 → “账户”分区 → “元数据与评分”分组**：
 
 - **TMDB API Key** 与 **MDBList API Key** 两个 Action 行仅显示“已配置/未配置”，不回显 Key，也不进入参数胶囊/日志/无障碍文本；
-- 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（`0-9a-fA-F` 十六进制：TMDB 32 位、MDBList 32 位、OpenSubtitles 16 位），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
+- 遥控器 OK 打开编辑弹窗（按 `emby-input-dialog.html` 重做，细节见 `docs/api-key-dialog.md`）：输入框默认掩码显示，右侧眼睛按钮/OK 切换明文；真实 `BasicTextField` 承接系统输入法/手机遥控键盘/粘贴（不自建软键盘），打开时输入框获焦且光标置末尾；严格校验三类 Key（TMDB 32 位 `0-9a-fA-F` 十六进制；MDBList 25 位、OpenSubtitles 16 位字母/数字/`_`/`-`），按“空 → 非法字符 → 长度”顺序仅在按保存/在输入框按 OK 时报错，输入过程中只更新计数并清除旧错误；空值不再清除 Key；已配置时弹窗按钮行额外显示「清除」次级按钮，按下即清空该 Key 并关闭；合法保存自动 trim、保持原大小写，关闭弹窗并提示 Toast「已保存」；取消/返回不落盘；无网络校验；
 - 保存/清除后调用对应 `invalidateCache()`（`suspend`），立即清空内存缓存并删除 `tmdb_v1.json` / `mdblist_v1.json`，详情页下次进入/刷新读取新 Key；不影响正在播放的会话；
 - 两个 Key 分别存独立 DataStore：`emby_tmdb_config`（`tmdb_api_key`）与 `emby_mdblist_config`（`mdblist_api_key`）；
   设置重置（`emby_settings`）与退出登录都不会清除这两个 Key，除非用户主动清空。

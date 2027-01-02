@@ -2,7 +2,7 @@ package com.neko.tv.feature.settings
 
 /** Expected API Key lengths enforced by the input dialog (emby-input-dialog.html). */
 const val API_KEY_LENGTH_TMDB: Int = 32
-const val API_KEY_LENGTH_MDBLIST: Int = 32
+const val API_KEY_LENGTH_MDBLIST: Int = 25
 const val API_KEY_LENGTH_OPENSUBTITLES: Int = 16
 
 /** Extra characters allowed past the expected length so the counter can turn red and report. */
@@ -33,8 +33,9 @@ private val API_KEY_HEX_PATTERN = Regex("^[0-9a-fA-F]+$")
 private val API_KEY_ALNUM_PATTERN = Regex("^[A-Za-z0-9_-]+$")
 
 /**
- * TMDB v3 keys are 32-char hex; MDBList and OpenSubtitles issue opaque alphanumeric tokens
- * (which may contain letters past a-f), so only TMDB gets the strict hex charset rule.
+ * TMDB v3 keys are 32-char hex; MDBList issues 25-char opaque alphanumeric tokens and
+ * OpenSubtitles 16-char tokens (which may contain letters past a-f), so only TMDB gets the
+ * strict hex charset rule.
  */
 fun apiKeyUsesHexCharset(kind: ApiKeyKind): Boolean = kind == ApiKeyKind.TMDB
 

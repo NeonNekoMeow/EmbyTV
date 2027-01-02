@@ -217,7 +217,7 @@ class SettingsTest {
     @Test
     fun apiKeyEditor_strictValidation_savesTrimmedKeys_clearsViaAction_andNeverEchoesInToast() = runBlocking {
         val validTmdb = "0123456789abcdef0123456789abcdef"
-        val validMdblist = "fedcba9876543210fedcba9876543210"
+        val validMdblist = "1nrzlqty6yq2w3aygqezmj9xs"
         val validSubtitles = "0123456789abcdef"
         val tmdbKeys = FakeKeyProvider("")
         val mdblistKeys = FakeKeyProvider(validMdblist)

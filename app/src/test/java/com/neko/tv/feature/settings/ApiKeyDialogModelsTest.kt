@@ -11,10 +11,10 @@ class ApiKeyDialogModelsTest {
     @Test
     fun expectedLengthsAndInputLimits_matchPrototype() {
         assertEquals(32, expectedApiKeyLength(ApiKeyKind.TMDB))
-        assertEquals(32, expectedApiKeyLength(ApiKeyKind.MDBLIST))
+        assertEquals(25, expectedApiKeyLength(ApiKeyKind.MDBLIST))
         assertEquals(16, expectedApiKeyLength(ApiKeyKind.OPENSUBTITLES))
         assertEquals(40, apiKeyInputLimit(ApiKeyKind.TMDB))
-        assertEquals(40, apiKeyInputLimit(ApiKeyKind.MDBLIST))
+        assertEquals(33, apiKeyInputLimit(ApiKeyKind.MDBLIST))
         assertEquals(24, apiKeyInputLimit(ApiKeyKind.OPENSUBTITLES))
     }
 
@@ -44,9 +44,10 @@ class ApiKeyDialogModelsTest {
         assertNull(validateApiKeyDraft(ApiKeyKind.TMDB, tmdb))
         // Surrounding whitespace is trimmed, uppercase hex is accepted, case is preserved.
         assertNull(validateApiKeyDraft(ApiKeyKind.TMDB, "  $tmdb  "))
-        val upper = "A1B2C3D4E5F60718293A4B5C6D7E8F90"
-        assertEquals(32, upper.length)
-        assertNull(validateApiKeyDraft(ApiKeyKind.MDBLIST, upper))
+        val mdblist = "1nrzlqty6yq2w3aygqezmj9xs"
+        assertEquals(25, mdblist.length)
+        assertNull(validateApiKeyDraft(ApiKeyKind.MDBLIST, mdblist))
+        assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.MDBLIST, tmdb))
         val subtitles = "0123456789abcdef"
         assertNull(validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, subtitles))
         assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, tmdb))
@@ -55,8 +56,8 @@ class ApiKeyDialogModelsTest {
 
     @Test
     fun nonTmdbKeys_acceptAlphanumericTokens_whileTmdbStaysHex() {
-        val mdblistAlpha = "1nrzlqty6yq2w3aygqezmj9xsABCDEFG"
-        assertEquals(32, mdblistAlpha.length)
+        val mdblistAlpha = "1nrzlqty6yq2w3aygqezmj9xs"
+        assertEquals(25, mdblistAlpha.length)
         assertNull(validateApiKeyDraft(ApiKeyKind.MDBLIST, mdblistAlpha))
         val subtitlesAlpha = "Ab3d-Ef9_Gh12-Jk"
         assertEquals(16, subtitlesAlpha.length)
