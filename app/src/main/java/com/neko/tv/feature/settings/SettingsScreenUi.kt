@@ -289,9 +289,12 @@ fun SettingsScreen(
     val lastRowKeyBySection = remember { mutableMapOf<SettingsSectionId, String>() }
     // Focus target per rendered row key; the sidebar's RIGHT handler picks the remembered row.
     val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    // Bumped when RIGHT arrives before the target row has composed; retried after composition.
+    // Bumped when focus should move into the content column (RIGHT / dialog close); the target
+    // section is stored alongside so merely switching sidebar tabs never steals focus.
     var contentFocusTick by remember { mutableStateOf(0) }
+    var contentFocusSection by remember { mutableStateOf<SettingsSectionId?>(null) }
     var focusReturnTick by remember { mutableStateOf(0) }
+    var focusInContent by remember { mutableStateOf(false) }
 
     val groups = rememberSettingsGroups(uiState, settings, selectedSection)
     val focusManager = LocalFocusManager.current
@@ -309,10 +312,9 @@ fun SettingsScreen(
             val returnKey = dialogReturnRowKey(previous)
             if (returnKey != null) {
                 lastRowKeyBySection[selectedSection] = returnKey
-                if (!tryRequestFocus(rowFocusRequesters[returnKey])) {
-                    contentFocusTick++
-                }
             }
+            contentFocusSection = selectedSection
+            contentFocusTick++
         }
         lastOpenDialog = uiState.dialog
     }
@@ -344,6 +346,13 @@ fun SettingsScreen(
         selectedSection == SettingsSectionId.PLAYBACK) {
         onBack()
     }
+    // Registered last so it wins over section/exit handlers: BACK from the right column first
+    // returns focus to the sidebar instead of changing section or leaving the page.
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
+        focusInContent) {
+        focusInContent = false
+        focusReturnTick++
+    }
 
     // The settings page always renders on the fixed HTML dark stage, even with the light theme.
     // API key dialog dimming/scrim is drawn inside the dialog window itself (see
@@ -365,21 +374,22 @@ fun SettingsScreen(
                 onSectionFocused = { section ->
                     // Focus drives selection only; never request focus back from here or the
                     // two tabs would fight for focus and flicker every frame.
+                    focusInContent = false
                     if (section != selectedSection) selectedSection = section
                     if (section == SettingsSectionId.ACCOUNT) {
                         onRowAction("account/load_user")
                     }
                 },
-                onRight = {
-                    // Restore the section's last-focused row, else its first focusable row.
-                    val rememberedKey = lastRowKeyBySection[selectedSection]
-                        ?.takeIf { key -> groups.any { group -> group.rows.any { it.key == key } } }
-                    if (!tryRequestFocus(rememberedKey?.let { rowFocusRequesters[it] })) {
-                        if (!tryRequestFocus(firstFocusableRowKey(groups)?.let { rowFocusRequesters[it] })) {
-                            // Rows not composed yet; retry after the new section's composition.
-                            contentFocusTick++
-                        }
+                onRight = { targetSection ->
+                    // Use the section that owns the focused tab (never a stale closure value) and
+                    // let the content column scroll to + focus its remembered row after composing.
+                    focusInContent = true
+                    if (targetSection != selectedSection) selectedSection = targetSection
+                    if (targetSection == SettingsSectionId.ACCOUNT) {
+                        onRowAction("account/load_user")
                     }
+                    contentFocusSection = targetSection
+                    contentFocusTick++
                 },
             )
 
@@ -390,6 +400,9 @@ fun SettingsScreen(
                 section = selectedSection,
                 groups = groups,
                 contentFocusTick = contentFocusTick,
+                contentFocusSection = contentFocusSection,
+                onFocusRestoreHandled = { contentFocusSection = null },
+                onRowFocused = { focusInContent = true },
                 lastRowKeyBySection = lastRowKeyBySection,
                 rowFocusRequesters = rowFocusRequesters,
                 onToggleRow = onToggleRow,
@@ -398,7 +411,10 @@ fun SettingsScreen(
                 },
                 onSliderDelta = onSliderDelta,
                 onRowAction = onRowAction,
-                onLeftToSidebar = { focusReturnTick++ },
+                onLeftToSidebar = {
+                    focusInContent = false
+                    focusReturnTick++
+                },
             )
         }
 
@@ -526,7 +542,7 @@ private fun SettingsSidebar(
     networkOnline: Boolean,
     focusReturnTick: Int,
     onSectionFocused: (SettingsSectionId) -> Unit,
-    onRight: () -> Unit,
+    onRight: (SettingsSectionId) -> Unit,
 ) {
     val listState = rememberTvLazyListState()
     // One stable requester per tab; selection changes never move a shared requester between rows.
@@ -592,7 +608,7 @@ private fun SettingsSidebar(
                         )
                         .onKeyEvent { event ->
                             if (event.key == Key.DirectionRight) {
-                                if (event.type == KeyEventType.KeyDown) onRight()
+                                if (event.type == KeyEventType.KeyDown) onRight(section.id)
                                 true
                             } else {
                                 false
@@ -672,6 +688,9 @@ private fun SettingsContent(
     section: SettingsSectionId,
     groups: List<SettingsGroup>,
     contentFocusTick: Int,
+    contentFocusSection: SettingsSectionId?,
+    onFocusRestoreHandled: () -> Unit = {},
+    onRowFocused: () -> Unit,
     lastRowKeyBySection: MutableMap<SettingsSectionId, String>,
     rowFocusRequesters: MutableMap<String, FocusRequester>,
     onToggleRow: (String) -> Unit,
@@ -690,20 +709,51 @@ private fun SettingsContent(
         val key = focusedRowKey
         if (key != null && key in validRowKeys) lastRowKeyBySection[section] = key
     }
-    // RIGHT arrived before the target row composed; retry once the rows are registered.
-    LaunchedEffect(contentFocusTick, section) {
-        if (contentFocusTick > 0) {
-            val targetKey = lastRowKeyBySection[section]?.takeIf { it in validRowKeys }
-                ?: firstFocusableRowKey(groups)
-            if (!tryRequestFocus(targetKey?.let { rowFocusRequesters[it] })) {
-                val fallback = firstFocusableRowKey(groups)
-                if (fallback != targetKey) tryRequestFocus(rowFocusRequesters[fallback])
+    val listState = rememberTvLazyListState()
+    // Switching sections from the sidebar (without RIGHT) resets the list viewport; a focus
+    // restore request for the section is handled below instead.
+    LaunchedEffect(section) {
+        if (contentFocusSection != section) {
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
+    // Explicit focus restore into the content column (RIGHT / dialog close). Keyed only on the
+    // bump tick: browsing sidebar tabs never triggers this effect and cannot steal focus.
+    LaunchedEffect(contentFocusTick) {
+        if (contentFocusTick <= 0 || contentFocusSection != section) return@LaunchedEffect
+        try {
+            val remembered = lastRowKeyBySection[section]?.takeIf { key ->
+                settingsRowFocusable(groups, key)
             }
+            val targetKey = remembered ?: firstFocusableRowKey(groups)
+            val targetIndex = targetKey?.let { settingsRowLazyIndex(groups, it) }
+            if (targetIndex != null) {
+                runCatching { listState.scrollToItem(targetIndex) }
+            }
+            var attempts = 8
+            while (attempts > 0) {
+                if (tryRequestFocus(targetKey?.let { rowFocusRequesters[it] })) return@LaunchedEffect
+                androidx.compose.runtime.withFrameNanos { }
+                attempts--
+            }
+            val fallback = firstFocusableRowKey(groups)
+            if (fallback != null && fallback != targetKey) {
+                settingsRowLazyIndex(groups, fallback)?.let { index ->
+                    runCatching { listState.scrollToItem(index) }
+                }
+                var retries = 6
+                while (retries > 0) {
+                    if (tryRequestFocus(rowFocusRequesters[fallback])) return@LaunchedEffect
+                    androidx.compose.runtime.withFrameNanos { }
+                    retries--
+                }
+            }
+        } finally {
+            onFocusRestoreHandled()
         }
     }
     Column(modifier = modifier.fillMaxHeight().padding(start = 38.dp, bottom = 60.dp)) {
         SettingsTopBar(uiState = uiState, settings = settings, section = section)
-        val listState = rememberTvLazyListState()
         // The list relies on its own viewport clipping and the top bar separator: no opaque
         // STAGE_BG edge-fade rectangles (they hid the ambient background as hard black bands)
         // and no Offscreen/DstIn layer (hardware artifacts / clipped rounded corners on TV GPUs).
@@ -713,9 +763,7 @@ private fun SettingsContent(
             contentPadding = PaddingValues(top = 13.dp, end = 5.dp, bottom = 30.dp),
         ) {
             groups.forEachIndexed { groupIndex, group ->
-                val visibleRows = group.rows.filterNot { row ->
-                    row is SettingsRow.Info && (row.displayValue.isBlank() || row.key == "playback/direct_value")
-                }
+                val visibleRows = settingsVisibleRows(group)
                 if (visibleRows.isEmpty()) return@forEachIndexed
                 // Group spacing: title rows carry it; titleless groups put it on the first row.
                 val groupTopPadding = if (groupIndex == 0) 4.dp else 17.dp
@@ -812,7 +860,10 @@ private fun SettingsContent(
                                     isMpv = isMpv,
                                     uiState = uiState,
                                     focusRequester = rowRequester,
-                                    onFocused = { focusedRowKey = row.key },
+                                    onFocused = {
+                                        focusedRowKey = row.key
+                                        onRowFocused()
+                                    },
                                     onToggle = { onToggleRow(row.key) },
                                     onSelect = { if (row is SettingsRow.Select) onSelectRow(row) },
                                     onSliderDelta = { delta -> onSliderDelta(row.key, delta) },
@@ -826,6 +877,41 @@ private fun SettingsContent(
             }
         }
     }
+}
+
+/** Visible rows of one group after filtering blank static info rows; shared with list indices. */
+internal fun settingsVisibleRows(group: SettingsGroup): List<SettingsRow> = group.rows.filterNot { row ->
+    row is SettingsRow.Info && (row.displayValue.isBlank() || row.key == "playback/direct_value")
+}
+
+internal fun settingsRowIsFocusable(row: SettingsRow): Boolean = when (row) {
+    is SettingsRow.Info -> false
+    is SettingsRow.Toggle -> row.isEnabled
+    is SettingsRow.Select -> row.isEnabled
+    is SettingsRow.Slider -> row.isEnabled
+    is SettingsRow.Action -> row.isEnabled
+}
+
+internal fun settingsRowFocusable(groups: List<SettingsGroup>, key: String): Boolean =
+    groups.any { group ->
+        settingsVisibleRows(group).any { row -> row.key == key && settingsRowIsFocusable(row) }
+    }
+
+/**
+ * Lazy-list item index for a row key, counting visible group title items exactly like the
+ * settings list composition. Returns null when the key is not a visible row.
+ */
+internal fun settingsRowLazyIndex(groups: List<SettingsGroup>, targetKey: String): Int? {
+    var index = 0
+    groups.forEach { group ->
+        val visibleRows = settingsVisibleRows(group)
+        if (visibleRows.isEmpty()) return@forEach
+        if (group.titleRes != null) index += 1
+        val rowIndex = visibleRows.indexOfFirst { it.key == targetKey }
+        if (rowIndex >= 0) return index + rowIndex
+        index += visibleRows.size
+    }
+    return null
 }
 
 /** First focusable row key of a section's groups; RIGHT from the sidebar lands here by default. */
@@ -1145,8 +1231,10 @@ private fun SettingsActionRowBase(
                 onClick = if (enabled) onClick else null,
             )
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyUp && event.key == Key.DirectionLeft) {
-                    onLeft()
+                if (event.key == Key.DirectionLeft) {
+                    // Consume KeyDown so default focus traversal cannot jump to an arbitrary
+                    // sidebar tab by geometry; only KeyUp returns to the current tab.
+                    if (event.type == KeyEventType.KeyUp) onLeft()
                     true
                 } else {
                     false
