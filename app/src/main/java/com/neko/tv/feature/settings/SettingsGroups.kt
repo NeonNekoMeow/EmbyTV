@@ -1168,6 +1168,10 @@ private fun rememberAccountGroups(uiState: SettingsUiState): List<SettingsGroup>
                         titleRes = R.string.settings_switch_user_title,
                     ),
                     SettingsRow.Action(
+                        key = "about/upload_logs",
+                        titleRes = R.string.settings_upload_logs_title,
+                    ),
+                    SettingsRow.Action(
                         key = "about/clear_image_cache",
                         titleRes = R.string.settings_clear_image_cache_title,
                     ),

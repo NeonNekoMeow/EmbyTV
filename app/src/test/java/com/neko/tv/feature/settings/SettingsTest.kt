@@ -90,6 +90,7 @@ class SettingsTest {
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var imageCacheCleaner: FakeImageCacheCleaner
     private lateinit var logExporter: FakeLogExporter
+    private lateinit var logUploader: FakeLogUploader
     private lateinit var manager: SessionManager
     private var nowMs: Long = 1_000L
 
@@ -131,6 +132,7 @@ class SettingsTest {
         settingsRepository = SettingsRepository(api, cache, limiter, store)
         imageCacheCleaner = FakeImageCacheCleaner()
         logExporter = FakeLogExporter()
+        logUploader = FakeLogUploader()
         val authRepository = AuthRepository(api = api, cache = cache, limiter = limiter)
         manager = SessionManager(authRepository, store, cache)
         manager.start()
@@ -161,6 +163,7 @@ class SettingsTest {
         sessionProvider = store,
         imageCacheCleaner = imageCacheCleaner,
         logExporter = logExporter,
+        logUploader = logUploader,
         clock = { nowMs },
         ioDispatcher = Dispatchers.Unconfined,
         tmdbKeyProvider = tmdbKeyProvider,
@@ -586,6 +589,58 @@ class SettingsTest {
     }
 
     @Test
+    fun uploadLogs_requiresConfirmation_hasInFlightGuard_andShowsUploadId() = runBlocking {
+        DiagnosticLog.clear()
+        val viewModel = newViewModel()
+        viewModel.start()
+        assertNull(viewModel.uiState.value.logUploadDialog)
+
+        viewModel.requestLogUpload()
+        assertEquals(LogUploadDialogState.Confirm, viewModel.uiState.value.logUploadDialog)
+        assertEquals(0, logUploader.calls)
+
+        logUploader.gate = CompletableDeferred()
+        viewModel.confirmLogUpload()
+        viewModel.confirmLogUpload()
+        assertEquals(1, logUploader.calls)
+        assertTrue(viewModel.uiState.value.isUploadingLogs)
+        assertEquals(LogUploadDialogState.Uploading, viewModel.uiState.value.logUploadDialog)
+        // The dialog cannot be dismissed while uploading.
+        viewModel.dismissLogUploadDialog()
+        assertEquals(LogUploadDialogState.Uploading, viewModel.uiState.value.logUploadDialog)
+
+        logUploader.gate?.complete(Unit)
+        val state = viewModel.uiState.value
+        assertFalse(state.isUploadingLogs)
+        val dialog = state.logUploadDialog as LogUploadDialogState.Success
+        assertEquals("ABC123XYZ", dialog.id)
+        assertEquals(12, dialog.lineCount)
+        assertEquals(512L, dialog.byteCount)
+
+        viewModel.dismissLogUploadDialog()
+        assertNull(viewModel.uiState.value.logUploadDialog)
+    }
+
+    @Test
+    fun uploadLogs_failure_mapsKindWithoutLeakingSecrets() = runBlocking {
+        DiagnosticLog.clear()
+        val viewModel = newViewModel()
+        viewModel.start()
+        logUploader.result = Result.failure(
+            com.neko.tv.core.logging.LogUploadException(com.neko.tv.core.logging.LogUploadError.NETWORK),
+        )
+        viewModel.requestLogUpload()
+        viewModel.confirmLogUpload()
+        val state = viewModel.uiState.value
+        assertFalse(state.isUploadingLogs)
+        val dialog = state.logUploadDialog as LogUploadDialogState.Failure
+        assertEquals(com.neko.tv.core.logging.LogUploadError.NETWORK, dialog.error)
+        val logged = DiagnosticLog.snapshot().joinToString("\n") { it.message }
+        assertTrue(logged.contains("Log upload failed"))
+        assertFalse(logged.contains("token-value"))
+    }
+
+    @Test
     fun changingSettings_writesToStore_withoutAnyPlaybackInfoOrServerRequest() = runBlocking {
         val viewModel = newViewModel()
         viewModel.start()
@@ -754,6 +809,25 @@ class SettingsTest {
         )
 
         override suspend fun export(): Result<LogExportResult> {
+            calls++
+            gate?.await()
+            return result
+        }
+    }
+
+    private class FakeLogUploader : com.neko.tv.core.logging.LogUploader {
+        var calls = 0
+        var gate: CompletableDeferred<Unit>? = null
+        var result: Result<com.neko.tv.core.logging.LogUploadResult> = Result.success(
+            com.neko.tv.core.logging.LogUploadResult(
+                id = "ABC123XYZ",
+                expiresAt = "2027-01-09T00:00:00Z",
+                lineCount = 12,
+                byteCount = 512L,
+            ),
+        )
+
+        override suspend fun upload(): Result<com.neko.tv.core.logging.LogUploadResult> {
             calls++
             gate?.await()
             return result

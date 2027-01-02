@@ -23,6 +23,19 @@ sealed interface LogExportDialogState {
     data object Failure : LogExportDialogState
 }
 
+/** Dialog states for uploading the sanitized diagnostic log snapshot. */
+sealed interface LogUploadDialogState {
+    data object Confirm : LogUploadDialogState
+    data object Uploading : LogUploadDialogState
+    data class Success(
+        val id: String,
+        val expiresAt: String? = null,
+        val lineCount: Int = 0,
+        val byteCount: Long = 0L,
+    ) : LogUploadDialogState
+    data class Failure(val error: com.neko.tv.core.logging.LogUploadError) : LogUploadDialogState
+}
+
 /** Page-local toast pill with a stable id key so recompositions do not reset the 1600ms timer. */
 data class SettingsToast(
     val id: Long,
@@ -104,6 +117,8 @@ data class SettingsUiState(
     val isClearingImageCache: Boolean = false,
     val isExportingLogs: Boolean = false,
     val logExportDialog: LogExportDialogState? = null,
+    val isUploadingLogs: Boolean = false,
+    val logUploadDialog: LogUploadDialogState? = null,
     val showLogoutConfirm: Boolean = false,
     val isLoggingOut: Boolean = false,
     // --- Stage 6 appended fields (defaults keep old tests compiling) ---

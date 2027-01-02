@@ -78,6 +78,20 @@ android {
             .replace("\"", "\\\"")
         buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"$traktClientSecret\"")
 
+        // Diagnostic log upload endpoint (tmdbneko Worker /log-upload). Blank hides the feature.
+        val logUploadUrl = ((project.findProperty("LOG_UPLOAD_URL") as String?)
+            ?: System.getenv("LOG_UPLOAD_URL")
+            ?: "https://tmdbneko.dpdns.org/log-upload")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "LOG_UPLOAD_URL", "\"${logUploadUrl.trim()}\"")
+        val logUploadToken = ((project.findProperty("LOG_UPLOAD_TOKEN") as String?)
+            ?: System.getenv("LOG_UPLOAD_TOKEN")
+            ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "LOG_UPLOAD_TOKEN", "\"${logUploadToken.trim()}\"")
+
         ndk {
             // TV boxes and Android TV devices are ARM; keep both 64-bit and 32-bit ARM.
             // x86/x86_64 from the libmpv AAR are emulator-only and add ~55 MB to the APK.

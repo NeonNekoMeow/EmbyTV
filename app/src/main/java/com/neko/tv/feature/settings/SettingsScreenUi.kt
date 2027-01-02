@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -196,6 +197,8 @@ fun SettingsRoute(
         onClearImageCache = viewModel::clearImageCache,
         onExportLogs = viewModel::exportLogs,
         onDismissLogExport = viewModel::dismissLogExportDialog,
+        onConfirmLogUpload = viewModel::confirmLogUpload,
+        onDismissLogUpload = viewModel::dismissLogUploadDialog,
         onDismissUpdateCheck = viewModel::dismissUpdateCheck,
         onDismissLicenses = viewModel::dismissLicenses,
         onRequestLogout = viewModel::requestLogout,
@@ -238,6 +241,7 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "about/check_update" -> viewModel.requestUpdateCheck()
         "about/licenses" -> viewModel.openLicenseDialog()
         "about/export_logs" -> viewModel.exportLogs()
+        "about/upload_logs" -> viewModel.requestLogUpload()
         "about/clear_image_cache" -> viewModel.clearImageCache()
         "about/logout" -> viewModel.requestLogout()
         "danmaku/server" -> viewModel.openDanmakuEditor()
@@ -264,6 +268,8 @@ fun SettingsScreen(
     onClearImageCache: () -> Unit,
     onExportLogs: () -> Unit,
     onDismissLogExport: () -> Unit,
+    onConfirmLogUpload: () -> Unit = {},
+    onDismissLogUpload: () -> Unit = {},
     onDismissUpdateCheck: () -> Unit,
     onDismissLicenses: () -> Unit,
     onRequestLogout: () -> Unit,
@@ -336,7 +342,10 @@ fun SettingsScreen(
         if (!uiState.isLoggingOut) onDismissLogout()
     }
     BackHandler(enabled = sheet != null) { sheet = null }
-    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog != null) {
+    BackHandler(
+        enabled = sheet == null && uiState.logExportDialog == null &&
+            uiState.logUploadDialog == null && uiState.dialog != null,
+    ) {
         when (uiState.dialog) {
             SettingsDialog.ClearHistoryConfirm -> onDismissClearHistory()
             SettingsDialog.ResetSettingsConfirm -> onDismissReset()
@@ -349,18 +358,21 @@ fun SettingsScreen(
             null -> Unit
         }
     }
-    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null &&
+        uiState.logUploadDialog == null && uiState.dialog == null &&
         selectedSection != SettingsSectionId.PLAYBACK) {
         selectedSection = SettingsSectionId.PLAYBACK
         focusReturnTick++
     }
-    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null &&
+        uiState.logUploadDialog == null && uiState.dialog == null &&
         selectedSection == SettingsSectionId.PLAYBACK) {
         onBack()
     }
     // Registered last so it wins over section/exit handlers: BACK from the right column first
     // returns focus to the sidebar instead of changing section or leaving the page.
-    BackHandler(enabled = sheet == null && uiState.logExportDialog == null && uiState.dialog == null &&
+    BackHandler(enabled = sheet == null && uiState.logExportDialog == null &&
+        uiState.logUploadDialog == null && uiState.dialog == null &&
         focusInContent) {
         focusInContent = false
         focusReturnTick++
@@ -468,6 +480,14 @@ fun SettingsScreen(
         LogExportResultDialog(
             state = uiState.logExportDialog!!,
             onDismiss = onDismissLogExport,
+        )
+    }
+
+    uiState.logUploadDialog?.let { state ->
+        LogUploadDialog(
+            state = state,
+            onConfirm = onConfirmLogUpload,
+            onDismiss = onDismissLogUpload,
         )
     }
     when (val dialog = uiState.dialog) {
@@ -1147,11 +1167,13 @@ private fun SettingsRowItem(
                 "network/test" -> uiState.connectionTestInProgress
                 "about/clear_image_cache" -> uiState.isClearingImageCache
                 "about/export_logs" -> uiState.isExportingLogs
+                "about/upload_logs" -> uiState.isUploadingLogs
                 else -> false
             }
             val actionBusyRes = when (row.key) {
                 "about/clear_image_cache" -> R.string.settings_clear_image_cache_busy
                 "about/export_logs" -> R.string.settings_export_logs_busy
+                "about/upload_logs" -> R.string.settings_upload_logs_busy
                 else -> R.string.settings_testing
             }
             SettingsActionRowBase(
@@ -1655,6 +1677,130 @@ internal fun LogExportResultDialog(
         }
     }
     LaunchedEffect(Unit) { tryRequestFocusWhenAttached(closeFocus) }
+}
+
+@Composable
+internal fun LogUploadDialog(
+    state: LogUploadDialogState,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val primaryFocus = remember { FocusRequester() }
+    val dismissAllowed = state !is LogUploadDialogState.Uploading
+    Dialog(
+        onDismissRequest = { if (dismissAllowed) onDismiss() },
+        properties = SettingsFullScreenDialogProperties,
+    ) {
+        TrackModalDialog()
+        SettingsDialogScrim {
+            Column(
+                modifier = Modifier
+                    .width(460.dp)
+                    .settingsDialogShell(),
+            ) {
+                when (state) {
+                    LogUploadDialogState.Confirm -> {
+                        SettingsDialogTitle(
+                            text = stringResource(R.string.settings_upload_logs_confirm_title),
+                            isDanger = false,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_upload_logs_confirm_body),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SettingsDialogButton(
+                                text = stringResource(R.string.action_cancel),
+                                onClick = onDismiss,
+                                isDanger = false,
+                                modifier = Modifier.weight(1f).focusRequester(primaryFocus),
+                            )
+                            SettingsDialogButton(
+                                text = stringResource(R.string.settings_upload_logs_confirm_action),
+                                onClick = onConfirm,
+                                isDanger = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    LogUploadDialogState.Uploading -> {
+                        SettingsDialogTitle(
+                            text = stringResource(R.string.settings_upload_logs_uploading_title),
+                            isDanger = false,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_upload_logs_uploading_body),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    is LogUploadDialogState.Success -> {
+                        val sizeText = formatByteCount(state.byteCount)
+                        SettingsDialogTitle(
+                            text = stringResource(R.string.settings_upload_logs_success_title),
+                            isDanger = false,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.settings_upload_logs_success_body,
+                                state.id,
+                                state.lineCount,
+                                sizeText,
+                            ),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        SettingsDialogButton(
+                            text = stringResource(R.string.action_close),
+                            onClick = onDismiss,
+                            isDanger = false,
+                            modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                        )
+                    }
+                    is LogUploadDialogState.Failure -> {
+                        SettingsDialogTitle(
+                            text = stringResource(R.string.settings_upload_logs_failed_title),
+                            isDanger = true,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(logUploadErrorTextRes(state.error)),
+                            color = SettingsHtmlColors.TEXT_2,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        SettingsDialogButton(
+                            text = stringResource(R.string.action_close),
+                            onClick = onDismiss,
+                            isDanger = false,
+                            modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (state !is LogUploadDialogState.Uploading) {
+        LaunchedEffect(Unit) { tryRequestFocusWhenAttached(primaryFocus) }
+    }
+}
+
+@StringRes
+private fun logUploadErrorTextRes(error: com.neko.tv.core.logging.LogUploadError): Int = when (error) {
+    com.neko.tv.core.logging.LogUploadError.NOT_CONFIGURED -> R.string.settings_upload_logs_error_not_configured
+    com.neko.tv.core.logging.LogUploadError.TOO_LARGE -> R.string.settings_upload_logs_error_too_large
+    com.neko.tv.core.logging.LogUploadError.TIMEOUT -> R.string.settings_upload_logs_error_timeout
+    com.neko.tv.core.logging.LogUploadError.NETWORK -> R.string.settings_upload_logs_error_network
+    com.neko.tv.core.logging.LogUploadError.TLS -> R.string.settings_upload_logs_error_tls
+    com.neko.tv.core.logging.LogUploadError.HTTP -> R.string.settings_upload_logs_error_http
+    com.neko.tv.core.logging.LogUploadError.INVALID_RESPONSE -> R.string.settings_upload_logs_error_invalid_response
+    com.neko.tv.core.logging.LogUploadError.UNKNOWN -> R.string.settings_upload_logs_error_unknown
 }
 
 @Composable

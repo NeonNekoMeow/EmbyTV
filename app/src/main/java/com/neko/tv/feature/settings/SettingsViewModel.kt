@@ -78,6 +78,8 @@ class SettingsViewModel @Inject constructor(
     private val sessionProvider: SessionSnapshotProvider,
     private val imageCacheCleaner: ImageCacheCleaner,
     private val logExporter: LogExporter,
+    private val logUploader: com.neko.tv.core.logging.LogUploader =
+        com.neko.tv.core.logging.NoOpLogUploader,
     private val clock: MonotonicClock,
     private val networkTypeProvider: NetworkTypeProvider = NetworkTypeProvider.NONE,
     private val searchHistoryStore: SearchHistoryStore = com.neko.tv.core.library.InMemorySearchHistoryStore(),
@@ -107,6 +109,7 @@ class SettingsViewModel @Inject constructor(
 
     private val logoutInFlight = AtomicBoolean(false)
     private val logExportInFlight = AtomicBoolean(false)
+    private val logUploadInFlight = AtomicBoolean(false)
     private val connectionTestInFlight = AtomicBoolean(false)
     private val clearHistoryInFlight = AtomicBoolean(false)
     private val clearImageCacheInFlight = AtomicBoolean(false)
@@ -1194,6 +1197,85 @@ class SettingsViewModel @Inject constructor(
     fun dismissLogExportDialog() {
         if (_uiState.value.isExportingLogs) return
         _uiState.update { it.copy(logExportDialog = null) }
+    }
+
+    /** Opens the explicit confirmation dialog before uploading the sanitized log. */
+    fun requestLogUpload() {
+        if (_uiState.value.isUploadingLogs) return
+        if (BuildConfig.LOG_UPLOAD_URL.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    logUploadDialog = LogUploadDialogState.Failure(
+                        com.neko.tv.core.logging.LogUploadError.NOT_CONFIGURED,
+                    ),
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(logUploadDialog = LogUploadDialogState.Confirm) }
+    }
+
+    /** Performs the user-confirmed upload with an in-flight guard; never retries automatically. */
+    fun confirmLogUpload() {
+        val dialog = _uiState.value.logUploadDialog
+        if (dialog != LogUploadDialogState.Confirm) return
+        if (!logUploadInFlight.compareAndSet(false, true)) return
+        _uiState.update { it.copy(isUploadingLogs = true, logUploadDialog = LogUploadDialogState.Uploading) }
+        viewModelScope.launch {
+            try {
+                logUploader.upload()
+                    .onSuccess { result ->
+                        DiagnosticLog.i(
+                            TAG,
+                            "Logs uploaded lines=${result.lineCount} bytes=${result.byteCount}",
+                        )
+                        _uiState.update {
+                            it.copy(
+                                isUploadingLogs = false,
+                                logUploadDialog = LogUploadDialogState.Success(
+                                    id = result.id,
+                                    expiresAt = result.expiresAt,
+                                    lineCount = result.lineCount,
+                                    byteCount = result.byteCount,
+                                ),
+                            )
+                        }
+                    }
+                    .onFailure { error ->
+                        val kind = (error as? com.neko.tv.core.logging.LogUploadException)?.kind
+                            ?: com.neko.tv.core.logging.LogUploadError.UNKNOWN
+                        DiagnosticLog.w(TAG, "Log upload failed kind=${kind.name}")
+                        _uiState.update {
+                            it.copy(
+                                isUploadingLogs = false,
+                                logUploadDialog = LogUploadDialogState.Failure(kind),
+                            )
+                        }
+                    }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                val kind = (error as? com.neko.tv.core.logging.LogUploadException)?.kind
+                    ?: com.neko.tv.core.logging.LogUploadError.UNKNOWN
+                DiagnosticLog.w(TAG, "Log upload failed kind=${kind.name}")
+                _uiState.update {
+                    it.copy(
+                        isUploadingLogs = false,
+                        logUploadDialog = LogUploadDialogState.Failure(kind),
+                    )
+                }
+            } finally {
+                logUploadInFlight.set(false)
+                if (_uiState.value.isUploadingLogs) {
+                    _uiState.update { it.copy(isUploadingLogs = false) }
+                }
+            }
+        }
+    }
+
+    fun dismissLogUploadDialog() {
+        if (_uiState.value.isUploadingLogs) return
+        _uiState.update { it.copy(logUploadDialog = null) }
     }
 
     fun requestLogout() {
