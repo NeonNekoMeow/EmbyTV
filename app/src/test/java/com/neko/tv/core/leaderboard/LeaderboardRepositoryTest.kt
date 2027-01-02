@@ -118,9 +118,22 @@ class LeaderboardRepositoryTest {
     fun trakt_blankClientId_isZeroRequest_andNeverReadsCache() = runBlocking {
         val clock = FakeWallClock(1_700_000_000_000L)
         val file = tempFile()
+        val seedApi = FakeTraktApi().apply {
+            movies = listOf(traktItem("电影甲", 10, 100L))
+            shows = listOf(
+                TraktTrendingItemDto(
+                    watchers = 5,
+                    show = TraktMediaItemDto(
+                        title = "剧集甲",
+                        year = 2023,
+                        ids = com.neko.tv.core.trakt.TraktIdsDto(trakt = 200L),
+                    ),
+                ),
+            )
+        }
         val seedRepo = repository(
             FakeDoubanApi(),
-            FakeTraktApi(),
+            seedApi,
             cacheStore(clock, file),
             clientId = "configured",
         )
@@ -131,6 +144,9 @@ class LeaderboardRepositoryTest {
         val api = FakeTraktApi()
         val noKeyRepo = repository(api, FakeDoubanApi(), cacheStore(clock, file), clientId = "   ")
         assertNull(noKeyRepo.loadTrakt(forceRefresh = true))
+        assertEquals(0, api.movieCalls + api.showCalls)
+        // Even the existing fresh cache is ignored when no Trakt client id is configured.
+        assertNull(noKeyRepo.loadTrakt())
         assertEquals(0, api.movieCalls + api.showCalls)
     }
 
