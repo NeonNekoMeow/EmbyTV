@@ -4,7 +4,7 @@ package com.neko.tv.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -344,7 +344,7 @@ fun WatchHubScreen(
 
     LaunchedEffect(hasContent, tab, activeFocus.area, activeFocus.index, gridCount, items) {
         if (!hasContent || isTraktTab || activeFocus.area != WatchArea.GRID) return@LaunchedEffect
-        items.getOrNull(activeFocus.index)?.let(onItemFocused)
+        items.getOrNull(activeFocus.index)?.let { onItemFocused(it.id) }
     }
 
     LaunchedEffect(
