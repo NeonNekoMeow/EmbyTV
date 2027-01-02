@@ -1293,7 +1293,15 @@ private fun PlayerSubtitleOverlay(
  * (Spanned styling survives) and applying only layout fields that were explicitly set.
  */
 private fun SubtitleCue.toMedia3Cue(): Cue {
-    val builder = Cue.Builder().setText(text)
+    val builder = Cue.Builder()
+    val bitmapPayload = bitmap as? android.graphics.Bitmap
+    if (bitmapPayload != null) {
+        builder.setBitmap(bitmapPayload)
+        bitmapHeight?.let { builder.setBitmapHeight(it) }
+        if (!text.isNullOrEmpty()) builder.setText(text)
+    } else {
+        builder.setText(text)
+    }
     textAlignment?.let { name ->
         runCatching { android.text.Layout.Alignment.valueOf(name) }.getOrNull()?.let { alignment ->
             builder.setTextAlignment(alignment)

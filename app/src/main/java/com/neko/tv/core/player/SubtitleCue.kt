@@ -25,4 +25,16 @@ data class SubtitleCue(
     val lineAnchor: Int? = null,
     val textAlignment: String? = null,
     val multiRowAlignment: String? = null,
+    /**
+     * Bitmap subtitle payload (PGS/DVB image cue) carried as `android.graphics.Bitmap` through the
+     * engine/controller state to the Android `SubtitleView`. Typed as `Any?` so this model stays
+     * pure-JVM testable; text cues leave it null.
+     */
+    val bitmap: Any? = null,
+    /** Optional relative bitmap height (Media3 Cue.bitmapHeight); null means unset. */
+    val bitmapHeight: Float? = null,
 )
+
+/** A cue is renderable when it has non-blank text or a bitmap payload (e.g. PGS). */
+fun subtitleCueHasRenderableContent(text: CharSequence?, bitmap: Any?): Boolean =
+    !text.isNullOrBlank() || bitmap != null

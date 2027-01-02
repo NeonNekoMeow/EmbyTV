@@ -196,9 +196,12 @@ class Media3PlayerEngine(
     /** Copies only explicitly set Media3 cue fields into the pure-Kotlin [SubtitleCue]. */
     private fun Cue.toSubtitleCue(): SubtitleCue? {
         val cueText = text
-        if (cueText == null || cueText.isBlank()) return null
+        val cueBitmap = bitmap
+        if (!subtitleCueHasRenderableContent(cueText, cueBitmap)) return null
         return SubtitleCue(
-            text = cueText,
+            text = cueText ?: "",
+            bitmap = cueBitmap,
+            bitmapHeight = bitmapHeight.takeIf { it != Cue.DIMEN_UNSET && it > 0f },
             line = line.takeIf { it != Cue.DIMEN_UNSET },
             lineType = lineType.takeIf { it != Cue.TYPE_UNSET },
             lineAnchor = lineAnchor.takeIf { it != Cue.TYPE_UNSET },
@@ -328,6 +331,7 @@ class Media3PlayerEngine(
             val mimeType = when (extension) {
                 "srt" -> MimeTypes.APPLICATION_SUBRIP
                 "vtt" -> MimeTypes.TEXT_VTT
+                "pgs", "sup", "pgssub" -> MimeTypes.APPLICATION_PGS
                 // ass/ssa are not supported by Media3 in this stage; mpv handles them via libass.
                 else -> return@mapNotNull null
             }
