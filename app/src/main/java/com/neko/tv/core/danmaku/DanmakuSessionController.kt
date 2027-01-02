@@ -1,6 +1,8 @@
 package com.neko.tv.core.danmaku
 
+import com.neko.tv.core.logging.DiagnosticLog
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -180,25 +182,31 @@ class DanmakuSessionController(
             )
             if (gen != manualGeneration.get()) return@launch
             when (result) {
-                is DanmakuResult.Success -> _state.update { current ->
-                    if (!current.manualSearch.open) current
-                    else current.copy(
-                        manualSearch = current.manualSearch.copy(
-                            isSearching = false,
-                            results = result.value,
-                            error = if (result.value.isEmpty()) DanmakuError.EMPTY else null,
-                        ),
-                    )
+                is DanmakuResult.Success -> {
+                    DiagnosticLog.i(TAG, "manual search ok candidates=${result.value.size}")
+                    _state.update { current ->
+                        if (!current.manualSearch.open) current
+                        else current.copy(
+                            manualSearch = current.manualSearch.copy(
+                                isSearching = false,
+                                results = result.value,
+                                error = if (result.value.isEmpty()) DanmakuError.EMPTY else null,
+                            ),
+                        )
+                    }
                 }
-                is DanmakuResult.Failure -> _state.update { current ->
-                    if (!current.manualSearch.open) current
-                    else current.copy(
-                        manualSearch = current.manualSearch.copy(
-                            isSearching = false,
-                            results = emptyList(),
-                            error = result.error,
-                        ),
-                    )
+                is DanmakuResult.Failure -> {
+                    DiagnosticLog.w(TAG, "manual search failed error=${result.error.name}")
+                    _state.update { current ->
+                        if (!current.manualSearch.open) current
+                        else current.copy(
+                            manualSearch = current.manualSearch.copy(
+                                isSearching = false,
+                                results = emptyList(),
+                                error = result.error,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -336,14 +344,24 @@ class DanmakuSessionController(
         }
     }
 
-    private fun onConfigChanged(config: DanmakuConfig) {
+    private suspend fun onConfigChanged(config: DanmakuConfig) {
         val previous = _state.value.config
         val serverChanged = lastServerConfig?.let { it != (config.serverUrl to config.apiToken) } ?: false
         lastServerConfig = config.serverUrl to config.apiToken
-        _state.update { it.copy(config = config) }
+        DiagnosticLog.i(
+            TAG,
+            "config changed enabled=${config.enabled} configured=${config.configured} serverChanged=$serverChanged",
+        )
         if (serverChanged) {
-            scope.launch { runCatching { repository.clearCache() } }
+            try {
+                repository.clearCache()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // A failed cache clear must not block the new server configuration.
+            }
         }
+        _state.update { it.copy(config = config) }
         if (!config.enabled || !config.configured) {
             cancelAllJobs()
             _state.update {
@@ -391,6 +409,7 @@ class DanmakuSessionController(
             when (result) {
                 is DanmakuResult.Success -> {
                     val candidates = result.value
+                    DiagnosticLog.i(TAG, "auto search ok candidates=${candidates.size}")
                     when {
                         candidates.isEmpty() -> _state.update {
                             it.copy(loadState = DanmakuLoadState.EMPTY, error = null)
@@ -423,11 +442,14 @@ class DanmakuSessionController(
                         }
                     }
                 }
-                is DanmakuResult.Failure -> _state.update {
-                    if (result.error == DanmakuError.EMPTY) {
-                        it.copy(loadState = DanmakuLoadState.EMPTY, error = null)
-                    } else {
-                        it.copy(loadState = DanmakuLoadState.ERROR, error = result.error)
+                is DanmakuResult.Failure -> {
+                    DiagnosticLog.w(TAG, "auto search failed error=${result.error.name}")
+                    _state.update {
+                        if (result.error == DanmakuError.EMPTY) {
+                            it.copy(loadState = DanmakuLoadState.EMPTY, error = null)
+                        } else {
+                            it.copy(loadState = DanmakuLoadState.ERROR, error = result.error)
+                        }
                     }
                 }
             }
@@ -453,28 +475,34 @@ class DanmakuSessionController(
             val result = repository.fetchComments(itemId, candidate)
             if (gen != itemGeneration.get()) return@launch
             when (result) {
-                is DanmakuResult.Success -> _state.update {
-                    it.copy(
-                        loadState = DanmakuLoadState.READY,
-                        comments = result.value,
-                        selectedCandidate = candidate,
-                        candidates = emptyList(),
-                        error = null,
-                    )
-                }
-                is DanmakuResult.Failure -> _state.update {
-                    if (result.error == DanmakuError.EMPTY) {
+                is DanmakuResult.Success -> {
+                    DiagnosticLog.i(TAG, "comments ok count=${result.value.size}")
+                    _state.update {
                         it.copy(
-                            loadState = DanmakuLoadState.EMPTY,
-                            comments = emptyList(),
+                            loadState = DanmakuLoadState.READY,
+                            comments = result.value,
+                            selectedCandidate = candidate,
+                            candidates = emptyList(),
                             error = null,
                         )
-                    } else {
-                        it.copy(
-                            loadState = DanmakuLoadState.ERROR,
-                            comments = emptyList(),
-                            error = result.error,
-                        )
+                    }
+                }
+                is DanmakuResult.Failure -> {
+                    DiagnosticLog.w(TAG, "comments failed error=${result.error.name}")
+                    _state.update {
+                        if (result.error == DanmakuError.EMPTY) {
+                            it.copy(
+                                loadState = DanmakuLoadState.EMPTY,
+                                comments = emptyList(),
+                                error = null,
+                            )
+                        } else {
+                            it.copy(
+                                loadState = DanmakuLoadState.ERROR,
+                                comments = emptyList(),
+                                error = result.error,
+                            )
+                        }
                     }
                 }
             }
@@ -495,6 +523,7 @@ class DanmakuSessionController(
     }
 
     companion object {
+        const val TAG: String = "Danmaku"
         const val MAX_QUERY_LENGTH: Int = 120
         private val OPACITY_STEPS = listOf(100, 80, 60, 40, 20)
         private val FONT_SIZE_STEPS = listOf(100, 75, 125, 50, 150, 200)

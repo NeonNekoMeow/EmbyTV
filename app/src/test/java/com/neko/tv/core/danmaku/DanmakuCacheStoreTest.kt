@@ -5,6 +5,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmakuCacheStoreTest {
@@ -24,6 +25,30 @@ class DanmakuCacheStoreTest {
         assertNull(store.get("item-2", "cand-1"))
         store.clear()
         assertNull(store.get("item-1", "cand-1"))
+    }
+
+    @Test
+    fun serverAndSourceIsolation_usesVersionedV1FileNames() = runBlocking {
+        val comments = listOf(DanmakuComment(1, 100, "x"))
+        val fileStore = FileDanmakuCacheStore(dir)
+        fileStore.put(
+            itemId = "item-1",
+            candidateId = "cand-1",
+            comments = comments,
+            serverUrl = "http://server-a",
+            source = "iqiyi",
+        )
+        assertEquals(comments, fileStore.get("item-1", "cand-1", "http://server-a", "iqiyi"))
+        assertNull(fileStore.get("item-1", "cand-1", "http://server-b", "iqiyi"))
+        assertNull(fileStore.get("item-1", "cand-1", "http://server-a", "360"))
+        assertNull(fileStore.get("item-1", "cand-1", "http://server-a", null))
+        assertTrue(dir.listFiles().orEmpty().any { it.name.endsWith("_v1.json") })
+
+        val memory = InMemoryDanmakuCacheStore()
+        memory.put("item-1", "cand-1", comments, "http://server-a", "iqiyi")
+        assertEquals(comments, memory.get("item-1", "cand-1", "http://server-a", "iqiyi"))
+        assertNull(memory.get("item-1", "cand-1", "http://server-b", "iqiyi"))
+        assertNull(memory.get("item-1", "cand-1", "http://server-a", "360"))
     }
 
     @Test

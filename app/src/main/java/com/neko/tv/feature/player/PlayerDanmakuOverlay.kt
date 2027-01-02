@@ -23,6 +23,7 @@ import com.neko.tv.core.danmaku.engine.data.DanmakuItemData
 import com.neko.tv.core.danmaku.engine.render.SimpleRenderer
 import com.neko.tv.core.danmaku.engine.ui.DanmakuPlayer
 import com.neko.tv.core.danmaku.engine.ui.DanmakuView
+import com.neko.tv.core.logging.DiagnosticLog
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 
@@ -45,12 +46,19 @@ fun PlayerDanmakuOverlay(
     val clock = remember {
         PlaybackDanmakuClock(MonotonicClock { SystemClock.elapsedRealtime() })
     }
-    val timelineKey = listOf(
+    val timelineKey = remember(
         uiState.itemId,
         uiState.currentEpisodeId,
         uiState.currentMediaSourceId,
-        uiState.engineType.name,
-    ).joinToString("|")
+        uiState.engineType,
+    ) {
+        listOf(
+            uiState.itemId,
+            uiState.currentEpisodeId,
+            uiState.currentMediaSourceId,
+            uiState.engineType.name,
+        ).joinToString("|")
+    }
     val shouldRun = uiState.isPlaying &&
         uiState.isReady &&
         !uiState.isBuffering &&
@@ -108,18 +116,19 @@ fun PlayerDanmakuOverlay(
             ),
         )
     }
-    val dataKey = listOf(
+    val dataKey = remember(
         timelineKey,
-        danmakuState.selectedCandidate?.id.orEmpty(),
-        items.size.toString(),
-        config.configured.toString(),
-        config.densityPercent.toString(),
-        config.modeFilter.preferenceValue,
-        config.blockedColors.joinToString(","),
-        config.blockedUsers.joinToString(","),
-        config.blockedRegexes.joinToString("|"),
-        config.timeOffsetMs.toString(),
-    ).joinToString("#")
+        danmakuState.selectedCandidate?.id,
+        items,
+        config,
+    ) {
+        buildDanmakuDataKey(
+            timelineKey = timelineKey,
+            selectedCandidateId = danmakuState.selectedCandidate?.id.orEmpty(),
+            items = items,
+            config = config,
+        )
+    }
 
     key(dataKey) {
         val danmakuPlayer = remember(clock) {
@@ -134,6 +143,7 @@ fun PlayerDanmakuOverlay(
             danmakuPlayer.updateConfig(engineConfig)
         }
         LaunchedEffect(danmakuPlayer, shouldRun) {
+            DiagnosticLog.i("DanmakuOverlay", "run=$shouldRun items=${items.size}")
             if (shouldRun) {
                 danmakuPlayer.start(engineConfig)
             } else {

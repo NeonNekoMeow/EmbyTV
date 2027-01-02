@@ -16,30 +16,66 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 interface DanmakuCacheStore {
-    suspend fun get(itemId: String, candidateId: String): List<DanmakuComment>?
-    suspend fun put(itemId: String, candidateId: String, comments: List<DanmakuComment>)
+    suspend fun get(
+        itemId: String,
+        candidateId: String,
+        serverUrl: String = "",
+        source: String? = null,
+    ): List<DanmakuComment>?
+
+    suspend fun put(
+        itemId: String,
+        candidateId: String,
+        comments: List<DanmakuComment>,
+        serverUrl: String = "",
+        source: String? = null,
+    )
+
     suspend fun clear()
 }
 
+internal fun danmakuCacheKey(
+    itemId: String,
+    candidateId: String,
+    serverUrl: String,
+    source: String?,
+): String = listOf(
+    serverUrl.trim().trimEnd('/'),
+    source.orEmpty(),
+    itemId,
+    candidateId,
+).joinToString("|")
+
 class InMemoryDanmakuCacheStore : DanmakuCacheStore {
     private val entries = LinkedHashMap<String, List<DanmakuComment>>()
-    override suspend fun get(itemId: String, candidateId: String): List<DanmakuComment>? =
-        entries[key(itemId, candidateId)]
 
-    override suspend fun put(itemId: String, candidateId: String, comments: List<DanmakuComment>) {
-        entries[key(itemId, candidateId)] = comments
+    override suspend fun get(
+        itemId: String,
+        candidateId: String,
+        serverUrl: String,
+        source: String?,
+    ): List<DanmakuComment>? = entries[danmakuCacheKey(itemId, candidateId, serverUrl, source)]
+
+    override suspend fun put(
+        itemId: String,
+        candidateId: String,
+        comments: List<DanmakuComment>,
+        serverUrl: String,
+        source: String?,
+    ) {
+        entries[danmakuCacheKey(itemId, candidateId, serverUrl, source)] = comments
     }
 
     override suspend fun clear() {
         entries.clear()
     }
-
-    private fun key(itemId: String, candidateId: String): String = "$itemId|$candidateId"
 }
 
 /**
  * Bounded file cache under `filesDir/danmaku_cache`. Stores only parsed comments (never tokens or
  * request URLs), writes atomically and evicts the oldest files beyond the entry/size limits.
+ * The key hashes serverUrl + candidate source + itemId + candidateId and files use a `_v1.json`
+ * suffix so older incompatible cache files are silently ignored and rebuilt.
  */
 @Singleton
 class FileDanmakuCacheStore(
@@ -51,10 +87,15 @@ class FileDanmakuCacheStore(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
 
-    override suspend fun get(itemId: String, candidateId: String): List<DanmakuComment>? =
+    override suspend fun get(
+        itemId: String,
+        candidateId: String,
+        serverUrl: String,
+        source: String?,
+    ): List<DanmakuComment>? =
         withContext(Dispatchers.IO) {
             synchronized(lock) {
-                val file = fileFor(itemId, candidateId)
+                val file = fileFor(itemId, candidateId, serverUrl, source)
                 if (!file.exists()) return@synchronized null
                 val decoded = runCatching {
                     val dto = json.decodeFromString<List<CachedComment>>(file.readText(Charsets.UTF_8))
@@ -69,12 +110,18 @@ class FileDanmakuCacheStore(
             }
         }
 
-    override suspend fun put(itemId: String, candidateId: String, comments: List<DanmakuComment>) {
+    override suspend fun put(
+        itemId: String,
+        candidateId: String,
+        comments: List<DanmakuComment>,
+        serverUrl: String,
+        source: String?,
+    ) {
         withContext(Dispatchers.IO) {
             synchronized(lock) {
                 runCatching {
                     directory.mkdirs()
-                    val file = fileFor(itemId, candidateId)
+                    val file = fileFor(itemId, candidateId, serverUrl, source)
                     val temp = File(directory, file.name + ".part")
                     val payload = json.encodeToString(comments.map { CachedComment.from(it) })
                     temp.writeText(payload, Charsets.UTF_8)
@@ -115,11 +162,16 @@ class FileDanmakuCacheStore(
         }
     }
 
-    private fun fileFor(itemId: String, candidateId: String): File {
+    private fun fileFor(
+        itemId: String,
+        candidateId: String,
+        serverUrl: String,
+        source: String?,
+    ): File {
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest("$itemId|$candidateId".toByteArray(Charsets.UTF_8))
+            .digest(danmakuCacheKey(itemId, candidateId, serverUrl, source).toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return File(directory, "$digest.json")
+        return File(directory, "${digest}_v1.json")
     }
 
     @Serializable

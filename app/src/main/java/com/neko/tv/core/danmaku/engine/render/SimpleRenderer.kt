@@ -28,7 +28,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.TextPaint
-import androidx.core.math.MathUtils.clamp
 import com.neko.tv.core.danmaku.engine.DanmakuConfig
 import com.neko.tv.core.danmaku.engine.data.DanmakuItem
 import com.neko.tv.core.danmaku.engine.data.DanmakuItemData
@@ -36,6 +35,17 @@ import com.neko.tv.core.danmaku.engine.ui.DanmakuDisplayer
 import com.neko.tv.core.danmaku.engine.utils.Size
 import java.util.HashMap
 import kotlin.math.roundToInt
+
+internal fun danmakuTextSizePx(
+  textSize: Int,
+  displayerDensity: Float,
+  viewportWidth: Int,
+): Float {
+  val base = textSize.coerceIn(12, 25).toFloat()
+  val densityScale = (displayerDensity - 0.6f).coerceIn(1.2f, 2.0f)
+  val widthScale = (viewportWidth.coerceAtLeast(1) / 1920f).coerceIn(1f, 2f)
+  return base * densityScale * widthScale
+}
 
 /**
  * 一个默认的，实现了简单只绘制文字和描边的弹幕渲染器
@@ -78,7 +88,7 @@ open class SimpleRenderer : DanmakuRenderer {
   ) {
     val danmakuItemData = item.data
     // update textPaint
-    val textSize = clamp(danmakuItemData.textSize.toFloat(), 12f, 25f) * (displayer.density - 0.6f)
+    val textSize = danmakuTextSizePx(danmakuItemData.textSize, displayer.density, displayer.width)
     textPaint.color = danmakuItemData.textColor or Color.argb(255, 0, 0, 0)
     textPaint.textSize = textSize * config.textSizeScale
     textPaint.typeface = if (config.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT

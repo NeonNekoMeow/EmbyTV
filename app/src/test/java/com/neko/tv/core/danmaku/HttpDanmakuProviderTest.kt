@@ -1,28 +1,37 @@
 package com.neko.tv.core.danmaku
 
 import com.neko.tv.core.network.ExternalRequestLimiter
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
 class HttpDanmakuProviderTest {
 
     private lateinit var server: MockWebServer
+    private lateinit var client: OkHttpClient
     private lateinit var provider: HttpDanmakuProvider
 
     @Before
     fun setUp() {
         server = MockWebServer()
         server.start()
-        val client = OkHttpClient.Builder()
+        client = OkHttpClient.Builder()
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(2, TimeUnit.SECONDS)
             .writeTimeout(2, TimeUnit.SECONDS)
@@ -231,6 +240,206 @@ class HttpDanmakuProviderTest {
         assertEquals("fallback", (legacy as DanmakuResult.Success).value.single().text)
         assertEquals("/danmaku/comments/55", server.takeRequest().requestUrl?.encodedPath)
         assertEquals("/api/v2/comment/55", server.takeRequest().requestUrl?.encodedPath)
+    }
+
+    @Test
+    fun search_overallDeadline_coversFallbackChain_andReturnsTimeout() = runBlocking {
+        val timed = HttpDanmakuProvider(
+            client = client,
+            limiter = ExternalRequestLimiter(),
+            overallTimeoutMillis = 500L,
+        )
+        val bangumiStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                when (request.requestUrl?.encodedPath) {
+                    "/danmaku/search" ->
+                        MockResponse().setResponseCode(404).setBody("""{"message":"Not found"}""")
+                    "/api/v2/match" ->
+                        MockResponse().setBody("""{"success":true,"isMatched":false,"matches":[]}""")
+                    "/api/v2/search/anime" -> MockResponse().setBody(
+                        """{"success":true,"animes":[{"animeId":111,"animeTitle":"A","source":"iqiyi"}]}""",
+                    )
+                    else -> {
+                        bangumiStarted.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        MockResponse().setBody(
+                            """{"success":true,"bangumi":{"episodes":[{"episodeId":1,"episodeTitle":"1","episodeNumber":"1"}]}}""",
+                        )
+                    }
+                }
+        }
+        try {
+            val startedAt = System.nanoTime()
+            val result = timed.search(
+                DanmakuEndpoint(server.url("/").toString()),
+                keyword = "Title",
+                seasonNumber = 1,
+                episodeNumber = 1,
+            )
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+            assertEquals(DanmakuResult.Failure(DanmakuError.TIMEOUT), result)
+            assertTrue("search should stop at the overall deadline, took ${elapsedMs}ms", elapsedMs < 2_000L)
+            assertTrue(bangumiStarted.await(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun search_externalCancellation_isNotSwallowed() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return MockResponse().setBody("[]")
+            }
+        }
+        try {
+            val deferred = async(Dispatchers.IO) {
+                provider.search(DanmakuEndpoint(server.url("/").toString()), "Title")
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            deferred.cancel()
+            try {
+                deferred.await()
+                fail("external cancellation must propagate")
+            } catch (_: CancellationException) {
+                // Expected: cancellation is never converted into a Failure result.
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun generic404_isNegativelyCached_untilCleared_andSkipsGenericRetry() = runBlocking {
+        val calls = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                calls += path
+                return when (path) {
+                    "/danmaku/search" ->
+                        MockResponse().setResponseCode(404).setBody("""{"message":"Not found"}""")
+                    "/api/v2/match" -> MockResponse().setBody(
+                        """{"success":true,"isMatched":true,"matches":[{"episodeId":10038,"animeTitle":"A","episodeTitle":"B"}]}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val endpoint = DanmakuEndpoint(server.url("/").toString())
+
+        val first = provider.search(endpoint, "A", 1, 1)
+        assertTrue(first is DanmakuResult.Success)
+        assertEquals(listOf("/danmaku/search", "/api/v2/match"), calls)
+
+        val second = provider.search(endpoint, "A", 1, 1)
+        assertTrue(second is DanmakuResult.Success)
+        assertEquals(listOf("/danmaku/search", "/api/v2/match", "/api/v2/match"), calls)
+
+        provider.clearCache()
+        val third = provider.search(endpoint, "A", 1, 1)
+        assertTrue(third is DanmakuResult.Success)
+        assertEquals(
+            listOf("/danmaku/search", "/api/v2/match", "/api/v2/match", "/danmaku/search", "/api/v2/match"),
+            calls,
+        )
+    }
+
+    @Test
+    fun comments404_isNegativelyCached_andSkipsGenericRetry() = runBlocking {
+        val calls = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                calls += path
+                return when (path) {
+                    "/danmaku/comments/55" ->
+                        MockResponse().setResponseCode(404).setBody("""{"message":"Not found"}""")
+                    "/api/v2/comment/55" ->
+                        MockResponse().setBody("""<i><d p="2.0,1,25,16777215,0,0,[x],2">fallback</d></i>""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val endpoint = DanmakuEndpoint(server.url("/").toString())
+        val candidate = DanmakuMatchCandidate("55", "Show")
+
+        val first = provider.fetchComments(endpoint, candidate)
+        assertTrue(first is DanmakuResult.Success)
+        assertEquals(listOf("/danmaku/comments/55", "/api/v2/comment/55"), calls)
+
+        val second = provider.fetchComments(endpoint, candidate)
+        assertTrue(second is DanmakuResult.Success)
+        assertEquals(listOf("/danmaku/comments/55", "/api/v2/comment/55", "/api/v2/comment/55"), calls)
+        provider.clearCache()
+    }
+
+    @Test
+    fun negativeCache_dropsExpiredEntries_andEvictsOldestBeyondLimit() {
+        var now = 0L
+        val cache = DanmakuNegativeCache(ttlMillis = 1_000L, maxEntries = 2, clock = { now })
+        cache.markFallbackRequired("a")
+        assertTrue(cache.isFallbackRequired("a"))
+        now = 999L
+        assertTrue(cache.isFallbackRequired("a"))
+        now = 1_000L
+        assertFalse(cache.isFallbackRequired("a"))
+
+        cache.markFallbackRequired("b")
+        cache.markFallbackRequired("c")
+        cache.markFallbackRequired("d")
+        assertEquals(2, cache.size())
+        assertFalse(cache.isFallbackRequired("b"))
+        assertTrue(cache.isFallbackRequired("d"))
+        cache.clear()
+        assertEquals(0, cache.size())
+    }
+
+    @Test
+    fun comments_useOwnBudget_andSurviveSlowBodyBeyondSearchDeadline() = runBlocking {
+        val timed = HttpDanmakuProvider(
+            client = client,
+            limiter = ExternalRequestLimiter(),
+            overallTimeoutMillis = 200L,
+            commentsTimeoutMillis = 3_000L,
+        )
+        server.enqueue(
+            MockResponse()
+                .setBody("""<i><d p="1.0,1,25,16777215,0,0,[x],1">slow body</d></i>""")
+                .setBodyDelay(600, TimeUnit.MILLISECONDS),
+        )
+        val result = timed.fetchComments(
+            DanmakuEndpoint(server.url("/").toString()),
+            DanmakuMatchCandidate("55", "Show", fromDanmuApi = true),
+        )
+        assertTrue(result is DanmakuResult.Success)
+        assertEquals("slow body", (result as DanmakuResult.Success).value.single().text)
+    }
+
+    @Test
+    fun comments_timeoutBudget_returnsTimeout() = runBlocking {
+        val timed = HttpDanmakuProvider(
+            client = client,
+            limiter = ExternalRequestLimiter(),
+            overallTimeoutMillis = 2_000L,
+            commentsTimeoutMillis = 150L,
+        )
+        server.enqueue(
+            MockResponse()
+                .setBody("""<i><d p="1.0,1,25,16777215,0,0,[x],1">late</d></i>""")
+                .setBodyDelay(1_000, TimeUnit.MILLISECONDS),
+        )
+        val result = timed.fetchComments(
+            DanmakuEndpoint(server.url("/").toString()),
+            DanmakuMatchCandidate("55", "Show", fromDanmuApi = true),
+        )
+        assertEquals(DanmakuResult.Failure(DanmakuError.TIMEOUT), result)
     }
 
     @Test

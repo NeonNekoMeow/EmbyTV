@@ -1,14 +1,20 @@
 package com.neko.tv.core.danmaku
 
+import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.network.ExternalRequestLimiter
 import com.neko.tv.core.network.NetworkModule
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlin.coroutines.resume
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -41,6 +47,58 @@ interface DanmakuProvider {
         endpoint: DanmakuEndpoint,
         candidate: DanmakuMatchCandidate,
     ): DanmakuResult<List<DanmakuComment>>
+
+    /** Invalidates endpoint-derived provider state (for example cached 404/405 fallback marks). */
+    suspend fun clearCache() {}
+}
+
+/**
+ * Bounded in-memory negative cache for 404/405 generic-contract responses. Once an endpoint is
+ * known to need the danmu_api fallback, subsequent calls skip the guaranteed 404/405 until the
+ * entry expires or the cache is cleared (config change).
+ */
+class DanmakuNegativeCache(
+    private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
+    init {
+        require(ttlMillis > 0L) { "ttlMillis must be > 0" }
+        require(maxEntries > 0) { "maxEntries must be > 0" }
+    }
+
+    private val entries = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > maxEntries
+    }
+
+    @Synchronized
+    fun isFallbackRequired(key: String): Boolean {
+        val expiresAt = entries[key] ?: return false
+        if (clock() >= expiresAt) {
+            entries.remove(key)
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun markFallbackRequired(key: String) {
+        entries[key] = clock() + ttlMillis
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    @Synchronized
+    fun size(): Int = entries.size
+
+    companion object {
+        const val DEFAULT_TTL_MILLIS: Long = 10L * 60L * 1000L
+        const val DEFAULT_MAX_ENTRIES: Int = 64
+    }
 }
 
 object NoOpDanmakuProvider : DanmakuProvider {
@@ -70,11 +128,17 @@ object NoOpDanmakuProvider : DanmakuProvider {
  *    - `POST {base}/api/v2/match` / `GET {base}/api/v2/search/anime` + `bangumi/{animeId}`
  *    - `GET {base}/api/v2/comment/{episodeId}?format=xml`
  *    Token is sent as the URL path prefix for danmu_api instead of a header.
+ *
+ * The whole generic + fallback chain shares one total deadline; 404/405 generic responses are
+ * negatively cached per endpoint for a short TTL so later calls go straight to danmu_api.
  */
 class HttpDanmakuProvider(
     private val client: OkHttpClient,
     private val limiter: ExternalRequestLimiter,
     private val maxBodyBytes: Long = DEFAULT_MAX_BODY_BYTES,
+    private val overallTimeoutMillis: Long = DEFAULT_OVERALL_TIMEOUT_MILLIS,
+    private val commentsTimeoutMillis: Long = DEFAULT_COMMENTS_TIMEOUT_MILLIS,
+    private val negativeCache: DanmakuNegativeCache = DanmakuNegativeCache(),
 ) : DanmakuProvider {
 
     override suspend fun search(
@@ -83,9 +147,29 @@ class HttpDanmakuProvider(
         seasonNumber: Int?,
         episodeNumber: Int?,
     ): DanmakuResult<List<DanmakuMatchCandidate>> {
+        val startedAt = System.nanoTime()
+        val result = withOverallDeadline(overallTimeoutMillis) {
+            searchInternal(endpoint, keyword, seasonNumber, episodeNumber)
+        }
+        logResult("search", result, startedAt)
+        return result
+    }
+
+    private suspend fun searchInternal(
+        endpoint: DanmakuEndpoint,
+        keyword: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+    ): DanmakuResult<List<DanmakuMatchCandidate>> {
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return DanmakuResult.Failure(DanmakuError.EMPTY)
         val base = endpoint.serverUrl.toBaseUrl() ?: return DanmakuResult.Failure(DanmakuError.INVALID_URL)
+        val fallbackKey = negativeKey(endpoint, NEGATIVE_KEY_SEARCH)
+        if (negativeCache.isFallbackRequired(fallbackKey)) {
+            return fallbackOrGenericHttpFailure(
+                searchDanmuApi(endpoint, trimmed, seasonNumber, episodeNumber),
+            )
+        }
         val url = base.newBuilder()
             .addPathSegment("danmaku")
             .addPathSegment("search")
@@ -108,6 +192,9 @@ class HttpDanmakuProvider(
             }
             is BodyResult.Failure -> {
                 if (shouldTryDanmuApi(response, endpoint)) {
+                    if (response.statusCode == 404 || response.statusCode == 405) {
+                        negativeCache.markFallbackRequired(fallbackKey)
+                    }
                     val fallback = searchDanmuApi(endpoint, trimmed, seasonNumber, episodeNumber)
                     if (fallback !is DanmakuResult.Failure ||
                         (fallback.error != DanmakuError.HTTP && fallback.error != DanmakuError.INVALID_RESPONSE)
@@ -124,10 +211,26 @@ class HttpDanmakuProvider(
         endpoint: DanmakuEndpoint,
         candidate: DanmakuMatchCandidate,
     ): DanmakuResult<List<DanmakuComment>> {
+        val startedAt = System.nanoTime()
+        val result = withOverallDeadline(commentsTimeoutMillis) {
+            fetchCommentsInternal(endpoint, candidate)
+        }
+        logResult("comments", result, startedAt)
+        return result
+    }
+
+    private suspend fun fetchCommentsInternal(
+        endpoint: DanmakuEndpoint,
+        candidate: DanmakuMatchCandidate,
+    ): DanmakuResult<List<DanmakuComment>> {
         if (candidate.fromDanmuApi) {
             return fetchDanmuApiComments(endpoint, candidate.id)
         }
         val base = endpoint.serverUrl.toBaseUrl() ?: return DanmakuResult.Failure(DanmakuError.INVALID_URL)
+        val fallbackKey = negativeKey(endpoint, NEGATIVE_KEY_COMMENTS)
+        if (negativeCache.isFallbackRequired(fallbackKey)) {
+            return fallbackOrGenericHttpFailure(fetchDanmuApiComments(endpoint, candidate.id))
+        }
         val url = base.newBuilder()
             .addPathSegment("danmaku")
             .addPathSegment("comments")
@@ -146,6 +249,9 @@ class HttpDanmakuProvider(
             }
             is BodyResult.Failure -> {
                 if (shouldTryDanmuApi(response, endpoint)) {
+                    if (response.statusCode == 404 || response.statusCode == 405) {
+                        negativeCache.markFallbackRequired(fallbackKey)
+                    }
                     val fallback = fetchDanmuApiComments(endpoint, candidate.id)
                     if (fallback !is DanmakuResult.Failure ||
                         (fallback.error != DanmakuError.HTTP && fallback.error != DanmakuError.INVALID_RESPONSE)
@@ -155,6 +261,55 @@ class HttpDanmakuProvider(
                 }
                 DanmakuResult.Failure(response.error)
             }
+        }
+    }
+
+    override suspend fun clearCache() {
+        negativeCache.clear()
+    }
+
+    private fun negativeKey(endpoint: DanmakuEndpoint, operation: String): String {
+        val base = endpoint.serverUrl.trim().trimEnd('/')
+        val token = endpoint.apiToken.trim()
+        return "$operation|$base|$token"
+    }
+
+    private fun <T> fallbackOrGenericHttpFailure(
+        fallback: DanmakuResult<T>,
+    ): DanmakuResult<T> = if (
+        fallback !is DanmakuResult.Failure ||
+        (fallback.error != DanmakuError.HTTP && fallback.error != DanmakuError.INVALID_RESPONSE)
+    ) {
+        fallback
+    } else {
+        DanmakuResult.Failure(DanmakuError.HTTP)
+    }
+
+    private suspend fun <T> withOverallDeadline(
+        timeoutMillis: Long,
+        block: suspend () -> DanmakuResult<T>,
+    ): DanmakuResult<T> {
+        val result = try {
+            withTimeoutOrNull(timeoutMillis) { block() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        }
+        return result ?: DanmakuResult.Failure(DanmakuError.TIMEOUT)
+    }
+
+    private fun <T> logResult(
+        operation: String,
+        result: DanmakuResult<T>,
+        startedAtNanos: Long,
+    ) {
+        val elapsedMs = (System.nanoTime() - startedAtNanos) / 1_000_000L
+        when (result) {
+            is DanmakuResult.Success -> {
+                val count = (result.value as? Collection<*>)?.size ?: 1
+                DiagnosticLog.i(TAG, "$operation ok count=$count ms=$elapsedMs")
+            }
+            is DanmakuResult.Failure ->
+                DiagnosticLog.w(TAG, "$operation failed error=${result.error.name} ms=$elapsedMs")
         }
     }
 
@@ -328,7 +483,7 @@ class HttpDanmakuProvider(
                         continuation.resume(
                             BodyResult.Failure(
                                 when (e) {
-                                    is SocketTimeoutException -> DanmakuError.TIMEOUT
+                                    is SocketTimeoutException, is InterruptedIOException -> DanmakuError.TIMEOUT
                                     else -> DanmakuError.NETWORK
                                 },
                             ),
@@ -353,6 +508,8 @@ class HttpDanmakuProvider(
                             }
                         } catch (_: SocketTimeoutException) {
                             BodyResult.Failure(DanmakuError.TIMEOUT)
+                        } catch (_: InterruptedIOException) {
+                            BodyResult.Failure(DanmakuError.TIMEOUT)
                         } catch (_: IOException) {
                             BodyResult.Failure(DanmakuError.NETWORK)
                         } catch (_: Throwable) {
@@ -376,22 +533,37 @@ class HttpDanmakuProvider(
         val output = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8 * 1024)
         var total = 0L
+        val startedAt = System.nanoTime()
         try {
             while (true) {
                 val read = stream.read(buffer)
                 if (read < 0) break
                 total += read
-                if (total > maxBodyBytes) return BodyResult.Failure(DanmakuError.TOO_LARGE)
+                if (total > maxBodyBytes) {
+                    logBody("too_large", total, startedAt)
+                    return BodyResult.Failure(DanmakuError.TOO_LARGE)
+                }
                 output.write(buffer, 0, read)
             }
         } catch (_: SocketTimeoutException) {
+            logBody("timeout", total, startedAt)
+            return BodyResult.Failure(DanmakuError.TIMEOUT)
+        } catch (_: InterruptedIOException) {
+            logBody("timeout", total, startedAt)
             return BodyResult.Failure(DanmakuError.TIMEOUT)
         } catch (_: IOException) {
+            logBody("network", total, startedAt)
             return BodyResult.Failure(DanmakuError.NETWORK)
         } finally {
             runCatching { stream.close() }
         }
+        logBody("ok", total, startedAt)
         return BodyResult.Success(output.toString(Charsets.UTF_8.name()))
+    }
+
+    private fun logBody(status: String, bytes: Long, startedAtNanos: Long) {
+        val elapsedMs = (System.nanoTime() - startedAtNanos) / 1_000_000L
+        DiagnosticLog.i(TAG, "body status=$status bytes=$bytes ms=$elapsedMs")
     }
 
     private fun String.toBaseUrl(): HttpUrl? {
@@ -408,8 +580,14 @@ class HttpDanmakuProvider(
     }
 
     companion object {
+        const val TAG: String = "Danmaku"
         const val DEFAULT_MAX_BODY_BYTES: Long = 10L * 1024L * 1024L
         const val MAX_DANMU_API_ANIME_LOOKUPS: Int = 6
+        const val DEFAULT_OVERALL_TIMEOUT_MILLIS: Long = 15_000L
+        /** Comment responses are generated server-side (~5s) and can be several hundred KB. */
+        const val DEFAULT_COMMENTS_TIMEOUT_MILLIS: Long = 60_000L
+        private const val NEGATIVE_KEY_SEARCH: String = "search"
+        private const val NEGATIVE_KEY_COMMENTS: String = "comments"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }
@@ -452,6 +630,9 @@ class DanmakuRepository @Inject constructor(
     private val cache: DanmakuCacheStore,
     private val configStore: DanmakuConfigStore,
 ) {
+    private val cacheMutex = Mutex()
+    private val cacheGeneration = AtomicLong(0L)
+
     private suspend fun configSnapshot(): DanmakuConfig = try {
         configStore.snapshot()
     } catch (cancellation: CancellationException) {
@@ -479,20 +660,42 @@ class DanmakuRepository @Inject constructor(
         itemId: String,
         candidate: DanmakuMatchCandidate,
     ): DanmakuResult<List<DanmakuComment>> {
-        cache.get(itemId, candidate.id)?.let { return DanmakuResult.Success(it) }
         val config = configSnapshot()
+        val serverUrl = config.serverUrl.trim().trimEnd('/')
+        val generation = cacheGeneration.get()
+        val cached = cacheMutex.withLock {
+            cache.get(itemId, candidate.id, serverUrl, candidate.source)
+        }
+        if (cached != null) {
+            DiagnosticLog.i(HttpDanmakuProvider.TAG, "comments cache hit count=${cached.size}")
+            return DanmakuResult.Success(cached)
+        }
         if (!config.configured) return DanmakuResult.Failure(DanmakuError.NOT_CONFIGURED)
         val result = provider.fetchComments(
             endpoint = DanmakuEndpoint(config.serverUrl, config.apiToken),
             candidate = candidate,
         )
         if (result is DanmakuResult.Success) {
-            cache.put(itemId, candidate.id, result.value)
+            cacheMutex.withLock {
+                if (generation == cacheGeneration.get()) {
+                    cache.put(itemId, candidate.id, result.value, serverUrl, candidate.source)
+                }
+            }
         }
         return result
     }
 
-    suspend fun clearCache() = cache.clear()
+    suspend fun clearCache() {
+        cacheGeneration.incrementAndGet()
+        cacheMutex.withLock {
+            try {
+                cache.clear()
+            } finally {
+                provider.clearCache()
+            }
+        }
+        DiagnosticLog.i(HttpDanmakuProvider.TAG, "cache cleared")
+    }
 }
 
 object NoOpDanmakuRepositoryHolder {
@@ -518,6 +721,7 @@ object DanmakuNetworkModule {
             readSeconds = NetworkModule.EXTERNAL_READ_TIMEOUT_SECONDS,
             writeSeconds = NetworkModule.EXTERNAL_WRITE_TIMEOUT_SECONDS,
             tag = "DanmakuNetwork",
+            callTimeoutSeconds = NetworkModule.EXTERNAL_LONG_CALL_TIMEOUT_SECONDS,
         )
         return HttpDanmakuProvider(client, limiter)
     }

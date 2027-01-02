@@ -1,5 +1,7 @@
 package com.neko.tv.feature.player
 
+import com.neko.tv.core.danmaku.DanmakuConfig
+import com.neko.tv.core.danmaku.engine.data.DanmakuItemData
 import com.neko.tv.core.player.PlayerEngineType
 import com.neko.tv.core.player.PlayerEpisode
 import com.neko.tv.core.player.PlayerTrack
@@ -951,4 +953,53 @@ fun currentEpisodeRightLabel(uiState: PlayerUiState): String? {
     }.trim()
     val prefix = if (badge.isNotBlank()) "$badge · " else "${index + 1}. "
     return prefix + episode.name
+}
+
+/**
+ * Stable Compose key for [DanmakuPlayer]: identity of the filtered items (id/time/text/mode and
+ * appearance) plus every filter/render setting that affects what the player shows. Same-count
+ * replacements and blocked-keyword changes produce a different key, while unrelated
+ * recompositions keep the same key so the player is not rebuilt.
+ */
+fun buildDanmakuDataKey(
+    timelineKey: String,
+    selectedCandidateId: String,
+    items: List<DanmakuItemData>,
+    config: DanmakuConfig,
+): String = listOf(
+    timelineKey,
+    selectedCandidateId,
+    items.size.toString(),
+    danmakuItemsFingerprint(items).toString(),
+    config.configured.toString(),
+    config.blockedKeywords.joinToString("\u001F"),
+    config.densityPercent.toString(),
+    config.modeFilter.preferenceValue,
+    config.blockedColors.joinToString(","),
+    config.blockedUsers.joinToString("\u001F"),
+    config.blockedRegexes.joinToString("\u001F"),
+    config.timeOffsetMs.toString(),
+).joinToString("#")
+
+private fun danmakuItemsFingerprint(items: List<DanmakuItemData>): Long {
+    var hash = -3750763034362895579L
+    fun mix(value: Long) {
+        hash = (hash xor value) * 1099511628211L
+    }
+    fun mixText(text: String) {
+        for (ch in text) mix(ch.code.toLong())
+        mix(-1L)
+    }
+    mix(items.size.toLong())
+    for (item in items) {
+        mix(item.danmakuId)
+        mix(item.position)
+        mix(item.mode.toLong())
+        mix(item.textSize.toLong())
+        mix(item.textColor.toLong())
+        mix(item.danmakuStyle.toLong())
+        mix(item.userId ?: Long.MIN_VALUE)
+        mixText(item.content)
+    }
+    return hash
 }

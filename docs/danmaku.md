@@ -25,6 +25,12 @@
     `<comment timeMs="..." mode="..." color="...">文本</comment>`
 - 认证：配置了 Token 时发送 `X-API-Token` 请求头；不发送任何 Emby 凭据
 - 限制：响应体 ≤ 10MB，评论 ≤ 20000 条，单条文本 ≤ 500 字符；失败不缓存、不自动重试
+- 总超时：搜索/匹配链（通用契约 + danmu_api 回退）共用 15 秒总预算；取评论整体 60 秒预算
+  （服务端生成可能约 5 秒，响应体可达数百 KB，慢速链路上需完整读取）；超时按 `DanmakuError.TIMEOUT`
+  失败返回，不重试；子请求仍逐个经过 `ExternalRequestLimiter`。弹幕专用 OkHttp 客户端 `callTimeout=60s`，
+  搜索仍由 15 秒协程总预算取消在途 Call
+- 诊断日志：搜索/评论结果（候选数/评论数、错误枚举、耗时）、响应体读取（字节数/状态/耗时）与加载状态
+  写入 `DiagnosticLog`（tag `Danmaku` / `DanmakuOverlay`），不记录 URL、Token 或正文
 
 ### danmu_api（DanDanPlay 兼容）自动适配
 
@@ -38,6 +44,8 @@
 - 鉴权：自定义 `TOKEN` 作为 URL 路径段 `/{TOKEN}/api/...` 拼接（默认 `87654321` 可省略），
   自动去掉 serverUrl 末尾的 `/api/v2` 并避免重复 token 段
 - 路径解析集中在 `DanmuApiUrlResolver`，流程单测见 `HttpDanmakuProviderTest`
+- 负缓存：通用契约返回 404/405 后按「endpoint（serverUrl + Token）+ 操作」记住 10 分钟
+  （内存有界 LRU，最多 64 条），后续直接走 danmu_api 不再重复请求 404 接口；清缓存/切换服务地址或 Token 时失效
 
 ## 匹配流程
 
@@ -57,16 +65,23 @@
 - 屏蔽颜色/用户/正则与时间偏移全部在客户端本地过滤；正则最多 20 条、每条 ≤100 字符，非法正则静默忽略；密度通过同屏数量过滤器限制，不重新请求弹幕
 - 显示设置实时作用于当前覆盖层，不触发 `PlaybackInfo` / 播放器重建 / 网络请求
 - 屏蔽词在客户端过滤评论文本，大小写不敏感
+- 同屏数量过滤 `QuantityFilter` 的 filterFactor 按 `1 / maxCount` 初始化（密度百分比真实生效）；
+  `SimpleRenderer` 字号按 `(density - 0.6)`（下限 1.2、上限 2.0）与视口宽度/1920（上限 2.0）归一化，
+  避免 1080p 低 density TV 盒子字号退化到无法辨认
 
 ## 缓存
 
-- 目录 `filesDir/danmaku_cache`，key 为 `Emby itemId + 候选 ID` 的 SHA-256
-- 最多 100 条 / 50MB，LRU 淘汰；原子写入；损坏文件静默删除
+- 目录 `filesDir/danmaku_cache`，key 为 `serverUrl + candidate.source + Emby itemId + 候选 ID` 的 SHA-256，
+  文件名带 `_v1` 版本后缀（旧文件不兼容时静默失效/重建）
+- 最多 100 条 / 50MB，LRU 淘汰；原子写入；损坏文件静默删除；失败不缓存
 - 只存解析后的评论，不存 Token 或请求 URL；切换服务地址/Token 时清空
+- `DanmakuRepository.clearCache()` 与缓存读写串行化且可等待：设置页保存新配置前 await 清理完成，
+  `DanmakuSessionController` 在服务端配置变化时先清缓存再发布新配置/发起搜索，避免新请求命中旧缓存
 
 ## 测试
 
 - `DanmakuParserTest`、`DanmakuConfigMappingTest`、`DanmakuCacheStoreTest`、
-  `HttpDanmakuProviderTest`、`DanmakuSessionControllerTest`
+  `DanmakuRepositoryTest`、`HttpDanmakuProviderTest`、`DanmakuSessionControllerTest`
+- `QuantityFilterTest`、`SimpleRendererTextSizeTest`、`PlayerDanmakuDataKeyTest`
 - `PlaybackDanmakuClockTest`、`DanmakuTimerTest`
 - 构建/单测只在 GitHub Actions 执行；Release APK 不含示例弹幕与 `libgdx.so`

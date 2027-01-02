@@ -35,13 +35,16 @@ import kotlin.properties.Delegates
  * @author Xana
  * @since 2021-06-30
  */
+internal fun quantityFilterFactor(maxCount: Int): Float =
+  if (maxCount > 0) 1f / maxCount else 1f
+
 class QuantityFilter(maxCount: Int = -1) : DanmakuDataFilter(DanmakuFilters.FILTER_TYPE_QUANTITY) {
 
   private var maxCount by Delegates.observable(maxCount) { _, _, new ->
-    filterFactor = 1f / new
+    filterFactor = quantityFilterFactor(new)
   }
   private var lastSkipped: DanmakuItem? = null
-  private var filterFactor = 1f
+  private var filterFactor = quantityFilterFactor(maxCount)
 
   override fun filter(item: DanmakuItem, timer: DanmakuTimer, config: DanmakuConfig): Boolean {
     if (maxCount <= 0) return false

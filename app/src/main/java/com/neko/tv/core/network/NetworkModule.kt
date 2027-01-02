@@ -51,12 +51,18 @@ object NetworkModule {
     /** Maximum concurrent Coil image requests, enforced by the image client's Dispatcher. */
     internal const val MAX_CONCURRENT_IMAGE_REQUESTS: Int = 4
 
+    /** Dedicated media-stream dispatcher caps so streams never compete with API per-host slots. */
+    internal const val PLAYBACK_MAX_CONCURRENT_REQUESTS: Int = 64
+    internal const val PLAYBACK_MAX_REQUESTS_PER_HOST: Int = 8
+
     private const val EMBY_CONNECTION_POOL_MAX_IDLE: Int = 8
     private const val EMBY_CONNECTION_POOL_KEEP_ALIVE_MINUTES: Long = 5L
     internal const val EXTERNAL_CONNECT_TIMEOUT_SECONDS: Long = 5L
     internal const val EXTERNAL_READ_TIMEOUT_SECONDS: Long = 10L
     internal const val EXTERNAL_WRITE_TIMEOUT_SECONDS: Long = 10L
     internal const val EXTERNAL_CALL_TIMEOUT_SECONDS: Long = 15L
+    /** Long-response budget: subtitle downloads and danmaku comment bodies can take ~10s+ to stream. */
+    internal const val EXTERNAL_LONG_CALL_TIMEOUT_SECONDS: Long = 60L
 
     /** Dedicated third-party client: short timeouts and sanitized host/status logging only. */
     internal fun buildExternalHttpClient(
@@ -64,11 +70,12 @@ object NetworkModule {
         readSeconds: Long,
         writeSeconds: Long,
         tag: String,
+        callTimeoutSeconds: Long = EXTERNAL_CALL_TIMEOUT_SECONDS,
     ): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(connectSeconds, TimeUnit.SECONDS)
         .readTimeout(readSeconds, TimeUnit.SECONDS)
         .writeTimeout(writeSeconds, TimeUnit.SECONDS)
-        .callTimeout(EXTERNAL_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .addInterceptor(SanitizedExternalLoggingInterceptor(tag))
         .build()
@@ -172,6 +179,21 @@ object NetworkModule {
                 Dispatcher().apply {
                     maxRequests = MAX_CONCURRENT_IMAGE_REQUESTS
                     maxRequestsPerHost = MAX_CONCURRENT_IMAGE_REQUESTS
+                },
+            )
+            .build()
+
+    /**
+     * Media-stream client: shares the connection pool, interceptors and transport retry policy
+     * with the read client (so Emby auth/origin scoping still applies) but owns an independent
+     * Dispatcher instead of competing with API calls for the default 5-per-host slots.
+     */
+    internal fun buildPlaybackHttpClient(sharedClient: OkHttpClient): OkHttpClient =
+        sharedClient.newBuilder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = PLAYBACK_MAX_CONCURRENT_REQUESTS
+                    maxRequestsPerHost = PLAYBACK_MAX_REQUESTS_PER_HOST
                 },
             )
             .build()

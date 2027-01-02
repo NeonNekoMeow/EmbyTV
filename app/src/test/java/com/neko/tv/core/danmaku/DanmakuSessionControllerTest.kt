@@ -1,11 +1,13 @@
 package com.neko.tv.core.danmaku
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -173,6 +175,68 @@ class DanmakuSessionControllerTest {
         advanceUntilIdle()
         assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
         assertEquals(1, controller.state.value.comments.size)
+        controllerScope.cancel()
+    }
+
+    @Test
+    fun serverConfigChange_awaitsCacheClearBeforePublishingConfigOrSearching() = runTest {
+        val cacheGate = CompletableDeferred<Unit>()
+        val clearStarted = CompletableDeferred<Unit>()
+        var clearCalls = 0
+        val cacheStore = object : DanmakuCacheStore {
+            override suspend fun get(
+                itemId: String,
+                candidateId: String,
+                serverUrl: String,
+                source: String?,
+            ): List<DanmakuComment>? = null
+
+            override suspend fun put(
+                itemId: String,
+                candidateId: String,
+                comments: List<DanmakuComment>,
+                serverUrl: String,
+                source: String?,
+            ) = Unit
+
+            override suspend fun clear() {
+                clearCalls += 1
+                clearStarted.complete(Unit)
+                cacheGate.await()
+            }
+        }
+        val provider = FakeProvider().apply {
+            searchResults = listOf(DanmakuMatchCandidate("c1", "Show", 1, 2))
+            comments = listOf(DanmakuComment(1, 100, "ok"))
+        }
+        val configStore = InMemoryDanmakuConfigStore(
+            DanmakuConfig(enabled = true, serverUrl = "http://server-a"),
+        )
+        val controllerScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val controller = DanmakuSessionController(
+            repository = DanmakuRepository(provider, cacheStore, configStore),
+            configStore = configStore,
+            scope = controllerScope,
+        )
+        advanceUntilIdle()
+        controller.onPlaybackItem(item())
+        advanceUntilIdle()
+        assertEquals(1, provider.searchCalls.size)
+        assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
+
+        configStore.update { it.copy(serverUrl = "http://server-b") }
+        runCurrent()
+        assertTrue(clearStarted.isCompleted)
+        assertEquals(1, clearCalls)
+        // While the cache clear is still running the new config is not published and no search starts.
+        assertEquals("http://server-a", controller.state.value.config.serverUrl)
+        assertEquals(1, provider.searchCalls.size)
+
+        cacheGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("http://server-b", controller.state.value.config.serverUrl)
+        assertEquals(2, provider.searchCalls.size)
+        assertEquals(DanmakuLoadState.READY, controller.state.value.loadState)
         controllerScope.cancel()
     }
 

@@ -30,6 +30,11 @@
 4. **时间基准修正**
    - `DanmakuTimer` 的 `lastFrameTime` 使用 `System.nanoTime()/1_000_000` 毫秒；
      `ElapsedTimeFilter` 同步改为同一时间基准。
+5. **TV 字号与密度过滤修正**
+   - `SimpleRenderer` 字号按 `(displayer.density - 0.6)` 归一化到 1.2–2.0 并叠加视口宽度/1920（1.0–2.0），
+     修复 1080p 低 density TV 盒子 25 号字只剩约 10px 的问题；手机高 density 保持原比例。
+   - `QuantityFilter` 的 `filterFactor` 初始化改为 `1 / maxCount`（`Delegates.observable` 初始赋值不触发回调），
+     弹幕密度百分比恢复生效。
 
 ## App 侧接入
 
