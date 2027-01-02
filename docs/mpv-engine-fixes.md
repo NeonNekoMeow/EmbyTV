@@ -23,13 +23,13 @@
 - 运行期验证：
   - 观察 `vo-configured`、`current-vo`、`paused-for-cache`、`core-idle`、`eof-reached` 等属性（检查 `observeProperty` 返回码）。
   - `current-vo` 非空且不是 `gpu-next` → 立即 `VO_INIT` 错误；`FILE_LOADED` 后 10s 内视频文件（track-list 有 video 轨）仍无 `vo-configured` → `VO_INIT` 错误；音频文件跳过该检查。
-  - 加载超时 15s（无 FILE_LOADED）→ 若 mpv 日志已分类出 error 原因则使用该原因，否则 `LOAD_TIMEOUT`；不会静默无限缓冲。
+  - 加载超时 15s（无 FILE_LOADED）→ 若 mpv 日志已分类出 error 原因则使用该原因，否则 `LOAD_TIMEOUT`；错误 message 带 `started=true/false` 以区分“loadfile 未被 mpv 接受/未开始加载”与“已收到 START_FILE 但流未打开”；不会静默无限缓冲。
 
 ## 3. 初始化/选项/日志与事件检查
 
 - `MpvBridge` 的可检查方法改为返回 `Int`（0 成功）：`init()`、`setOptionString`、`setRuntimeOptionString`（`options/<name>` + 回读）、`command`、`setProperty*`、`observeProperty`。`MpvLibBridge` 对 binding 的 void API 做 try/catch 包装，`init()` 通过 `mpv-version` 可读验证；`command`/`setProperty*` 受第三方绑定限制只能捕获异常，无法取得 native 细分返回码（已知限制）。
 - 所有关键选项/属性设置检查返回码，失败只记录选项/属性名与返回码，绝不记录值（header/token 尤其禁止）。
-- 接入 `MPVLib.LogObserver`（`MpvBridge.LogObserver`）：仅记录 `level >= warn` 的脱敏日志（URL → `<url>`、`LogRedactor` 二次脱敏、截断 180 字符）；error 日志用于粗粒度原因分类（`MpvLogClassifier`：audio output / vo-gpu-libplacebo / http-auth）。
+- 接入 `MPVLib.LogObserver`（`MpvBridge.LogObserver`）：记录 `level >= warn` 的脱敏日志（URL → `<url>`、`LogRedactor` 二次脱敏、截断 180 字符）；另放行 `stream`/`ffmpeg`/`ytdl_hook`/`demux_lavf`/`tls`/`http` 模块的 info 级日志（`MpvLogClassifier.isStreamDiagnosticPrefix`），用于定位加载挂起且不放大其它模块噪音；`MpvInitOptions` 相应设置 `msg-level=all=warn,stream=info,ffmpeg=info,ytdl_hook=info,demux_lavf=info,tls=info,http=info`。error 日志用于粗粒度原因分类（`MpvLogClassifier`：audio output / vo-gpu-libplacebo / http-auth）。
 - 处理 `MPV_EVENT_SHUTDOWN(1)`：未主动 release 时 emit `SHUTDOWN` 错误并清理 `isPlaying/isBuffering/isReady/ended` 与加载代次。
 
 ## 4. 加载代次状态机与结束判定
@@ -41,7 +41,7 @@
   - `PLAYBACK_RESTART(21)`：仅当前代次且已 FILE_LOADED、无错误/未结束时处理；旧代次 restart 一律忽略（修复旧文件提前清 `isReloadingStream`/`isReady`）。只有 `!mpvPaused` 时清缓冲；暂停时按缓冲策略更新。
   - `END_FILE(7)`：仅当前代次已 START_FILE 时处理，且不再依赖缓存 `eofReached`/`suppressEndFileError`；同步读取 `getPropertyBoolean("eof-reached")`：`true` → `ended=true, isPlaying=false, isBuffering=false`；`false` → 按 `lastLogErrorHint` 或 DECODE/GENERIC emit Playback 错误并清理状态。
   - `MPV_EVENT_SHUTDOWN(1)` 见上。
-- `loadfile` 始终使用 `loadfile <url> replace [start=<sec>]`（任何 start 值都带 `replace`，start=0 不带 start 参数）。
+- `loadfile` 始终使用 `loadfile <url> replace`；带起始位置时为 `loadfile <url> replace -1 start=<sec>`。mpv 0.38 起第 3 个参数是播放列表插入索引（必须是整数），per-file options 是第 4 个参数且必须配 `-1`；旧写法 `replace start=<sec>` 会被 mpv 拒绝（`The loadfile option must be an integer` / `argument index can't be parsed`）。start=0 不带索引与 options。
 - 删除 `suppressEndFileError`/`fileLoadedOnce` 单标志；旧文件 END_FILE 靠代次丢弃，不再吞掉新文件失败。
 - 失败清理：`failLoad` 取消计时器，清 `fileStarted/fileLoaded/voValidated`，设 `isBuffering=false/isReady=false/isPlaying=false/ended=false`，按代次只 emit 一次错误；同一引擎后续 re-prepare 递增代次可再次加载成功（retry/回退/AUTO 切 mpv）。
 - 暂停语义：`MpvPlayerEngine.prepare` 在 loadfile 前设 `pause=1`，不再预写 `isPlaying=true`；`play()/pause()` 通过 mpv `pause` 属性与观察回调驱动 `isPlaying`。`PlaybackController` 在 prepare 后按 `wasPlaying` 调用 `play()` 或 `pause()`（reload/track reload/switch engine 保留暂停态；新会话/新集仍自动播放）。
@@ -88,19 +88,20 @@
 ## 9. 错误模型与资源
 
 - `PlayerEngineError.Playback` 追加 `reason: PlayerEngineErrorReason`（默认 GENERIC）：GENERIC、AUTH_HEADERS、VO_INIT、LOAD_TIMEOUT、DECODE、AUDIO_OUTPUT、HTTP_ERROR、SHUTDOWN。
-- `PlayerErrorKind` 追加 AUTH_HEADERS、MPV_VO_INIT、MPV_LOAD_TIMEOUT、MPV_DECODE、MPV_AUDIO_OUTPUT、MPV_HTTP；`PlaybackController` 在最终错误态按 reason 映射；`PlayerErrorState` 通过 `textRes()` 展示对应简体中文资源 `player_error_mpv_*`。DirectPlay→Transcode 回退与 AUTO→mpv 兜底仍各最多一次。
-- `DiagnosticLog` 记录：mpv 版本、实际 vo 目标/current-vo/`gpu-api`/`hwdec`、init 与关键选项成败（只记名字与返回码）、auth 头设置布尔结果、loadfile 代次/replace/startMs/ok、START_FILE/FILE_LOADED/END_FILE 代次与 eof、轨道映射数量；绝不记录 URL、header、token、密码、完整异常 message。
+- `PlayerErrorKind` 追加 AUTH_HEADERS、MPV_VO_INIT、MPV_LOAD_TIMEOUT、MPV_DECODE、MPV_AUDIO_OUTPUT、MPV_HTTP；`PlaybackController` 在最终错误态按 reason 映射；`PlayerErrorState` 通过 `textRes()` 展示对应简体中文资源 `player_error_mpv_*`。只保留 AUTO 内核 MEDIA3→mpv 本地单次兜底；DirectPlay 失败不再请求服务端转码。
+- `DiagnosticLog` 记录：mpv 版本、实际 vo 目标/current-vo/`gpu-api`/`hwdec`、init 与关键选项成败（只记名字与返回码）、auth 头设置布尔结果、loadfile 代次/replace/startMs/ok、START_FILE/FILE_LOADED/END_FILE 代次与 eof、加载超时 `started=true/false`、流诊断 info 日志、轨道映射数量；绝不记录 URL、header、token、密码、完整异常 message。
 
 ## 10. 单测与仍需真机验证
 
 新增/更新 JVM 单测（不加载 native，fake `MpvBridge` + direct Executor + manual Scheduler）：
-- `MpvEngineSupportTest`：header 格式化（逗号/反斜杠/特殊字符/无 token）、gpu-next init 选项与旧值迁移、hwdec/gpu-api/tone-mapping/scale fallback、缓冲策略、日志分类与脱敏。
+- `MpvEngineSupportTest`：header 格式化（逗号/反斜杠/特殊字符/无 token）、gpu-next init 选项与旧值迁移、msg-level 流模块 info 放行、hwdec/gpu-api/tone-mapping/scale fallback、缓冲策略、日志分类与脱敏、流诊断模块前缀判定。
 - `MpvTrackMapperTest`：查询串剥离与 percent 解码 basename、相似多轨匹配、外挂 srt/ass 区分、无默认时不回落第一轨。
-- `MpvPlayerEngineTest`：鉴权 pre-init/runtime 成功与失败、vo/init 失败、初始化 fallback、暂停态 prepare/play/pause、代次状态机（旧 END_FILE/PLAYBACK_RESTART 忽略、EOF/失败区分、suppress 移除）、加载超时与重试、vo mismatch/vo 超时、paused-for-cache/core-idle/ended 缓冲、SHUTDOWN、日志分类到原因、默认字幕无音轨/外挂延迟应用、关闭字幕 null、加载前 `addExternalSubtitle` 返回 false / FILE_LOADED 后成功、release 前后行为、bridge 创建 Error 转错误、串行执行器不阻塞调用线程。
+- `MpvPlayerEngineTest`：鉴权 pre-init/runtime 成功与失败、`loadfile` 参数顺序（start>0 时为 `-1 start=<sec>`，start=0 无索引/无 options）、vo/init 失败、初始化 fallback、暂停态 prepare/play/pause、代次状态机（旧 END_FILE/PLAYBACK_RESTART 忽略、EOF/失败区分、suppress 移除）、加载超时（`started=false/true`）与重试、vo mismatch/vo 超时、paused-for-cache/core-idle/ended 缓冲、SHUTDOWN、日志级别过滤（warn+ 与流模块 info）、日志分类到原因、默认字幕无音轨/外挂延迟应用、关闭字幕 null、加载前 `addExternalSubtitle` 返回 false / FILE_LOADED 后成功、release 前后行为、bridge 创建 Error 转错误、串行执行器不阻塞调用线程。
 - 既有 `PlaybackProtectionTest`、`PlaybackEnhancementsTest`、`PlayerAutoHideTest`、`DeviceProfilesTest`、`EnginePlaybackConfigTest` 保持通过。
 
 **仍需真机/模拟器验证（本地未执行）**：
-- 真实 Emby 服务器鉴权 200（DirectPlay MKV H.264/HEVC + DTS/TrueHD、外挂 SRT/ASS、转码 HLS），确认 `options/http-header-fields` 运行时路径与 `sub-add` 均携带鉴权。
+- 真实 Emby 服务器鉴权 200（DirectPlay MKV H.264/HEVC + DTS/TrueHD、外挂 SRT/ASS），确认 `options/http-header-fields` 运行时路径与 `sub-add` 均携带鉴权。
+- ASS 自动切 mpv（带起播位置）能在 15s 内到达 `FileLoaded`；若仍 `LOAD_TIMEOUT started=true`，按新增的 `stream`/`ffmpeg`/`ytdl_hook` info 日志定位 mpv 打开自定义流 URL 时的挂起点。
 - gpu-next 在目标 Amlogic 盒子实际出画面、`current-vo`/`vo-configured` 属性值；gpu-next 不可用时的错误页与日志（非无限缓冲）。
 - 暂停中切内核/重载保持暂停；EOF 自动下一集；弱网 `paused-for-cache` 缓冲圈；401/404/网络错误分类；音频焦点丢失/恢复/duck 实机行为；release/切集/自动 mpv 兜底无泄漏或崩溃。
 - logcat 过滤 `Mpv`/`PlayerActivity`/`Playback` 确认无 token/URL 泄露并核对实际生效选项。

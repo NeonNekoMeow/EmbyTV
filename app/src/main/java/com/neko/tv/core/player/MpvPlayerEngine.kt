@@ -145,15 +145,22 @@ class MpvPlayerEngine(
     private val logObserver = object : MpvBridge.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
             // libmpv levels increase with verbosity: FATAL=10, ERROR=20, WARN=30, INFO=40, V=50.
-            if (released.get() || level <= MPV_LOG_LEVEL_NONE || level > MPV_LOG_LEVEL_WARN) return
+            if (released.get() || level <= MPV_LOG_LEVEL_NONE) return
+            val streamInfo = level <= MPV_LOG_LEVEL_INFO &&
+                MpvLogClassifier.isStreamDiagnosticPrefix(prefix)
+            if (level > MPV_LOG_LEVEL_WARN && !streamInfo) return
             post {
                 if (released.get()) return@post
                 val safe = MpvLogClassifier.sanitize("${prefix.take(32)}: $text")
-                if (level <= MPV_LOG_LEVEL_ERROR) {
-                    DiagnosticLog.e(TAG, "mpv log: $safe")
-                    MpvLogClassifier.classify(text)?.let { lastLogErrorHint = it }
-                } else {
-                    DiagnosticLog.w(TAG, "mpv log: $safe")
+                when {
+                    level <= MPV_LOG_LEVEL_ERROR -> {
+                        DiagnosticLog.e(TAG, "mpv log: $safe")
+                        MpvLogClassifier.classify(text)?.let { lastLogErrorHint = it }
+                    }
+                    level <= MPV_LOG_LEVEL_WARN ->
+                        DiagnosticLog.w(TAG, "mpv log: $safe")
+                    else ->
+                        DiagnosticLog.i(TAG, "mpv log: $safe")
                 }
             }
         }
@@ -467,7 +474,12 @@ class MpvPlayerEngine(
 
         val startSeconds = startMs / 1000.0
         val args = mutableListOf("loadfile", plan.streamUrl, "replace")
-        if (startSeconds > 0.0) args += "start=$startSeconds"
+        if (startSeconds > 0.0) {
+            // mpv >= 0.38 reserves argument 3 for the playlist insertion index (integer) and
+            // takes the per-file options string as argument 4, so the index must be -1.
+            args += "-1"
+            args += "start=$startSeconds"
+        }
         val rc = safeCommand(b, *args.toTypedArray())
         DiagnosticLog.i(TAG, "Loadfile gen=$gen replace=true startMs=$startMs ok=${rc == 0}")
         if (rc != 0) {
@@ -1238,7 +1250,8 @@ class MpvPlayerEngine(
                 if (released.get() || loadGeneration != gen) return@post
                 if (phase == LoadPhase.LOADING && fileLoadedGeneration != gen) {
                     val reason = lastLogErrorHint ?: PlayerEngineErrorReason.LOAD_TIMEOUT
-                    failLoad(gen, reason, "mpv load timeout")
+                    val started = fileStartedGeneration == gen
+                    failLoad(gen, reason, "mpv load timeout started=$started")
                 }
             }
         }
@@ -1358,6 +1371,7 @@ class MpvPlayerEngine(
         private const val MPV_LOG_LEVEL_NONE = 0
         private const val MPV_LOG_LEVEL_ERROR = 20
         private const val MPV_LOG_LEVEL_WARN = 30
+        private const val MPV_LOG_LEVEL_INFO = 40
         private const val MAX_DECODER_NAME_LENGTH = 120
         const val LOAD_TIMEOUT_MS: Long = 15_000L
         const val VO_CONFIRM_TIMEOUT_MS: Long = 10_000L

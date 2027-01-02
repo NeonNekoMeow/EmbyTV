@@ -98,6 +98,11 @@ class MpvEngineSupportTest {
         assertEquals("yes", options.getValue("idle").value)
         assertEquals("no", options.getValue("force-window").value)
         assertEquals("audiotrack", options.getValue("ao").value)
+        val msgLevel = options.getValue("msg-level").value
+        assertTrue(msgLevel.startsWith("all=warn"))
+        assertTrue(msgLevel.contains("stream=info"))
+        assertTrue(msgLevel.contains("ffmpeg=info"))
+        assertTrue(msgLevel.contains("ytdl_hook=info"))
         assertEquals("auto-safe", options.getValue("hwdec").value)
         assertFalse(options.keys.any { it.contains("gpu") && it != "gpu-context" && it != "gpu-api" })
 
@@ -201,6 +206,20 @@ class MpvEngineSupportTest {
         assertFalse(sanitized.contains("tok"))
         assertFalse(sanitized.contains("Bearer abc"))
         assertTrue(sanitized.contains("<url>"))
+    }
+
+    @Test
+    fun logClassifier_streamDiagnosticPrefixes_onlyCoverStreamModules() {
+        assertTrue(MpvLogClassifier.isStreamDiagnosticPrefix("stream"))
+        assertTrue(MpvLogClassifier.isStreamDiagnosticPrefix("ffmpeg"))
+        assertTrue(MpvLogClassifier.isStreamDiagnosticPrefix("ffmpeg/video"))
+        assertTrue(MpvLogClassifier.isStreamDiagnosticPrefix("ytdl_hook"))
+        assertTrue(MpvLogClassifier.isStreamDiagnosticPrefix("demux_lavf"))
+        assertTrue(MpvLogClassifier.isStreamDiagnosticPrefix("tls"))
+        assertFalse(MpvLogClassifier.isStreamDiagnosticPrefix("ao"))
+        assertFalse(MpvLogClassifier.isStreamDiagnosticPrefix("subtitles"))
+        assertFalse(MpvLogClassifier.isStreamDiagnosticPrefix("main"))
+        assertFalse(MpvLogClassifier.isStreamDiagnosticPrefix(""))
     }
 
     @Test

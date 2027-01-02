@@ -99,7 +99,12 @@ object MpvInitOptions {
         add(MpvInitOption("force-window", "no"))
         add(MpvInitOption("input-default-bindings", "no"))
         add(MpvInitOption("osc", "no"))
-        add(MpvInitOption("msg-level", "all=warn"))
+        add(
+            MpvInitOption(
+                "msg-level",
+                "all=warn,stream=info,ffmpeg=info,ytdl_hook=info,demux_lavf=info,tls=info,http=info",
+            ),
+        )
         add(MpvInitOption("terminal", "no"))
         val gpuApi = config.mpvGpuApi.mpvValue
         add(
@@ -159,6 +164,21 @@ object MpvBufferingPolicy {
 
 /** Pure mapping from mpv log text to a coarse, redacted error reason (no URLs/tokens kept). */
 object MpvLogClassifier {
+    private val STREAM_DIAGNOSTIC_PREFIXES = setOf(
+        "stream",
+        "ffmpeg",
+        "ytdl_hook",
+        "demux_lavf",
+        "tls",
+        "http",
+    )
+
+    /** Modules whose info-level logs explain why a network stream did not load. */
+    fun isStreamDiagnosticPrefix(prefix: String): Boolean {
+        val module = prefix.trim().substringBefore('/').lowercase()
+        return module in STREAM_DIAGNOSTIC_PREFIXES
+    }
+
     fun classify(text: String): PlayerEngineErrorReason? {
         val lower = text.lowercase()
         return when {

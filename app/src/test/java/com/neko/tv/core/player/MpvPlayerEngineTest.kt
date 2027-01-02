@@ -350,8 +350,10 @@ class MpvPlayerEngineTest {
         assertTrue(bridge.optionCalls.any { it == "force-window" to "no" })
         assertTrue(bridge.runtimeOptionCalls.none { it.first == "http-header-fields" })
         val firstLoad = bridge.commands.first { it.first() == "loadfile" }
-        assertTrue(firstLoad.contains("replace"))
-        assertFalse(firstLoad.any { it.startsWith("start=") })
+        assertEquals(
+            listOf("loadfile", plan().streamUrl, "replace"),
+            firstLoad,
+        )
 
         // Re-prepare reads the latest snapshot and updates the runtime option before loadfile.
         provider.update(newToken = "fresh,2")
@@ -360,8 +362,16 @@ class MpvPlayerEngineTest {
         assertTrue(runtime.contains("fresh\\,2"))
         assertFalse(runtime.contains("tok\\,en"))
         val secondLoad = bridge.commands.last { it.first() == "loadfile" }
-        assertTrue(secondLoad.contains("replace"))
-        assertTrue(secondLoad.contains("start=5.0"))
+        assertEquals(
+            listOf(
+                "loadfile",
+                "https://emby.example.com/Videos/item-1/stream.mkv?Static=true&x=1",
+                "replace",
+                "-1",
+                "start=5.0",
+            ),
+            secondLoad,
+        )
         engine.release()
     }
 
@@ -564,6 +574,10 @@ class MpvPlayerEngineTest {
                 PlayerEngineErrorReason.LOAD_TIMEOUT,
                 (errors.single() as PlayerEngineError.Playback).reason,
             )
+            assertEquals(
+                "mpv load timeout started=false",
+                (errors.single() as PlayerEngineError.Playback).message,
+            )
             assertFalse(engine.state.value.isBuffering)
             assertFalse(engine.state.value.isReady)
             assertFalse(engine.state.value.isPlaying)
@@ -577,6 +591,24 @@ class MpvPlayerEngineTest {
             assertTrue(engine.state.value.isPlaying)
             assertFalse(engine.state.value.isBuffering)
             assertEquals(0, scheduler.activeCount(MpvPlayerEngine.LOAD_TIMEOUT_MS))
+        }
+        assertEquals(1, errors.size)
+        engine.release()
+    }
+
+    @Test
+    fun loadTimeout_afterStartFile_reportsStartedTrue() {
+        val bridge = FakeMpvBridge()
+        val scheduler = ManualMpvScheduler()
+        val engine = newEngine(bridge, scheduler = scheduler)
+        val errors = captureErrors(engine) { errors ->
+            engine.prepare(plan(), 0L)
+            bridge.emitEvent(MPV_START_FILE)
+            scheduler.fire(MpvPlayerEngine.LOAD_TIMEOUT_MS)
+            assertEquals(1, errors.size)
+            val error = errors.single() as PlayerEngineError.Playback
+            assertEquals(PlayerEngineErrorReason.LOAD_TIMEOUT, error.reason)
+            assertEquals("mpv load timeout started=true", error.message)
         }
         assertEquals(1, errors.size)
         engine.release()
@@ -754,13 +786,21 @@ class MpvPlayerEngineTest {
             bridge.emitLog("ao", 30, "warn detail")
             bridge.emitLog("ao", 40, "info detail")
             bridge.emitLog("ao", 50, "verbose detail")
+            bridge.emitLog("stream", 40, "stream open detail")
+            bridge.emitLog("ffmpeg/video", 40, "ffmpeg info detail")
+            bridge.emitLog("ytdl_hook", 40, "hook info detail")
+            bridge.emitLog("subtitles", 40, "subtitle info detail")
 
             val mpvLogs = DiagnosticLog.snapshot().filter { it.message.startsWith("mpv log: ") }
             assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.ERROR && it.message.contains("fatal detail") })
             assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.ERROR && it.message.contains("error detail") })
             assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.WARN && it.message.contains("warn detail") })
-            assertFalse(mpvLogs.any { it.message.contains("info detail") })
+            assertFalse(mpvLogs.any { it.message.contains("info detail") && it.message.contains("ao:") })
             assertFalse(mpvLogs.any { it.message.contains("verbose detail") })
+            assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.INFO && it.message.contains("stream open detail") })
+            assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.INFO && it.message.contains("ffmpeg info detail") })
+            assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.INFO && it.message.contains("hook info detail") })
+            assertFalse(mpvLogs.any { it.message.contains("subtitle info detail") })
         } finally {
             engine.release()
             DiagnosticLog.clear()
