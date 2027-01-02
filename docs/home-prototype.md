@@ -21,7 +21,7 @@
   - 元信息行（28/500，间距 20，分隔点 5px 白 40%）：评分（1 位小数 + `#FFB020` 星标 26，仅真实 `CommunityRating > 0`）、年份、前 2 个类型（` / ` 连接）、时长（`N小时M分钟` / `N小时` / `N分钟`，缺项整段隐藏）；**不显示 4K 等分辨率徽标**（首页接口没有 MediaSources 字段，不伪造）。
   - 简介（28、行高 1.5、白 78%、最大宽 780、最多 3 行省略），空则隐藏。
   - 按钮行（top 36，间距 22）：主按钮「播放 / 继续播放」（有进度时用「继续播放」）白底黑字 + Play 图标；次按钮「详情」白 16% 玻璃 + 白 14% 描边 + Info 图标；高 76、圆角 18、30/600、padding 0/40。焦点 1.06 + 深投影，主按钮额外 4px 白 40% 外环。
-  - 精选切换：左右圆形箭头 60（贴边 14px、top 414、默认 62% 不透明、焦点白底黑字 1.1 + 100%）。Hero 候选为所有行条目按行顺序按 id 去重；左右切换循环并发 Toast 新片名。
+  - 精选切换：左右圆形箭头 60（贴边 14px、top 414、默认 62% 不透明、焦点白底黑字 1.1 + 100%）。Hero 候选优先使用 Trakt 个性化推荐混杂热门（`recommendations/{movies,shows}` 与 `{movies,shows}/trending` 各来源先电影/剧集交错，再按「个性化 → 热门」交错去重，最多 8 条，逐条解析为 Emby 媒体库的 Movie/Series 条目）；Trakt 未配置/未连接/无可用库内条目/请求失败时回退为所有行条目按行顺序按 id 去重；左右切换循环并发 Toast 新片名。
 - **内容行**（top 772）：行距 302（行头 52 + 14 + 卡片 196 + 40）。行头 = 标题 36/700 + 项数 24/500 白 38%（仅焦点所在行显示，250ms 淡入淡出）。卡片 348×196、圆角 18、间距 24：
   - 卡面图：优先 `Thumb`（`EmbyImageUrlBuilder.thumb(maxWidth=720)`），无 Thumb tag 时回退 `Backdrop`（maxWidth 720），仍无则请求无 tag Thumb；请求前/失败时显示按条目 id 选定的深色渐变占位（无彩色占位）。
   - 顶部右徽标：`剩余时间`（`剩 N 分钟`，仅 `hasProgress` 且有剩余时长，向上取整，19/700 白 90%、黑 50% 底圆角 7）。
@@ -51,6 +51,7 @@
 | 背景剧照 | `BackdropImageTags[0]` → `EmbyImageUrlBuilder.backdrop(maxWidth=1920)` |
 | Hero Logo | TMDB `images.logos` 选中的 PNG（`TmdbArtworkLoader` 的 `TmdbImagePaths.logoPath`，`w500`）为主；无/失败回退 Emby `ImageTags.Logo` → `EmbyImageUrlBuilder.logo(maxWidth=800)`；仍无则用标题文字（`HomePrototypeIcons`/文本按 860 自适应） |
 | 评分 / 年份 / 类型 / 时长 / 简介 | `CommunityRating` / `ProductionYear` / `Genres` / `RunTimeTicks` / `Overview`（`HomeItem` 新增字段，来自 `HomeRepository.toHomeItem`） |
+| Hero 候选 | Trakt 已连接且已配置时：`TraktDataSource.fetchRecommendedEntries()`（`recommendations/movies` + `recommendations/shows`，`extended=full&ignore_collected=true&ignore_watched=true`）与 `fetchTrendingEntries()` 经 `mixTraktHeroEntries` 交错去重（上限 8），再经 `DetailRepository.findLibraryItemForRecommendation`（TMDB/标题解析，10 分钟命中/2 分钟未命中缓存）与 `getItem`（60s 详情缓存，优先复用首页行内同 id 条目）解析为 Emby `HomeItem`；解析不到库内条目的条目静默跳过；空结果时回退为 `heroCandidates(rows)`。`HomeUiState.traktHeroCandidates` 仅在首页加载完成后异步填充，不阻塞行数据、不改变 `PlaybackInfo`/`Playing`/`Progress`/`Stopped` 次数，失败保持已有候选且不自动重试（手动刷新会重新请求） |
 | 原始片名 | `OriginalTitle` → `HomeItem.originalTitle`（仅用于 Hero 标题区分） |
 | 剩余时间 | `RunTimeTicks - PlaybackPositionTicks` 的分钟数向上取整（仅 Continue Watching 进度项） |
 | 媒体库页签 | `HomeUiState.libraries`（Views 响应写入状态；`LibraryView.id/name`），OK 打开第一个库 |
@@ -67,7 +68,7 @@
   - 服务器胶囊在原型中仅 Toast「切换服务器」；本应用改为打开快速切换已保存服务器页 `servers`（只列出已保存服务器，选中后走现有登录流），页内提供「关于服务器」入口进入关于页（含服务器信息）。
   - 页签「媒体库」打开第一个媒体库（无库 Toast「暂无媒体库」）；「最近播放」进入真实最近播放/观看历史页（`recent`，数据为已播放的 Movie/Episode 按 DatePlayed 倒序，分页 50）。
   - 分辨率徽标（4K 等）不显示：首页接口不返回 `MediaSources`，保持诚实隐藏。
-  - 原型 Hero 候选为演示数据；真实实现取所有行条目按 id 去重，刷新后保留当前索引并夹紧。
+  - 原型 Hero 候选为演示数据；真实实现优先使用 Trakt 个性化推荐混杂热门（解析为库内条目），未连接 Trakt 或没有可用条目时回退为所有行条目按 id 去重；刷新后保留当前索引并夹紧。
   - 原型主按钮点击「开始播放」只弹 Toast；本应用 Hero 播放直接拉起播放器（`PlayerActivity.newIntent`，无 mediaSourceId，由播放器解析默认版本），详情与卡片进入详情页。
   - 顶栏「关于」入口从旧首页按钮移入服务器胶囊（见上），旧「退出登录」继续在设置页「关于/账户」中提供。
   - 原型 `backdrop-filter` 用半透明深色近似；无 `mask-image` 行边缘淡出；无按键提示条。
@@ -75,6 +76,7 @@
 
 ## 6. 测试
 
-- `HomePrototypeModelsTest`：初始焦点、上下跨区域与记忆、左右夹紧、行记忆恢复、BACK 逐级、Hero 候选去重/循环、行位移与 rows-deep、横向滚动焦点留白与右侧安全边距、时长/剩余时间/评分格式、类型与分集副标题、Logo 字号自适应、无内容状态焦点。
-- `HomeViewModelTest`：精确 URL 更新 + 新增 `loadHome_exposesLibraries_andHeroMetadataFields`。
+- `HomePrototypeModelsTest`：初始焦点、上下跨区域与记忆、左右夹紧、行记忆恢复、BACK 逐级、Hero 候选去重/循环、Trakt 候选优先与行回退、行位移与 rows-deep、横向滚动焦点留白与右侧安全边距、时长/剩余时间/评分格式、类型与分集副标题、Logo 字号自适应、无内容状态焦点。
+- `HomeViewModelTest`：精确 URL 更新 + 新增 `loadHome_exposesLibraries_andHeroMetadataFields`；新增 Trakt Hero 混合解析（交错顺序/TMDB 与媒体类型/重复加载不重发/刷新重发）、未连接零请求、库内无匹配静默跳过。
+- `TraktHeroMixTest`：个性化与热门交错、共享 provider id 去重、单源耗尽/缺失继续、上限截断与忽略分集/空条目。
 - `EmbyImageUrlBuilderTest`：新增 `logo` URL 用例；`AuthRepositoryErrorMappingTest` 的 `FakeEmbyApi` 补齐新增默认参数。

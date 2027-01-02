@@ -71,7 +71,7 @@ TRAKT_CLIENT_SECRET=...
   绝不记录 token、refresh token、device code、请求体或完整 URL。
 - Token 存在独立 DataStore `emby_trakt_config`，不随「重置设置」或 Emby 退出登录清除，
   只有用户在 Trakt 弹窗中「断开连接」才清除；`allowBackup=false` 已禁用备份。
-- 应用启动/进入设置页不会发起任何 Trakt HTTP；只读取本地 DataStore 状态。
+- 应用启动/进入设置页不会发起任何 Trakt HTTP；只读取本地 DataStore 状态（已连接时首页大图会按需请求推荐与热门，见 §9）。
 
 ## 5. 测试
 
@@ -90,6 +90,8 @@ TRAKT_CLIENT_SECRET=...
   未配置/未连接零请求。
 - `feature/detail/DetailViewModelTest.kt`：Trakt 详情加载、想看/评分/已看（Emby+Trakt）/收藏（Emby 收藏+Trakt collection）
   双写与失败提示；`feature/trakt/TraktHubRoute` 由导航 `trakt` 路由承载。
+- `core/trakt/TraktHeroMixTest.kt`：首页大图个性化推荐与热门交错、去重、上限与过滤。
+- `feature/home/HomeViewModelTest.kt`：首页大图 Trakt 混合解析顺序、未连接零请求、无库内匹配跳过、重复加载与刷新行为。
 
 ## 6. 扩展数据读取（60 秒内存快照）
 
@@ -98,12 +100,13 @@ TRAKT_CLIENT_SECRET=...
   `sync/watched/{movies,shows?extended=progress}`、`sync/ratings/{movies,shows,episodes}`、
   `sync/collection/{movies,shows}`、`sync/playback`、`users/me/lists`、
   `users/me/lists/{slug}/items/{movies,shows}`、`calendars/my/shows`、`{movies,shows}/trending`、
+  `recommendations/{movies,shows}?limit=10&extended=full&ignore_collected=true&ignore_watched=true`、
   `movies/{id}/related`、`shows/{id}/related`、`search/{idType}/{id}?type=movie|show&extended=full`。
 - 所有读取走同一独立外部栈（无 Emby 拦截器、`ExternalRequestLimiter` Semaphore(2)、5/10/10s 短超时），
   每个请求都带 `Authorization: Bearer`、`trakt-api-key: <client_id>`、`trakt-api-version: 2`；
   401 时刷新一次并重试一次，其余失败返回 null、UI 降级为空/重试态，不缓存、不无限重试、不记录 token/URL/请求体。
 - 应用启动/进入设置页不发起 Trakt HTTP；账户信息仅在打开已连接的 Trakt 弹窗时读取一次，统计/日历/列表/热门
-  仅在进入 Trakt 数据中心对应页签时读取。
+  仅在进入 Trakt 数据中心对应页签或首页大图加载时读取。
 
 ## 7. Trakt 数据中心（`feature/trakt/`，路由 `trakt`）
 
@@ -127,3 +130,18 @@ TRAKT_CLIENT_SECRET=...
   未连接 Trakt 时想看/评分置灰不可触发，收藏/已看仍可操作 Emby。评分弹窗为全屏遮罩 Dialog，D-pad 可选择 1–10/清除/取消。
 - Emby 用户元数据写操作新增 `FavoriteItems`（POST/DELETE），沿用既有 `PlayedItems` 精确失效策略；
   Trakt 写操作不会改变 Emby `PlaybackInfo/Playing/Progress/Stopped` 次数。
+
+## 9. 首页大图（个性化推荐混杂热门观看）
+
+- 首页加载完成且 Trakt 已配置、已连接时，`HomeViewModel` 异步请求 `recommendations/movies` +
+  `recommendations/shows`（个性化推荐，忽略已收藏/已看）与 `movies/trending` + `shows/trending`（热门观看），
+  走同一独立外部栈、限流、60s 快照缓存与脱敏日志；未配置/未连接时零 Trakt 请求。
+- `mixTraktHeroEntries(personalized, trending, limit = 8)` 各来源先电影/剧集交错，再按「个性化 → 热门 →
+  个性化 → 热门…」交错混合，按任意共享 provider id（trakt/imdb/tmdb/tvdb）或「类型 + 标题 + 年份」去重，
+  忽略分集与空条目；任一来源失败/为空仍保留另一来源。
+- 混合条目逐条解析为 Emby 媒体库 Movie/Series（首页行内已有同 TMDB 条目时直接复用；否则经
+  `DetailRepository.findLibraryItemForRecommendation` 与 `getItem` 解析，命中/未命中缓存沿用既有策略）；
+  库内不存在的条目静默跳过，不展示无法播放的 Trakt 条目。
+- 结果写入 `HomeUiState.traktHeroCandidates` 作为首页 Hero 候选；为空（未连接、无推荐/热门、全部不在库内、
+  请求失败且无历史候选）时回退为原有行候选 `heroCandidates(rows)`。同用户同服务器页面会话内只加载一次，
+  手动刷新首页会重新请求；失败保持已有候选且不自动重试；不触发 Emby `PlaybackInfo`/`Playing`/排序请求。

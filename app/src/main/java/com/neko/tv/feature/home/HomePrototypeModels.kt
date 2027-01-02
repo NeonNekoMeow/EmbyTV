@@ -437,6 +437,15 @@ private fun HomeItem.toHeroSeriesCandidate(seriesId: String, seriesName: String)
         seriesLogoImageTag = null,
     )
 
+/**
+ * Home hero candidate source: Trakt personalized recommendations mixed with trending when
+ * available; otherwise falls back to the existing row-derived candidates.
+ */
+fun homeHeroCandidates(
+    traktCandidates: List<HomeHeroCandidate>,
+    rows: List<HomeRow>,
+): List<HomeHeroCandidate> = traktCandidates.ifEmpty { heroCandidates(rows) }
+
 fun heroItemAt(candidates: List<HomeHeroCandidate>, index: Int): HomeHeroCandidate? {
     if (candidates.isEmpty()) return null
     val size = candidates.size

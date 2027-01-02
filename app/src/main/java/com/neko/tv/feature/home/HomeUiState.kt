@@ -61,4 +61,6 @@ data class HomeUiState(
     val tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
     /** Parent-series metadata for episode-derived hero entries, keyed by series id. */
     val heroSeriesMetadata: Map<String, HomeItem> = emptyMap(),
+    /** Hero candidates built from Trakt personalized recommendations + trending; empty = fallback. */
+    val traktHeroCandidates: List<HomeHeroCandidate> = emptyList(),
 )

@@ -406,6 +406,64 @@ class TraktExtendedRepositoryTest {
     }
 
     @Test
+    fun recommendations_parseCacheAndSendExpectedHeaders() = runBlocking {
+        server.enqueue(
+            jsonResponse(
+                """[{"title":"Rec Movie","year":2024,"rating":8.1,"overview":"movie overview",
+                    "ids":{"trakt":101,"tmdb":102,"imdb":"tt0102030"}}]""",
+            ),
+        )
+        server.enqueue(
+            jsonResponse(
+                """[{"title":"Rec Show","year":2023,"rating":7.5,
+                    "ids":{"trakt":201,"tmdb":202,"tvdb":203}}]""",
+            ),
+        )
+        val repo = createRepository()
+        val entries = repo.fetchRecommendedEntries()!!
+        assertEquals(listOf("Rec Movie", "Rec Show"), entries.map { it.media.title })
+        assertEquals(TraktContentType.MOVIE, entries[0].media.type)
+        assertEquals(102, entries[0].media.ids.tmdb)
+        assertEquals("tt0102030", entries[0].media.ids.imdb)
+        assertEquals(8.1, entries[0].media.rating!!, 0.001)
+        assertEquals("movie overview", entries[0].media.overview)
+        assertEquals(TraktContentType.SHOW, entries[1].media.type)
+        assertEquals(202, entries[1].media.ids.tmdb)
+        assertEquals(203, entries[1].media.ids.tvdb)
+
+        // Second call is served from the 60s snapshot cache.
+        assertNotNull(repo.fetchRecommendedEntries())
+        assertEquals(2, server.requestCount)
+        val first = server.takeRequest()
+        assertEquals(
+            "/recommendations/movies?limit=10&extended=full&ignore_collected=true&ignore_watched=true",
+            first.path,
+        )
+        assertEquals("Bearer access-1", first.getHeader("Authorization"))
+        assertEquals("cid", first.getHeader("trakt-api-key"))
+        assertEquals("2", first.getHeader("trakt-api-version"))
+        val second = server.takeRequest()
+        assertEquals(
+            "/recommendations/shows?limit=10&extended=full&ignore_collected=true&ignore_watched=true",
+            second.path,
+        )
+    }
+
+    @Test
+    fun recommendations_partialFailureReturnsAvailableSource() = runBlocking {
+        server.enqueue(jsonResponse("""{"error":"boom"}""", code = 500))
+        server.enqueue(
+            jsonResponse(
+                """[{"title":"Rec Show","ids":{"trakt":201,"tmdb":202}}]""",
+            ),
+        )
+        val repo = createRepository()
+        val entries = repo.fetchRecommendedEntries()!!
+        assertEquals(listOf("Rec Show"), entries.map { it.media.title })
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun notConfiguredOrDisconnected_returnsNullAndSendsNoRequest() = runBlocking {
         val unconfigured = createRepository(TraktClientCredentials("", ""))
         assertNull(unconfigured.fetchAccount())

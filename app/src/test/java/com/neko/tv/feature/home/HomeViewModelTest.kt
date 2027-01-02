@@ -15,6 +15,13 @@ import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.UserItemDataDto
 import com.neko.tv.core.network.cache.TtlCache
 import com.neko.tv.core.settings.InMemorySettingsStore
+import com.neko.tv.core.trakt.FakeTraktDataSource
+import com.neko.tv.core.trakt.NoOpTraktDataSource
+import com.neko.tv.core.trakt.TraktContentType
+import com.neko.tv.core.trakt.TraktDataSource
+import com.neko.tv.core.trakt.TraktEntry
+import com.neko.tv.core.trakt.TraktIds
+import com.neko.tv.core.trakt.TraktMediaRef
 import com.neko.tv.testutil.FakeEmbyApi
 import com.neko.tv.testutil.FakeSessionPersistence
 import com.neko.tv.testutil.MainDispatcherRule
@@ -24,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -184,7 +192,10 @@ class HomeViewModelTest {
             totalRecordCount = items.size,
         )
 
-    private fun startTest(block: suspend TestScope.() -> Unit) = runTest(mainRule.testDispatcher) {
+    private fun startTest(
+        trakt: TraktDataSource = NoOpTraktDataSource,
+        block: suspend TestScope.() -> Unit,
+    ) = runTest(mainRule.testDispatcher) {
         viewModel = HomeViewModel(
             sessionManager = manager,
             homeRepository = homeRepository,
@@ -192,6 +203,7 @@ class HomeViewModelTest {
             focusMemoryStore = FocusMemoryStore(),
             settingsStore = InMemorySettingsStore(),
             detailRepository = detailRepository,
+            trakt = trakt,
         )
         runCurrent()
         assertEquals(USER_ID, viewModel.uiState.value.userId)
@@ -782,6 +794,143 @@ class HomeViewModelTest {
         assertEquals(1, detailCalls)
         assertTrue(viewModel.uiState.value.heroSeriesMetadata.isEmpty())
     }
+
+    @Test
+    fun traktHero_mixesPersonalizedRecommendationsWithTrending_andResolvesLibraryItems() {
+        val trakt = FakeTraktDataSource(connected = true).apply {
+            recommendedEntries = listOf(
+                traktHeroEntry(TraktContentType.MOVIE, 101, "Rec Movie"),
+                traktHeroEntry(TraktContentType.SHOW, 201, "Rec Show"),
+            )
+            trendingEntries = listOf(
+                traktHeroEntry(TraktContentType.MOVIE, 102, "Hot Movie"),
+                traktHeroEntry(TraktContentType.SHOW, 202, "Hot Show"),
+            )
+        }
+        startTest(trakt = trakt) {
+            libraries = listOf("lib-1" to "电影")
+            latestByLibrary = mapOf(
+                "lib-1" to listOf(TestItem(id = "library-only", name = "Library", type = "Movie")),
+            )
+            val catalog = mapOf(
+                "emby-101" to Triple(101, "Movie", "Rec Movie"),
+                "emby-102" to Triple(102, "Movie", "Hot Movie"),
+                "emby-201" to Triple(201, "Series", "Rec Show"),
+                "emby-202" to Triple(202, "Series", "Hot Show"),
+            )
+            api.onProviderIdItems = { call ->
+                val tmdb = call.providerId.removePrefix("tmdb.").toIntOrNull()
+                val match = catalog.entries.firstOrNull { (_, value) ->
+                    value.first == tmdb && value.second == call.includeItemTypes
+                }
+                val dto = match?.let { (id, value) ->
+                    MediaItemDto(id = id, name = value.third, type = value.second)
+                }
+                ItemsResultDto(items = listOfNotNull(dto))
+            }
+            api.onItemDetail = { _, itemId ->
+                val (tmdb, type, title) = catalog.getValue(itemId)
+                MediaItemDto(
+                    id = itemId,
+                    name = title,
+                    type = type,
+                    overview = "简介 $title",
+                    communityRating = 8.4,
+                    productionYear = 2024,
+                    genres = listOf("剧情"),
+                    backdropImageTags = listOf("backdrop-$itemId"),
+                    imageTags = ImageTagsDto(logo = "logo-$itemId"),
+                    providerIds = mapOf("Tmdb" to tmdb.toString()),
+                )
+            }
+
+            viewModel.loadHome()
+            advanceUntilIdle()
+
+            val hero = viewModel.uiState.value.traktHeroCandidates
+            assertEquals(
+                listOf("emby-101", "emby-102", "emby-201", "emby-202"),
+                hero.map { it.item.id },
+            )
+            assertEquals(
+                listOf("Rec Movie", "Hot Movie", "Rec Show", "Hot Show"),
+                hero.map { it.item.name },
+            )
+            assertEquals(hero.map { it.item.id }, hero.map { it.playItemId })
+            assertEquals("backdrop-emby-101", hero.first().item.backdropTag)
+            assertEquals("logo-emby-101", hero.first().item.logoTag)
+            assertEquals(101, hero.first().item.tmdbId)
+            assertEquals("movie", hero.first().item.tmdbMediaType)
+            assertEquals(201, hero[2].item.tmdbId)
+            assertEquals("tv", hero[2].item.tmdbMediaType)
+            assertEquals(1, trakt.recommendedCalls)
+            assertEquals(1, trakt.trendingCalls)
+
+            // Same user/session within the page visit: no repeated Trakt requests.
+            viewModel.loadHome()
+            advanceUntilIdle()
+            assertEquals(1, trakt.recommendedCalls)
+            assertEquals(1, trakt.trendingCalls)
+
+            // Manual refresh re-reads Trakt (served from its 60s snapshot cache in production).
+            advanceTimeBy(3_100L)
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(2, trakt.recommendedCalls)
+            assertEquals(2, trakt.trendingCalls)
+        }
+    }
+
+    @Test
+    fun traktDisconnected_skipsTraktHeroRequestsAndLeavesFallbackToRows() {
+        val trakt = FakeTraktDataSource(connected = false).apply {
+            recommendedEntries = listOf(traktHeroEntry(TraktContentType.MOVIE, 301, "Rec"))
+            trendingEntries = listOf(traktHeroEntry(TraktContentType.MOVIE, 302, "Hot"))
+        }
+        startTest(trakt = trakt) {
+            libraries = listOf("lib-1" to "电影")
+            latestByLibrary = mapOf(
+                "lib-1" to listOf(TestItem(id = "movie-1", name = "Library", type = "Movie")),
+            )
+            viewModel.loadHome()
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.traktHeroCandidates.isEmpty())
+            assertEquals(0, trakt.recommendedCalls)
+            assertEquals(0, trakt.trendingCalls)
+        }
+    }
+
+    @Test
+    fun traktHeroEntriesNotInLibrary_areSkippedHonestly() {
+        val connected = FakeTraktDataSource(connected = true).apply {
+            recommendedEntries = listOf(traktHeroEntry(TraktContentType.MOVIE, 401, "Missing"))
+            trendingEntries = emptyList()
+        }
+        startTest(trakt = connected) {
+            libraries = listOf("lib-1" to "电影")
+            latestByLibrary = mapOf(
+                "lib-1" to listOf(TestItem(id = "movie-1", name = "Library", type = "Movie")),
+            )
+            // Provider lookup + title search both miss: the entry is skipped honestly.
+            api.onProviderIdItems = { ItemsResultDto() }
+            api.onSearchItems = { ItemsResultDto() }
+            viewModel.loadHome()
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.traktHeroCandidates.isEmpty())
+            assertEquals(1, connected.recommendedCalls)
+            assertEquals(1, connected.trendingCalls)
+        }
+    }
+
+    private fun traktHeroEntry(type: TraktContentType, tmdb: Int, title: String): TraktEntry =
+        TraktEntry(
+            media = TraktMediaRef(
+                type = type,
+                ids = TraktIds(trakt = (tmdb + 1_000).toLong(), tmdb = tmdb),
+                title = title,
+                year = 2024,
+            ),
+        )
 
     private data class TestItem(
         val id: String,

@@ -15,11 +15,21 @@ import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.home.LibraryView
+import com.neko.tv.core.tmdb.TmdbRecommendation
 import com.neko.tv.core.tmdb.tmdbArtworkTarget
+import com.neko.tv.core.trakt.NoOpTraktDataSource
+import com.neko.tv.core.trakt.TRAKT_HERO_DEFAULT_LIMIT
+import com.neko.tv.core.trakt.TraktContentType
+import com.neko.tv.core.trakt.TraktDataSource
+import com.neko.tv.core.trakt.TraktEntry
+import com.neko.tv.core.trakt.mixTraktHeroEntries
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +58,7 @@ class HomeViewModel @Inject constructor(
     private val settingsStore: com.neko.tv.core.settings.SettingsStore,
     private val detailRepository: DetailRepository,
     private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
+    private val trakt: TraktDataSource = NoOpTraktDataSource,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -70,6 +81,8 @@ class HomeViewModel @Inject constructor(
     private val requestInFlight = AtomicBoolean(false)
     private val heroSeriesInFlight = HashSet<String>()
     private val heroSeriesFailed = HashSet<String>()
+    private var traktHeroJob: Job? = null
+    private var traktHeroAttemptKey: String? = null
 
     @Volatile
     private var lastRefreshAcceptedAt: Long? = null
@@ -98,7 +111,12 @@ class HomeViewModel @Inject constructor(
                     ) {
                         heroSeriesInFlight.clear()
                         heroSeriesFailed.clear()
-                        _uiState.update { it.copy(heroSeriesMetadata = emptyMap()) }
+                        traktHeroJob?.cancel()
+                        traktHeroJob = null
+                        traktHeroAttemptKey = null
+                        _uiState.update {
+                            it.copy(heroSeriesMetadata = emptyMap(), traktHeroCandidates = emptyList())
+                        }
                     }
                     _uiState.update {
                         it.copy(
@@ -143,6 +161,9 @@ class HomeViewModel @Inject constructor(
             try {
                 val fetch = fetchHome(userId, previouslyLoaded)
                 applyLoadResult(fetch, hadContent = hadContent)
+                if (_uiState.value.error == null) {
+                    ensureTraktHero(userId, session.serverUrl, force = false)
+                }
             } finally {
                 requestInFlight.set(false)
                 drainPendingVisibleLibraries()
@@ -215,6 +236,9 @@ class HomeViewModel @Inject constructor(
                             error = firstFailure(fetch) ?: HomeLoadError.Unknown,
                         )
                     }
+                }
+                if (_uiState.value.error == null) {
+                    ensureTraktHero(userId, session.serverUrl, force = true)
                 }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
@@ -365,6 +389,168 @@ class HomeViewModel @Inject constructor(
             genres = detail.genres,
             originalTitle = detail.originalTitle?.takeIf { it.isNotBlank() },
             runTimeTicks = detail.runTimeTicks.coerceAtLeast(0L),
+            tmdbId = artwork?.second,
+            tmdbMediaType = artwork?.first,
+        )
+    }
+
+    private fun ensureTraktHero(userId: String, serverUrl: String, force: Boolean) {
+        if (userId.isBlank()) return
+        val key = "$userId|$serverUrl"
+        if (!force && traktHeroAttemptKey == key) return
+        traktHeroJob?.cancel()
+        traktHeroAttemptKey = key
+        traktHeroJob = viewModelScope.launch {
+            val candidates = try {
+                loadTraktHeroCandidates(userId)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
+            }
+            if (_uiState.value.userId != userId || _uiState.value.serverUrl != serverUrl) return@launch
+            // null means every Trakt source failed: keep any previous Trakt hero until a refresh.
+            if (candidates != null) {
+                _uiState.update { it.copy(traktHeroCandidates = candidates) }
+            }
+        }
+    }
+
+    private suspend fun loadTraktHeroCandidates(userId: String): List<HomeHeroCandidate>? {
+        val configured = try {
+            trakt.credentials().isConfigured
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        if (!configured) return emptyList()
+        val connected = try {
+            trakt.isConnected()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        if (!connected) return emptyList()
+
+        val (personalized, trending) = coroutineScope {
+            val recommendedDeferred = async { traktEntriesOrNull { trakt.fetchRecommendedEntries() } }
+            val trendingDeferred = async { traktEntriesOrNull { trakt.fetchTrendingEntries() } }
+            recommendedDeferred.await() to trendingDeferred.await()
+        }
+        if (personalized == null && trending == null) return null
+        val mixed = mixTraktHeroEntries(personalized, trending, TRAKT_HERO_DEFAULT_LIMIT)
+        if (mixed.isEmpty()) {
+            // Both sources answered with nothing -> fall back to rows. A partial failure with no
+            // fresh entries keeps the previously resolved Trakt hero instead of flickering.
+            return if (personalized == null || trending == null) null else emptyList()
+        }
+
+        val rows = _uiState.value.rows.flatMap { it.items }
+        val rowById = rows
+            .filter { it.isHeroResolvableType() }
+            .associateBy { it.id }
+        val rowByTmdb = rows.mapNotNull { item ->
+            if (!item.isHeroResolvableType()) return@mapNotNull null
+            val tmdbId = item.tmdbId?.takeIf { it > 0 } ?: return@mapNotNull null
+            val mediaType = item.tmdbMediaType?.lowercase()?.takeIf { it == "movie" || it == "tv" }
+                ?: return@mapNotNull null
+            (mediaType to tmdbId) to item
+        }.toMap()
+
+        return coroutineScope {
+            mixed.map { entry ->
+                async { resolveTraktHeroEntry(userId, entry, rowById, rowByTmdb) }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun traktEntriesOrNull(load: suspend () -> List<TraktEntry>?): List<TraktEntry>? =
+        try {
+            load()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
+
+    private suspend fun resolveTraktHeroEntry(
+        userId: String,
+        entry: TraktEntry,
+        rowById: Map<String, HomeItem>,
+        rowByTmdb: Map<Pair<String, Int>, HomeItem>,
+    ): HomeHeroCandidate? {
+        val media = entry.media
+        val mediaType = when (media.type) {
+            TraktContentType.MOVIE -> "movie"
+            TraktContentType.SHOW -> "tv"
+            TraktContentType.EPISODE -> return null
+        }
+        val tmdbId = media.ids.tmdb?.takeIf { it > 0 }
+        val title = media.title.trim()
+        if (tmdbId == null && title.isEmpty()) return null
+        if (tmdbId != null) {
+            rowByTmdb[mediaType to tmdbId]?.let { item ->
+                return HomeHeroCandidate(item = item, playItemId = item.id)
+            }
+        }
+        val recommendation = TmdbRecommendation(
+            tmdbId = tmdbId ?: 0,
+            mediaType = mediaType,
+            title = title,
+            year = media.year,
+            overview = media.overview,
+            rating = media.rating,
+        )
+        val matchedId = try {
+            when (val result = detailRepository.findLibraryItemForRecommendation(userId, recommendation)) {
+                is DetailResult.Success -> result.value
+                is DetailResult.Failure -> null
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val item = rowById[matchedId] ?: loadHeroHomeItem(userId, matchedId)
+        return item?.let { HomeHeroCandidate(item = it, playItemId = it.id) }
+    }
+
+    private suspend fun loadHeroHomeItem(userId: String, itemId: String): HomeItem? =
+        try {
+            when (val result = detailRepository.getItem(userId, itemId)) {
+                is DetailResult.Success -> result.value.toHeroHomeItem()
+                is DetailResult.Failure -> null
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
+
+    private fun HomeItem.isHeroResolvableType(): Boolean =
+        type.equals("Movie", ignoreCase = true) || type.equals("Series", ignoreCase = true)
+
+    private fun DetailItem.toHeroHomeItem(): HomeItem? {
+        if (id.isBlank()) return null
+        val artwork = tmdbArtworkTarget(type, providerIds)
+        return HomeItem(
+            id = id,
+            name = name,
+            type = type,
+            overview = overview?.takeIf { it.isNotBlank() },
+            runTimeTicks = runTimeTicks.coerceAtLeast(0L),
+            playbackPositionTicks = userData.playbackPositionTicks.coerceAtLeast(0L),
+            imageTag = imageTag,
+            backdropTag = backdropTag,
+            logoTag = logoTag,
+            primaryImageAspectRatio = primaryImageAspectRatio,
+            isPlayed = userData.played,
+            communityRating = communityRating,
+            productionYear = productionYear,
+            genres = genres,
+            originalTitle = originalTitle?.takeIf { it.isNotBlank() },
             tmdbId = artwork?.second,
             tmdbMediaType = artwork?.first,
         )

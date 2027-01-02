@@ -246,7 +246,9 @@ fun HomeScreen(
 
     val rows = uiState.rows
     val counts = remember(rows) { rowItemCounts(rows) }
-    val candidates = remember(rows) { heroCandidates(rows) }
+    val candidates = remember(rows, uiState.traktHeroCandidates) {
+        homeHeroCandidates(uiState.traktHeroCandidates, rows)
+    }
 
     val showError = uiState.error != null
     val showLoading = ((uiState.isLoading || uiState.isRefreshing) && rows.isEmpty()) ||

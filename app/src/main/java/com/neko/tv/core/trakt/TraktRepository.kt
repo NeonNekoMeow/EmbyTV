@@ -274,6 +274,28 @@ interface TraktApi {
         @Query("extended") extended: String = "full",
     ): Response<List<TraktTrendingItemDto>>
 
+    @GET("recommendations/movies")
+    suspend fun getRecommendedMovies(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("limit") limit: Int = 10,
+        @Query("extended") extended: String = "full",
+        @Query("ignore_collected") ignoreCollected: Boolean = true,
+        @Query("ignore_watched") ignoreWatched: Boolean = true,
+    ): Response<List<TraktMediaItemDto>>
+
+    @GET("recommendations/shows")
+    suspend fun getRecommendedShows(
+        @Header("Authorization") authorization: String,
+        @Header("trakt-api-key") apiKey: String,
+        @Header("trakt-api-version") apiVersion: String,
+        @Query("limit") limit: Int = 10,
+        @Query("extended") extended: String = "full",
+        @Query("ignore_collected") ignoreCollected: Boolean = true,
+        @Query("ignore_watched") ignoreWatched: Boolean = true,
+    ): Response<List<TraktMediaItemDto>>
+
     @GET("movies/{id}/related")
     suspend fun getRelatedMovies(
         @Header("Authorization") authorization: String,
@@ -329,6 +351,7 @@ interface TraktDataSource {
     suspend fun fetchPlaybackEntries(): List<TraktEntry>? = null
     suspend fun fetchWatchlistEntries(): List<TraktEntry>? = null
     suspend fun fetchTrendingEntries(): List<TraktEntry>? = null
+    suspend fun fetchRecommendedEntries(): List<TraktEntry>? = null
     suspend fun fetchCalendarEntries(): List<TraktEntry>? = null
     suspend fun fetchLists(): List<TraktListSummary>? = null
     suspend fun fetchListItems(listSlug: String): List<TraktEntry>? = null
@@ -843,6 +866,25 @@ class TraktRepository @Inject constructor(
         }
     }
 
+    override suspend fun fetchRecommendedEntries(): List<TraktEntry>? = cachedSnapshot("recommended") {
+        val movies = fetchAuthorizedBody { token, key ->
+            api.getRecommendedMovies(authHeader(token), key, API_VERSION)
+        }
+        val shows = fetchAuthorizedBody { token, key ->
+            api.getRecommendedShows(authHeader(token), key, API_VERSION)
+        }
+        if (movies == null && shows == null) return@cachedSnapshot null
+        movies.orEmpty().mapNotNull { dto ->
+            dto.toMovieRef()
+                .takeIf { it.title.isNotBlank() || !it.ids.isEmpty }
+                ?.let(::TraktEntry)
+        } + shows.orEmpty().mapNotNull { dto ->
+            dto.toShowRef()
+                .takeIf { it.title.isNotBlank() || !it.ids.isEmpty }
+                ?.let(::TraktEntry)
+        }
+    }
+
     override suspend fun fetchCalendarEntries(): List<TraktEntry>? = cachedSnapshot("calendar") {
         val startDate = Instant.ofEpochMilli(wallClock.nowMillis())
             .atZone(ZoneOffset.UTC)
@@ -1087,7 +1129,7 @@ class TraktRepository @Inject constructor(
                 }
             },
             body = body,
-            clearPrefixes = arrayOf("watched:", "playback"),
+            clearPrefixes = arrayOf("watched:", "playback", "recommended"),
         )
     }
 

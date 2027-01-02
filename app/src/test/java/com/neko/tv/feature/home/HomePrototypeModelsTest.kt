@@ -213,6 +213,25 @@ class HomePrototypeModelsTest {
     }
 
     @Test
+    fun homeHeroCandidates_prefersTraktCandidatesAndFallsBackToRows() {
+        val rows = listOf(
+            HomeRow(key = "latest:lib-1", type = HomeRowType.LATEST, items = listOf(item("row-a"))),
+        )
+        val traktCandidates = listOf(
+            HomeHeroCandidate(item = item("trakt-a"), playItemId = "trakt-a"),
+            HomeHeroCandidate(item = item("trakt-b"), playItemId = "trakt-b"),
+        )
+        assertEquals(
+            listOf("trakt-a", "trakt-b"),
+            homeHeroCandidates(traktCandidates, rows).map { it.item.id },
+        )
+        assertEquals(
+            listOf("row-a"),
+            homeHeroCandidates(emptyList(), rows).map { it.item.id },
+        )
+    }
+
+    @Test
     fun heroCandidates_distinctInOrder_andWrap() {
         val rows = listOf(
             HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(item("a"), item("b"))),
