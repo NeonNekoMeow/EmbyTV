@@ -5,6 +5,8 @@ import com.neko.tv.core.datastore.SessionPersistence
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.SessionExpiryEvents
+import com.neko.tv.core.network.cache.EmbyMemoryCaches
+import com.neko.tv.core.network.cache.EmbyMetadataCache
 import com.neko.tv.core.network.cache.TtlCache
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -31,19 +33,20 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - retries only happen on explicit [retrySessionVerification] calls
  * - connect / login / logout each have an atomic in-flight lock; concurrent login triggers
  *   cannot send a second POST while the first one is still pending
- * - logout always clears persisted session + every TtlCache entry even if the network call fails
+ * - logout always clears persisted session + every cache partition even if the network call fails
  * - switching to a different normalized server clears the old session and all cached data
  */
 @Singleton
 class SessionManager @Inject constructor(
     private val repository: AuthRepository,
     private val sessionStore: SessionPersistence,
-    private val cache: TtlCache<String, Any>,
+    @param:EmbyMetadataCache private val cache: TtlCache<String, Any>,
     private val savedServerStore: SavedServerStore? = null,
     private val launchTimeouts: LaunchTimeouts = LaunchTimeouts(),
     private val logoutTimeouts: LogoutTimeouts = LogoutTimeouts(),
     private val sessionExpiryEvents: SessionExpiryEvents = SessionExpiryEvents(),
     private val imageMemoryCleaner: ImageMemoryCleaner = ImageMemoryCleaner.NoOp,
+    private val caches: EmbyMemoryCaches = EmbyMemoryCaches.shared(cache),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -173,7 +176,7 @@ class SessionManager @Inject constructor(
             if (previous != null && previous != normalized) {
                 DiagnosticLog.i(TAG, "Server changed; clearing old session and cache")
                 sessionStore.clearSession()
-                cache.clear()
+                clearAllCaches()
                 clearImageState()
                 if (_authState.value is AuthState.Authenticated) {
                     _authState.value = AuthState.Unauthenticated
@@ -245,7 +248,7 @@ class SessionManager @Inject constructor(
             if (previous != null && previous != normalized) {
                 DiagnosticLog.i(TAG, "Login server changed; clearing old session and cache")
                 sessionStore.clearSession()
-                cache.clear()
+                clearAllCaches()
                 clearImageState()
             } else if (!autoLogin) {
                 // The persisted token of any previous account must not survive an in-memory login.
@@ -304,7 +307,7 @@ class SessionManager @Inject constructor(
 
     /**
      * Single-flight logout. Calls POST /Sessions/Logout; regardless of its outcome, clears the
-     * persisted session (keeping device id), clears every TtlCache entry, resets state and
+     * persisted session (keeping device id), clears every cache partition, resets state and
      * returns to login step A. Returns false when another logout is already in progress.
      */
     suspend fun logout(): Boolean = logoutInternal(pendingSwitchServerUrl = null)
@@ -363,7 +366,7 @@ class SessionManager @Inject constructor(
                     } catch (_: Throwable) {
                         // Session state is still cleared below.
                     }
-                    cache.clear()
+                    clearAllCaches()
                     clearImageState()
                     activeServerUrl = null
                     _restoreState.value = SessionRestoreState.Idle
@@ -406,7 +409,7 @@ class SessionManager @Inject constructor(
                 } catch (_: Throwable) {
                     // Session state is still cleared below.
                 }
-                cache.clear()
+                clearAllCaches()
                 clearImageState()
                 activeServerUrl = null
                 _restoreState.value = SessionRestoreState.Idle
@@ -438,7 +441,7 @@ class SessionManager @Inject constructor(
                 sessionStore.clearSession()
                 // A rejected token must not be retried automatically on the next start either.
                 savedServerStore?.setAutoLogin(enabled = false, userId = "")
-                cache.clear()
+                clearAllCaches()
                 clearImageState()
                 activeServerUrl = null
                 verifying.set(false)
@@ -454,6 +457,11 @@ class SessionManager @Inject constructor(
                 _restoreState.value = SessionRestoreState.Failed(result.error)
             }
         }
+    }
+
+    private fun clearAllCaches() {
+        cache.clear()
+        caches.clearAll()
     }
 
     private fun clearImageState() {

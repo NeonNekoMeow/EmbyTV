@@ -4,6 +4,7 @@ import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.EmbyCacheTtls
+import com.neko.tv.core.network.cache.EmbyLibraryCache
 import com.neko.tv.core.network.cache.TtlCache
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -29,7 +30,7 @@ import retrofit2.HttpException
 @Singleton
 class LibraryRepository @Inject constructor(
     private val api: EmbyApi,
-    private val cache: TtlCache<String, Any>,
+    @param:EmbyLibraryCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
 ) {
 

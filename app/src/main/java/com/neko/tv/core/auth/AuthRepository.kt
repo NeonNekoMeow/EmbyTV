@@ -6,6 +6,7 @@ import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.PublicSystemInfoDto
 import com.neko.tv.core.network.PublicUserDto
 import com.neko.tv.core.network.cache.EmbyCacheTtls
+import com.neko.tv.core.network.cache.EmbyMetadataCache
 import com.neko.tv.core.network.cache.TtlCache
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -29,7 +30,7 @@ import retrofit2.HttpException
 @Singleton
 class AuthRepository @Inject constructor(
     private val api: EmbyApi,
-    private val cache: TtlCache<String, Any>,
+    @param:EmbyMetadataCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
 ) {
 

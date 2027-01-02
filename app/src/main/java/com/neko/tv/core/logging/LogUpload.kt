@@ -6,6 +6,7 @@ import com.neko.tv.core.datastore.SessionSnapshotProvider
 import com.neko.tv.core.logging.DiagnosticLogFormatter
 import com.neko.tv.core.logging.appendLatestCrashLog
 import com.neko.tv.core.network.ExternalRequestLimiter
+import com.neko.tv.core.network.NetworkModule
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -13,7 +14,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -108,13 +108,7 @@ class HttpLogUploader @Inject constructor(
     private val limiter: ExternalRequestLimiter,
 ) : LogUploader {
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
-        .build()
+    private val client: OkHttpClient = NetworkModule.buildLogUploadHttpClient()
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 

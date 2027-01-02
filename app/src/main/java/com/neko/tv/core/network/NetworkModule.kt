@@ -9,6 +9,11 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.common.WallClock
+import com.neko.tv.core.network.cache.EmbyDetailCache
+import com.neko.tv.core.network.cache.EmbyHomeCache
+import com.neko.tv.core.network.cache.EmbyLibraryCache
+import com.neko.tv.core.network.cache.EmbyMemoryCaches
+import com.neko.tv.core.network.cache.EmbyMetadataCache
 import com.neko.tv.core.network.cache.ImageCacheFreshnessIndex
 import com.neko.tv.core.network.cache.TtlCache
 import com.neko.tv.core.network.image.ImageCacheFreshnessInterceptor
@@ -31,7 +36,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /**
- * Single Hilt module wiring OkHttp, Retrofit, EmbyApi and Coil.
+ * Single Hilt module wiring OkHttp, Retrofit, EmbyApi, partitioned memory caches and Coil.
  *
  * Coil's [ImageLoader] derives its client from the singleton [OkHttpClient], so image requests
  * share the connection pool and interceptors (Emby auth is host-scoped) while a dedicated
@@ -64,6 +69,44 @@ object NetworkModule {
     /** Long-response budget: subtitle downloads and danmaku comment bodies can take ~10s+ to stream. */
     internal const val EXTERNAL_LONG_CALL_TIMEOUT_SECONDS: Long = 60L
 
+    internal const val LOG_UPLOAD_CONNECT_TIMEOUT_SECONDS: Long = 5L
+    internal const val LOG_UPLOAD_READ_TIMEOUT_SECONDS: Long = 15L
+    internal const val LOG_UPLOAD_WRITE_TIMEOUT_SECONDS: Long = 15L
+    internal const val LOG_UPLOAD_CALL_TIMEOUT_SECONDS: Long = 30L
+
+    private const val EXTERNAL_CONNECTION_POOL_MAX_IDLE: Int = 5
+    private const val EXTERNAL_CONNECTION_POOL_KEEP_ALIVE_MINUTES: Long = 5L
+    internal const val EXTERNAL_MAX_CONCURRENT_REQUESTS: Int = 64
+    internal const val EXTERNAL_MAX_REQUESTS_PER_HOST: Int = 5
+
+    private val externalDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = EXTERNAL_MAX_CONCURRENT_REQUESTS
+            maxRequestsPerHost = EXTERNAL_MAX_REQUESTS_PER_HOST
+        }
+    }
+
+    private val externalConnectionPool: ConnectionPool by lazy {
+        ConnectionPool(
+            EXTERNAL_CONNECTION_POOL_MAX_IDLE,
+            EXTERNAL_CONNECTION_POOL_KEEP_ALIVE_MINUTES,
+            TimeUnit.MINUTES,
+        )
+    }
+
+    /**
+     * Shared base client for every third-party caller: its own Dispatcher and ConnectionPool
+     * (never shared with the Emby stack) and no Emby interceptors. Derived clients reuse both
+     * through [OkHttpClient.newBuilder] while owning their timeouts, retry policy and logging tag.
+     */
+    internal val externalBaseClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(externalDispatcher)
+            .connectionPool(externalConnectionPool)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     /** Dedicated third-party client: short timeouts and sanitized host/status logging only. */
     internal fun buildExternalHttpClient(
         connectSeconds: Long,
@@ -71,13 +114,25 @@ object NetworkModule {
         writeSeconds: Long,
         tag: String,
         callTimeoutSeconds: Long = EXTERNAL_CALL_TIMEOUT_SECONDS,
-    ): OkHttpClient = OkHttpClient.Builder()
+    ): OkHttpClient = externalBaseClient.newBuilder()
         .connectTimeout(connectSeconds, TimeUnit.SECONDS)
         .readTimeout(readSeconds, TimeUnit.SECONDS)
         .writeTimeout(writeSeconds, TimeUnit.SECONDS)
         .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .addInterceptor(SanitizedExternalLoggingInterceptor(tag))
+        .build()
+
+    /**
+     * Log upload client: shares the external stack's connection pool and dispatcher while keeping
+     * the 5/15/15s + 30s call budget, no retries, no logging interceptor and no Emby interceptors.
+     */
+    internal fun buildLogUploadHttpClient(): OkHttpClient = externalBaseClient.newBuilder()
+        .connectTimeout(LOG_UPLOAD_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(LOG_UPLOAD_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(LOG_UPLOAD_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .callTimeout(LOG_UPLOAD_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
         .build()
 
     @Provides
@@ -95,7 +150,27 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideEmbyCache(): TtlCache<String, Any> = TtlCache()
+    fun provideEmbyMemoryCaches(): EmbyMemoryCaches = EmbyMemoryCaches()
+
+    @Provides
+    @Singleton
+    @EmbyHomeCache
+    fun provideHomeEmbyCache(caches: EmbyMemoryCaches): TtlCache<String, Any> = caches.home
+
+    @Provides
+    @Singleton
+    @EmbyDetailCache
+    fun provideDetailEmbyCache(caches: EmbyMemoryCaches): TtlCache<String, Any> = caches.detail
+
+    @Provides
+    @Singleton
+    @EmbyLibraryCache
+    fun provideLibraryEmbyCache(caches: EmbyMemoryCaches): TtlCache<String, Any> = caches.library
+
+    @Provides
+    @Singleton
+    @EmbyMetadataCache
+    fun provideMetadataEmbyCache(caches: EmbyMemoryCaches): TtlCache<String, Any> = caches.metadata
 
     @Provides
     @Singleton

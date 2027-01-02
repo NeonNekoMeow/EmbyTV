@@ -4,6 +4,7 @@ import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.EmbyCacheTtls
+import com.neko.tv.core.network.cache.EmbyHomeCache
 import com.neko.tv.core.network.cache.TtlCache
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -22,14 +23,14 @@ import retrofit2.HttpException
 /**
  * Cached read-only repository for the Stage 3 home rows.
  *
- * Every call first checks the process-wide [TtlCache] and only touches the network on a miss.
+ * Every call first checks the process-wide home cache partition [TtlCache] and only touches the network on a miss.
  * Actual HTTP calls are wrapped in [NetworkRequestLimiter] (Semaphore(4)); this repository
  * never retries failures, never caches failures, and never logs tokens or response bodies.
  */
 @Singleton
 class HomeRepository @Inject constructor(
     private val api: EmbyApi,
-    private val cache: TtlCache<String, Any>,
+    @param:EmbyHomeCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
 ) {
 

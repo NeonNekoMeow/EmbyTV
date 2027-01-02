@@ -6,6 +6,9 @@ import com.neko.tv.core.network.MediaItemDto
 import com.neko.tv.core.network.MediaSourceDto
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.cache.EmbyCacheTtls
+import com.neko.tv.core.network.cache.EmbyDetailCache
+import com.neko.tv.core.network.cache.EmbyHomeCache
+import com.neko.tv.core.network.cache.EmbyLibraryCache
 import com.neko.tv.core.network.cache.TtlCache
 import com.neko.tv.core.tmdb.TmdbRecommendation
 import java.io.IOException
@@ -25,15 +28,18 @@ import retrofit2.HttpException
 /**
  * Cached detail/season/episode reads and user-data writes.
  *
- * All reads go through [TtlCache] (60s) and [NetworkRequestLimiter] (Semaphore(4)). Failures are
- * never cached and never auto-retried. Successful writes invalidate only the exact affected detail
- * keys plus the user's home Resume row; they never trigger a page reload.
+ * All reads go through the detail cache partition [TtlCache] (60s) and [NetworkRequestLimiter]
+ * (Semaphore(4)). Failures are never cached and never auto-retried. Successful writes invalidate
+ * only the exact affected detail keys plus the user's home Resume row and library history/favorite
+ * pages (through the injected home/library partitions); they never trigger a page reload.
  */
 @Singleton
 class DetailRepository @Inject constructor(
     private val api: EmbyApi,
-    private val cache: TtlCache<String, Any>,
+    @param:EmbyDetailCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
+    @param:EmbyHomeCache private val homeCache: TtlCache<String, Any> = cache,
+    @param:EmbyLibraryCache private val libraryCache: TtlCache<String, Any> = cache,
 ) {
 
     private val invalidationEpoch = AtomicLong(0L)
@@ -340,9 +346,9 @@ class DetailRepository @Inject constructor(
     fun invalidateAfterUserDataChange(userId: String, item: DetailItem) {
         invalidationEpoch.incrementAndGet()
         cache.invalidate(DetailCacheKeys.item(userId, item.id))
-        cache.invalidate(HomeCacheKeys.resume(userId))
-        cache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.historyPrefix(userId))
-        cache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.favoritePrefix(userId))
+        homeCache.invalidate(HomeCacheKeys.resume(userId))
+        libraryCache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.historyPrefix(userId))
+        libraryCache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.favoritePrefix(userId))
         if (item.isEpisode) {
             val seriesId = item.seriesId
             if (!seriesId.isNullOrBlank()) {

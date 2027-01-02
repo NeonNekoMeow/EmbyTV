@@ -10,6 +10,8 @@ import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.SystemInfoDto
 import com.neko.tv.core.network.UserDto
 import com.neko.tv.core.network.cache.EmbyCacheTtls
+import com.neko.tv.core.network.cache.EmbyHomeCache
+import com.neko.tv.core.network.cache.EmbyMetadataCache
 import com.neko.tv.core.network.cache.ImageCacheFreshnessIndex
 import com.neko.tv.core.network.cache.TtlCache
 import dagger.Binds
@@ -32,10 +34,11 @@ import kotlinx.coroutines.CancellationException
 @Singleton
 class SettingsRepository @Inject constructor(
     private val api: EmbyApi,
-    private val cache: TtlCache<String, Any>,
+    @param:EmbyMetadataCache private val cache: TtlCache<String, Any>,
     private val limiter: NetworkRequestLimiter,
     private val sessionProvider: SessionSnapshotProvider,
     private val clock: MonotonicClock = MonotonicClock { System.nanoTime() / 1_000_000L },
+    @param:EmbyHomeCache private val homeCache: TtlCache<String, Any> = cache,
 ) {
     suspend fun getSystemInfo(): Result<SystemInfoDto> {
         val serverUrl = sessionProvider.loadSnapshot().session?.serverUrl.orEmpty().trimEnd('/')
@@ -100,8 +103,9 @@ class SettingsRepository @Inject constructor(
     /**
      * Collects all played movie/episode ids (paged GET, capped at [maxItems]) and then deletes
      * them one by one with [EmbyApi.markUnplayed]. Concurrency is 1; a failing DELETE is counted
-     * and the loop continues; nothing is auto-retried. On completion only the `home:` prefix is
-     * invalidated, leaving unrelated caches (system info, details, search) untouched.
+     * and the loop continues; nothing is auto-retried. On completion only the `home:` prefix of
+     * the home cache partition is invalidated, leaving unrelated caches (system info, details,
+     * search) untouched.
      */
     suspend fun clearWatchHistory(
         userId: String,
@@ -155,7 +159,7 @@ class SettingsRepository @Inject constructor(
             if (ok) cleared++ else failed++
         }
         if (cleared > 0) {
-            cache.invalidateByPrefix("home:")
+            homeCache.invalidateByPrefix("home:")
         }
         return ClearHistoryResult(
             clearedCount = cleared,
