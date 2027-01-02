@@ -68,6 +68,8 @@ class WatchHubViewModel @Inject constructor(
     private val canLoadMore = mutableMapOf<WatchTab, Boolean>()
     private val loadSeq = mutableMapOf<WatchTab, Int>()
     private var pageJob: Job? = null
+    private var pageJobTab: WatchTab? = null
+    private var pageJobStartIndex: Int? = null
     private var lastRefreshAcceptedAt: Long? = null
 
     /**
@@ -315,6 +317,8 @@ class WatchHubViewModel @Inject constructor(
                 focusedItemId = it.focusedItemId ?: remembered,
             )
         }
+        pageJobTab = tab
+        pageJobStartIndex = startIndex
         pageJob = viewModelScope.launch {
             val result = when (tab) {
                 WatchTab.RECENT -> libraryRepository.getHistoryPage(
@@ -388,6 +392,8 @@ class WatchHubViewModel @Inject constructor(
         if (!state.traktConnected || !tab.isTrakt) return
         val seq = nextSeq(tab)
         updateTab(tab) { it.copy(isLoading = true, traktFailed = false) }
+        pageJobTab = tab
+        pageJobStartIndex = null
         pageJob = viewModelScope.launch {
             val entries = try {
                 when (tab) {
@@ -442,8 +448,20 @@ class WatchHubViewModel @Inject constructor(
     }
 
     private fun cancelPageJob() {
-        pageJob?.cancel()
+        val activeJob = pageJob
+        val activeTab = pageJobTab
+        val activeStart = pageJobStartIndex
         pageJob = null
+        pageJobTab = null
+        pageJobStartIndex = null
+        val wasActive = activeJob?.isActive == true
+        activeJob?.cancel()
+        if (wasActive && activeTab != null) {
+            if (!activeTab.isTrakt && activeStart != null) {
+                loadedIndices[activeTab]?.remove(activeStart)
+            }
+            updateTab(activeTab) { it.copy(isLoading = false, isLoadingMore = false) }
+        }
         for (tab in WatchTab.entries) {
             loadSeq[tab] = (loadSeq[tab] ?: 0) + 1
         }

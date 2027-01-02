@@ -13,7 +13,7 @@
 
 - 两个 Emby tab 共用 `WatchHubViewModel` 的翻页守卫（每 tab 独立 已加载 StartIndex 集合 / `nextStartIndex` / `canLoadMore` / 序列号；单一在途 `pageJob`；空页、`<50`、`TotalRecordCount` 停页）、30s 缓存、失败不缓存不自动重试；`retry()` 只对当前 tab 生效。
 - 两个 Trakt tab 只在选中且未加载过时请求一次；返回当前 tab 用内存结果不再请求；失败进入可重试错误态（`traktFailed`），`retry()`/`refresh()` 重新拉取。Trakt 未连接时 tab 不可见且不发起任何 Trakt 请求。
-- 切 tab：取消在途 Job、递增全部序列号丢弃过期结果；每个 Emby tab 独立 `FocusMemoryStore` key（`recent` / `favorites`）、独立 `focusRestoreToken`。
+- 切 tab：取消在途 Job、递增全部序列号丢弃过期结果，并回滚被取消请求的已加载 StartIndex 标记与 `isLoading`/`isLoadingMore`（切回该 tab 会重新请求，不会卡在加载态）；每个 Emby tab 独立 `FocusMemoryStore` key（`recent` / `favorites`）、独立 `focusRestoreToken`。
 - 刷新按钮：3s 冷却（`MonotonicClock`）；Emby tab 只清当前 tab 缓存前缀并重拉第 0 页，Trakt tab 直接重拉。
 - 收藏/已看变更：`DetailRepository.invalidateAfterUserDataChange` 额外失效 `history:` 与 `favorites:` 前缀（仍只清精确前缀）。
 

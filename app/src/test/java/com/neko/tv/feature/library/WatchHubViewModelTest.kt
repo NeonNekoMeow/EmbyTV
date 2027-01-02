@@ -552,6 +552,105 @@ class WatchHubViewModelTest {
     }
 
     @Test
+    fun switchingBackAfterCancelledInitialLoad_requestsRecentAgainInsteadOfStuckLoading() =
+        startTest {
+            val historyGate = CompletableDeferred<Unit>()
+            var historyCallsStarted = 0
+            api.onHistoryItems = {
+                historyCallsStarted++
+                if (historyCallsStarted == 1) {
+                    historyGate.await()
+                    ItemsResultDto()
+                } else {
+                    ItemsResultDto(
+                        items = listOf(
+                            MediaItemDto(
+                                id = "recent-1",
+                                name = "看过",
+                                type = "Episode",
+                                userData = UserItemDataDto(played = true),
+                            ),
+                        ),
+                        totalRecordCount = 1,
+                    )
+                }
+            }
+            favoritePages = mapOf(0 to listOf("fav-1"))
+            favoriteTotalRecordCount = 1
+
+            viewModel.loadInitial()
+            runCurrent()
+            viewModel.selectTab(WatchTab.FAVORITES)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.tabState(WatchTab.RECENT).isLoading)
+
+            viewModel.selectTab(WatchTab.RECENT)
+            runCurrent()
+            val recent = viewModel.uiState.value.tabState(WatchTab.RECENT)
+            assertFalse(recent.isLoading)
+            assertTrue(recent.hasLoaded)
+            assertEquals(listOf("recent-1"), recent.items.map { it.id })
+            assertEquals(2, historyCalls().size)
+
+            historyGate.complete(Unit)
+            advanceTimeBy(200L)
+            runCurrent()
+            assertEquals(
+                listOf("recent-1"),
+                viewModel.uiState.value.tabState(WatchTab.RECENT).items.map { it.id },
+            )
+        }
+
+    @Test
+    fun switchingTabsDuringLoadMore_clearsLoadingMoreAndAllowsRetry() = startTest {
+        pages = mapOf(
+            0 to (1..50).map { "item-$it" },
+            50 to (51..60).map { "item-$it" },
+        )
+        totalRecordCount = 60
+        val loadMoreGate = CompletableDeferred<Unit>()
+        var loadMoreCalls = 0
+        api.onHistoryItems = { call ->
+            if (call.startIndex == 50) {
+                loadMoreCalls++
+                if (loadMoreCalls == 1) loadMoreGate.await()
+            }
+            ItemsResultDto(
+                items = pages[call.startIndex].orEmpty().map { id ->
+                    MediaItemDto(
+                        id = id,
+                        name = "影片 $id",
+                        type = "Episode",
+                        userData = UserItemDataDto(played = true),
+                    )
+                },
+                totalRecordCount = totalRecordCount,
+            )
+        }
+        favoritePages = mapOf(0 to listOf("fav-1"))
+        favoriteTotalRecordCount = 1
+
+        viewModel.loadInitial()
+        runCurrent()
+        viewModel.loadMore()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.tabState(WatchTab.RECENT).isLoadingMore)
+
+        viewModel.selectTab(WatchTab.FAVORITES)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.tabState(WatchTab.RECENT).isLoadingMore)
+
+        viewModel.selectTab(WatchTab.RECENT)
+        runCurrent()
+        viewModel.loadMore()
+        runCurrent()
+        val recent = viewModel.uiState.value.tabState(WatchTab.RECENT)
+        assertEquals(60, recent.items.size)
+        assertFalse(recent.isLoadingMore)
+        assertEquals(listOf(0, 50, 50), historyCalls().map { it.startIndex })
+    }
+
+    @Test
     fun openTraktEntry_resolvesToEmbyItem_andConsumesOpenItem() = startTest(
         configure = { trakt.connected = true },
     ) {
