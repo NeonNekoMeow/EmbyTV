@@ -44,8 +44,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** Coarse, localizable error kinds; UI maps them to strings.xml. */
 enum class PlayerErrorKind {
@@ -233,7 +231,6 @@ class PlaybackController(
     /** Separate scope for terminal Stopped delivery, which must survive viewModelScope cancellation. */
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val engineMutex = Mutex()
     private val prepareSeq = AtomicInteger(0)
     private val trackSwitchSeq = AtomicInteger(0)
 
@@ -244,11 +241,7 @@ class PlaybackController(
     private val episodeSwitchInFlight = AtomicBoolean(false)
     private val retryInFlight = AtomicBoolean(false)
     private var currentUserId: String = ""
-    private var engine: PlayerEngine? = null
-    private var engineStateJob: Job? = null
-    private var engineErrorJob: Job? = null
     private var seekDebouncer: SeekDebouncer? = null
-    private var surface: Surface? = null
     private var currentRequest: PlaybackRequest? = null
     private var playingRequested: Boolean = false
     private var wasPlayingBeforeBackground: Boolean = false
@@ -302,6 +295,20 @@ class PlaybackController(
      */
     private var settingsCache: AppSettings = AppSettings()
     private var settingsSnapshotForSession: Boolean = false
+
+    private val engineCoordinator = PlaybackEngineCoordinator(
+        scope = scope,
+        createEngine = { type ->
+            engineFactory.create(type, EnginePlaybackConfig.from(settingsCache, type))
+        },
+        onState = { created, previous, snapshot ->
+            onEngineStateChanged(created, previous, snapshot)
+        },
+        onError = { _, error -> onEngineError(error) },
+    )
+
+    private val engine: PlayerEngine?
+        get() = engineCoordinator.current
     private var isForeground: Boolean = true
     private var lastUserInteractionMs: Long = clock.nowMillis()
     private var pausedByUser: Boolean = false
@@ -607,9 +614,8 @@ class PlaybackController(
                     applyInitialTrackPreferences(plan)
                 }
 
-                val targetEngine = ensureEngineLocked(engineType)
+                val targetEngine = ensureEngine(engineType)
                 if (seq != prepareSeq.get() || destroyed) return@launch
-                surface?.let(targetEngine::attachSurface)
                 targetEngine.prepare(plan, resumePositionMs)
                 targetEngine.setVolumePercent(_state.value.volumePercent, _state.value.muted)
                 if (shouldPlayAfterPrepare) {
@@ -889,74 +895,62 @@ class PlaybackController(
         traktSession.onStopped(positionMs, durationMs, ended)?.let(traktScrobbleSink::onScrobble)
     }
 
-    private suspend fun ensureEngineLocked(type: PlayerEngineType): PlayerEngine {
-        val existing = engine
-        if (existing != null && existing.type == type) return existing
-        releaseEngine()
-        val created = engineFactory.create(type, EnginePlaybackConfig.from(settingsCache, type))
-        engine = created
-        bindEngine(created)
+    private suspend fun ensureEngine(type: PlayerEngineType): PlayerEngine =
+        engineCoordinator.ensure(type) { created ->
+            configureNewEngine(created)
+        }
+
+    private fun configureNewEngine(created: PlayerEngine) {
         created.setPlaybackSpeed(_state.value.playbackSpeed)
         created.setResizeMode(_state.value.resizeMode)
         created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
-        return created
     }
 
-    private fun bindEngine(created: PlayerEngine) {
-        engineStateJob?.cancel()
-        engineErrorJob?.cancel()
-        engineStateJob = scope.launch {
-            var previousSnapshot = PlayerEngineState()
-            created.state.collect { snapshot ->
-                if (engine !== created) return@collect
-                val becamePlaying = !previousSnapshot.isPlaying && snapshot.isPlaying
-                val stoppedPlaying = previousSnapshot.isPlaying && !snapshot.isPlaying
-                _state.update {
-                    it.copy(
-                        positionMs = snapshot.positionMs,
-                        durationMs = if (snapshot.durationMs > 0L) snapshot.durationMs else it.durationMs,
-                        isPlaying = snapshot.isPlaying,
-                        isReady = snapshot.isReady,
-                        isBuffering = snapshot.isBuffering,
-                        isEnded = snapshot.ended,
-                        audioTracks = snapshot.audioTracks,
-                        subtitleTracks = snapshot.subtitleTracks,
-                        selectedAudioTrack = snapshot.selectedAudioTrack,
-                        selectedSubtitleTrack = snapshot.selectedSubtitleTrack,
-                        isReloadingStream = it.isReloadingStream && !snapshot.isReady,
-                        subtitleCues = snapshot.subtitleCues,
-                        subtitleCuePresentationMs = snapshot.subtitleCuePresentationMs,
-                        videoFrameRate = snapshot.videoFrameRate,
-                        videoWidth = snapshot.videoWidth,
-                        videoHeight = snapshot.videoHeight,
-                        videoCodec = snapshot.videoCodec,
-                        audioCodec = snapshot.audioCodec,
-                        videoDynamicRange = snapshot.videoDynamicRange,
-                        audioChannels = snapshot.audioChannels,
-                        videoDecoderName = snapshot.videoDecoderName,
-                        audioDecoderName = snapshot.audioDecoderName,
-                        videoBitrateBps = snapshot.videoBitrateBps,
-                        audioBitrateBps = snapshot.audioBitrateBps,
-                        droppedVideoFrames = snapshot.droppedVideoFrames,
-                    )
-                }
-                if (snapshot.isPlaying) {
-                    traktNotifyPlayingWith(snapshot.positionMs, snapshot.durationMs)
-                }
-                if (stoppedPlaying) freezeNextEpisodeCountdown()
-                if (becamePlaying) resumeNextEpisodeCountdownIfNeeded()
-                if (snapshot.isReady) {
-                    applyPendingSelections(created, snapshot)
-                }
-                onPositionOrStateChanged(previousSnapshot, snapshot)
-                previousSnapshot = snapshot
-            }
+    private fun onEngineStateChanged(
+        created: PlayerEngine,
+        previousSnapshot: PlayerEngineState,
+        snapshot: PlayerEngineState,
+    ) {
+        val becamePlaying = !previousSnapshot.isPlaying && snapshot.isPlaying
+        val stoppedPlaying = previousSnapshot.isPlaying && !snapshot.isPlaying
+        _state.update {
+            it.copy(
+                positionMs = snapshot.positionMs,
+                durationMs = if (snapshot.durationMs > 0L) snapshot.durationMs else it.durationMs,
+                isPlaying = snapshot.isPlaying,
+                isReady = snapshot.isReady,
+                isBuffering = snapshot.isBuffering,
+                isEnded = snapshot.ended,
+                audioTracks = snapshot.audioTracks,
+                subtitleTracks = snapshot.subtitleTracks,
+                selectedAudioTrack = snapshot.selectedAudioTrack,
+                selectedSubtitleTrack = snapshot.selectedSubtitleTrack,
+                isReloadingStream = it.isReloadingStream && !snapshot.isReady,
+                subtitleCues = snapshot.subtitleCues,
+                subtitleCuePresentationMs = snapshot.subtitleCuePresentationMs,
+                videoFrameRate = snapshot.videoFrameRate,
+                videoWidth = snapshot.videoWidth,
+                videoHeight = snapshot.videoHeight,
+                videoCodec = snapshot.videoCodec,
+                audioCodec = snapshot.audioCodec,
+                videoDynamicRange = snapshot.videoDynamicRange,
+                audioChannels = snapshot.audioChannels,
+                videoDecoderName = snapshot.videoDecoderName,
+                audioDecoderName = snapshot.audioDecoderName,
+                videoBitrateBps = snapshot.videoBitrateBps,
+                audioBitrateBps = snapshot.audioBitrateBps,
+                droppedVideoFrames = snapshot.droppedVideoFrames,
+            )
         }
-        engineErrorJob = scope.launch {
-            created.errors.collect { error ->
-                if (engine === created) onEngineError(error)
-            }
+        if (snapshot.isPlaying) {
+            traktNotifyPlayingWith(snapshot.positionMs, snapshot.durationMs)
         }
+        if (stoppedPlaying) freezeNextEpisodeCountdown()
+        if (becamePlaying) resumeNextEpisodeCountdownIfNeeded()
+        if (snapshot.isReady) {
+            applyPendingSelections(created, snapshot)
+        }
+        onPositionOrStateChanged(previousSnapshot, snapshot)
     }
 
     private fun applyPendingSelections(engine: PlayerEngine, snapshot: PlayerEngineState) {
@@ -1694,13 +1688,13 @@ class PlaybackController(
      */
     private fun switchToEngineType(target: PlayerEngineType, resumePositionMs: Long?) {
         scope.launch {
-            engineMutex.withLock {
-                if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return@withLock
+            engineCoordinator.withExclusive {
+                if (_state.value.isSwitchingEngine || _state.value.isEpisodeSwitching) return@withExclusive
                 val plan = _state.value.plan
                 if (plan == null) {
                     _state.update { it.copy(engineType = target) }
                     prepare(enableDirectPlay = true, newSession = true)
-                    return@withLock
+                    return@withExclusive
                 }
 
                 _state.update { it.copy(isSwitchingEngine = true, error = null) }
@@ -1716,53 +1710,55 @@ class PlaybackController(
                     "Switch engine ${_state.value.engineType} -> $target position=${savedPosition}ms",
                 )
 
-                releaseEngine()
                 try {
-                    val created = engineFactory.create(target, EnginePlaybackConfig.from(settingsCache, target))
-                    engine = created
-                    bindEngine(created)
-                    created.setPlaybackSpeed(speed)
-                    created.setResizeMode(resize)
-                    created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
-                    surface?.let(created::attachSurface)
-                    progressReporter.updateSources(
-                        positionSupplier = { currentPositionMs() },
-                        tracksSupplier = { currentTrackIndexes() },
+                    engineCoordinator.replaceExclusive(
+                        type = target,
+                        configure = { created ->
+                            created.setPlaybackSpeed(speed)
+                            created.setResizeMode(resize)
+                            created.setVolumePercent(_state.value.volumePercent, _state.value.muted)
+                        },
+                        block = { created ->
+                            progressReporter.updateSources(
+                                positionSupplier = { currentPositionMs() },
+                                tracksSupplier = { currentTrackIndexes() },
+                            )
+                            pendingAudioEmbyIndex = savedAudio
+                            pendingSubtitleApply = true
+                            pendingSubtitleEmbyIndex = savedSubtitle
+                            created.prepare(plan, savedPosition)
+                            if (wasPlaying) {
+                                created.play()
+                                playingRequested = true
+                            } else {
+                                created.pause()
+                                playingRequested = false
+                            }
+                            val targetConfig = EnginePlaybackConfig.from(settingsCache, target)
+                            _state.update {
+                                it.copy(
+                                    engineType = target,
+                                    isSwitchingEngine = false,
+                                    seekPreviewMs = null,
+                                    seekPreviewImageUrl = null,
+                                    // Keep a terminal error emitted by the new engine during the switch;
+                                    // the previous error was already cleared when the switch began.
+                                    error = it.error,
+                                    passthroughEnabled = targetConfig.passthroughEnabled,
+                                    unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
+                                        engineType = target,
+                                        subtitleStreams = plan.subtitleStreams,
+                                    ),
+                                )
+                            }
+                            DiagnosticLog.i(TAG, "Engine switch completed: $target")
+                        },
                     )
-                    pendingAudioEmbyIndex = savedAudio
-                    pendingSubtitleApply = true
-                    pendingSubtitleEmbyIndex = savedSubtitle
-                    created.prepare(plan, savedPosition)
-                    if (wasPlaying) {
-                        created.play()
-                        playingRequested = true
-                    } else {
-                        created.pause()
-                        playingRequested = false
-                    }
-                    val targetConfig = EnginePlaybackConfig.from(settingsCache, target)
-                    _state.update {
-                        it.copy(
-                            engineType = target,
-                            isSwitchingEngine = false,
-                            seekPreviewMs = null,
-                            seekPreviewImageUrl = null,
-                            // Keep a terminal error emitted by the new engine during the switch;
-                            // the previous error was already cleared when the switch began.
-                            error = it.error,
-                            passthroughEnabled = targetConfig.passthroughEnabled,
-                            unsupportedSubtitleHint = SubtitleSupportPolicy.shouldShowUnsupportedAssHint(
-                                engineType = target,
-                                subtitleStreams = plan.subtitleStreams,
-                            ),
-                        )
-                    }
-                    DiagnosticLog.i(TAG, "Engine switch completed: $target")
                 } catch (cancellation: kotlinx.coroutines.CancellationException) {
                     throw cancellation
                 } catch (error: Throwable) {
                     DiagnosticLog.e(TAG, "Engine switch failed: ${error.javaClass.simpleName}")
-                    releaseEngine()
+                    engineCoordinator.release()
                     _state.update {
                         it.copy(
                             isSwitchingEngine = false,
@@ -2637,7 +2633,7 @@ class PlaybackController(
                 traktSession.begin(null)
 
                 // 2. Release and clear current engine/state.
-                releaseEngine()
+                engineCoordinator.release()
                 playingRequested = false
                 resetPerItemPlaybackState()
                 _state.update {
@@ -2739,9 +2735,8 @@ class PlaybackController(
                     )
                 }
 
-                val targetEngine = ensureEngineLocked(_state.value.engineType)
+                val targetEngine = ensureEngine(_state.value.engineType)
                 if (switchSeq != prepareSeq.get() || destroyed) return@launch
-                surface?.let(targetEngine::attachSurface)
                 targetEngine.prepare(plan, 0L)
                 targetEngine.setVolumePercent(_state.value.volumePercent, _state.value.muted)
                 playingRequested = true
@@ -2780,9 +2775,7 @@ class PlaybackController(
     // ---------------------------------------------------------------------------------------
 
     fun attachSurface(surface: Surface?) {
-        this.surface = surface
-        val activeEngine = engine
-        if (surface != null) activeEngine?.attachSurface(surface)
+        val activeEngine = engineCoordinator.attachSurface(surface)
         if (resumePlayAfterSurfaceAttach && activeEngine != null) {
             resumePlayAfterSurfaceAttach = false
             activeEngine.play()
@@ -2794,14 +2787,11 @@ class PlaybackController(
         // Pause and detach before the native render thread can touch a destroyed Surface, and
         // remember whether playback was active so re-attaching a new surface resumes it.
         resumePlayAfterSurfaceAttach = _state.value.isPlaying || playingRequested
-        engine?.pause()
-        engine?.detachSurface()
-        surface = null
+        engineCoordinator.pauseAndDetachSurface()
     }
 
     fun detachSurface() {
-        surface = null
-        engine?.detachSurface()
+        engineCoordinator.detachSurface()
     }
 
     /** Background transition: pause + one Progress, keeping the play session alive. */
@@ -2873,7 +2863,7 @@ class PlaybackController(
                 // End the previous play session once, then start a clean fresh session; rapid
                 // retry presses hit the isPreparing guard above.
                 progressReporter.stop()
-                releaseEngine()
+                engineCoordinator.release()
                 resetPerItemPlaybackState()
                 currentRequest = request
                 prepare(enableDirectPlay = true, newSession = true)
@@ -2908,12 +2898,12 @@ class PlaybackController(
         traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
         cleanupScope.launch { progressReporter.stop() }
-        releaseEngine()
-        surface = null
+        engineCoordinator.release()
+        engineCoordinator.clearSurface()
     }
 
     /** For tests: number of active engines (must never exceed 1). */
-    fun activeEngineCount(): Int = if (engine != null) 1 else 0
+    fun activeEngineCount(): Int = engineCoordinator.activeCount
 
     /** True only while the current engine is READY and no reload/switch/switch-episode is active. */
     fun isReadyForProgress(): Boolean {
@@ -2923,25 +2913,15 @@ class PlaybackController(
         ) {
             return false
         }
-        val engineSnapshot = engine?.state?.value ?: return false
+        val engineSnapshot = engineCoordinator.snapshot() ?: return false
         return engineSnapshot.isReady && state.isReady
     }
 
-    @Synchronized
-    private fun releaseEngine() {
-        engineStateJob?.cancel()
-        engineStateJob = null
-        engineErrorJob?.cancel()
-        engineErrorJob = null
-        engine?.release()
-        engine = null
-    }
-
     private fun currentPositionMs(): Long =
-        engine?.state?.value?.positionMs ?: _state.value.positionMs
+        engineCoordinator.snapshot()?.positionMs ?: _state.value.positionMs
 
     private fun currentTrackIndexes(): Pair<Int?, Int?> {
-        val snapshot = engine?.state?.value ?: return null to null
+        val snapshot = engineCoordinator.snapshot() ?: return null to null
         return snapshot.selectedAudioTrack?.embyIndex to snapshot.selectedSubtitleTrack?.embyIndex
     }
 
