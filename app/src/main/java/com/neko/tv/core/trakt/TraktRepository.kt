@@ -895,8 +895,15 @@ class TraktRepository @Inject constructor(
             }
         }
 
+    private suspend fun hasUsableSession(): Boolean {
+        if (!credentials().isConfigured) return false
+        val session = tokenStore.read() ?: return false
+        return session.accessToken.isNotBlank() || session.refreshToken.isNotBlank()
+    }
+
     override suspend fun fetchDetailData(target: TraktDetailTarget): TraktDetailData? {
         if (!target.isUsable) return null
+        if (!hasUsableSession()) return null
         val isEpisode = target.type == TraktContentType.EPISODE
         val watchType = if (isEpisode) TraktContentType.SHOW else target.type
         val watchIds = if (isEpisode) target.showIds ?: TraktIds() else target.ids

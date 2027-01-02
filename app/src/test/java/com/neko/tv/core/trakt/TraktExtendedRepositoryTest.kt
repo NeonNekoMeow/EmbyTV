@@ -244,7 +244,7 @@ class TraktExtendedRepositoryTest {
         assertTrue(paths[2].startsWith("/sync/watched/shows"))
         assertEquals("/sync/ratings/episodes", paths[3])
         assertEquals("/sync/playback", paths[4])
-        assertTrue(paths[5].startsWith("/search/tmdb/1396"))
+        assertTrue(paths[5].startsWith("/search/trakt/50"))
         assertTrue(paths[6].startsWith("/shows/50/related"))
     }
 
