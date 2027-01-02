@@ -4,6 +4,8 @@ import android.view.Surface
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.datastore.SessionSnapshot
 import com.neko.tv.core.datastore.SessionSnapshotProvider
+import com.neko.tv.core.logging.DiagnosticLog
+import com.neko.tv.core.logging.DiagnosticLogLevel
 import com.neko.tv.core.settings.MpvGpuApiMode
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineStart
@@ -704,7 +706,7 @@ class MpvPlayerEngineTest {
         val errors = captureErrors(engine) { errors ->
             engine.prepare(plan(), 0L)
             bridge.emitEvent(MPV_START_FILE)
-            bridge.emitLog("ao/audiotrack", 50, "Failed to initialize audio output audiotrack https://secret")
+            bridge.emitLog("ao/audiotrack", 20, "Failed to initialize audio output audiotrack https://secret")
             bridge.boolProps["eof-reached"] = false
             bridge.emitEvent(MPV_END_FILE)
             assertEquals(1, errors.size)
@@ -715,6 +717,31 @@ class MpvPlayerEngineTest {
         }
         assertEquals(1, errors.size)
         engine.release()
+    }
+
+    @Test
+    fun logObserver_recordsFatalErrorAndWarn_withRealMpvLevels() {
+        DiagnosticLog.clear()
+        val bridge = FakeMpvBridge()
+        val engine = newEngine(bridge)
+        try {
+            engine.prepare(plan(), 0L)
+            bridge.emitLog("ao", 10, "fatal detail")
+            bridge.emitLog("ao", 20, "error detail")
+            bridge.emitLog("ao", 30, "warn detail")
+            bridge.emitLog("ao", 40, "info detail")
+            bridge.emitLog("ao", 50, "verbose detail")
+
+            val mpvLogs = DiagnosticLog.snapshot().filter { it.message.startsWith("mpv log: ") }
+            assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.ERROR && it.message.contains("fatal detail") })
+            assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.ERROR && it.message.contains("error detail") })
+            assertTrue(mpvLogs.any { it.level == DiagnosticLogLevel.WARN && it.message.contains("warn detail") })
+            assertFalse(mpvLogs.any { it.message.contains("info detail") })
+            assertFalse(mpvLogs.any { it.message.contains("verbose detail") })
+        } finally {
+            engine.release()
+            DiagnosticLog.clear()
+        }
     }
 
     @Test

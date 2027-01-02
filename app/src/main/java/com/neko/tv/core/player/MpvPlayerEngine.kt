@@ -142,11 +142,12 @@ class MpvPlayerEngine(
 
     private val logObserver = object : MpvBridge.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
-            if (released.get() || level < MPV_LOG_LEVEL_WARN) return
+            // libmpv levels increase with verbosity: FATAL=10, ERROR=20, WARN=30, INFO=40, V=50.
+            if (released.get() || level <= MPV_LOG_LEVEL_NONE || level > MPV_LOG_LEVEL_WARN) return
             post {
                 if (released.get()) return@post
                 val safe = MpvLogClassifier.sanitize("${prefix.take(32)}: $text")
-                if (level >= MPV_LOG_LEVEL_ERROR) {
+                if (level <= MPV_LOG_LEVEL_ERROR) {
                     DiagnosticLog.e(TAG, "mpv log: $safe")
                     MpvLogClassifier.classify(text)?.let { lastLogErrorHint = it }
                 } else {
@@ -1262,8 +1263,9 @@ class MpvPlayerEngine(
         private const val MPV_EVENT_END_FILE = 7
         private const val MPV_EVENT_FILE_LOADED = 8
         private const val MPV_EVENT_PLAYBACK_RESTART = 21
-        private const val MPV_LOG_LEVEL_WARN = 40
-        private const val MPV_LOG_LEVEL_ERROR = 50
+        private const val MPV_LOG_LEVEL_NONE = 0
+        private const val MPV_LOG_LEVEL_ERROR = 20
+        private const val MPV_LOG_LEVEL_WARN = 30
         const val LOAD_TIMEOUT_MS: Long = 15_000L
         const val VO_CONFIRM_TIMEOUT_MS: Long = 10_000L
     }
