@@ -280,7 +280,7 @@ internal fun PlayerStepperLayer(
                     ambientColor = Color.Black,
                     spotColor = Color.Black,
                 )
-                .background(Color(0xEB26262B), shape)
+                .background(PlayerProtoColors.SelectBg, shape)
                 .border(1.dp, PlayerProtoColors.SelectBorder, shape)
                 .focusRequester(focusRequester)
                 .focusable()
