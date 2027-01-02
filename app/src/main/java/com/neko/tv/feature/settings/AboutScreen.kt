@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -75,10 +77,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -160,19 +164,6 @@ private object AboutIcons {
             strokeLineJoin = StrokeJoin.Round,
         )
     }
-
-    val Emby: ImageVector = builder("AboutEmby").apply {
-        addPath(
-            pathData = addPathNodes("M12 3l8.5 9-8.5 9L3.5 12z"),
-            fill = SolidColor(Color.White),
-            fillAlpha = 0.35f,
-        )
-        addPath(
-            pathData = addPathNodes("M12 7.2l5.3 4.8-5.3 4.8L6.7 12z"),
-            fill = SolidColor(Color.White),
-            fillAlpha = 1f,
-        )
-    }.build()
 
     val Update: ImageVector = builder("AboutUpdate").apply {
         strokePath("M12 15.6V4.4")
@@ -543,15 +534,7 @@ internal fun AboutScreen(
                                         spotColor = Color.Black,
                                     )
                                     .clip(RoundedCornerShape(metrics.d(48f)))
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(
-                                                Color(0xFF5CC24E),
-                                                Color(0xFF3F9F38),
-                                                Color(0xFF256F22),
-                                            ),
-                                        ),
-                                    )
+                                    .background(Color(0xFF0F1115))
                                     .border(
                                         width = 1.dp,
                                         color = Color(0x38FFFFFF),
@@ -559,11 +542,11 @@ internal fun AboutScreen(
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = AboutIcons.Emby,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(metrics.d(112f)),
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                                    contentDescription = appName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.requiredSize(metrics.d(300f)),
                                 )
                             }
                             Text(
@@ -671,7 +654,8 @@ internal fun AboutScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clipToBounds(),
+                            .clipToBounds()
+                            .padding(horizontal = metrics.d(24f)),
                     ) {
                         Column(
                             modifier = Modifier
@@ -729,9 +713,9 @@ internal fun AboutScreen(
                                 .graphicsLayer { alpha = topFadeAlphaState.value }
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to Color(0xF50A0A0D),
-                                        0.46f to Color(0xB30A0A0D),
-                                        1f to Color(0x000A0A0D),
+                                        0f to Color(0xFA000000),
+                                        0.46f to Color(0xB3000000),
+                                        1f to Color(0x00000000),
                                     ),
                                 ),
                         )
@@ -743,9 +727,9 @@ internal fun AboutScreen(
                                 .graphicsLayer { alpha = bottomFadeAlphaState.value }
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to Color(0x000A0A0D),
-                                        0.54f to Color(0xB30A0A0D),
-                                        1f to Color(0xF50A0A0D),
+                                        0f to Color(0x00000000),
+                                        0.54f to Color(0xB3000000),
+                                        1f to Color(0xFA000000),
                                     ),
                                 ),
                         )
