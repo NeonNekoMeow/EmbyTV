@@ -244,7 +244,6 @@ private fun handleRowAction(viewModel: SettingsViewModel, key: String) {
         "sources/tmdb_key" -> viewModel.openApiKeyEditor(ApiKeyKind.TMDB)
         "sources/mdblist_key" -> viewModel.openApiKeyEditor(ApiKeyKind.MDBLIST)
         "sources/opensubtitles_key" -> viewModel.openApiKeyEditor(ApiKeyKind.OPENSUBTITLES)
-        "sources/youtube_key" -> viewModel.openApiKeyEditor(ApiKeyKind.YOUTUBE)
         "trakt/account" -> viewModel.openTraktDialog()
         "trakt/hub" -> Unit
         "about/check_update" -> viewModel.requestUpdateCheck()
@@ -574,7 +573,6 @@ internal fun dialogReturnRowKey(dialog: SettingsDialog): String? = when (dialog)
         ApiKeyKind.TMDB -> "sources/tmdb_key"
         ApiKeyKind.MDBLIST -> "sources/mdblist_key"
         ApiKeyKind.OPENSUBTITLES -> "sources/opensubtitles_key"
-        ApiKeyKind.YOUTUBE -> "sources/youtube_key"
     }
     SettingsDialog.DanmakuEditor -> "danmaku/server"
     SettingsDialog.TraktAuth -> "trakt/account"
@@ -2323,14 +2321,12 @@ private fun apiKeyDialogTitleRes(kind: ApiKeyKind): Int = when (kind) {
     ApiKeyKind.TMDB -> R.string.settings_tmdb_key_title
     ApiKeyKind.MDBLIST -> R.string.settings_mdblist_key_title
     ApiKeyKind.OPENSUBTITLES -> R.string.settings_subtitles_key_title
-    ApiKeyKind.YOUTUBE -> R.string.settings_youtube_key_title
 }
 
 private fun apiKeyDialogHintRes(kind: ApiKeyKind): Int = when (kind) {
     ApiKeyKind.TMDB -> R.string.settings_api_key_hint_tmdb
     ApiKeyKind.MDBLIST -> R.string.settings_api_key_hint_mdblist
     ApiKeyKind.OPENSUBTITLES -> R.string.settings_api_key_hint_opensubtitles
-    ApiKeyKind.YOUTUBE -> R.string.settings_api_key_hint_youtube
 }
 
 /**

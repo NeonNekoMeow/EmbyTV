@@ -4,7 +4,6 @@ package com.neko.tv.feature.settings
 const val API_KEY_LENGTH_TMDB: Int = 32
 const val API_KEY_LENGTH_MDBLIST: Int = 25
 const val API_KEY_LENGTH_OPENSUBTITLES: Int = 16
-const val API_KEY_LENGTH_YOUTUBE: Int = 39
 
 /** Extra characters allowed past the expected length so the counter can turn red and report. */
 const val API_KEY_EXTRA_INPUT_SLOTS: Int = 8
@@ -13,7 +12,6 @@ fun expectedApiKeyLength(kind: ApiKeyKind): Int = when (kind) {
     ApiKeyKind.TMDB -> API_KEY_LENGTH_TMDB
     ApiKeyKind.MDBLIST -> API_KEY_LENGTH_MDBLIST
     ApiKeyKind.OPENSUBTITLES -> API_KEY_LENGTH_OPENSUBTITLES
-    ApiKeyKind.YOUTUBE -> API_KEY_LENGTH_YOUTUBE
 }
 
 /** Input cap: expected length + 8 (matches the prototype's demo of the "over" counter). */
@@ -35,9 +33,9 @@ private val API_KEY_HEX_PATTERN = Regex("^[0-9a-fA-F]+$")
 private val API_KEY_ALNUM_PATTERN = Regex("^[A-Za-z0-9_-]+$")
 
 /**
- * TMDB v3 keys are 32-char hex; MDBList issues 25-char opaque alphanumeric tokens,
- * OpenSubtitles 16-char tokens and Google API keys are 39-char alphanumeric/underscore/hyphen
- * tokens, so only TMDB gets the strict hex charset rule.
+ * TMDB v3 keys are 32-char hex; MDBList issues 25-char opaque alphanumeric tokens and
+ * OpenSubtitles 16-char tokens (which may contain letters past a-f), so only TMDB gets the
+ * strict hex charset rule.
  */
 fun apiKeyUsesHexCharset(kind: ApiKeyKind): Boolean = kind == ApiKeyKind.TMDB
 

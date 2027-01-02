@@ -13,11 +13,9 @@ class ApiKeyDialogModelsTest {
         assertEquals(32, expectedApiKeyLength(ApiKeyKind.TMDB))
         assertEquals(25, expectedApiKeyLength(ApiKeyKind.MDBLIST))
         assertEquals(16, expectedApiKeyLength(ApiKeyKind.OPENSUBTITLES))
-        assertEquals(39, expectedApiKeyLength(ApiKeyKind.YOUTUBE))
         assertEquals(40, apiKeyInputLimit(ApiKeyKind.TMDB))
         assertEquals(33, apiKeyInputLimit(ApiKeyKind.MDBLIST))
         assertEquals(24, apiKeyInputLimit(ApiKeyKind.OPENSUBTITLES))
-        assertEquals(47, apiKeyInputLimit(ApiKeyKind.YOUTUBE))
     }
 
     @Test
@@ -54,11 +52,6 @@ class ApiKeyDialogModelsTest {
         assertNull(validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, subtitles))
         assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.OPENSUBTITLES, tmdb))
         assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.MDBLIST, subtitles))
-        val youtube = "AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
-        assertEquals(39, youtube.length)
-        assertNull(validateApiKeyDraft(ApiKeyKind.YOUTUBE, youtube))
-        assertEquals(ApiKeyValidationError.LENGTH, validateApiKeyDraft(ApiKeyKind.YOUTUBE, tmdb))
-        assertEquals(ApiKeyValidationError.INVALID_CHARS, validateApiKeyDraft(ApiKeyKind.YOUTUBE, "abcd!efgh"))
     }
 
     @Test
@@ -85,7 +78,6 @@ class ApiKeyDialogModelsTest {
         )
         assertFalse(apiKeyUsesHexCharset(ApiKeyKind.MDBLIST))
         assertFalse(apiKeyUsesHexCharset(ApiKeyKind.OPENSUBTITLES))
-        assertFalse(apiKeyUsesHexCharset(ApiKeyKind.YOUTUBE))
         assertTrue(apiKeyUsesHexCharset(ApiKeyKind.TMDB))
     }
 

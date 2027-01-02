@@ -322,7 +322,6 @@ class DetailViewModel @Inject constructor(
     }
 
     private fun trailerErrorRes(error: TrailerError): Int = when (error) {
-        TrailerError.NOT_CONFIGURED -> R.string.detail_trailer_error_not_configured
         TrailerError.AUTH -> R.string.detail_trailer_error_auth
         TrailerError.RATE_LIMIT -> R.string.detail_trailer_error_rate_limit
         TrailerError.TIMEOUT -> R.string.detail_trailer_error_timeout

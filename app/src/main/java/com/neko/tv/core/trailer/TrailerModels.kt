@@ -16,7 +16,6 @@ data class TrailerStream(
 )
 
 enum class TrailerError {
-    NOT_CONFIGURED,
     AUTH,
     RATE_LIMIT,
     TIMEOUT,
@@ -32,22 +31,18 @@ sealed interface TrailerResult<out T> {
 }
 
 interface TrailerRepository {
-    suspend fun isConfigured(): Boolean
-
     suspend fun searchTrailers(query: String): TrailerResult<List<TrailerVideo>>
 
     suspend fun resolveStream(videoId: String): TrailerResult<TrailerStream>
 }
 
-/** Used by secondary/test constructors; behaves as an unconfigured provider with zero network. */
+/** Used by secondary/test constructors; behaves as an unreachable provider with zero network. */
 object NoOpTrailerRepository : TrailerRepository {
-    override suspend fun isConfigured(): Boolean = false
-
     override suspend fun searchTrailers(query: String): TrailerResult<List<TrailerVideo>> =
-        TrailerResult.Failure(TrailerError.NOT_CONFIGURED)
+        TrailerResult.Failure(TrailerError.NETWORK)
 
     override suspend fun resolveStream(videoId: String): TrailerResult<TrailerStream> =
-        TrailerResult.Failure(TrailerError.NOT_CONFIGURED)
+        TrailerResult.Failure(TrailerError.RESOLVE_FAILED)
 }
 
 /**

@@ -46,7 +46,6 @@ enum class ApiKeyKind {
     TMDB,
     MDBLIST,
     OPENSUBTITLES,
-    YOUTUBE,
 }
 
 /** In-memory editor draft; never logged and masked by default in the dialog. */
@@ -141,7 +140,6 @@ data class SettingsUiState(
     val tmdbKeyConfigured: Boolean = false,
     val mdblistKeyConfigured: Boolean = false,
     val subtitleKeyConfigured: Boolean = false,
-    val youtubeKeyConfigured: Boolean = false,
     val apiKeyEditor: ApiKeyEditorState? = null,
     // --- About page (local device facts + honest update-check busy state) ---
     val aboutDeviceInfo: AboutDeviceInfo = AboutDeviceInfo(),

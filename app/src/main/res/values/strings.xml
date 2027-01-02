@@ -873,8 +873,6 @@
     <string name="settings_api_key_hint_tmdb">在 themoviedb.org 的账户设置中申请，用于补充评分与元数据</string>
     <string name="settings_api_key_hint_mdblist">在 mdblist.com/preferences 的 API 页面申请，用于补充聚合评分</string>
     <string name="settings_api_key_hint_opensubtitles">在 opensubtitles.com 申请，用于匹配在线字幕</string>
-    <string name="settings_youtube_key_title">YouTube API Key</string>
-    <string name="settings_api_key_hint_youtube">在 console.cloud.google.com 开启 YouTube Data API v3 并申请 API Key，用于详情页预告片搜索</string>
     <string name="settings_api_key_placeholder">粘贴 %1$d 位 API Key</string>
     <string name="settings_api_key_clear">清除</string>
     <string name="settings_api_key_save">保存</string>
@@ -1009,7 +1007,6 @@
     <string name="player_subtitle_error_apply_failed">字幕加载失败</string>
     <string name="settings_subtitles_key_title">OpenSubtitles API Key</string>
     <string name="settings_hint_opensubtitles_key">用于播放器在线字幕搜索与下载；仅存本机，保存即生效</string>
-    <string name="settings_hint_youtube_key">仅保存在本机，用于详情页 YouTube 预告片搜索</string>
 
     <!-- About page (emby-about.html prototype) -->
     <string name="about_app_tagline">面向 Android TV 的 Emby 客户端</string>
@@ -1351,8 +1348,7 @@
     <string name="detail_trailer_empty">未找到相关预告片</string>
     <string name="detail_trailer_retry">重试</string>
     <string name="detail_trailer_close">关闭</string>
-    <string name="detail_trailer_error_not_configured">请先在设置 → 账户中配置 YouTube API Key</string>
-    <string name="detail_trailer_error_auth">YouTube API Key 无效或无权限</string>
+    <string name="detail_trailer_error_auth">YouTube 访问受限，请稍后重试</string>
     <string name="detail_trailer_error_rate_limit">请求过于频繁，请稍后再试</string>
     <string name="detail_trailer_error_timeout">请求超时，请稍后重试</string>
     <string name="detail_trailer_error_network">网络错误，请检查网络后重试</string>

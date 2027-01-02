@@ -24,8 +24,6 @@ import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.mdblist.NoOpMdblistDataSource
 import com.neko.tv.core.subtitles.EmptySubtitleApiKeyProvider
 import com.neko.tv.core.subtitles.SubtitleApiKeyProvider
-import com.neko.tv.core.trailer.EmptyYoutubeApiKeyProvider
-import com.neko.tv.core.trailer.YoutubeApiKeyProvider
 import com.neko.tv.core.tmdb.EmptyTmdbApiKeyProvider
 import com.neko.tv.core.tmdb.NoOpTmdbDataSource
 import com.neko.tv.core.tmdb.TmdbApiKeyProvider
@@ -168,7 +166,6 @@ class SettingsTest {
         danmakuConfigStore: DanmakuConfigStore = InMemoryDanmakuConfigStore(),
         danmakuRepository: DanmakuRepository =
             com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder.repository,
-        youtubeKeyProvider: YoutubeApiKeyProvider = EmptyYoutubeApiKeyProvider,
     ): SettingsViewModel = SettingsViewModel(
         settingsStore = settingsStore,
         settingsRepository = settingsRepository,
@@ -189,12 +186,11 @@ class SettingsTest {
         wallClock = wallClock,
         danmakuConfigStore = danmakuConfigStore,
         danmakuRepository = danmakuRepository,
-        youtubeKeyProvider = youtubeKeyProvider,
     )
 
     private class FakeKeyProvider(
         var stored: String = "",
-    ) : TmdbApiKeyProvider, MdblistApiKeyProvider, SubtitleApiKeyProvider, YoutubeApiKeyProvider {
+    ) : TmdbApiKeyProvider, MdblistApiKeyProvider, SubtitleApiKeyProvider {
         override suspend fun apiKey(): String = stored
         override suspend fun setApiKey(value: String) {
             stored = value
@@ -352,32 +348,6 @@ class SettingsTest {
         // Key editing never triggers any TMDB/MDBList/other probe request.
         assertTrue(dispatcher.allRequests().none { it.contains("tmdb", true) || it.contains("mdblist", true) })
         assertEquals(0, tmdbSource.lookups + mdblistSource.lookups)
-    }
-
-    @Test
-    fun youtubeApiKey_saves39CharToken_clears_andNeverEchoes() = runBlocking {
-        val youtubeKeys = FakeKeyProvider("")
-        val viewModel = newViewModel(youtubeKeyProvider = youtubeKeys)
-        viewModel.start()
-        assertFalse(viewModel.uiState.value.youtubeKeyConfigured)
-
-        viewModel.openApiKeyEditor(ApiKeyKind.YOUTUBE)
-        assertEquals(SettingsDialog.ApiKeyEditor(ApiKeyKind.YOUTUBE), viewModel.uiState.value.dialog)
-        val valid = "AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
-        viewModel.updateApiKeyDraft("  $valid  ")
-        viewModel.saveApiKeyEditor()
-        assertEquals(valid, youtubeKeys.stored)
-        assertTrue(viewModel.uiState.value.youtubeKeyConfigured)
-        assertNull(viewModel.uiState.value.dialog)
-        assertFalse(viewModel.uiState.value.toast!!.text.contains(valid))
-
-        viewModel.openApiKeyEditor(ApiKeyKind.YOUTUBE)
-        assertTrue(viewModel.uiState.value.apiKeyEditor!!.hasStoredKey)
-        viewModel.clearStoredApiKeyEditor()
-        assertEquals("", youtubeKeys.stored)
-        assertFalse(viewModel.uiState.value.youtubeKeyConfigured)
-        assertTrue(viewModel.uiState.value.toast!!.text.contains("YouTube"))
-        assertNull(viewModel.uiState.value.dialog)
     }
 
     @Test

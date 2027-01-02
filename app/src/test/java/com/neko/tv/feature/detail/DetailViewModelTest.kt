@@ -720,7 +720,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun trailerDialog_notConfigured_showsGuidance_andDismissClearsState() {
+    fun trailerDialog_searchFailure_showsErrorText_andDismissClearsState() {
         dispatcher = DetailDispatcher(movieJson())
         server.dispatcher = dispatcher
         startViewModel()
@@ -728,7 +728,7 @@ class DetailViewModelTest {
             manager,
             detailRepository,
             trailerRepository = FakeTrailerRepository(
-                searchResult = TrailerResult.Failure(TrailerError.NOT_CONFIGURED),
+                searchResult = TrailerResult.Failure(TrailerError.AUTH),
             ),
         )
         viewModel.load("movie-1")
@@ -738,7 +738,7 @@ class DetailViewModelTest {
         val state = awaitState {
             it.trailerDialog.visible && !it.trailerDialog.loading && it.trailerDialog.errorRes != null
         }
-        assertEquals(R.string.detail_trailer_error_not_configured, state.trailerDialog.errorRes)
+        assertEquals(R.string.detail_trailer_error_auth, state.trailerDialog.errorRes)
         assertTrue(state.trailerDialog.results.isEmpty())
         viewModel.dismissTrailerDialog()
         val dismissed = viewModel.uiState.value
@@ -768,8 +768,6 @@ class DetailViewModelTest {
     ) : TrailerRepository {
         var lastQuery: String? = null
         var resolveCalls: Int = 0
-
-        override suspend fun isConfigured(): Boolean = true
 
         override suspend fun searchTrailers(query: String): TrailerResult<List<TrailerVideo>> {
             lastQuery = query
