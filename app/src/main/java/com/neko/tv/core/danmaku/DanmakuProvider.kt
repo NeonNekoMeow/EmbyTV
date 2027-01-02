@@ -5,6 +5,7 @@ import com.neko.tv.core.network.NetworkModule
 import java.io.IOException
 import java.net.SocketTimeoutException
 import javax.inject.Inject
+import kotlin.coroutines.resume
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -323,15 +324,15 @@ class HttpDanmakuProvider(
                 continuation.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        val resumeToken = continuation.tryResume(
+                        if (!continuation.isActive) return
+                        continuation.resume(
                             BodyResult.Failure(
                                 when (e) {
                                     is SocketTimeoutException -> DanmakuError.TIMEOUT
                                     else -> DanmakuError.NETWORK
                                 },
                             ),
-                        ) ?: return
-                        continuation.completeResume(resumeToken)
+                        )
                     }
 
                     override fun onResponse(call: Call, response: Response) {
@@ -357,8 +358,8 @@ class HttpDanmakuProvider(
                         } catch (_: Throwable) {
                             BodyResult.Failure(DanmakuError.INVALID_RESPONSE)
                         }
-                        val resumeToken = continuation.tryResume(outcome) ?: return
-                        continuation.completeResume(resumeToken)
+                        if (!continuation.isActive) return
+                        continuation.resume(outcome)
                     }
                 })
             }

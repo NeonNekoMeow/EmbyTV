@@ -17,6 +17,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -252,12 +253,12 @@ class OpenSubtitlesRepository(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    val token = continuation.tryResume(
+                    if (!continuation.isActive) return
+                    continuation.resume(
                         SubtitleResult.Failure(
                             if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
                         ),
-                    ) ?: return
-                    continuation.completeResume(token)
+                    )
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -270,9 +271,8 @@ class OpenSubtitlesRepository(
                     } catch (_: Throwable) {
                         SubtitleResult.Failure(SubtitleError.DOWNLOAD_FAILED)
                     }
-                    if (outcome == null) return
-                    val token = continuation.tryResume(outcome) ?: return
-                    continuation.completeResume(token)
+                    if (outcome == null || !continuation.isActive) return
+                    continuation.resume(outcome)
                 }
             })
         }
@@ -370,12 +370,12 @@ class OpenSubtitlesRepository(
                 continuation.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        val token = continuation.tryResume(
+                        if (!continuation.isActive) return
+                        continuation.resume(
                             SubtitleResult.Failure(
                                 if (e is SocketTimeoutException) SubtitleError.TIMEOUT else SubtitleError.NETWORK,
                             ),
-                        ) ?: return
-                        continuation.completeResume(token)
+                        )
                     }
 
                     override fun onResponse(call: Call, response: Response) {
@@ -399,8 +399,8 @@ class OpenSubtitlesRepository(
                         } catch (_: Throwable) {
                             SubtitleResult.Failure(SubtitleError.INVALID_RESPONSE)
                         }
-                        val token = continuation.tryResume(outcome) ?: return
-                        continuation.completeResume(token)
+                        if (!continuation.isActive) return
+                        continuation.resume(outcome)
                     }
                 })
             }

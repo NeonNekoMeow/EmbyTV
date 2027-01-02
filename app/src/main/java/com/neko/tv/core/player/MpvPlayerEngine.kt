@@ -575,20 +575,22 @@ class MpvPlayerEngine(
         }
     }
 
-    private fun currentAuthDecision(): AuthHeaderDecision = try {
-        val snapshot = sessionProvider.currentSnapshot()
-        val session = snapshot.session ?: return AuthHeaderDecision.Unavailable
-        val streamUrl = currentPlan?.streamUrl
-        if (streamUrl.isNullOrBlank() || !MpvAuthPolicy.streamMatchesServer(streamUrl, session.serverUrl)) {
-            return AuthHeaderDecision.SkipCrossOrigin
+    private fun currentAuthDecision(): AuthHeaderDecision {
+        return try {
+            val snapshot = sessionProvider.currentSnapshot()
+            val session = snapshot.session ?: return AuthHeaderDecision.Unavailable
+            val streamUrl = currentPlan?.streamUrl
+            if (streamUrl.isNullOrBlank() || !MpvAuthPolicy.streamMatchesServer(streamUrl, session.serverUrl)) {
+                return AuthHeaderDecision.SkipCrossOrigin
+            }
+            val spec = MpvHeaderFormatter.format(
+                token = session.accessToken,
+                deviceId = snapshot.deviceId ?: session.deviceId,
+            )
+            if (spec.encoded.isBlank()) AuthHeaderDecision.Unavailable else AuthHeaderDecision.Apply(spec)
+        } catch (_: Throwable) {
+            AuthHeaderDecision.Unavailable
         }
-        val spec = MpvHeaderFormatter.format(
-            token = session.accessToken,
-            deviceId = snapshot.deviceId ?: session.deviceId,
-        )
-        if (spec.encoded.isBlank()) AuthHeaderDecision.Unavailable else AuthHeaderDecision.Apply(spec)
-    } catch (_: Throwable) {
-        AuthHeaderDecision.Unavailable
     }
 
     private fun handleEvent(eventId: Int) {

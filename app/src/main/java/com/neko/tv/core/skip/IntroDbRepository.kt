@@ -18,6 +18,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
@@ -102,8 +103,8 @@ class IntroDbRepository(
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                val token = continuation.tryResume(SkipLookupResult.Failure) ?: return
-                continuation.completeResume(token)
+                if (!continuation.isActive) return
+                continuation.resume(SkipLookupResult.Failure)
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -118,8 +119,8 @@ class IntroDbRepository(
                 } catch (_: Throwable) {
                     SkipLookupResult.Failure
                 }
-                val token = continuation.tryResume(outcome) ?: return
-                continuation.completeResume(token)
+                if (!continuation.isActive) return
+                continuation.resume(outcome)
             }
         })
     }
