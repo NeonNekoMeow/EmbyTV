@@ -6,6 +6,7 @@ import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.datastore.SessionPersistence
 import com.neko.tv.core.datastore.SessionSnapshot
+import com.neko.tv.core.detail.DetailRepository
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.EmbyAuthInterceptor
@@ -119,6 +120,7 @@ class StoreIntegrationTest {
             clock = MonotonicClock { now },
             focusMemoryStore = FocusMemoryStore(),
             settingsStore = com.neko.tv.core.settings.InMemorySettingsStore(),
+            detailRepository = DetailRepository(api, cache, limiter),
         )
         // Initial home load.
         homeViewModel.loadHome()
@@ -143,6 +145,7 @@ class StoreIntegrationTest {
                 clock = MonotonicClock { now },
                 focusMemoryStore = FocusMemoryStore(),
                 settingsStore = com.neko.tv.core.settings.InMemorySettingsStore(),
+                detailRepository = DetailRepository(api, cache, limiter),
             )
             returning.loadHome()
             awaitHome(returning) { it.rows.isNotEmpty() && !it.isLoading }

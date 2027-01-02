@@ -58,6 +58,7 @@
 
 - `EmbyApi` 三个首页接口统一 `Fields = PrimaryImageAspectRatio,Overview,RunTimeTicks,Genres,ProductionYear,CommunityRating,OriginalTitle` 与 `EnableImageTypes = Primary,Thumb,Backdrop,Logo`，`HomeViewModelTest` 精确 URL 断言同步更新。
 - `HomeUiState` 增加 `libraries`（`HomeViewModel.applyLoadResult/applyRefreshSuccess` 同步写入）。
+- **剧集 Hero 元信息补齐**：由分集（继续观看 / 接下来看）映射出的 Series Hero 没有真实剧集元信息（评分/年份/类型/时长/简介/OriginalTitle/TMDB 标识）。Hero 实际展示时由 `HomeViewModel.onHeroSeriesVisible(seriesId)` 懒加载 `DetailRepository.getItem(userId, seriesId)`（共享 60s 详情缓存，与详情页去重），每个剧集最多请求一次（in-flight 去重、失败记忆且不自动重试），成功后写入 `HomeUiState.heroSeriesMetadata` 并经 `withHeroSeriesMetadata` 合入 Hero 条目，保留原有 Parent 剧集图与播放进度；真实 Series 行条目（已有元信息）不触发该请求。`HomeHeroCandidate.derivedFromEpisode` 标记需要补齐的候选。
 
 ## 5. 状态与差异
 

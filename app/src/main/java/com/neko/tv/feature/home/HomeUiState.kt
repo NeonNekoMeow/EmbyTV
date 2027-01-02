@@ -59,4 +59,6 @@ data class HomeUiState(
     /** TMDB CDN base URL and resolved artwork for visible cards (empty when TMDB is off/failing). */
     val tmdbArtworkBaseUrl: String? = null,
     val tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    /** Parent-series metadata for episode-derived hero entries, keyed by series id. */
+    val heroSeriesMetadata: Map<String, HomeItem> = emptyMap(),
 )

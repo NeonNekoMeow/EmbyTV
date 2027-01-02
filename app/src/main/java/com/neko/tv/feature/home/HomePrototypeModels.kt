@@ -334,10 +334,13 @@ fun moveHomeStatusFocus(
  * One series-level hero entry. [item] is what the hero displays (title, backdrop, logo,
  * metadata) while [playItemId] is the item handed to the player: the source episode for a
  * series surfaced from Continue Watching / Next Up, otherwise the item's own id.
+ * [derivedFromEpisode] marks entries whose metadata was stripped because only the episode was
+ * available; the home page enriches those lazily from the parent series detail.
  */
 data class HomeHeroCandidate(
     val item: HomeItem,
     val playItemId: String,
+    val derivedFromEpisode: Boolean = false,
 )
 
 /**
@@ -353,6 +356,7 @@ fun heroCandidates(rows: List<HomeRow>): List<HomeHeroCandidate> {
     val order = LinkedHashSet<String>()
     val displayById = HashMap<String, HomeItem>()
     val episodeBySeriesId = HashMap<String, HomeItem>()
+    val derivedIds = HashSet<String>()
 
     rows.asSequence()
         .filter { !it.isPlaceholder }
@@ -364,6 +368,7 @@ fun heroCandidates(rows: List<HomeRow>): List<HomeHeroCandidate> {
                 if (seriesId !in episodeBySeriesId) episodeBySeriesId[seriesId] = item
                 if (seriesId !in displayById) {
                     displayById[seriesId] = item.toHeroSeriesCandidate(seriesId, seriesName)
+                    derivedIds += seriesId
                     order.add(seriesId)
                 }
             } else {
@@ -371,6 +376,7 @@ fun heroCandidates(rows: List<HomeRow>): List<HomeHeroCandidate> {
                 if (item.id !in displayById) order.add(item.id)
                 // A real Series/Movie item always wins over an episode-derived placeholder.
                 displayById[item.id] = item
+                derivedIds -= item.id
             }
         }
 
@@ -381,9 +387,29 @@ fun heroCandidates(rows: List<HomeRow>): List<HomeHeroCandidate> {
         } else {
             null
         }
-        HomeHeroCandidate(item = item, playItemId = episodeSource?.id ?: item.id)
+        HomeHeroCandidate(
+            item = item,
+            playItemId = episodeSource?.id ?: item.id,
+            derivedFromEpisode = id in derivedIds,
+        )
     }
 }
+
+/**
+ * Fills the metadata stripped from an episode-derived hero series with real parent-series
+ * metadata fetched from the series detail. Artwork tags, play progress, name and id stay intact.
+ */
+fun HomeItem.withHeroSeriesMetadata(metadata: HomeItem): HomeItem =
+    copy(
+        overview = metadata.overview,
+        communityRating = metadata.communityRating,
+        productionYear = metadata.productionYear,
+        genres = metadata.genres,
+        originalTitle = metadata.originalTitle,
+        runTimeTicks = metadata.runTimeTicks,
+        tmdbId = metadata.tmdbId,
+        tmdbMediaType = metadata.tmdbMediaType,
+    )
 
 private fun HomeItem.toHeroSeriesCandidate(seriesId: String, seriesName: String): HomeItem =
     copy(

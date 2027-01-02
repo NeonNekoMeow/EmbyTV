@@ -283,6 +283,7 @@ class HomePrototypeModelsTest {
         assertNull(hero.genres.firstOrNull())
         assertEquals(0L, hero.runTimeTicks)
         assertTrue(hero.hasProgress)
+        assertTrue(candidate.derivedFromEpisode)
         assertEquals("ep-1", candidate.playItemId)
         assertEquals("series-1", homeDetailTargetId(hero))
         assertTrue(heroCandidates(rows).none { it.item.id == "ep-1" })
@@ -315,8 +316,60 @@ class HomePrototypeModelsTest {
         val series = candidates[0]
         assertEquals("剧集简介", series.item.overview)
         assertEquals(2024, series.item.productionYear)
+        assertFalse(series.derivedFromEpisode)
         assertEquals("ep-1", series.playItemId)
+        assertFalse(candidates[1].derivedFromEpisode)
         assertEquals("movie-1", candidates[1].playItemId)
+    }
+
+    @Test
+    fun heroCandidates_derivedSeriesEnrichedWithParentMetadata_keepsArtworkAndProgress() {
+        val episode = item(
+            id = "ep-1",
+            name = "单集标题",
+            type = "Episode",
+            season = 1,
+            episode = 2,
+            position = 1_000L,
+            seriesId = "series-1",
+            seriesName = "所属剧集",
+            seriesPrimaryTag = "series-primary",
+            seriesBackdropTag = "series-backdrop",
+            seriesLogoTag = "series-logo",
+        )
+        val rows = listOf(
+            HomeRow(key = "resume", type = HomeRowType.RESUME, items = listOf(episode)),
+        )
+        val derived = heroCandidates(rows).single().item
+        val metadata = HomeItem(
+            id = "series-1",
+            name = "所属剧集",
+            type = "Series",
+            overview = "剧集简介",
+            communityRating = 8.6,
+            productionYear = 2022,
+            genres = listOf("动画", "动作冒险"),
+            originalTitle = "SPY×FAMILY",
+            runTimeTicks = 7_200_000_000L,
+            tmdbId = 120089,
+            tmdbMediaType = "tv",
+        )
+
+        val merged = derived.withHeroSeriesMetadata(metadata)
+        assertEquals("series-1", merged.id)
+        assertEquals("所属剧集", merged.name)
+        assertEquals("series-primary", merged.imageTag)
+        assertEquals("series-backdrop", merged.backdropTag)
+        assertEquals("series-logo", merged.logoTag)
+        assertTrue(merged.hasProgress)
+        assertEquals("剧集简介", merged.overview)
+        assertEquals(8.6, merged.communityRating)
+        assertEquals(2022, merged.productionYear)
+        assertEquals(listOf("动画", "动作冒险"), merged.genres)
+        assertEquals("SPY×FAMILY", merged.originalTitle)
+        assertEquals(7_200_000_000L, merged.runTimeTicks)
+        assertEquals(120089, merged.tmdbId)
+        assertEquals("tv", merged.tmdbMediaType)
     }
 
     @Test

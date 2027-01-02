@@ -207,6 +207,7 @@ fun HomeRoute(
         onTopBarFocused = viewModel::onTopBarFocused,
         onLatestLibraryVisible = viewModel::onLatestLibraryVisible,
         onCardVisible = viewModel::onCardVisible,
+        onHeroSeriesVisible = viewModel::onHeroSeriesVisible,
         modifier = modifier,
     )
 }
@@ -235,6 +236,7 @@ fun HomeScreen(
     onTopBarFocused: () -> Unit,
     onLatestLibraryVisible: (libraryId: String) -> Unit,
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
+    onHeroSeriesVisible: (seriesId: String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -346,7 +348,21 @@ fun HomeScreen(
 
     val displayHeroIndex = stepHeroIndex(heroIndex, 0, candidates.size)
     val heroCandidate = heroItemAt(candidates, displayHeroIndex)
-    val heroItem = heroCandidate?.item
+    val heroItem = heroCandidate?.let { candidate ->
+        val item = candidate.item
+        val metadata = if (candidate.derivedFromEpisode) {
+            uiState.heroSeriesMetadata[item.id]
+        } else {
+            null
+        }
+        if (metadata != null) item.withHeroSeriesMetadata(metadata) else item
+    }
+
+    // Episode-derived hero series have no series metadata yet; resolve it once on display.
+    LaunchedEffect(heroCandidate?.item?.id, heroCandidate?.derivedFromEpisode) {
+        val candidate = heroCandidate ?: return@LaunchedEffect
+        if (candidate.derivedFromEpisode) onHeroSeriesVisible(candidate.item.id)
+    }
 
     val isDeep = hasContent && isRowsDeep(activeFocus)
     // Kept as State (not delegated values) so animation frames are only read in draw/placement

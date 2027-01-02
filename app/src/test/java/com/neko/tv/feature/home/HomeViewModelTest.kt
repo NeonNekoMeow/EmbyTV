@@ -57,6 +57,7 @@ class HomeViewModelTest {
     private lateinit var api: FakeEmbyApi
     private lateinit var cache: TtlCache<String, Any>
     private lateinit var homeRepository: HomeRepository
+    private lateinit var detailRepository: com.neko.tv.core.detail.DetailRepository
     private lateinit var manager: SessionManager
     private lateinit var viewModel: HomeViewModel
 
@@ -97,6 +98,11 @@ class HomeViewModelTest {
         val limiter = NetworkRequestLimiter()
         val authRepository = AuthRepository(api = api, cache = cache, limiter = limiter)
         homeRepository = HomeRepository(api = api, cache = cache, limiter = limiter)
+        detailRepository = com.neko.tv.core.detail.DetailRepository(
+            api = api,
+            cache = cache,
+            limiter = limiter,
+        )
         manager = SessionManager(repository = authRepository, sessionStore = store, cache = cache)
         runBlocking {
             manager.start()
@@ -185,6 +191,7 @@ class HomeViewModelTest {
             clock = MonotonicClock { mainRule.scheduler.currentTime },
             focusMemoryStore = FocusMemoryStore(),
             settingsStore = InMemorySettingsStore(),
+            detailRepository = detailRepository,
         )
         runCurrent()
         assertEquals(USER_ID, viewModel.uiState.value.userId)
@@ -709,6 +716,71 @@ class HomeViewModelTest {
         assertEquals(2, count(latestPath("lib-6")))
         assertEquals(emptySet<String>(), viewModel.uiState.value.latestLoadingIds)
         assertEquals(1, viewModel.uiState.value.dataVersionForFocus)
+    }
+
+    @Test
+    fun onHeroSeriesVisible_loadsParentSeriesMetadataOnce_andDedupesInFlight() = startTest {
+        var detailCalls = 0
+        val gate = CompletableDeferred<Unit>()
+        api.onItemDetail = { _, itemId ->
+            detailCalls++
+            gate.await()
+            MediaItemDto(
+                id = itemId,
+                name = "所属剧集",
+                type = "Series",
+                overview = "剧集简介",
+                communityRating = 8.6,
+                productionYear = 2022,
+                genres = listOf("动画", "动作冒险"),
+                originalTitle = "SPY×FAMILY",
+                runTimeTicks = 7_200_000_000L,
+                providerIds = mapOf("Tmdb" to "120089"),
+            )
+        }
+
+        viewModel.onHeroSeriesVisible("series-1")
+        viewModel.onHeroSeriesVisible("series-1")
+        runCurrent()
+        assertEquals(1, detailCalls)
+
+        gate.complete(Unit)
+        runCurrent()
+        val metadata = viewModel.uiState.value.heroSeriesMetadata.getValue("series-1")
+        assertEquals("series-1", metadata.id)
+        assertEquals("剧集简介", metadata.overview)
+        assertEquals(8.6, metadata.communityRating)
+        assertEquals(2022, metadata.productionYear)
+        assertEquals(listOf("动画", "动作冒险"), metadata.genres)
+        assertEquals("SPY×FAMILY", metadata.originalTitle)
+        assertEquals(120089, metadata.tmdbId)
+        assertEquals("tv", metadata.tmdbMediaType)
+
+        // Already resolved in state: showing the same hero again issues no request.
+        viewModel.onHeroSeriesVisible("series-1")
+        runCurrent()
+        assertEquals(1, detailCalls)
+    }
+
+    @Test
+    fun onHeroSeriesVisible_failureStaysHidden_andIsNotRetried() = startTest {
+        var detailCalls = 0
+        api.onItemDetail = { _, _ ->
+            detailCalls++
+            throw httpError(500)
+        }
+
+        viewModel.onHeroSeriesVisible("series-1")
+        runCurrent()
+        advanceTimeBy(150L)
+        runCurrent()
+        assertEquals(1, detailCalls)
+        assertTrue(viewModel.uiState.value.heroSeriesMetadata.isEmpty())
+
+        viewModel.onHeroSeriesVisible("series-1")
+        runCurrent()
+        assertEquals(1, detailCalls)
+        assertTrue(viewModel.uiState.value.heroSeriesMetadata.isEmpty())
     }
 
     private data class TestItem(

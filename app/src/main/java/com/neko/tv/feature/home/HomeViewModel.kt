@@ -7,11 +7,15 @@ import com.neko.tv.core.auth.SessionManager
 import com.neko.tv.core.common.FocusMemoryStore
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.datastore.AuthSession
+import com.neko.tv.core.detail.DetailItem
+import com.neko.tv.core.detail.DetailRepository
+import com.neko.tv.core.detail.DetailResult
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
 import com.neko.tv.core.home.HomeRepository
 import com.neko.tv.core.home.HomeResult
 import com.neko.tv.core.home.LibraryView
+import com.neko.tv.core.tmdb.tmdbArtworkTarget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -42,6 +46,7 @@ class HomeViewModel @Inject constructor(
     private val clock: MonotonicClock,
     private val focusMemoryStore: FocusMemoryStore,
     private val settingsStore: com.neko.tv.core.settings.SettingsStore,
+    private val detailRepository: DetailRepository,
     private val tmdb: com.neko.tv.core.tmdb.TmdbDataSource = com.neko.tv.core.tmdb.NoOpTmdbDataSource,
 ) : ViewModel() {
 
@@ -63,6 +68,8 @@ class HomeViewModel @Inject constructor(
 
     private val logoutInFlight = AtomicBoolean(false)
     private val requestInFlight = AtomicBoolean(false)
+    private val heroSeriesInFlight = HashSet<String>()
+    private val heroSeriesFailed = HashSet<String>()
 
     @Volatile
     private var lastRefreshAcceptedAt: Long? = null
@@ -85,6 +92,14 @@ class HomeViewModel @Inject constructor(
             sessionManager.authState.collect { state ->
                 if (state is AuthState.Authenticated) {
                     val session = state.session
+                    val previous = _uiState.value
+                    if (previous.userId.isNotBlank() &&
+                        (previous.userId != session.userId || previous.serverUrl != session.serverUrl)
+                    ) {
+                        heroSeriesInFlight.clear()
+                        heroSeriesFailed.clear()
+                        _uiState.update { it.copy(heroSeriesMetadata = emptyMap()) }
+                    }
                     _uiState.update {
                         it.copy(
                             serverName = session.serverName.ifBlank { session.serverUrl },
@@ -300,6 +315,59 @@ class HomeViewModel @Inject constructor(
                 FocusMemoryStore.RowFocus(rowKey, itemId, index),
             )
         }
+    }
+
+    /**
+     * Lazily fills the metadata of an episode-derived hero series. Only the currently displayed
+     * hero triggers this, each series is requested at most once until a failure is remembered,
+     * and the shared 60s detail cache deduplicates with the detail page. Failures stay hidden.
+     */
+    fun onHeroSeriesVisible(seriesId: String) {
+        val state = _uiState.value
+        val userId = state.userId
+        if (userId.isBlank() || seriesId.isBlank()) return
+        if (seriesId in state.heroSeriesMetadata || seriesId in heroSeriesFailed) return
+        if (!heroSeriesInFlight.add(seriesId)) return
+        viewModelScope.launch {
+            try {
+                when (val result = detailRepository.getItem(userId, seriesId)) {
+                    is DetailResult.Success -> {
+                        if (_uiState.value.userId != userId) return@launch
+                        val metadata = seriesHeroMetadata(result.value)
+                        if (metadata == null) {
+                            heroSeriesFailed += seriesId
+                            return@launch
+                        }
+                        _uiState.update {
+                            it.copy(heroSeriesMetadata = it.heroSeriesMetadata + (seriesId to metadata))
+                        }
+                    }
+                    is DetailResult.Failure -> {
+                        if (_uiState.value.userId == userId) heroSeriesFailed += seriesId
+                    }
+                }
+            } finally {
+                heroSeriesInFlight -= seriesId
+            }
+        }
+    }
+
+    private fun seriesHeroMetadata(detail: DetailItem): HomeItem? {
+        if (!detail.isSeries) return null
+        val artwork = tmdbArtworkTarget("Series", detail.providerIds)
+        return HomeItem(
+            id = detail.id,
+            name = detail.name,
+            type = "Series",
+            overview = detail.overview?.takeIf { it.isNotBlank() },
+            communityRating = detail.communityRating,
+            productionYear = detail.productionYear,
+            genres = detail.genres,
+            originalTitle = detail.originalTitle?.takeIf { it.isNotBlank() },
+            runTimeTicks = detail.runTimeTicks.coerceAtLeast(0L),
+            tmdbId = artwork?.second,
+            tmdbMediaType = artwork?.first,
+        )
     }
 
     /** Called when any top-bar button receives D-pad focus; focus state is memory-only now. */
