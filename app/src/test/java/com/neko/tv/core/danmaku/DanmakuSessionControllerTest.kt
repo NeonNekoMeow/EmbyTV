@@ -330,10 +330,11 @@ class DanmakuSessionControllerTest {
         controller.updateManualQuery("Another")
         assertEquals(DanmakuError.NETWORK, controller.state.value.manualSearch.error)
 
+        val callsBeforeBlankSearch = provider.searchCalls.size
         controller.updateManualQuery("   ")
         controller.searchManual()
         advanceUntilIdle()
-        assertTrue(provider.searchCalls.isEmpty())
+        assertEquals(callsBeforeBlankSearch, provider.searchCalls.size)
         val idle = controller.state.value.manualSearch
         assertFalse(idle.isSearching)
         assertTrue(idle.results.isEmpty())
