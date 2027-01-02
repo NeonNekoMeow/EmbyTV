@@ -2,6 +2,7 @@
 
 package com.neko.tv.feature.player
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -268,27 +269,27 @@ private fun PlayerErrorActionButton(
     val focused = focusedRaw
     val motion = LocalTvMotionEnabled.current
     val shape = RoundedCornerShape(999.dp)
-    val bg by animateColor(
+    val bg by animateColorAsState(
         targetValue = when {
             focused -> PlayerErrorColors.FOCUS_BG
             primary -> if (enabled) PlayerErrorColors.BTN_PRIMARY else PlayerErrorColors.BTN_SECONDARY
             else -> PlayerErrorColors.BTN_SECONDARY
         },
-        durationMillis = if (motion) 200 else 0,
+        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
         label = "playerErrorBtnBg",
     )
-    val contentColor by animateColor(
+    val contentColor by animateColorAsState(
         targetValue = when {
             focused -> PlayerErrorColors.FOCUS_TEXT
             enabled -> Color.White
             else -> PlayerErrorColors.BUSY_TEXT
         },
-        durationMillis = if (motion) 200 else 0,
+        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
         label = "playerErrorBtnContent",
     )
-    val borderColor by animateColor(
+    val borderColor by animateColorAsState(
         targetValue = if (focused) Color.Transparent else PlayerErrorColors.BTN_LINE,
-        durationMillis = if (motion) 200 else 0,
+        animationSpec = tween(if (motion) 200 else 0, easing = PlayerProtoEase),
         label = "playerErrorBtnBorder",
     )
     val scale by animateFloatAsState(
@@ -358,17 +359,6 @@ private fun PlayerErrorActionButton(
         }
     }
 }
-
-@Composable
-private fun animateColor(
-    targetValue: Color,
-    durationMillis: Int,
-    label: String,
-): androidx.compose.runtime.State<Color> = androidx.compose.animation.animateColorAsState(
-    targetValue = targetValue,
-    animationSpec = tween(durationMillis, easing = PlayerProtoEase),
-    label = label,
-)
 
 private fun Modifier.playerErrorRing(
     visible: Boolean,
