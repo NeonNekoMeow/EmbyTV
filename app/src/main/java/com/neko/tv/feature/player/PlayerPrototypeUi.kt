@@ -271,6 +271,20 @@ private fun playerChannelsLabelRes(pref: String): Int = when (pref) {
     else -> R.string.settings_channels_auto
 }
 
+private fun playerDanmakuModeLabelRes(mode: com.neko.tv.core.danmaku.DanmakuModeFilter): Int = when (mode) {
+    com.neko.tv.core.danmaku.DanmakuModeFilter.ALL -> R.string.settings_danmaku_mode_all
+    com.neko.tv.core.danmaku.DanmakuModeFilter.ROLLING_ONLY -> R.string.settings_danmaku_mode_rolling
+    com.neko.tv.core.danmaku.DanmakuModeFilter.TOP_ONLY -> R.string.settings_danmaku_mode_top
+    com.neko.tv.core.danmaku.DanmakuModeFilter.BOTTOM_ONLY -> R.string.settings_danmaku_mode_bottom
+}
+
+private fun playerDanmakuOffsetLabel(offsetMs: Int): String =
+    if (offsetMs == 0) {
+        "0.0s"
+    } else {
+        String.format(java.util.Locale.US, "%+.1fs", offsetMs / 1000.0)
+    }
+
 private fun playerSubtitleStyleLabelRes(pref: String): Int = when (pref) {
     "outline" -> R.string.settings_style_outline
     "translucent_bg" -> R.string.settings_style_bg
@@ -703,6 +717,7 @@ private fun PlayerBottomBar(
         PlayerProgressBlock(
             metrics = metrics,
             progressFlow = progressFlow,
+            skipMarkers = uiState.skipBarMarkers,
             interactive = interactive,
             seekDeltaSeconds = seekDeltaSeconds,
             seekDeltaVisible = seekDeltaVisible,
@@ -792,6 +807,7 @@ private fun PlayerBottomBar(
 private fun PlayerProgressBlock(
     metrics: PlayerMetrics,
     progressFlow: StateFlow<PlayerProgressState>,
+    skipMarkers: List<com.neko.tv.core.player.SkipBarMarker>,
     interactive: Boolean,
     seekDeltaSeconds: Int?,
     seekDeltaVisible: Boolean,
@@ -834,6 +850,7 @@ private fun PlayerProgressBlock(
         PlayerProgressBar(
             metrics = metrics,
             progress = progress,
+            skipMarkers = skipMarkers,
             interactive = interactive,
             seekDeltaSeconds = seekDeltaSeconds,
             seekDeltaVisible = seekDeltaVisible,
@@ -846,6 +863,7 @@ private fun PlayerProgressBlock(
 private fun PlayerProgressBar(
     metrics: PlayerMetrics,
     progress: PlayerProgressState,
+    skipMarkers: List<com.neko.tv.core.player.SkipBarMarker>,
     interactive: Boolean,
     seekDeltaSeconds: Int?,
     seekDeltaVisible: Boolean,
@@ -984,6 +1002,24 @@ private fun PlayerProgressBar(
                     .height(trackHeight)
                     .background(Color.White, RoundedCornerShape(999.dp)),
             )
+            skipMarkers.forEach { marker ->
+                val startX = trackWidth * marker.startFraction
+                val markerWidth = (trackWidth * (marker.endFraction - marker.startFraction))
+                    .coerceAtLeast(metrics.d(4f))
+                val markerColor = if (marker.kind == com.neko.tv.core.skip.SkipSegmentKind.INTRO) {
+                    Color(0x9936C95A)
+                } else {
+                    Color(0x73FFFFFF)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = startX)
+                        .width(markerWidth)
+                        .height(trackHeight)
+                        .background(markerColor, RoundedCornerShape(999.dp)),
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -1590,8 +1626,16 @@ private fun PlayerSidePanelContent(
                                 context.getString(R.string.player_value_percent, config.opacityPercent)
                             "danmaku:size" -> R.string.player_danmaku_size to
                                 context.getString(R.string.player_value_percent, config.fontSizePercent)
-                            else -> R.string.player_danmaku_speed to
+                            "danmaku:speed" -> R.string.player_danmaku_speed to
                                 context.getString(R.string.player_value_percent, config.speedPercent)
+                            "danmaku:density" -> R.string.player_danmaku_density to
+                                context.getString(R.string.player_value_percent, config.densityPercent)
+                            "danmaku:mode" -> R.string.player_danmaku_mode to
+                                context.getString(playerDanmakuModeLabelRes(config.modeFilter))
+                            "danmaku:offset_minus" -> R.string.player_danmaku_offset_minus to
+                                playerDanmakuOffsetLabel(config.timeOffsetMs)
+                            else -> R.string.player_danmaku_offset_plus to
+                                playerDanmakuOffsetLabel(config.timeOffsetMs)
                         }
                         PanelOptionRow(
                             metrics = metrics,

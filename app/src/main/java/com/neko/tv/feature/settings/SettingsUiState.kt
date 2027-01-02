@@ -86,6 +86,9 @@ data class DanmakuEditorState(
     val serverUrl: String = "",
     val apiToken: String = "",
     val blockedKeywords: String = "",
+    val blockedColors: String = "",
+    val blockedUsers: String = "",
+    val blockedRegexes: String = "",
     val tokenVisible: Boolean = false,
     val error: DanmakuEditorError? = null,
 )

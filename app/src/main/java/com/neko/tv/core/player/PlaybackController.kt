@@ -164,6 +164,7 @@ data class PlayerSessionState(
     // --- Online intro/credits skip (opt-in; all local once timestamps are loaded) ---
     val skipPrompt: SkipPrompt? = null,
     val skipNotice: SkipNotice? = null,
+    val skipMarkerSegments: List<SkipSegment> = emptyList(),
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
 
@@ -1158,9 +1159,7 @@ class PlaybackController(
         skipHandledIds.clear()
         skipPrimaryActionFocused = true
         skipSuppressNextPromptFor = null
-        if (_state.value.skipPrompt != null) {
-            _state.update { it.copy(skipPrompt = null) }
-        }
+        _state.update { it.copy(skipPrompt = null, skipMarkerSegments = emptyList()) }
     }
 
     private fun maybeLoadSkipSegments(itemId: String, context: PlayerItemContext) {
@@ -1212,6 +1211,14 @@ class PlaybackController(
             if (_state.value.itemId != itemId || skipLookupFor != itemId) return@launch
             if (result is SkipLookupResult.Success) {
                 skipSegments = result.segments
+                val enabledKinds = enabledSkipKinds()
+                _state.update {
+                    it.copy(
+                        skipMarkerSegments = result.segments.filter { segment ->
+                            segment.kind in enabledKinds
+                        },
+                    )
+                }
                 DiagnosticLog.i(TAG, "Skip segments loaded count=${result.segments.size}")
                 reconcileSkipPrompt()
             } else {

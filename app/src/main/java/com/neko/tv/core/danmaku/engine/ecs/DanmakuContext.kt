@@ -101,10 +101,10 @@ internal class DanmakuContext(
 
   fun updateConfig(config: DanmakuConfig) {
     this.config = config
-    if (filter.dataFilter.size != config.dataFilter.size) {
+    if (filter.dataFilter != config.dataFilter) {
       filter.dataFilter = config.dataFilter.toList()
     }
-    if (filter.layoutFilter.size != config.layoutFilter.size) {
+    if (filter.layoutFilter != config.layoutFilter) {
       filter.layoutFilter = config.layoutFilter.toList()
     }
   }

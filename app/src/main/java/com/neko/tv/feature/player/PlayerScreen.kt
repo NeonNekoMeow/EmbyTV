@@ -675,6 +675,10 @@ fun PlayerScreen(
                     "danmaku:opacity" -> viewModel.cycleDanmakuOpacity()
                     "danmaku:size" -> viewModel.cycleDanmakuFontSize()
                     "danmaku:speed" -> viewModel.cycleDanmakuSpeed()
+                    "danmaku:density" -> viewModel.cycleDanmakuDensity()
+                    "danmaku:mode" -> viewModel.cycleDanmakuModeFilter()
+                    "danmaku:offset_minus" -> viewModel.adjustDanmakuTimeOffset(-500)
+                    "danmaku:offset_plus" -> viewModel.adjustDanmakuTimeOffset(500)
                 }
             }
             PlayerMenu.QUALITY -> {

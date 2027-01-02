@@ -14,6 +14,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.neko.tv.core.common.MonotonicClock
 import com.neko.tv.core.danmaku.DanmakuComment
 import com.neko.tv.core.danmaku.DanmakuCommentMode
+import com.neko.tv.core.danmaku.DanmakuFilterPolicy
 import com.neko.tv.core.danmaku.DanmakuUiState
 import com.neko.tv.core.danmaku.DebugDanmakuSample
 import com.neko.tv.core.danmaku.PlaybackDanmakuClock
@@ -77,16 +78,11 @@ fun PlayerDanmakuOverlay(
     }
 
     val config = danmakuState.config
-    val blocked = remember(config.blockedKeywords) {
-        config.blockedKeywords.map { it.lowercase() }.filter { it.isNotEmpty() }
-    }
-    val items = remember(danmakuState.comments, blocked, config.configured) {
-        val real = danmakuState.comments.asSequence()
-            .filter { comment ->
-                blocked.isEmpty() || blocked.none { keyword ->
-                    comment.text.lowercase().contains(keyword)
-                }
-            }
+    val items = remember(danmakuState.comments, config.configured, config.blockedKeywords,
+        config.modeFilter, config.blockedColors, config.blockedUsers, config.blockedRegexes,
+        config.timeOffsetMs,
+    ) {
+        val real = DanmakuFilterPolicy.filter(danmakuState.comments, config)
             .map { it.toItemData() }
             .toList()
         when {
@@ -105,14 +101,24 @@ fun PlayerDanmakuOverlay(
             alpha = config.opacityPercent / 100f,
             screenPart = config.displayArea.screenPart,
             playbackSpeed = config.speedPercent / 100f,
+            dataFilter = listOf(
+                com.neko.tv.core.danmaku.engine.ecs.component.filter.QuantityFilter(
+                    DanmakuFilterPolicy.maxOnScreenCount(config.densityPercent),
+                ),
+            ),
         )
     }
     val dataKey = listOf(
         timelineKey,
         danmakuState.selectedCandidate?.id.orEmpty(),
         items.size.toString(),
-        blocked.joinToString("|"),
         config.configured.toString(),
+        config.densityPercent.toString(),
+        config.modeFilter.preferenceValue,
+        config.blockedColors.joinToString(","),
+        config.blockedUsers.joinToString(","),
+        config.blockedRegexes.joinToString("|"),
+        config.timeOffsetMs.toString(),
     ).joinToString("#")
 
     key(dataKey) {

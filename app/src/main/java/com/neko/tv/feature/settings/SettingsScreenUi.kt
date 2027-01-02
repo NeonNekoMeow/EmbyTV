@@ -189,6 +189,9 @@ fun SettingsRoute(
         onDanmakuTokenChange = viewModel::updateDanmakuEditorToken,
         onDanmakuTokenVisibility = viewModel::toggleDanmakuTokenVisibility,
         onDanmakuBlockedChange = viewModel::updateDanmakuEditorBlockedKeywords,
+        onDanmakuBlockedColorsChange = viewModel::updateDanmakuEditorBlockedColors,
+        onDanmakuBlockedUsersChange = viewModel::updateDanmakuEditorBlockedUsers,
+        onDanmakuBlockedRegexesChange = viewModel::updateDanmakuEditorBlockedRegexes,
         onSaveDanmakuEditor = viewModel::saveDanmakuEditor,
         onClearImageCache = viewModel::clearImageCache,
         onExportLogs = viewModel::exportLogs,
@@ -286,6 +289,9 @@ fun SettingsScreen(
     onDanmakuTokenChange: (String) -> Unit = {},
     onDanmakuTokenVisibility: () -> Unit = {},
     onDanmakuBlockedChange: (String) -> Unit = {},
+    onDanmakuBlockedColorsChange: (String) -> Unit = {},
+    onDanmakuBlockedUsersChange: (String) -> Unit = {},
+    onDanmakuBlockedRegexesChange: (String) -> Unit = {},
     onSaveDanmakuEditor: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -512,6 +518,9 @@ fun SettingsScreen(
             onTokenChange = onDanmakuTokenChange,
             onToggleTokenVisibility = onDanmakuTokenVisibility,
             onBlockedChange = onDanmakuBlockedChange,
+            onBlockedColorsChange = onDanmakuBlockedColorsChange,
+            onBlockedUsersChange = onDanmakuBlockedUsersChange,
+            onBlockedRegexesChange = onDanmakuBlockedRegexesChange,
             onDismiss = onDismissDanmakuEditor,
             onSave = onSaveDanmakuEditor,
         )
@@ -1736,6 +1745,9 @@ private fun DanmakuEditorDialog(
     onTokenChange: (String) -> Unit,
     onToggleTokenVisibility: () -> Unit,
     onBlockedChange: (String) -> Unit,
+    onBlockedColorsChange: (String) -> Unit,
+    onBlockedUsersChange: (String) -> Unit,
+    onBlockedRegexesChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -1807,6 +1819,45 @@ private fun DanmakuEditorDialog(
                     onValueChange = onBlockedChange,
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = stringResource(R.string.settings_danmaku_editor_blocked_placeholder),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_blocked_colors_label),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                TvTextField(
+                    value = state.blockedColors,
+                    onValueChange = onBlockedColorsChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = stringResource(R.string.settings_danmaku_editor_blocked_colors_placeholder),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_blocked_users_label),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                TvTextField(
+                    value = state.blockedUsers,
+                    onValueChange = onBlockedUsersChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = stringResource(R.string.settings_danmaku_editor_blocked_users_placeholder),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.settings_danmaku_editor_blocked_regex_label),
+                    color = SettingsHtmlColors.TEXT_2,
+                    fontSize = 13.sp,
+                )
+                TvTextField(
+                    value = state.blockedRegexes,
+                    onValueChange = onBlockedRegexesChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = stringResource(R.string.settings_danmaku_editor_blocked_regex_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
                 if (state.error != null) {

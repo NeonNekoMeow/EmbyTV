@@ -465,6 +465,12 @@ class PlayerViewModel @Inject constructor(
 
     fun cycleDanmakuSpeed() = danmakuController.cycleSpeed()
 
+    fun cycleDanmakuDensity() = danmakuController.cycleDensity()
+
+    fun cycleDanmakuModeFilter() = danmakuController.cycleModeFilter()
+
+    fun adjustDanmakuTimeOffset(deltaMs: Int) = danmakuController.adjustTimeOffset(deltaMs)
+
     fun retryDanmaku() = danmakuController.retry()
 
     fun selectDanmakuCandidate(candidate: DanmakuMatchCandidate) =

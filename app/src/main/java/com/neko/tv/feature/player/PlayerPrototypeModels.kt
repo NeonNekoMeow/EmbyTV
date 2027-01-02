@@ -863,6 +863,10 @@ fun playerDanmakuPanelKeys(): List<String> = listOf(
     "danmaku:opacity",
     "danmaku:size",
     "danmaku:speed",
+    "danmaku:density",
+    "danmaku:mode",
+    "danmaku:offset_minus",
+    "danmaku:offset_plus",
 )
 
 /** Ordered row keys of the currently open side panel (empty for NONE/unknown). */

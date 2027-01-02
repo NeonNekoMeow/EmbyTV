@@ -18,6 +18,25 @@ enum class DanmakuDisplayArea(
  * Persistent danmaku preferences stored in the independent `emby_danmaku_config` DataStore.
  * Render/display fields apply live; server settings only affect future searches.
  */
+enum class DanmakuModeFilter(val preferenceValue: String) {
+    ALL("all"),
+    ROLLING_ONLY("rolling"),
+    TOP_ONLY("top"),
+    BOTTOM_ONLY("bottom");
+
+    fun allows(mode: DanmakuCommentMode): Boolean = when (this) {
+        ALL -> true
+        ROLLING_ONLY -> mode == DanmakuCommentMode.ROLLING
+        TOP_ONLY -> mode == DanmakuCommentMode.TOP
+        BOTTOM_ONLY -> mode == DanmakuCommentMode.BOTTOM
+    }
+
+    companion object {
+        fun fromPreference(value: String?): DanmakuModeFilter =
+            entries.firstOrNull { it.preferenceValue == value } ?: ALL
+    }
+}
+
 data class DanmakuConfig(
     val enabled: Boolean = false,
     val serverUrl: String = "",
@@ -27,6 +46,12 @@ data class DanmakuConfig(
     val speedPercent: Int = 100,
     val displayArea: DanmakuDisplayArea = DanmakuDisplayArea.FULL,
     val blockedKeywords: List<String> = emptyList(),
+    val densityPercent: Int = 100,
+    val modeFilter: DanmakuModeFilter = DanmakuModeFilter.ALL,
+    val blockedColors: List<Int> = emptyList(),
+    val blockedUsers: List<String> = emptyList(),
+    val blockedRegexes: List<String> = emptyList(),
+    val timeOffsetMs: Int = 0,
 ) {
     val configured: Boolean
         get() = serverUrl.isNotBlank()

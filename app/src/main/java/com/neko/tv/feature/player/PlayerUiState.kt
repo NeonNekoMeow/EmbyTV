@@ -169,6 +169,7 @@ data class PlayerUiState(
     // Online intro/credits skip prompt and one-shot feedback.
     val skipPrompt: SkipPrompt? = null,
     val skipNotice: SkipNotice? = null,
+    val skipBarMarkers: List<com.neko.tv.core.player.SkipBarMarker> = emptyList(),
 ) {
     /** True while any panel/prompt blocks the main control bar from owning D-pad focus. */
     val hasBlockingOverlay: Boolean
@@ -288,6 +289,10 @@ fun PlayerSessionState.toUiState(previous: PlayerUiState): PlayerUiState = previ
     sourceIsDolbyAtmos = plan?.sourceIsDolbyAtmos ?: false,
     skipPrompt = skipPrompt,
     skipNotice = skipNotice,
+    skipBarMarkers = com.neko.tv.core.player.SkipBarMarkers.build(
+        durationMs = durationMs,
+        segments = skipMarkerSegments,
+    ),
 )
 
 fun PlayerErrorKind.textRes(): Int = when (this) {

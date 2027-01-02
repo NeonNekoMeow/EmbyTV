@@ -442,6 +442,9 @@ class SettingsViewModel @Inject constructor(
                     "danmaku/opacity" -> config.copy(opacityPercent = value.toIntOrNull()?.coerceIn(20, 100) ?: config.opacityPercent)
                     "danmaku/font_size" -> config.copy(fontSizePercent = value.toIntOrNull()?.coerceIn(50, 200) ?: config.fontSizePercent)
                     "danmaku/speed" -> config.copy(speedPercent = value.toIntOrNull()?.coerceIn(50, 200) ?: config.speedPercent)
+                    "danmaku/density" -> config.copy(densityPercent = value.toIntOrNull()?.coerceIn(25, 200) ?: config.densityPercent)
+                    "danmaku/mode" -> config.copy(modeFilter = com.neko.tv.core.danmaku.DanmakuModeFilter.fromPreference(value))
+                    "danmaku/offset" -> config.copy(timeOffsetMs = value.toIntOrNull()?.coerceIn(-5000, 5000) ?: config.timeOffsetMs)
                     else -> config
                 }
             }
@@ -457,6 +460,11 @@ class SettingsViewModel @Inject constructor(
                     serverUrl = config.serverUrl,
                     apiToken = config.apiToken,
                     blockedKeywords = config.blockedKeywords.joinToString(", "),
+                    blockedColors = com.neko.tv.core.danmaku.DanmakuPreferencesMapping.formatBlockedColors(
+                        config.blockedColors,
+                    ),
+                    blockedUsers = config.blockedUsers.joinToString("\n"),
+                    blockedRegexes = config.blockedRegexes.joinToString("\n"),
                 ),
             )
         }
@@ -486,6 +494,18 @@ class SettingsViewModel @Inject constructor(
         it.copy(blockedKeywords = value.take(1200), error = null)
     }
 
+    fun updateDanmakuEditorBlockedColors(value: String) = updateDanmakuEditor {
+        it.copy(blockedColors = value.take(600), error = null)
+    }
+
+    fun updateDanmakuEditorBlockedUsers(value: String) = updateDanmakuEditor {
+        it.copy(blockedUsers = value.take(1200), error = null)
+    }
+
+    fun updateDanmakuEditorBlockedRegexes(value: String) = updateDanmakuEditor {
+        it.copy(blockedRegexes = value.take(2400), error = null)
+    }
+
     fun toggleDanmakuTokenVisibility() = updateDanmakuEditor {
         it.copy(tokenVisible = !it.tokenVisible)
     }
@@ -501,12 +521,23 @@ class SettingsViewModel @Inject constructor(
             updateDanmakuEditor { it.copy(error = DanmakuEditorError.INVALID_URL) }
             return
         }
-        val blocked = com.neko.tv.core.danmaku.DanmakuPreferencesMapping.parseBlockedKeywords(editor.blockedKeywords)
+        val mapping = com.neko.tv.core.danmaku.DanmakuPreferencesMapping
+        val blocked = mapping.parseBlockedKeywords(editor.blockedKeywords)
+        val blockedColors = mapping.parseBlockedColors(editor.blockedColors)
+        val blockedUsers = mapping.parseBlockedUsers(editor.blockedUsers)
+        val blockedRegexes = mapping.parseBlockedRegexes(editor.blockedRegexes)
         val previousUrl = _uiState.value.danmakuConfig.serverUrl
         val previousToken = _uiState.value.danmakuConfig.apiToken
         viewModelScope.launch {
             danmakuConfigStore.update {
-                it.copy(serverUrl = url, apiToken = editor.apiToken.trim(), blockedKeywords = blocked)
+                it.copy(
+                    serverUrl = url,
+                    apiToken = editor.apiToken.trim(),
+                    blockedKeywords = blocked,
+                    blockedColors = blockedColors,
+                    blockedUsers = blockedUsers,
+                    blockedRegexes = blockedRegexes,
+                )
             }
             if (previousUrl != url || previousToken != editor.apiToken.trim()) {
                 runCatching { danmakuRepository.clearCache() }

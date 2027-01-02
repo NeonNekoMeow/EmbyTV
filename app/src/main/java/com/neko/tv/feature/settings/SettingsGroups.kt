@@ -97,6 +97,26 @@ private fun rememberPlaybackGroups(
     val danmakuOpacityDisplay = stringResource(R.string.settings_value_percent, danmaku.opacityPercent)
     val danmakuFontDisplay = stringResource(R.string.settings_value_percent, danmaku.fontSizePercent)
     val danmakuSpeedDisplay = stringResource(R.string.settings_value_percent, danmaku.speedPercent)
+    val danmakuDensityDisplay = stringResource(R.string.settings_value_percent, danmaku.densityPercent)
+    val danmakuModeDisplay = stringResource(
+        when (danmaku.modeFilter) {
+            com.neko.tv.core.danmaku.DanmakuModeFilter.ALL -> R.string.settings_danmaku_mode_all
+            com.neko.tv.core.danmaku.DanmakuModeFilter.ROLLING_ONLY -> R.string.settings_danmaku_mode_rolling
+            com.neko.tv.core.danmaku.DanmakuModeFilter.TOP_ONLY -> R.string.settings_danmaku_mode_top
+            com.neko.tv.core.danmaku.DanmakuModeFilter.BOTTOM_ONLY -> R.string.settings_danmaku_mode_bottom
+        },
+    )
+    val danmakuOffsetDisplay = stringResource(
+        when (danmaku.timeOffsetMs) {
+            -2000 -> R.string.settings_danmaku_offset_m2s
+            -1000 -> R.string.settings_danmaku_offset_m1s
+            -500 -> R.string.settings_danmaku_offset_m05s
+            500 -> R.string.settings_danmaku_offset_p05s
+            1000 -> R.string.settings_danmaku_offset_p1s
+            2000 -> R.string.settings_danmaku_offset_p2s
+            else -> R.string.settings_danmaku_offset_zero
+        },
+    )
     return remember(settings.kernel, settings.autoPlayNext, settings.seekStepSeconds,
         settings.resumeRewindSeconds, settings.passoutProtectionMinutes,
         settings.nextEpisodeCountdownSeconds,
@@ -105,8 +125,9 @@ private fun rememberPlaybackGroups(
         nextCountdownDisplay, skipModeDisplay, skipCountdownDisplay,
         danmaku.enabled, danmaku.configured, danmaku.displayArea, danmaku.opacityPercent,
         danmaku.fontSizePercent, danmaku.speedPercent,
+        danmaku.densityPercent, danmaku.modeFilter, danmaku.timeOffsetMs,
         danmakuServerDisplay, danmakuAreaDisplay, danmakuOpacityDisplay, danmakuFontDisplay,
-        danmakuSpeedDisplay,
+        danmakuSpeedDisplay, danmakuDensityDisplay, danmakuModeDisplay, danmakuOffsetDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -291,6 +312,47 @@ private fun rememberPlaybackGroups(
                         ),
                         selectedValue = danmaku.speedPercent.toString(),
                         displayValue = danmakuSpeedDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/density",
+                        titleRes = R.string.settings_danmaku_density_title,
+                        options = listOf(
+                            SettingsOption("50", R.string.settings_danmaku_percent_50),
+                            SettingsOption("75", R.string.settings_danmaku_percent_75),
+                            SettingsOption("100", R.string.settings_danmaku_percent_100),
+                            SettingsOption("125", R.string.settings_danmaku_percent_125),
+                            SettingsOption("150", R.string.settings_danmaku_percent_150),
+                            SettingsOption("200", R.string.settings_danmaku_percent_200),
+                        ),
+                        selectedValue = danmaku.densityPercent.toString(),
+                        displayValue = danmakuDensityDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/mode",
+                        titleRes = R.string.settings_danmaku_mode_title,
+                        options = listOf(
+                            SettingsOption("all", R.string.settings_danmaku_mode_all),
+                            SettingsOption("rolling", R.string.settings_danmaku_mode_rolling),
+                            SettingsOption("top", R.string.settings_danmaku_mode_top),
+                            SettingsOption("bottom", R.string.settings_danmaku_mode_bottom),
+                        ),
+                        selectedValue = danmaku.modeFilter.preferenceValue,
+                        displayValue = danmakuModeDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "danmaku/offset",
+                        titleRes = R.string.settings_danmaku_offset_title,
+                        options = listOf(
+                            SettingsOption("-2000", R.string.settings_danmaku_offset_m2s),
+                            SettingsOption("-1000", R.string.settings_danmaku_offset_m1s),
+                            SettingsOption("-500", R.string.settings_danmaku_offset_m05s),
+                            SettingsOption("0", R.string.settings_danmaku_offset_zero),
+                            SettingsOption("500", R.string.settings_danmaku_offset_p05s),
+                            SettingsOption("1000", R.string.settings_danmaku_offset_p1s),
+                            SettingsOption("2000", R.string.settings_danmaku_offset_p2s),
+                        ),
+                        selectedValue = danmaku.timeOffsetMs.toString(),
+                        displayValue = danmakuOffsetDisplay,
                     ),
                 ),
             ),

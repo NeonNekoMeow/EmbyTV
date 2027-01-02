@@ -279,6 +279,35 @@ class DanmakuSessionController(
         }
     }
 
+    fun cycleDensity() {
+        scope.launch {
+            configStore.update { config ->
+                val values = DENSITY_STEPS
+                val current = config.densityPercent.coerceIn(25, 200)
+                val next = values.firstOrNull { it > current } ?: values.first()
+                config.copy(densityPercent = next)
+            }
+        }
+    }
+
+    fun cycleModeFilter() {
+        scope.launch {
+            configStore.update { config ->
+                val entries = DanmakuModeFilter.entries
+                val next = entries[(entries.indexOf(config.modeFilter) + 1) % entries.size]
+                config.copy(modeFilter = next)
+            }
+        }
+    }
+
+    fun adjustTimeOffset(deltaMs: Int) {
+        scope.launch {
+            configStore.update { config ->
+                config.copy(timeOffsetMs = (config.timeOffsetMs + deltaMs).coerceIn(-5000, 5000))
+            }
+        }
+    }
+
     fun setServerConfig(serverUrl: String, apiToken: String) {
         val normalizedUrl = serverUrl.trim().trimEnd('/')
         scope.launch {
@@ -470,5 +499,6 @@ class DanmakuSessionController(
         private val OPACITY_STEPS = listOf(100, 80, 60, 40, 20)
         private val FONT_SIZE_STEPS = listOf(100, 75, 125, 50, 150, 200)
         private val SPEED_STEPS = listOf(100, 75, 125, 50, 150, 200)
+        private val DENSITY_STEPS = listOf(50, 75, 100, 125, 150, 200)
     }
 }

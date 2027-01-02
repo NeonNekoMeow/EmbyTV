@@ -27,6 +27,25 @@ class DanmakuConfigMappingTest {
     }
 
     @Test
+    fun blockedColorsUsersAndRegexes_parseAndFormat() {
+        val colors = DanmakuPreferencesMapping.parseBlockedColors("#FF0000, 00FF00\n#80112233, bad, #12345")
+        assertEquals(listOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0x80112233.toInt()), colors)
+        assertEquals("#FF0000, #00FF00", DanmakuPreferencesMapping.formatBlockedColors(colors.take(2)))
+        val users = DanmakuPreferencesMapping.parseBlockedUsers("42, 1001\n42")
+        assertEquals(listOf("42", "1001"), users)
+        val regexes = DanmakuPreferencesMapping.parseBlockedRegexes("^广告\n\n" + "a".repeat(101) + "\n刷屏")
+        assertEquals(listOf("^广告", "刷屏"), regexes)
+        val config = DanmakuConfig(
+            densityPercent = 500,
+            timeOffsetMs = 9000,
+        )
+        assertEquals(100, DanmakuConfig().densityPercent)
+        assertTrue(config.densityPercent > 100)
+        assertEquals(DanmakuModeFilter.ALL, DanmakuModeFilter.fromPreference(null))
+        assertEquals(DanmakuModeFilter.BOTTOM_ONLY, DanmakuModeFilter.fromPreference("bottom"))
+    }
+
+    @Test
     fun config_defaultsAndConfiguredFlag() {
         val defaults = DanmakuConfig()
         assertFalse(defaults.enabled)
