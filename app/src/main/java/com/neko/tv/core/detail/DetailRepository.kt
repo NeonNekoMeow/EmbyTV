@@ -335,11 +335,14 @@ class DetailRepository @Inject constructor(
      * - this item's detail cache
      * - season/episode caches only when an episode or series changed
      * - the user's home Resume row (never all home rows)
+     * - the user's watch-history and favorites collection pages
      */
     fun invalidateAfterUserDataChange(userId: String, item: DetailItem) {
         invalidationEpoch.incrementAndGet()
         cache.invalidate(DetailCacheKeys.item(userId, item.id))
         cache.invalidate(HomeCacheKeys.resume(userId))
+        cache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.historyPrefix(userId))
+        cache.invalidateByPrefix(com.neko.tv.core.library.LibraryCacheKeys.favoritePrefix(userId))
         if (item.isEpisode) {
             val seriesId = item.seriesId
             if (!seriesId.isNullOrBlank()) {

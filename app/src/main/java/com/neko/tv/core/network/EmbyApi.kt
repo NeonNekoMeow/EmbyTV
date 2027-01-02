@@ -183,6 +183,26 @@ interface EmbyApi {
         @Query("EnableUserData") enableUserData: Boolean = true,
     ): ItemsResultDto
 
+    /**
+     * Favorites collection (Emby favorites, synced with Trakt collection by the detail page):
+     * favorited movies and series sorted by name.
+     */
+    @GET("Users/{userId}/Items")
+    suspend fun getFavoriteItems(
+        @Path("userId") userId: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String = "Movie,Series",
+        @Query("Filters") filters: String = "IsFavorite",
+        @Query("SortBy") sortBy: String = "SortName",
+        @Query("SortOrder") sortOrder: String = "Ascending",
+        @Query("StartIndex") startIndex: Int,
+        @Query("Limit") limit: Int = 50,
+        @Query("Fields") fields: String = LIBRARY_ITEM_FIELDS,
+        @Query("ImageTypeLimit") imageTypeLimit: Int = 1,
+        @Query("EnableImageTypes") enableImageTypes: String = LIBRARY_IMAGE_TYPES,
+        @Query("EnableUserData") enableUserData: Boolean = true,
+    ): ItemsResultDto
+
     /** Search with a mandatory non-blank [searchTerm]. */
     @GET("Users/{userId}/Items")
     suspend fun searchItems(

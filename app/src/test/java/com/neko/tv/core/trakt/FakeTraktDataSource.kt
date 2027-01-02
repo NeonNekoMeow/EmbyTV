@@ -25,6 +25,8 @@ class FakeTraktDataSource(
     var statsResult: TraktStats? = null
     var playbackEntries: List<TraktEntry>? = null
     var watchlistEntries: List<TraktEntry>? = null
+    var playbackFetchCalls = 0
+    var watchlistFetchCalls = 0
     var trendingEntries: List<TraktEntry>? = null
     var recommendedEntries: List<TraktEntry>? = null
     var trendingCalls = 0
@@ -92,9 +94,15 @@ class FakeTraktDataSource(
 
     override suspend fun fetchStats(): TraktStats? = statsResult
 
-    override suspend fun fetchPlaybackEntries(): List<TraktEntry>? = playbackEntries
+    override suspend fun fetchPlaybackEntries(): List<TraktEntry>? {
+        playbackFetchCalls += 1
+        return playbackEntries
+    }
 
-    override suspend fun fetchWatchlistEntries(): List<TraktEntry>? = watchlistEntries
+    override suspend fun fetchWatchlistEntries(): List<TraktEntry>? {
+        watchlistFetchCalls += 1
+        return watchlistEntries
+    }
 
     override suspend fun fetchTrendingEntries(): List<TraktEntry>? {
         trendingCalls += 1

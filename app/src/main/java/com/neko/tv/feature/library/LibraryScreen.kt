@@ -2173,6 +2173,8 @@ internal fun LibraryStatusLayer(
     loadingTextRes: Int = R.string.library_loading,
     gridTopDesignPx: Float = LIBRARY_CONTENT_TOP + LIBRARY_GRID_TOP,
     showChipsSkeleton: Boolean = true,
+    messageTopDesignPx: Float = 280f,
+    overrideMessageRes: Int? = null,
 ) {
     // Page title stays visible in every state.
     Text(
@@ -2209,6 +2211,8 @@ internal fun LibraryStatusLayer(
     val title = stringResource(if (isEmpty) emptyRes else errorTitleRes)
     val message = if (isEmpty) {
         null
+    } else if (overrideMessageRes != null) {
+        stringResource(overrideMessageRes)
     } else {
         stringResource(libraryErrorTextRes(error ?: LibraryLoadError.Unknown))
     }
@@ -2217,7 +2221,7 @@ internal fun LibraryStatusLayer(
 
     Column(
         modifier = Modifier
-            .offset(x = metrics.safeX, y = metrics.d(280f))
+            .offset(x = metrics.safeX, y = metrics.d(messageTopDesignPx))
             .width(metrics.d(1000f)),
     ) {
         Icon(

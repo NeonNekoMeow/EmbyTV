@@ -20,7 +20,7 @@ import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.feature.detail.DetailRoute
 import com.neko.tv.feature.home.HomeRoute
 import com.neko.tv.feature.library.LibraryRoute
-import com.neko.tv.feature.library.RecentRoute
+import com.neko.tv.feature.library.WatchHubRoute
 import com.neko.tv.feature.login.ServerSwitchRoute
 import com.neko.tv.feature.player.PlayerActivity
 import com.neko.tv.feature.search.SearchRoute
@@ -60,7 +60,7 @@ fun EmbyTvNavHost(
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
                 onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
-                onOpenRecent = { navController.navigateTo(AppRoutes.RECENT) },
+                onOpenRecent = { navController.navigateTo(AppRoutes.WATCH_HUB) },
                 onOpenLibrary = { libraryId, libraryName ->
                     navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
                 },
@@ -91,13 +91,13 @@ fun EmbyTvNavHost(
                 },
                 onOpenSearch = { navController.navigateTo(AppRoutes.SEARCH) },
                 onOpenHome = { navController.popBackStack(AppRoutes.HOME, inclusive = false) },
-                onOpenRecent = { navController.navigateTo(AppRoutes.RECENT) },
+                onOpenRecent = { navController.navigateTo(AppRoutes.WATCH_HUB) },
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
                 onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
             )
         }
-        composable(AppRoutes.RECENT) {
-            RecentRoute(
+        composable(AppRoutes.WATCH_HUB) {
+            WatchHubRoute(
                 onBack = { navController.popBackStack() },
                 onOpenItem = { itemId ->
                     navController.navigateTo(AppRoutes.detailRoute(itemId))
@@ -143,7 +143,7 @@ fun EmbyTvNavHost(
                 onOpenLibrary = { libraryId, libraryName ->
                     navController.navigateTo(AppRoutes.libraryRoute(libraryId, libraryName))
                 },
-                onOpenRecent = { navController.navigateTo(AppRoutes.RECENT) },
+                onOpenRecent = { navController.navigateTo(AppRoutes.WATCH_HUB) },
                 onOpenServers = { navController.navigateTo(AppRoutes.SERVERS) },
                 onOpenSettings = { navController.navigateTo(AppRoutes.SETTINGS) },
             )

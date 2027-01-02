@@ -230,7 +230,7 @@
 ### 8.1 首页（`docs/home-prototype.md`）
 - 行序：继续观看→接下来看→最新添加-{库}。
 - 显示偏好：`applyHomeDisplayPreferences(rows, layout, hideWatched, mergeContinueWatching)` 纯函数；`LIBRARY_FIRST` 仅移非空非占位 latest 行；`mergeContinueWatching` 本地按 `seriesId` 合并继续观看中的同一剧集，保留最近一条；`hideWatched` 本地过滤 `isPlayed` 并隐藏空行。settings combine 在网络 flow 下游，绝不触发 `loadHome()`。
-- 顶栏：服务器胶囊→`servers`、媒体库→首库或 Toast、搜索、最近播放→`recent`、刷新 3s 冷却、设置、关于。
+- 顶栏：服务器胶囊→`servers`、媒体库→首库或 Toast、搜索、片单→`watch`、刷新 3s 冷却、设置、关于。
 - 焦点：`dataVersionForFocus` 只恢复一次焦点。
 - Hero 播放：电影与分集映射候选直接以 `playItemId` 起播；Series 且 `playItemId` 仍为剧集 id 时先经 `DetailRepository.getSeriesEpisodes`（60s 缓存）解析可播放分集（进行中→首个未看→首集，正片季优先）再起播，解析中防连点，失败回退详情页。
 - 详情跳转：`Episode && seriesId!=null` 详情跳所属剧集（`homeDetailTargetId`）。
@@ -262,13 +262,16 @@
 - 状态：六态无 update（`boot`→`connect`→`ready`/`fail`/`auth`/`first`）；有已保存服务器则 boot 后交登录页。
 - 行为：`SplashViewModel` 0 网络；`MainActivity` 在 `launchFinished=false` 只渲染 `SplashScreen`；固定深色；仅 `first`/`fail` 有按钮，BACK 全消费不退出；旧 `SessionRestoreScreens` 已移除。
 
-### 8.6 最近播放（`docs/recent-prototype.md`）
-- 路由与请求：`AppRoutes.RECENT`；请求 `Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&StartIndex={start}&Limit=50`。
-- 处理：`getHistoryPage` 客户端再按 `Played==true` 过滤；30s 页缓存 `history:page:{userId}:{start}`；复用分页守卫/3s 冷却/`FocusMemoryStore` key `recent`。
-- 布局与焦点：固定 6 列；焦点 `TOP/GRID`，BACK 网格→顶栏→`onBack()`。
+### 8.6 片单（`docs/watch-hub.md`）
+- 路由与入口：`AppRoutes.WATCH_HUB = "watch"`；顶栏第 4 页签「片单」；页内分段 tab 最近观看/收藏/想看/在看（Trakt 未连接时隐藏后两个，不发起 Trakt 请求）。
+- 最近观看：`getHistoryPage`（`Filters=IsPlayed`，客户端再按 `Played==true` 过滤，30s 缓存 `history:page:{userId}:{start}`）。
+- 收藏：`getFavoritePage`（`Filters=IsFavorite`、`Movie,Series`、`SortName/Ascending`，客户端再按 `IsFavorite==true` 过滤，30s 缓存 `favorites:page:{userId}:{start}`）；详情页收藏/已看写成功后 `invalidateAfterUserDataChange` 追加失效 `history:` 与 `favorites:` 前缀。
+- 想看/在看：Trakt `fetchWatchlistEntries()`/`fetchPlaybackEntries()` 仅选中且未加载时请求一次；卡片 TMDB 海报（`TmdbArtworkLoader` 仅可视卡片）、点击经 `findLibraryItemForRecommendation` 解析 Emby 条目后跳详情，失败/未入库页内 Toast；`resolvingEntry` 防连点。
+- 处理：每 tab 独立分页守卫/30s 缓存/`FocusMemoryStore` key（`recent`/`favorites`）；切 tab 取消在途 Job + 序列号丢弃过期结果；`refresh()` 3s 冷却只清当前 tab（Emby 前缀失效/Trakt 重拉）。
+- 布局与焦点：固定 6 列；分段 tab 行（OK 确认切换，LEFT/RIGHT 仅移动）；焦点 `TOP/TABS/GRID`（加载/空/错态 GRID 为状态按钮），BACK 网格→tab 行→顶栏→`onBack()`。
 
 ## 9. 测试与文档索引
 - **测试**：依赖 JUnit4、coroutines-test、MockWebServer；改动网络/缓存/分页/搜索/重试/播放保护/焦点模型必须新增或更新 JVM 单测；既有测试类清单见 `docs/agents-archive.md` §16。
 - **关键实现**：`core/{datastore,auth,common,network,logging,home,detail,library,leaderboard,player,settings,subtitles,skip,trakt,tmdb,mdblist,designsystem}`、`feature/{home,login,detail,library,search,splash,player,settings}`、`navigation/`、`MainActivity.kt`、`EmbyTvApplication.kt`。
-- **文档索引**（`docs/`）：`git-workflow.md`、`player-prototype.md`、`media-detail-tmdb.md`、`search-prototype.md`、`splash-prototype.md`、`home-prototype.md`、`library-prototype.md`、`recent-prototype.md`、`about-prototype.md`、`api-key-dialog.md`、`skip-segments.md`、`trakt-scrobble.md`、`mpv-engine-fixes.md`、`jellyfin-media3-ffmpeg.md`、`stage6-2-fixes.md`、`ui-polish-fixes.md`、`external-cache.md`、`dolby-support.md`、`icon-sources.md`、`danmaku.md`、`akdanmaku-fork.md`、`agents-archive.md`（归档）。
+- **文档索引**（`docs/`）：`git-workflow.md`、`player-prototype.md`、`media-detail-tmdb.md`、`search-prototype.md`、`splash-prototype.md`、`home-prototype.md`、`library-prototype.md`、`watch-hub.md`、`about-prototype.md`、`api-key-dialog.md`、`skip-segments.md`、`trakt-scrobble.md`、`mpv-engine-fixes.md`、`jellyfin-media3-ffmpeg.md`、`stage6-2-fixes.md`、`ui-polish-fixes.md`、`external-cache.md`、`dolby-support.md`、`icon-sources.md`、`danmaku.md`、`akdanmaku-fork.md`、`agents-archive.md`（归档）。
 - **真机自检**：登录/会话/切服；各页面；双内核/切换/兜底/字幕/上报/Stopped/面板/BACK；设置分区/弹窗/Key/Trakt/日志/缓存/退出；关于页；logcat 无凭据。

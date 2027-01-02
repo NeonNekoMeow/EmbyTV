@@ -1,6 +1,6 @@
 # 媒体库 Apple TV 风格原型还原（feature/library）
 
-依据 `emby-library.html`（1920×1080 画布、Apple TV 风格）重写 `LibraryScreen`：顶栏（服务器胶囊 / 首页·媒体库·搜索·最近播放页签 / 刷新与设置圆钮）、页标题「媒体库」、类型页签行、工具行（类型下拉 / 排序下拉 / 网格|列表切换）、6 列 2:3 海报网格与 1728×150 列表行、整列上移滚动、下拉弹层、右上角 Toast 与纯手动焦点模型。保留 `LibraryViewModel` 的分页契约（手写 StartIndex 分页、in-flight 锁、已加载 StartIndex 集合、序列号守卫、空页/`<50`/`TotalRecordCount` 停页、30s 首页缓存、失败不自动重试、只手动重试、焦点记忆）。
+依据 `emby-library.html`（1920×1080 画布、Apple TV 风格）重写 `LibraryScreen`：顶栏（服务器胶囊 / 首页·媒体库·搜索·片单页签 / 刷新与设置圆钮）、页标题「媒体库」、类型页签行、工具行（类型下拉 / 排序下拉 / 网格|列表切换）、6 列 2:3 海报网格与 1728×150 列表行、整列上移滚动、下拉弹层、右上角 Toast 与纯手动焦点模型。保留 `LibraryViewModel` 的分页契约（手写 StartIndex 分页、in-flight 锁、已加载 StartIndex 集合、序列号守卫、空页/`<50`/`TotalRecordCount` 停页、30s 首页缓存、失败不自动重试、只手动重试、焦点记忆）。
 
 ## 1. 比例与安全区
 
@@ -14,7 +14,7 @@
 
 - **顶栏**（top 56、高 72，左右 `safeX`，SpaceBetween）：
   - 左：服务器胶囊（高 64，圆角 999，padding 14/22，`#52B54B` 40 圆点 + Emby 双菱形 22 + 服务器名 26/600 + 向下箭头 20）。OK 打开快速切换已保存服务器页 `servers`（`onOpenServers`，页内可再进关于页）。
-  - 中：页签 首页 / 媒体库 / 搜索 / 最近播放（高 64、padding 0/30、28/600、间距 10）。「媒体库」为当前页：焦点不在顶栏时白底黑字，焦点在顶栏且当前页未聚焦时降为白 16% 底 + 白字；焦点页签白底黑字 1.08 + 4px 白 42% 外环 + 投影。OK：首页回首页（`onOpenHome`）；媒体库 Toast「已在媒体库」；搜索进搜索页；最近播放进入最近播放/观看历史页（`onOpenRecent`）。
+  - 中：页签 首页 / 媒体库 / 搜索 / 片单（高 64、padding 0/30、28/600、间距 10）。「媒体库」为当前页：焦点不在顶栏时白底黑字，焦点在顶栏且当前页未聚焦时降为白 16% 底 + 白字；焦点页签白底黑字 1.08 + 4px 白 42% 外环 + 投影。OK：首页回首页（`onOpenHome`）；媒体库 Toast「已在媒体库」；搜索进搜索页；片单进入片单页（`onOpenRecent`）。
   - 右：刷新 / 设置圆形按钮（64，圆角 999，图标 30）。刷新：Toast「刷新媒体库」并调用 `refresh()`（3s 冷却，只失效本库分页前缀 + 类型聚合）；设置：`onSettingsClick()`。
 - **内容列**（left `safeX`、top 152、宽 1728，整体 `translateY(-scrollOffset)` 0.5s）：
   - 标题「媒体库」64/700（行高 64）。
@@ -40,7 +40,7 @@
 
 ## 3. 焦点模型与按键（`LibraryPrototypeModels.kt`）
 
-- 四区域：`TOP`（服务器 0、首页 1、媒体库 2、搜索 3、最近播放 4、刷新 5、设置 6）→ `CHIPS`（类型页签）→ `TOOLS`（类型 0、排序 1、网格视图 2、列表视图 3）→ `GRID`（卡片，列数随视图：网格 6 / 列表 1）。
+- 四区域：`TOP`（服务器 0、首页 1、媒体库 2、搜索 3、片单 4、刷新 5、设置 6）→ `CHIPS`（类型页签）→ `TOOLS`（类型 0、排序 1、网格视图 2、列表视图 3）→ `GRID`（卡片，列数随视图：网格 6 / 列表 1）。
 - `moveLibraryFocus`：UP：网格内上移一行（行号 > 0 时 `index - cols`）；首行 → 工具行恢复 `lastToolIndex`；工具行 → 页签恢复 `lastChipIndex`；页签 → 顶栏恢复 `lastTopIndex`；顶栏不动。DOWN：顶栏 → 页签；页签 → 工具行；工具行 → 网格恢复 `lastGridIndex`（无内容时不动）；网格内下移一行，末行不动。LEFT/RIGHT：区域内线性夹紧不循环，网格内跨行连续。
 - OK：顶栏各控件 / 类型页签（当前项 Toast「当前类型：X」，否则切换并 Toast「类型：X」）/ 工具（打开弹层或切换视图并 Toast「网格视图」/「列表视图」）/ 卡片 `onOpenItem(item.id)`。
 - 弹层打开时焦点锁定在弹层内（`moveLibrarySheet` UP/DOWN 夹紧、LEFT/RIGHT 不动），OK 提交并关闭（回到原工具按钮），BACK 关闭不修改。
@@ -66,13 +66,13 @@
 - `GridItem` 追加默认字段 `played / communityRating / is4k / isHdr`（Search 调用点不受影响）；`LibrarySort` / `LibraryKind` / `LibraryQuery` / `mediaSourceBadges` / `LibraryCacheKeys.genres` 位于 `core/library/LibraryModels.kt`。
 - `LibraryUiState` 追加 `kind / kindGenre / genre / sort / genres / queryVersion / serverName` 与派生 `query`。
 - `LibraryViewModel`：新增 `selectKind / selectGenre / selectSort`（服务端重新分页）、`refresh()`（3s 冷却 + in-flight 忽略，仅 `invalidateLibraryCache(userId, libraryId)` 清本库分页前缀与类型聚合，`MonotonicClock` 可测）；`LibraryRepository.invalidateLibraryCache` 用 epoch 阻止刷新前发起的在途请求在失效后回写缓存；分页守卫改为单一 `pageJob` 活跃判断 + `loadedIndices` + `loadSeq`。
-- `LibraryRoute` 追加 `onOpenHome / onOpenRecent / onOpenSettings / onOpenServers`（NavHost 接线：回首页 `popBackStack(HOME, false)`、最近播放页、设置页、服务器切换页）。
+- `LibraryRoute` 追加 `onOpenHome / onOpenRecent / onOpenSettings / onOpenServers`（NavHost 接线：回首页 `popBackStack(HOME, false)`、片单页、设置页、服务器切换页）。
 - **记住页签与筛选**：设置 `rememberLibraryTab=true`（默认）时，经独立 `emby_library_view_state` DataStore 按 `userId|serverUrl|libraryId` 保存 `kind/kindGenre/genre/sort`，下次进入媒体库在首个页请求前同步恢复；关闭后不读不写，0 网络。
 
 ## 5. 与原型的有意差异
 
 - 类型页签「动画/综艺/纪录片」按真实 Genres 命中显示，未命中隐藏（Emby 无这些 ItemType，不伪造、不展示假空页）。
-- 顶部服务器胶囊打开服务器切换页（与首页一致，关于页由该页进入）；「媒体库」是当前页只 Toast；「最近播放」进入真实最近播放页；顶栏再按 BACK 回首页（原型只 Toast，因为原型没有上级页面）。
+- 顶部服务器胶囊打开服务器切换页（与首页一致，关于页由该页进入）；「媒体库」是当前页只 Toast；「片单」进入片单页；顶栏再按 BACK 回首页（原型只 Toast，因为原型没有上级页面）。
 - 卡片/列表切换后视图仅影响本地渲染（不重新请求）；类型/排序切换才重新请求服务器。
 - 类型页签与类型下拉同时命中时合并成同一个 `Genres=`（逗号连接），结果以服务器为准。
 - 4K/HDR 为真实 `MediaSources` 派生；评分仅真实 `CommunityRating > 0` 显示；无数据时对应徽标/副行诚实隐藏。

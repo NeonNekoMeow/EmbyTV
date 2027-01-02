@@ -11,8 +11,8 @@
 
 ## 2. 布局还原
 
-- 搜索页为一级 Tab 页（不再使用返回胶囊/二级页独立顶栏）：舞台与媒体库/最近播放共用暖橙+蓝灰径向背景；顶部不加压暗渐变层（无硬边黑色顶栏）：
-  - 一级顶栏（top 56/高 72，宽 1728）：左侧服务器胶囊（绿点 Emby 图标 + 服务器名 + `ChevronDown`，聚焦白底黑字 1.08），中间 `首页 / 媒体库 / 搜索 / 最近播放` 页签（当前「搜索」高亮，聚焦白底黑字 1.08 + 4px 白 42% 外环），右侧 64 圆形刷新/设置按钮。
+- 搜索页为一级 Tab 页（不再使用返回胶囊/二级页独立顶栏）：舞台与媒体库/片单共用暖橙+蓝灰径向背景；顶部不加压暗渐变层（无硬边黑色顶栏）：
+  - 一级顶栏（top 56/高 72，宽 1728）：左侧服务器胶囊（绿点 Emby 图标 + 服务器名 + `ChevronDown`，聚焦白底黑字 1.08），中间 `首页 / 媒体库 / 搜索 / 片单` 页签（当前「搜索」高亮，聚焦白底黑字 1.08 + 4px 白 42% 外环），右侧 64 圆形刷新/设置按钮。
   - 搜索栏（top 152/高 88）：搜索框 1200×88 圆角 24（Lucide `Search` 34 + 查询文字 30/500 或 34% 白占位符 + 聚焦时闪烁光标 + 有内容时显示 48 圆形清空图标）+ 语音圆按钮 88（Lucide `Mic` 40）。
   - 筛选行（top 268/高 60、间距 14）：全部 / 电影 / 电视剧（`SearchFilter` 三项）；当前项白底黑字，焦点在本行时当前项降为 `rgba(245,245,247,.46)` 白字；焦点胶囊白底黑字 1.06 + 4px 白 42% 外环 + 深投影。
 - 内容区（top 368，整体按滚动偏移上移）：行块 = 行头（标题 38/700 + 24/500 计数，仅当前行激活时显示计数；行头与卡片间距 14）+ 行轨道（上下 16/48 预留焦点放大与投影）。首行无 56 间距，后续行块间距 56。
@@ -24,10 +24,10 @@
 
 ## 3. 焦点模型与按键（`SearchPrototypeModels.kt`）
 
-- 区域顺序：`TOP`（7 项：服务器 0、首页 1、媒体库 2、搜索 3、最近播放 4、刷新 5、设置 6）→ `SEARCH`（搜索框 0、语音 1）→ `FILTER`（3 项）→ 内容区动态行（空查询：`RECENT` 含清空历史、`DOUBAN`、`TRAKT`；有查询：`BEST`、`MOVIE`、`SHOW`）或 `MESSAGE`（错误重试 / 空态清空搜索）。`searchTopAction` 映射顶栏动作；从搜索框按 UP 默认落到当前「搜索」页签。
+- 区域顺序：`TOP`（7 项：服务器 0、首页 1、媒体库 2、搜索 3、片单 4、刷新 5、设置 6）→ `SEARCH`（搜索框 0、语音 1）→ `FILTER`（3 项）→ 内容区动态行（空查询：`RECENT` 含清空历史、`DOUBAN`、`TRAKT`；有查询：`BEST`、`MOVIE`、`SHOW`）或 `MESSAGE`（错误重试 / 空态清空搜索）。`searchTopAction` 映射顶栏动作；从搜索框按 UP 默认落到当前「搜索」页签。
 - `moveSearchFocus`：UP/DOWN 跨区域并夹紧不循环，恢复目标区域上次 index；LEFT/RIGHT 区域内夹紧；搜索栏左右只在搜索框/语音间切换，不移动文本光标（方向键由根 `onPreviewKeyEvent` 消费）。
 - 初始焦点搜索框；筛选切换后焦点留在当前胶囊；查询/筛选变化重建内容区行但焦点保持（区域不存在或被夹紧时回退）。
-- OK：顶栏服务器→`onOpenServers`；首页→`onOpenHome`；媒体库→首个媒体库（`SearchViewModel` 经 `HomeRepository.getLibraryViews` 120s 缓存加载，无库 Toast「暂无媒体库」）；搜索→Toast「已在搜索」；最近播放→`onOpenRecent`；刷新→Toast「已刷新搜索」+ `SearchViewModel.refresh()` 重发当前查询并刷新媒体库；设置→`onOpenSettings`；语音→Toast「语音搜索暂不可用」（不伪造语音识别）；筛选→切换；最近搜索→`onRecentSearchClick` + 回焦搜索框 + Toast「搜索：{词}」；清空历史→`viewModel.clearHistory` 并 Toast 真实清除条数；结果卡片→`onOpenItem`（由 `onResultItemClick` 记录历史）；错误→`onRetry`；空态→清空查询并回焦搜索框。
+- OK：顶栏服务器→`onOpenServers`；首页→`onOpenHome`；媒体库→首个媒体库（`SearchViewModel` 经 `HomeRepository.getLibraryViews` 120s 缓存加载，无库 Toast「暂无媒体库」）；搜索→Toast「已在搜索」；片单→`onOpenRecent`；刷新→Toast「已刷新搜索」+ `SearchViewModel.refresh()` 重发当前查询并刷新媒体库；设置→`onOpenSettings`；语音→Toast「语音搜索暂不可用」（不伪造语音识别）；筛选→切换；最近搜索→`onRecentSearchClick` + 回焦搜索框 + Toast「搜索：{词}」；清空历史→`viewModel.clearHistory` 并 Toast 真实清除条数；结果卡片→`onOpenItem`（由 `onResultItemClick` 记录历史）；错误→`onRetry`；空态→清空查询并回焦搜索框。
 - 搜索框短按 OK 打开软件键盘；**长按 OK（≥500ms）调起系统 IME**（`LocalSoftwareKeyboardController.show()`），输入框用透明文字 `BasicTextField` 接收原生输入/粘贴/退格并沿用 500ms 防抖；指针点击搜索框只聚焦输入不弹软键盘。
 - 硬件 BACK（`searchBackFocus`）：软键盘打开→关闭并回焦搜索框；焦点不在顶栏→回到顶栏当前「搜索」页签；顶栏再 BACK→回首页（`popBackStack(HOME, false)`，不再返回上一个二级页面）。物理键盘 Escape 按原型逐级回到上一个区域（软键盘打开时关闭）。
 - 触底预取：焦点位于 BEST/MOVIE/SHOW 行末尾 4 项以内、`hasMore && !isSearching && !isLoadingMore` 时调用 `loadMore()`。
@@ -59,7 +59,7 @@
 - 端点沿用仓库 `Users/{userId}/Items`（非原型注释的 `/Search/Items`），「全部」显式传 `Movie,Series` 而非不传。
 - 语音按钮只弹诚实 Toast「语音搜索暂不可用」，不伪造识别结果。
 - 原型用 `mask-image` 做行边缘淡出，Compose 端未实现；软键盘面板无真实背景模糊。
-- 搜索页已改为一级 Tab 页：顶栏不再是返回胶囊+单项设置，而是与首页/媒体库/最近播放一致的 7 项一级导航（`LibraryTopBar` 风格在 search 包内独立实现，不跨 feature 依赖）；硬件 BACK 在顶栏时回首页；原型 JS 的「逐级回到上一个区域」由物理键盘 Escape 承担。
+- 搜索页已改为一级 Tab 页：顶栏不再是返回胶囊+单项设置，而是与首页/媒体库/片单一致的 7 项一级导航（`LibraryTopBar` 风格在 search 包内独立实现，不跨 feature 依赖）；硬件 BACK 在顶栏时回首页；原型 JS 的「逐级回到上一个区域」由物理键盘 Escape 承担。
 - 原型 Toast（打开设置/打开条目/筛选提示等）未逐条复刻，仅保留语音不可用、搜索词回填、历史清除真实计数反馈。
 - 最近搜索展示 8 条（原型要求），存储仍为每用户 12 条（仓库既有契约不变）。
 

@@ -1041,7 +1041,7 @@
     <!-- 首页（emby-home.html 原型） -->
     <string name="home_tab_library">媒体库</string>
     <string name="home_tab_search">搜索</string>
-    <string name="home_tab_recent">最近播放</string>
+    <string name="home_tab_recent">片单</string>
     <string name="home_toast_already_home">已在首页</string>
     <string name="home_toast_refresh">刷新首页内容</string>
     <string name="home_toast_recent">最近播放</string>
@@ -1061,7 +1061,7 @@
     <string name="library_tab_home">首页</string>
     <string name="library_tab_library">媒体库</string>
     <string name="library_tab_search">搜索</string>
-    <string name="library_tab_recent">最近播放</string>
+    <string name="library_tab_recent">片单</string>
     <string name="library_chip_all">全部</string>
     <string name="library_chip_movie">电影</string>
     <string name="library_chip_series">电视剧</string>
@@ -1108,14 +1108,33 @@
     <string name="servers_toast_current">已是当前服务器</string>
     <string name="servers_toast_switching">正在切换服务器…</string>
 
-    <!-- 最近播放 / 观看历史（recent 路由，复用媒体库舞台） -->
-    <string name="recent_title">最近播放</string>
-    <string name="recent_empty">暂无观看记录</string>
-    <string name="recent_error_title">最近播放加载失败</string>
-    <string name="recent_loading">正在加载最近播放…</string>
-    <string name="recent_action_refresh">刷新最近播放</string>
-    <string name="recent_toast_already">已在最近播放</string>
-    <string name="recent_toast_refresh">刷新最近播放</string>
+    <!-- 片单（watch 路由，复用媒体库舞台：最近观看 / 收藏 / 想看 / 在看） -->
+    <string name="watch_hub_title">片单</string>
+    <string name="watch_hub_tab_recent">最近观看</string>
+    <string name="watch_hub_tab_favorites">收藏</string>
+    <string name="watch_hub_tab_watchlist">想看</string>
+    <string name="watch_hub_tab_watching">在看</string>
+    <string name="watch_hub_empty_recent">暂无观看记录</string>
+    <string name="watch_hub_empty_favorites">暂无收藏</string>
+    <string name="watch_hub_empty_watchlist">想看列表为空</string>
+    <string name="watch_hub_empty_watching">没有正在观看的 Trakt 进度</string>
+    <string name="watch_hub_error_recent">最近观看加载失败</string>
+    <string name="watch_hub_error_favorites">收藏加载失败</string>
+    <string name="watch_hub_error_watchlist">想看加载失败</string>
+    <string name="watch_hub_error_watching">在看加载失败</string>
+    <string name="watch_hub_error_trakt">Trakt 加载失败，请稍后重试</string>
+    <string name="watch_hub_loading_recent">正在加载最近观看…</string>
+    <string name="watch_hub_loading_favorites">正在加载收藏…</string>
+    <string name="watch_hub_loading_watchlist">正在加载想看…</string>
+    <string name="watch_hub_loading_watching">正在加载在看…</string>
+    <string name="watch_hub_refresh_recent">刷新最近观看</string>
+    <string name="watch_hub_refresh_favorites">刷新收藏</string>
+    <string name="watch_hub_refresh_watchlist">刷新想看</string>
+    <string name="watch_hub_refresh_watching">刷新在看</string>
+    <string name="watch_hub_toast_already">已在片单</string>
+    <string name="watch_hub_toast_refresh">刷新片单</string>
+    <string name="watch_hub_not_in_library">媒体库中没有此条目</string>
+    <string name="watch_hub_lookup_failed">查找媒体库条目失败</string>
 
     <!-- 弹幕设置与播放器弹幕 -->
     <string name="settings_group_danmaku">弹幕</string>

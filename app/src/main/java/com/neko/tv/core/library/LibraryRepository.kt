@@ -35,6 +35,7 @@ class LibraryRepository @Inject constructor(
 
     private val libraryInvalidationEpoch = AtomicLong(0L)
     private val historyInvalidationEpoch = AtomicLong(0L)
+    private val favoriteInvalidationEpoch = AtomicLong(0L)
 
     /** Short-lived suppression for a 404 `Items/Filters` endpoint (server lacks the API). */
     private data class GenreEndpointFailure(val error: LibraryLoadError, val expiresAtNanos: Long)
@@ -87,6 +88,52 @@ class LibraryRepository @Inject constructor(
     fun invalidateHistoryCache(userId: String) {
         historyInvalidationEpoch.incrementAndGet()
         cache.invalidateByPrefix(LibraryCacheKeys.historyPrefix(userId))
+    }
+
+    /**
+     * Favorites collection page: favorited movies and series sorted by name, cached 30s like
+     * history pages. The client re-checks `UserData.IsFavorite` so servers that ignore
+     * `Filters=IsFavorite` can never leak unfavorited items into the collection tab.
+     */
+    suspend fun getFavoritePage(
+        userId: String,
+        startIndex: Int,
+        limit: Int = LIBRARY_PAGE_SIZE,
+    ): LibraryResult<LibraryPage> {
+        val key = LibraryCacheKeys.favoritePage(userId, startIndex)
+        (cache.get(key) as? LibraryPage)?.let { return LibraryResult.Success(it) }
+        val epoch = favoriteInvalidationEpoch.get()
+        return try {
+            val response = limiter.withPermit {
+                api.getFavoriteItems(userId = userId, startIndex = startIndex, limit = limit)
+            }
+            val rawCount = response.items.size
+            val page = LibraryPage(
+                items = response.items
+                    .filter { it.userData?.isFavorite == true }
+                    .mapNotNull { it.toGridItem() }
+                    .distinctBy { it.id },
+                totalRecordCount = response.totalRecordCount,
+                rawCount = rawCount,
+            )
+            if (epoch == favoriteInvalidationEpoch.get()) {
+                cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
+            }
+            LibraryResult.Success(page)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            LibraryResult.Failure(mapError(throwable))
+        }
+    }
+
+    fun hasCachedFavoritePage(userId: String, startIndex: Int): Boolean =
+        cache.get(LibraryCacheKeys.favoritePage(userId, startIndex)) != null
+
+    /** Invalidates every cached favorites page of one user only (refresh button, manual). */
+    fun invalidateFavoriteCache(userId: String) {
+        favoriteInvalidationEpoch.incrementAndGet()
+        cache.invalidateByPrefix(LibraryCacheKeys.favoritePrefix(userId))
     }
 
     /**

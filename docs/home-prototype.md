@@ -13,7 +13,7 @@
 
 - **顶栏**（top 56、高 72，左右 `safeX`，SpaceBetween；`zIndex=2` 恒在卡片与顶部遮罩之上）：
   - 左：服务器胶囊（高 64，圆角 999，padding 14/22，`#52B54B` 40 圆点 + Emby 双菱形 22 + 服务器名 26/600 + 向下箭头 20）。实际行为：OK 打开服务器切换页 `servers`（`onOpenServers`，列出已保存服务器；页内「关于服务器」按钮再进 `AboutRoute`）。
-  - 中：页签 首页 / 媒体库 / 搜索 / 最近播放（高 64、padding 0/30、28/600、间距 10）。首页为当前页：焦点不在顶栏时白底黑字，焦点在顶栏且当前页未聚焦时降为白 16% 底 + 白字；焦点页签白底黑字 1.08 + 4px 白 42% 外环 + 投影。OK：首页 Toast「首页」；媒体库打开第一个库（`onOpenLibrary(first.id, first.name)`，无库时 Toast「暂无媒体库」）；搜索进入搜索页；最近播放打开最近播放/观看历史页 `recent`（`onOpenRecent`）。
+  - 中：页签 首页 / 媒体库 / 搜索 / 片单（高 64、padding 0/30、28/600、间距 10）。首页为当前页：焦点不在顶栏时白底黑字，焦点在顶栏且当前页未聚焦时降为白 16% 底 + 白字；焦点页签白底黑字 1.08 + 4px 白 42% 外环 + 投影。OK：首页 Toast「首页」；媒体库打开第一个库（`onOpenLibrary(first.id, first.name)`，无库时 Toast「暂无媒体库」）；搜索进入搜索页；片单打开片单页 `watch`（`onOpenRecent`）。
   - 右：刷新 / 设置圆形按钮（64，圆角 999，图标 30）。刷新：Toast「刷新首页内容」并调用 `onRefreshClick()`（沿用 3s 冷却与 in-flight 忽略）；设置：`onSettingsClick()`。
 - **背景**：全屏 `Crossfade` 双层剧照（`EmbyImageUrlBuilder.backdrop(maxWidth=1920)`，0.6s 交叉淡入不闪黑），叠三层统一暗角（左→右 86%→62%@34%→0@66%、上→下 45%→0@30%→35%@70%→92%、上→下 60%→0@24%→0@52%→90%）。
 - **Hero**（left 96、top 196、宽 860）：
@@ -35,7 +35,7 @@
 
 ## 3. 焦点模型与按键（`HomePrototypeModels.kt`）
 
-- 三区域：`TOP`（服务器 0、首页 1、媒体库 2、搜索 3、最近播放 4、刷新 5、设置 6）→ `HERO`（左箭头 0、播放 1、详情 2、右箭头 3）→ `ROWS`（逐行卡片）。
+- 三区域：`TOP`（服务器 0、首页 1、媒体库 2、搜索 3、片单 4、刷新 5、设置 6）→ `HERO`（左箭头 0、播放 1、详情 2、右箭头 3）→ `ROWS`（逐行卡片）。
 - `moveHomeFocus`：UP：行内上移一行并夹紧列，首行 → Hero 播放；Hero → 顶栏恢复 `lastTopIndex`；顶栏不动。DOWN：顶栏 → Hero 播放；Hero → 行区域恢复上次记住的行/卡片（`rememberedRow` / `rememberedCardIndex`）；行内下移一行并夹紧列，末行不动。LEFT/RIGHT：区域内夹紧不循环（顶栏/箭头/卡片）。初始焦点第一行第一张卡，`lastTopIndex` 初始为首页页签。
 - OK：顶栏各控件 / 左右箭头切换精选 / 播放 `onPlayHero(candidate)` / 详情 `onItemClick(itemId)` / 卡片 `onItemClick(itemId)` / 占位卡触发懒加载。
 - 硬件 BACK 由 `BackHandler` 消费（仅内容态）：行 → Hero 播放；Hero → 顶栏上次索引；顶栏 → Toast「已在首页」不退出。物理键盘 Escape 同 BACK。加载/错误/空态不拦截 BACK（交系统退出）。
@@ -66,7 +66,7 @@
 - 加载中：顶栏 + Hero/行骨架占位（深灰 `#1D1D24/#15151B`）+「正在加载首页…」；错误/空态：左侧图标 64 + 48/700 标题 + 26 说明 + 主按钮（重试/刷新，焦点默认高亮），顶栏仍可操作。
 - **与原型差异**：
   - 服务器胶囊在原型中仅 Toast「切换服务器」；本应用改为打开快速切换已保存服务器页 `servers`（只列出已保存服务器，选中后走现有登录流），页内提供「关于服务器」入口进入关于页（含服务器信息）。
-  - 页签「媒体库」打开第一个媒体库（无库 Toast「暂无媒体库」）；「最近播放」进入真实最近播放/观看历史页（`recent`，数据为已播放的 Movie/Episode 按 DatePlayed 倒序，分页 50）。
+  - 页签「媒体库」打开第一个媒体库（无库 Toast「暂无媒体库」）；「片单」进入片单页（`watch`：最近观看 / 收藏 / 想看 / 在看，见 `docs/watch-hub.md`）。
   - 分辨率徽标（4K 等）不显示：首页接口不返回 `MediaSources`，保持诚实隐藏。
   - 原型 Hero 候选为演示数据；真实实现优先使用 Trakt 个性化推荐混杂热门（解析为库内条目），未连接 Trakt 或没有可用条目时回退为所有行条目按 id 去重；刷新后保留当前索引并夹紧。
   - 原型主按钮点击「开始播放」只弹 Toast；本应用 Hero 播放拉起播放器（`PlayerActivity.newIntent`，无 mediaSourceId，由播放器解析默认版本），详情与卡片进入详情页。电影与分集映射出的剧集候选直接以 `playItemId` 起播；`needsEpisodeResolution` 为真（Series 且 `playItemId` 仍是剧集自身 id）时由 `HomeViewModel.playHero` 经 `DetailRepository.getSeriesEpisodes`（共享 60s 分集缓存）按 `pickHeroPlayEpisode`（进行中 → 首个未看 → 首集，正片季优先于特别篇）解析出分集 id 再起播；解析失败/无分集时回退打开详情页。解析中防连点（atomic in-flight 锁）。

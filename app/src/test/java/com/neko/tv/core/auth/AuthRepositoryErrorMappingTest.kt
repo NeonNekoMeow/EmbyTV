@@ -319,6 +319,21 @@ class AuthRepositoryErrorMappingTest {
             enableUserData: Boolean,
         ): ItemsResultDto = error("getHistoryItems not configured")
 
+        override suspend fun getFavoriteItems(
+            userId: String,
+            recursive: Boolean,
+            includeItemTypes: String,
+            filters: String,
+            sortBy: String,
+            sortOrder: String,
+            startIndex: Int,
+            limit: Int,
+            fields: String,
+            imageTypeLimit: Int,
+            enableImageTypes: String,
+            enableUserData: Boolean,
+        ): ItemsResultDto = error("getFavoriteItems not configured")
+
         override suspend fun searchItems(
             userId: String,
             searchTerm: String,

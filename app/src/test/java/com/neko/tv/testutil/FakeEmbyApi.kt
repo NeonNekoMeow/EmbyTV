@@ -106,6 +106,9 @@ class FakeEmbyApi : EmbyApi {
     var onHistoryItems: suspend (HistoryItemsApiCall) -> ItemsResultDto = {
         error("historyItems not configured")
     }
+    var onFavoriteItems: suspend (HistoryItemsApiCall) -> ItemsResultDto = {
+        error("favoriteItems not configured")
+    }
     var onSearchItems: suspend (SearchApiCall) -> ItemsResultDto = {
         error("searchItems not configured")
     }
@@ -136,6 +139,8 @@ class FakeEmbyApi : EmbyApi {
     val libraryItemCalls: MutableList<LibraryItemsApiCall> =
         Collections.synchronizedList(mutableListOf<LibraryItemsApiCall>())
     val historyCalls: MutableList<HistoryItemsApiCall> =
+        Collections.synchronizedList(mutableListOf<HistoryItemsApiCall>())
+    val favoriteCalls: MutableList<HistoryItemsApiCall> =
         Collections.synchronizedList(mutableListOf<HistoryItemsApiCall>())
     val providerIdCalls: MutableList<ProviderIdApiCall> =
         Collections.synchronizedList(mutableListOf<ProviderIdApiCall>())
@@ -263,6 +268,27 @@ class FakeEmbyApi : EmbyApi {
         )
         historyCalls += call
         return onHistoryItems(call)
+    }
+
+    override suspend fun getFavoriteItems(
+        userId: String,
+        recursive: Boolean,
+        includeItemTypes: String,
+        filters: String,
+        sortBy: String,
+        sortOrder: String,
+        startIndex: Int,
+        limit: Int,
+        fields: String,
+        imageTypeLimit: Int,
+        enableImageTypes: String,
+        enableUserData: Boolean,
+    ): ItemsResultDto {
+        val call = HistoryItemsApiCall(
+            userId, startIndex, limit, filters, sortBy, sortOrder, includeItemTypes,
+        )
+        favoriteCalls += call
+        return onFavoriteItems(call)
     }
 
     override suspend fun searchItems(

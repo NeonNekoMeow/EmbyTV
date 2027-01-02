@@ -190,4 +190,10 @@ object LibraryCacheKeys {
         "history:page:$userId:$startIndex"
 
     fun historyPrefix(userId: String): String = "history:page:$userId:"
+
+    /** Favorites collection pages (30s TTL). */
+    fun favoritePage(userId: String, startIndex: Int): String =
+        "favorites:page:$userId:$startIndex"
+
+    fun favoritePrefix(userId: String): String = "favorites:page:$userId:"
 }
