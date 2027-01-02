@@ -29,7 +29,7 @@ class PlaybackEngineCoordinatorTest {
     @Test
     fun ensure_reusesMatchingEngine_andReplacesDifferentType() = runTest {
         val created = mutableListOf<FakePlayerEngine>()
-        val coordinator = build(this, created)
+        val coordinator = build(backgroundScope, created)
 
         val first = coordinator.ensure(PlayerEngineType.MEDIA3) { engine ->
             engine.setPlaybackSpeed(1.25f)
@@ -60,7 +60,7 @@ class PlaybackEngineCoordinatorTest {
         val created = mutableListOf<FakePlayerEngine>()
         val states = mutableListOf<PlayerEngineState>()
         val errors = mutableListOf<PlayerEngineError>()
-        val coordinator = build(this, created, states, errors)
+        val coordinator = build(backgroundScope, created, states, errors)
         val engine = coordinator.ensure(PlayerEngineType.MEDIA3) {} as FakePlayerEngine
         runCurrent()
 
@@ -86,7 +86,7 @@ class PlaybackEngineCoordinatorTest {
     fun stateUpdates_areForwardedOnlyForActiveEngine() = runTest {
         val created = mutableListOf<FakePlayerEngine>()
         val states = mutableListOf<PlayerEngineState>()
-        val coordinator = build(this, created, states)
+        val coordinator = build(backgroundScope, created, states)
         val media3 = coordinator.ensure(PlayerEngineType.MEDIA3) {} as FakePlayerEngine
         runCurrent()
 
@@ -113,7 +113,7 @@ class PlaybackEngineCoordinatorTest {
     fun errors_areForwardedOnlyForActiveEngine() = runTest {
         val created = mutableListOf<FakePlayerEngine>()
         val errors = mutableListOf<PlayerEngineError>()
-        val coordinator = build(this, created, errors = errors)
+        val coordinator = build(backgroundScope, created, errors = errors)
         val media3 = coordinator.ensure(PlayerEngineType.MEDIA3) {} as FakePlayerEngine
         runCurrent()
 
@@ -131,7 +131,7 @@ class PlaybackEngineCoordinatorTest {
     @Test
     fun replaceExclusive_releasesOldAndRunsBlockWithNewEngine() = runTest {
         val created = mutableListOf<FakePlayerEngine>()
-        val coordinator = build(this, created)
+        val coordinator = build(backgroundScope, created)
         val old = coordinator.ensure(PlayerEngineType.MEDIA3) {} as FakePlayerEngine
         var blockEngine: PlayerEngine? = null
 
