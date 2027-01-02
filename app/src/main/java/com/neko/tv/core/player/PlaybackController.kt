@@ -557,44 +557,11 @@ class PlaybackController(
                         subtitleLanguage = memoryEntry?.lastSubtitleLanguage,
                     )
                     if (stored != null) settingsCache = stored.applyToSettings(settingsCache)
-                    val initialSpeed = stored?.playbackSpeed?.coerceIn(0.25f, 4.0f)
-                        ?: settingsCache.defaultSpeed
-                    val initialResize = stored?.resizeMode
-                        ?.let { raw -> runCatching { VideoResizeMode.valueOf(raw) }.getOrNull() }
-                        ?: VideoResizeMode.FIT
                     _state.update { current ->
-                        val cfg = EnginePlaybackConfig.from(settingsCache, current.engineType)
-                        current.copy(
-                            videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
-                            refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
-                            subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
-                            subtitleSizePercent = settingsCache.subtitleSizePercent,
-                            subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
-                            subtitleDelayTenths = settingsCache.subtitleDelayTenths,
-                            assOverride = settingsCache.assOverride.preferenceValue,
-                            subtitleColor = settingsCache.subtitleColor.preferenceValue,
-                            subtitleBackgroundOpacityPercent = settingsCache.subtitleBackgroundOpacityPercent,
-                            subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
-                            videoAspect = settingsCache.aspect.preferenceValue,
-                            videoZoomPercent = settingsCache.zoomPercent,
-                            videoBrightness = settingsCache.videoBrightness,
-                            videoContrast = settingsCache.videoContrast,
-                            videoSaturation = settingsCache.videoSaturation,
-                            videoGamma = settingsCache.videoGamma,
-                            seekStepMs = settingsCache.seekStepSeconds * 1000L,
-                            playbackSpeed = initialSpeed,
-                            resizeMode = initialResize,
-                            volumePercent = settingsCache.defaultVolumePercent,
-                            muted = false,
-                            audioDelayMs = settingsCache.audioDelayMs,
-                            hwDecPreference = settingsCache.hwDec.preferenceValue,
-                            resolutionPreference = settingsCache.resolution.preferenceValue,
-                            bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
-                            mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
-                            mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
-                            audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
-                            passthroughEnabled = cfg.passthroughEnabled,
-                            nightMode = settingsCache.nightMode,
+                        PlaybackStateProjector.applyInitialSettings(
+                            current = current,
+                            settings = settingsCache,
+                            stored = stored,
                         )
                     }
                 }
@@ -2272,33 +2239,7 @@ class PlaybackController(
 
     private fun applyStateFieldsFromSettings() {
         _state.update { current ->
-            val cfg = EnginePlaybackConfig.from(settingsCache, current.engineType)
-            current.copy(
-                refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
-                subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
-                subtitleSizePercent = settingsCache.subtitleSizePercent,
-                subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
-                subtitleDelayTenths = settingsCache.subtitleDelayTenths,
-                assOverride = settingsCache.assOverride.preferenceValue,
-                subtitleColor = settingsCache.subtitleColor.preferenceValue,
-                subtitleBackgroundOpacityPercent = settingsCache.subtitleBackgroundOpacityPercent,
-                subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
-                videoAspect = settingsCache.aspect.preferenceValue,
-                videoZoomPercent = settingsCache.zoomPercent,
-                            videoBrightness = settingsCache.videoBrightness,
-                            videoContrast = settingsCache.videoContrast,
-                            videoSaturation = settingsCache.videoSaturation,
-                            videoGamma = settingsCache.videoGamma,
-                audioDelayMs = settingsCache.audioDelayMs,
-                hwDecPreference = settingsCache.hwDec.preferenceValue,
-                resolutionPreference = settingsCache.resolution.preferenceValue,
-                bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
-                mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
-                mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
-                audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
-                passthroughEnabled = cfg.passthroughEnabled,
-                nightMode = settingsCache.nightMode,
-            )
+            PlaybackStateProjector.applyLiveSettings(current, settingsCache)
         }
     }
 
@@ -2765,49 +2706,17 @@ class PlaybackController(
                 savedPlaybackPreferences = prefs
                 settingsCache = prefs?.applyToSettings(settings) ?: settings
                 settingsSnapshotForSession = true
-                val initialSpeed = prefs?.playbackSpeed?.coerceIn(0.25f, 4.0f)
-                    ?: settingsCache.defaultSpeed
-                val initialResize = prefs?.resizeMode
-                    ?.let { raw -> runCatching { VideoResizeMode.valueOf(raw) }.getOrNull() }
-                    ?: VideoResizeMode.FIT
                 _state.update { current ->
-                    val cfg = EnginePlaybackConfig.from(settingsCache, current.engineType)
-                    current.copy(
-                        itemId = episodeId,
-                        mediaSourceId = null,
-                        currentEpisodeId = episodeId,
-                        title = episodeName.ifBlank { current.title },
-                        autoPlayNextEnabled = settings.autoPlayNext,
-                        seekStepMs = settingsCache.seekStepSeconds * 1000L,
-                        playbackSpeed = initialSpeed,
-                        resizeMode = initialResize,
-                        videoSurfaceType = settingsCache.videoRenderSurface.preferenceValue,
-                        refreshRateMode = settingsCache.refreshRateMode.preferenceValue,
-                        subtitleStyle = settingsCache.subtitleStyle.preferenceValue,
-                        subtitleSizePercent = settingsCache.subtitleSizePercent,
-                        subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
-                        subtitleDelayTenths = settingsCache.subtitleDelayTenths,
-                        assOverride = settingsCache.assOverride.preferenceValue,
-                        subtitleColor = settingsCache.subtitleColor.preferenceValue,
-                        subtitleBackgroundOpacityPercent = settingsCache.subtitleBackgroundOpacityPercent,
-                        subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
-                        videoAspect = settingsCache.aspect.preferenceValue,
-                        videoZoomPercent = settingsCache.zoomPercent,
-                            videoBrightness = settingsCache.videoBrightness,
-                            videoContrast = settingsCache.videoContrast,
-                            videoSaturation = settingsCache.videoSaturation,
-                            videoGamma = settingsCache.videoGamma,
-                        volumePercent = settingsCache.defaultVolumePercent,
-                        muted = false,
-                        audioDelayMs = settingsCache.audioDelayMs,
-                        hwDecPreference = settingsCache.hwDec.preferenceValue,
-                        resolutionPreference = settingsCache.resolution.preferenceValue,
-                        bufferStrategyPreference = settingsCache.bufferStrategy.preferenceValue,
-                        mpvTonemapPreference = settingsCache.mpvTonemap.preferenceValue,
-                        mpvScalePreference = settingsCache.mpvScaleAlgorithm.preferenceValue,
-                        audioChannelsPreference = settingsCache.audioOutputChannels.preferenceValue,
-                        passthroughEnabled = cfg.passthroughEnabled,
-                        nightMode = settingsCache.nightMode,
+                    PlaybackStateProjector.applyInitialSettings(
+                        current = current.copy(
+                            itemId = episodeId,
+                            mediaSourceId = null,
+                            currentEpisodeId = episodeId,
+                            title = episodeName.ifBlank { current.title },
+                            autoPlayNextEnabled = settings.autoPlayNext,
+                        ),
+                        settings = settingsCache,
+                        stored = prefs,
                     )
                 }
 
