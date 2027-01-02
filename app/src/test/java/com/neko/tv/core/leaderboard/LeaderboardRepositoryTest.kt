@@ -142,7 +142,7 @@ class LeaderboardRepositoryTest {
         assertNotNull(seededCache.get(LeaderboardCacheStore.KEY_TRAKT))
 
         val api = FakeTraktApi()
-        val noKeyRepo = repository(api, FakeDoubanApi(), cacheStore(clock, file), clientId = "   ")
+        val noKeyRepo = repository(FakeDoubanApi(), api, cacheStore(clock, file), clientId = "   ")
         assertNull(noKeyRepo.loadTrakt(forceRefresh = true))
         assertEquals(0, api.movieCalls + api.showCalls)
         // Even the existing fresh cache is ignored when no Trakt client id is configured.
@@ -313,7 +313,7 @@ class LeaderboardRepositoryTest {
             TraktClientCredentials(clientId = clientId, clientSecret = "")
     }
 
-    private class FakeDoubanApi : DoubanLeaderboardApi {
+    private inner class FakeDoubanApi : DoubanLeaderboardApi {
         val calls = mutableListOf<String>()
         val failCollections = mutableSetOf<String>()
         override suspend fun getWeeklyItems(
