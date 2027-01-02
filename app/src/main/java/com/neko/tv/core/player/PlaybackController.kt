@@ -2272,7 +2272,6 @@ class PlaybackController(
         traktNotifyStopped(ended = false)
         progressReporter.cancelLoop()
         cleanupScope.launch { progressReporter.stop() }
-        cleanupScope.launch { playbackPreferences.flush() }
         engineCoordinator.release()
         engineCoordinator.clearSurface()
     }
