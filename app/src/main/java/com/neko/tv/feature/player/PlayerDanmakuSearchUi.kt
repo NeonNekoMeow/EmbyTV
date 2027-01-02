@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -674,6 +675,7 @@ private fun activateDanmakuSearchFocus(
         DanmakuSearchRow.PRIMARY -> when (focus.index) {
             0, 1 -> onSearch()
             2 -> onDismiss()
+            else -> Unit
         }
         DanmakuSearchRow.SECONDARY -> when (focus.index) {
             0 -> onSeasonStep(-1)
@@ -681,6 +683,7 @@ private fun activateDanmakuSearchFocus(
             2 -> onEpisodeStep(-1)
             3 -> onEpisodeStep(1)
             4 -> onDismiss()
+            else -> Unit
         }
     }
 }
