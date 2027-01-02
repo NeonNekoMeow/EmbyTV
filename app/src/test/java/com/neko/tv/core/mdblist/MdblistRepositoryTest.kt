@@ -160,7 +160,7 @@ class MdblistRepositoryTest {
             api,
             ExternalRequestLimiter(),
             FixedKeyProvider("mdblist-key"),
-            MdblistCacheStore(file, clock),
+            MdblistCacheStore(file, clock, debounceMillis = 0L),
         )
         val first = repo.getRatings("movie", "tt123", 603, "Movie", 2024)
         assertEquals(8.6, first?.imdb!!, 0.0001)
@@ -173,7 +173,7 @@ class MdblistRepositoryTest {
             offlineApi,
             ExternalRequestLimiter(),
             FixedKeyProvider("mdblist-key"),
-            MdblistCacheStore(file, clock),
+            MdblistCacheStore(file, clock, debounceMillis = 0L),
         )
         assertEquals(first, restarted.getRatings("movie", "tt123", 603, "Movie", 2024))
         assertEquals(0, offlineApi.imdbCalls + offlineApi.tmdbCalls)
@@ -184,7 +184,7 @@ class MdblistRepositoryTest {
             expiredApi,
             ExternalRequestLimiter(),
             FixedKeyProvider("mdblist-key"),
-            MdblistCacheStore(file, clock),
+            MdblistCacheStore(file, clock, debounceMillis = 0L),
         )
         assertEquals(first, expired.getRatings("movie", "tt123", 603, "Movie", 2024))
         assertEquals(1, expiredApi.imdbCalls)
@@ -196,7 +196,7 @@ class MdblistRepositoryTest {
             clearedApi,
             ExternalRequestLimiter(),
             FixedKeyProvider("mdblist-key"),
-            MdblistCacheStore(file, clock),
+            MdblistCacheStore(file, clock, debounceMillis = 0L),
         )
         assertTrue(cleared.getRatings("movie", "tt123", 603, "Movie", 2024) != null)
         assertEquals(1, clearedApi.imdbCalls)
@@ -206,7 +206,7 @@ class MdblistRepositoryTest {
         File.createTempFile("mdblist-cache-", ".json").also { it.delete() }
 
     private fun newCacheStore(): MdblistCacheStore =
-        MdblistCacheStore(tempCacheFile(), FakeWallClock(1_700_000_000_000L))
+        MdblistCacheStore(tempCacheFile(), FakeWallClock(1_700_000_000_000L), debounceMillis = 0L)
 
     private class FakeWallClock(var now: Long) : WallClock {
         override fun nowMillis(): Long = now

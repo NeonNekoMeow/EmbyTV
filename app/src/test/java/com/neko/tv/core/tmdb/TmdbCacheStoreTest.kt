@@ -15,7 +15,7 @@ class TmdbCacheStoreTest {
         val file = tempFile()
         val start = 1_700_000_000_000L
         val clock = FakeWallClock(start)
-        val store = TmdbCacheStore(file, clock)
+        val store = TmdbCacheStore(file, clock, debounceMillis = 0L)
         val metadata = sampleMetadata()
         val episodes = mapOf(1 to TmdbEpisode(1, "雾起", "简介", 51, "/s1.jpg", "2024-09-13"))
         store.putConfig("config", "https://image.tmdb.org/t/p/")
@@ -26,7 +26,7 @@ class TmdbCacheStoreTest {
         store.putImagePaths("art", paths)
 
         clock.now = start + TmdbCacheStore.TTL_MILLIS - 1_000L
-        val restarted = TmdbCacheStore(file, clock)
+        val restarted = TmdbCacheStore(file, clock, debounceMillis = 0L)
         assertEquals("https://image.tmdb.org/t/p/", restarted.getConfig("config"))
         assertEquals(metadata, restarted.getMetadata("detail"))
         assertEquals(episodes, restarted.getSeason("season"))
@@ -35,7 +35,7 @@ class TmdbCacheStoreTest {
 
         // Reading at 23h59m must not extend the 24h window.
         clock.now = start + TmdbCacheStore.TTL_MILLIS
-        val expired = TmdbCacheStore(file, clock)
+        val expired = TmdbCacheStore(file, clock, debounceMillis = 0L)
         assertNull(expired.getConfig("config"))
         assertNull(expired.getMetadata("detail"))
         assertNull(expired.getSeason("season"))
@@ -46,10 +46,10 @@ class TmdbCacheStoreTest {
     fun store_rejectsFutureTimestampsFromClockRollback() = runBlocking {
         val file = tempFile()
         val clock = FakeWallClock(1_700_000_000_000L)
-        val store = TmdbCacheStore(file, clock)
+        val store = TmdbCacheStore(file, clock, debounceMillis = 0L)
         store.putConfig("config", "https://image.tmdb.org/t/p/")
         clock.now = 1_699_999_000_000L
-        val rolledBack = TmdbCacheStore(file, clock)
+        val rolledBack = TmdbCacheStore(file, clock, debounceMillis = 0L)
         assertNull(rolledBack.getConfig("config"))
     }
 
@@ -57,12 +57,12 @@ class TmdbCacheStoreTest {
     fun store_evictsLeastRecentlyUsedBeyondCapacity_andPersistsEviction() = runBlocking {
         val file = tempFile()
         val clock = FakeWallClock(1_700_000_000_000L)
-        val store = TmdbCacheStore(file, clock)
+        val store = TmdbCacheStore(file, clock, debounceMillis = 0L)
         val total = TmdbCacheStore.MAX_ENTRIES + 1
         for (i in 0 until total) {
             store.putConfig("key:$i", "value-$i")
         }
-        val restarted = TmdbCacheStore(file, clock)
+        val restarted = TmdbCacheStore(file, clock, debounceMillis = 0L)
         assertNull(restarted.getConfig("key:0"))
         assertEquals("value-500", restarted.getConfig("key:500"))
         var count = 0
@@ -75,17 +75,17 @@ class TmdbCacheStoreTest {
         val file = tempFile()
         val clock = FakeWallClock(1_700_000_000_000L)
         file.writeText("{broken")
-        val corrupt = TmdbCacheStore(file, clock)
+        val corrupt = TmdbCacheStore(file, clock, debounceMillis = 0L)
         assertNull(corrupt.getConfig("config"))
         corrupt.putConfig("config", "https://image.tmdb.org/t/p/")
-        assertTrue(TmdbCacheStore(file, clock).getConfig("config") != null)
+        assertTrue(TmdbCacheStore(file, clock, debounceMillis = 0L).getConfig("config") != null)
 
         corrupt.clear()
         assertTrue(!file.exists())
-        assertNull(TmdbCacheStore(file, clock).getConfig("config"))
+        assertNull(TmdbCacheStore(file, clock, debounceMillis = 0L).getConfig("config"))
 
         file.writeText("""{"version":99,"entries":[{"key":"config","storedAtEpochMs":1,"expiresAtEpochMs":2,"configBaseUrl":"https://x/"}]}""")
-        assertNull(TmdbCacheStore(file, clock).getConfig("config"))
+        assertNull(TmdbCacheStore(file, clock, debounceMillis = 0L).getConfig("config"))
     }
 
     private fun sampleMetadata(): TmdbMetadata = TmdbMetadata(

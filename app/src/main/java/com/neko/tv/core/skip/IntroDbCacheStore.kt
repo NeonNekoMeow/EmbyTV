@@ -2,12 +2,12 @@ package com.neko.tv.core.skip
 
 import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.network.cache.AtomicJsonFile
+import com.neko.tv.core.network.cache.PersistentTtlCache
+import com.neko.tv.core.network.cache.PersistentTtlCodec
+import com.neko.tv.core.network.cache.PersistentTtlEntry
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -23,125 +23,54 @@ data class CachedSkipLookup(
  * 1h; failures are never written. Reads never extend the TTL and no title/URL/account is stored.
  */
 class IntroDbCacheStore internal constructor(
-    private val file: AtomicJsonFile,
-    private val wallClock: WallClock,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    file: AtomicJsonFile,
+    wallClock: WallClock,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    debounceMillis: Long = PersistentTtlCache.DEFAULT_DEBOUNCE_MILLIS,
 ) {
     internal constructor(
         file: File,
         wallClock: WallClock,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ) : this(AtomicJsonFile(file), wallClock, ioDispatcher)
+        debounceMillis: Long = PersistentTtlCache.DEFAULT_DEBOUNCE_MILLIS,
+    ) : this(AtomicJsonFile(file), wallClock, ioDispatcher, debounceMillis)
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        coerceInputValues = true
-    }
-    private val mutex = Mutex()
-    private val entries = LinkedHashMap<String, StoredIntroDbEntry>(16, 0.75f, true)
-    private var loaded = false
+    private val cache = PersistentTtlCache(
+        file = file,
+        wallClock = wallClock,
+        codec = IntroDbCacheCodec,
+        maxEntries = MAX_ENTRIES,
+        ttlMillis = TTL_MILLIS,
+        ttlForValue = { if (it.noData) NO_DATA_TTL_MILLIS else TTL_MILLIS },
+        ioDispatcher = ioDispatcher,
+        debounceMillis = debounceMillis,
+    )
 
-    suspend fun get(key: String): CachedSkipLookup? = mutex.withLock {
-        ensureLoadedLocked()
-        val stored = entries[key] ?: return@withLock null
-        if (!isFresh(stored, wallClock.nowMillis())) {
-            entries.remove(key)
-            null
-        } else {
-            CachedSkipLookup(
-                segments = stored.segments.mapNotNull { it.toModel() },
-                noData = stored.noData,
-            )
-        }
-    }
+    suspend fun get(key: String): CachedSkipLookup? = cache.get(key)
 
     suspend fun put(key: String, segments: List<SkipSegment>) {
-        write(key, segments, noData = false)
+        cache.put(
+            key = key,
+            value = CachedSkipLookup(
+                segments = segments
+                    .take(MAX_SEGMENTS_PER_ENTRY)
+                    .mapNotNull { it.toStored().toModel() },
+                noData = false,
+            ),
+            ttlMillis = TTL_MILLIS,
+        )
     }
 
     suspend fun putNoData(key: String) {
-        write(key, emptyList(), noData = true)
-    }
-
-    private suspend fun write(key: String, segments: List<SkipSegment>, noData: Boolean) {
-        mutex.withLock {
-            ensureLoadedLocked()
-            val now = wallClock.nowMillis()
-            val ttl = if (noData) NO_DATA_TTL_MILLIS else TTL_MILLIS
-            val expiresAt = if (now > Long.MAX_VALUE - ttl) Long.MAX_VALUE else now + ttl
-            entries[key] = StoredIntroDbEntry(
-                segments = segments.take(MAX_SEGMENTS_PER_ENTRY).map { it.toStored() },
-                noData = noData,
-                storedAtEpochMs = now,
-                expiresAtEpochMs = expiresAt,
-            )
-            trimToCapacityLocked()
-            persistLocked()
-        }
-    }
-
-    private suspend fun ensureLoadedLocked() {
-        if (loaded) return
-        val text = withContext(ioDispatcher) { file.readTextOrNull() }
-        if (!text.isNullOrBlank()) {
-            val parsed = runCatching {
-                json.decodeFromString(IntroDbCacheFile.serializer(), text)
-            }.getOrNull()
-            if (parsed != null && parsed.version == VERSION) {
-                val now = wallClock.nowMillis()
-                parsed.entries.forEach { entry ->
-                    if (entry.key.isBlank()) return@forEach
-                    if (!isFresh(entry, now)) return@forEach
-                    entries[entry.key] = entry.copy(
-                        segments = entry.segments.take(MAX_SEGMENTS_PER_ENTRY),
-                    )
-                }
-                trimToCapacityLocked()
-            }
-        }
-        loaded = true
-    }
-
-    private suspend fun persistLocked() {
-        val record = IntroDbCacheFile(
-            version = VERSION,
-            entries = entries.map { (key, stored) -> stored.copy(key = key) },
+        cache.put(
+            key = key,
+            value = CachedSkipLookup(segments = emptyList(), noData = true),
+            ttlMillis = NO_DATA_TTL_MILLIS,
         )
-        val payload = json.encodeToString(IntroDbCacheFile.serializer(), record)
-        withContext(ioDispatcher) { file.writeText(payload) }
     }
 
-    private fun trimToCapacityLocked() {
-        while (entries.size > MAX_ENTRIES) {
-            val iterator = entries.entries.iterator()
-            if (!iterator.hasNext()) break
-            iterator.next()
-            iterator.remove()
-        }
-    }
-
-    private fun isFresh(entry: StoredIntroDbEntry, now: Long): Boolean {
-        if (entry.storedAtEpochMs < 0L || entry.storedAtEpochMs > now) return false
-        if (entry.expiresAtEpochMs <= entry.storedAtEpochMs) return false
-        val maxTtl = if (entry.noData) NO_DATA_TTL_MILLIS else TTL_MILLIS
-        if (entry.expiresAtEpochMs - entry.storedAtEpochMs > maxTtl) return false
-        if (now - entry.storedAtEpochMs >= maxTtl) return false
-        return now < entry.expiresAtEpochMs
-    }
-
-    private fun SkipSegment.toStored() = StoredSkipSegment(
-        id = id,
-        kind = kind.name,
-        startMs = startMs,
-        endMs = endMs,
-    )
-
-    private fun StoredSkipSegment.toModel(): SkipSegment? {
-        val parsedKind = runCatching { SkipSegmentKind.valueOf(kind) }.getOrNull() ?: return null
-        if (startMs < 0L) return null
-        if (endMs != null && endMs <= startMs) return null
-        return SkipSegment(id = id, kind = parsedKind, startMs = startMs, endMs = endMs)
+    suspend fun flush() {
+        cache.flush()
     }
 
     companion object {
@@ -152,6 +81,67 @@ class IntroDbCacheStore internal constructor(
         const val MAX_ENTRIES = 500
         const val MAX_SEGMENTS_PER_ENTRY = 16
     }
+}
+
+private object IntroDbCacheCodec : PersistentTtlCodec<CachedSkipLookup> {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        coerceInputValues = true
+    }
+
+    override fun encode(entries: List<PersistentTtlEntry<CachedSkipLookup>>): String =
+        json.encodeToString(
+            IntroDbCacheFile.serializer(),
+            IntroDbCacheFile(
+                version = IntroDbCacheStore.VERSION,
+                entries = entries.map { entry ->
+                    StoredIntroDbEntry(
+                        key = entry.key,
+                        segments = entry.value.segments
+                            .take(IntroDbCacheStore.MAX_SEGMENTS_PER_ENTRY)
+                            .map { it.toStored() },
+                        noData = entry.value.noData,
+                        storedAtEpochMs = entry.storedAtEpochMs,
+                        expiresAtEpochMs = entry.expiresAtEpochMs,
+                    )
+                },
+            ),
+        )
+
+    override fun decode(text: String): List<PersistentTtlEntry<CachedSkipLookup>>? {
+        val parsed = runCatching {
+            json.decodeFromString(IntroDbCacheFile.serializer(), text)
+        }.getOrNull() ?: return null
+        if (parsed.version != IntroDbCacheStore.VERSION) return null
+        return parsed.entries.map { entry ->
+            PersistentTtlEntry(
+                key = entry.key,
+                value = CachedSkipLookup(
+                    segments = entry.segments
+                        .take(IntroDbCacheStore.MAX_SEGMENTS_PER_ENTRY)
+                        .mapNotNull { it.toModel() },
+                    noData = entry.noData,
+                ),
+                storedAtEpochMs = entry.storedAtEpochMs,
+                expiresAtEpochMs = entry.expiresAtEpochMs,
+            )
+        }
+    }
+}
+
+private fun SkipSegment.toStored() = StoredSkipSegment(
+    id = id,
+    kind = kind.name,
+    startMs = startMs,
+    endMs = endMs,
+)
+
+private fun StoredSkipSegment.toModel(): SkipSegment? {
+    val parsedKind = runCatching { SkipSegmentKind.valueOf(kind) }.getOrNull() ?: return null
+    if (startMs < 0L) return null
+    if (endMs != null && endMs <= startMs) return null
+    return SkipSegment(id = id, kind = parsedKind, startMs = startMs, endMs = endMs)
 }
 
 @Serializable

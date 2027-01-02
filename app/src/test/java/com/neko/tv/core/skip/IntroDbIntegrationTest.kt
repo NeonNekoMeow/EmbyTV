@@ -186,6 +186,7 @@ class IntroDbIntegrationTest {
             file = File(temp.root, "introdb-cache.json"),
             wallClock = WallClock { now },
             ioDispatcher = Dispatchers.IO,
+            debounceMillis = 0L,
         )
         val segment = SkipSegment("intro:0:30000:90000", SkipSegmentKind.INTRO, 30_000L, 90_000L)
         store.put("k", listOf(segment))
@@ -216,6 +217,7 @@ class IntroDbIntegrationTest {
             file = File(temp.root, "cache-${System.nanoTime()}.json"),
             wallClock = WallClock { System.currentTimeMillis() },
             ioDispatcher = Dispatchers.IO,
+            debounceMillis = 0L,
         )
         return IntroDbRepository(
             client = client,

@@ -306,7 +306,7 @@ class TmdbRepositoryTest {
         val start = 1_700_000_000_000L
         val clock = FakeWallClock(start)
         val api = FakeTmdbApi()
-        val repo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), TmdbCacheStore(file, clock))
+        val repo = TmdbRepository(api, ExternalRequestLimiter(), FixedKeyProvider("v3-key"), TmdbCacheStore(file, clock, debounceMillis = 0L))
         assertEquals("https://image.tmdb.org/t/p/", repo.imageBaseUrl())
         val request = TmdbLookupRequest(mediaType = "tv", title = "长夜行", year = 2024)
         val metadata = repo.lookupMetadata(request)
@@ -322,7 +322,7 @@ class TmdbRepositoryTest {
             offlineApi,
             ExternalRequestLimiter(),
             FixedKeyProvider("v3-key"),
-            TmdbCacheStore(file, clock),
+            TmdbCacheStore(file, clock, debounceMillis = 0L),
         )
         assertEquals("https://image.tmdb.org/t/p/", restarted.imageBaseUrl())
         assertEquals(metadata, restarted.lookupMetadata(request))
@@ -336,7 +336,7 @@ class TmdbRepositoryTest {
             expiredApi,
             ExternalRequestLimiter(),
             FixedKeyProvider("v3-key"),
-            TmdbCacheStore(file, clock),
+            TmdbCacheStore(file, clock, debounceMillis = 0L),
         )
         assertEquals("https://image.tmdb.org/t/p/", expired.imageBaseUrl())
         assertTrue(expired.lookupMetadata(request) != null)
@@ -354,7 +354,7 @@ class TmdbRepositoryTest {
             clearedApi,
             ExternalRequestLimiter(),
             FixedKeyProvider("v3-key"),
-            TmdbCacheStore(file, clock),
+            TmdbCacheStore(file, clock, debounceMillis = 0L),
         )
         assertTrue(cleared.lookupMetadata(request) != null)
         assertEquals(1, clearedApi.tvDetailCalls)
@@ -383,7 +383,7 @@ class TmdbRepositoryTest {
         File.createTempFile("tmdb-cache-", ".json").also { it.delete() }
 
     private fun newCacheStore(): TmdbCacheStore =
-        TmdbCacheStore(tempCacheFile(), FakeWallClock(1_700_000_000_000L))
+        TmdbCacheStore(tempCacheFile(), FakeWallClock(1_700_000_000_000L), debounceMillis = 0L)
 
     private class FakeWallClock(var now: Long) : WallClock {
         override fun nowMillis(): Long = now

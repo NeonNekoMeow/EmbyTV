@@ -3,6 +3,9 @@ package com.neko.tv.core.tmdb
 import android.content.Context
 import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.network.cache.AtomicJsonFile
+import com.neko.tv.core.network.cache.PersistentTtlCache
+import com.neko.tv.core.network.cache.PersistentTtlCodec
+import com.neko.tv.core.network.cache.PersistentTtlEntry
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -12,9 +15,6 @@ import java.io.File
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -26,210 +26,69 @@ import kotlinx.serialization.json.Json
  * device reboots. Failures/corrupt files are silently ignored; no API keys or URLs are stored.
  */
 class TmdbCacheStore internal constructor(
-    private val file: AtomicJsonFile,
-    private val wallClock: WallClock,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    file: AtomicJsonFile,
+    wallClock: WallClock,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    debounceMillis: Long = PersistentTtlCache.DEFAULT_DEBOUNCE_MILLIS,
 ) {
     internal constructor(
         file: File,
         wallClock: WallClock,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ) : this(AtomicJsonFile(file), wallClock, ioDispatcher)
+        debounceMillis: Long = PersistentTtlCache.DEFAULT_DEBOUNCE_MILLIS,
+    ) : this(AtomicJsonFile(file), wallClock, ioDispatcher, debounceMillis)
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        coerceInputValues = true
-    }
-    private val mutex = Mutex()
-    private val entries = LinkedHashMap<String, StoredTmdb>(16, 0.75f, true)
-    private var loaded = false
+    private val cache = PersistentTtlCache(
+        file = file,
+        wallClock = wallClock,
+        codec = TmdbCacheCodec,
+        maxEntries = MAX_ENTRIES,
+        ttlMillis = TTL_MILLIS,
+        ioDispatcher = ioDispatcher,
+        debounceMillis = debounceMillis,
+    )
 
     suspend fun getConfig(key: String): String? =
-        (getValue(key) as? TmdbCachedValue.Config)?.baseUrl
+        (cache.get(key) as? TmdbCachedValue.Config)?.baseUrl
 
     suspend fun putConfig(key: String, baseUrl: String) {
-        putValue(key, TmdbCachedValue.Config(baseUrl))
+        cache.put(key, TmdbCachedValue.Config(baseUrl))
     }
 
     suspend fun getMetadata(key: String): TmdbMetadata? =
-        (getValue(key) as? TmdbCachedValue.Metadata)?.metadata
+        (cache.get(key) as? TmdbCachedValue.Metadata)?.metadata
 
     suspend fun putMetadata(key: String, metadata: TmdbMetadata) {
-        putValue(key, TmdbCachedValue.Metadata(metadata))
+        cache.put(key, TmdbCachedValue.Metadata(metadata))
     }
 
     suspend fun getImagePaths(key: String): TmdbImagePaths? =
-        (getValue(key) as? TmdbCachedValue.ImagePaths)?.paths
+        (cache.get(key) as? TmdbCachedValue.ImagePaths)?.paths
 
     suspend fun putImagePaths(key: String, paths: TmdbImagePaths) {
-        putValue(key, TmdbCachedValue.ImagePaths(paths))
+        cache.put(key, TmdbCachedValue.ImagePaths(paths))
     }
 
     suspend fun getSeason(key: String): Map<Int, TmdbEpisode>? =
-        (getValue(key) as? TmdbCachedValue.Season)?.episodes
+        (cache.get(key) as? TmdbCachedValue.Season)?.episodes
 
     suspend fun putSeason(key: String, episodes: Map<Int, TmdbEpisode>) {
-        putValue(key, TmdbCachedValue.Season(episodes))
+        cache.put(key, TmdbCachedValue.Season(episodes))
     }
 
     suspend fun getSearchId(key: String): Int? =
-        (getValue(key) as? TmdbCachedValue.SearchId)?.id
+        (cache.get(key) as? TmdbCachedValue.SearchId)?.id
 
     suspend fun putSearchId(key: String, id: Int) {
-        putValue(key, TmdbCachedValue.SearchId(id))
+        cache.put(key, TmdbCachedValue.SearchId(id))
     }
 
     suspend fun clear() {
-        mutex.withLock {
-            ensureLoadedLocked()
-            entries.clear()
-            withContext(ioDispatcher) {
-                if (!file.delete()) {
-                    val empty = json.encodeToString(
-                        TmdbCacheFile.serializer(),
-                        TmdbCacheFile(version = VERSION, entries = emptyList()),
-                    )
-                    file.writeText(empty)
-                }
-            }
-        }
+        cache.clear()
     }
 
-    private suspend fun getValue(key: String): TmdbCachedValue? = mutex.withLock {
-        ensureLoadedLocked()
-        val stored = entries[key] ?: return@withLock null
-        if (!isEntryFresh(stored.storedAtEpochMs, stored.expiresAtEpochMs, wallClock.nowMillis())) {
-            entries.remove(key)
-            null
-        } else {
-            stored.value
-        }
-    }
-
-    private suspend fun putValue(key: String, value: TmdbCachedValue) {
-        mutex.withLock {
-            ensureLoadedLocked()
-            val now = wallClock.nowMillis()
-            val expiresAt = if (now > Long.MAX_VALUE - TTL_MILLIS) Long.MAX_VALUE else now + TTL_MILLIS
-            entries[key] = StoredTmdb(value, now, expiresAt)
-            trimToCapacityLocked()
-            persistLocked()
-        }
-    }
-
-    private suspend fun ensureLoadedLocked() {
-        if (loaded) return
-        val text = withContext(ioDispatcher) { file.readTextOrNull() }
-        if (!text.isNullOrBlank()) {
-            val parsed = runCatching {
-                json.decodeFromString(TmdbCacheFile.serializer(), text)
-            }.getOrNull()
-            if (parsed != null && parsed.version == VERSION) {
-                val now = wallClock.nowMillis()
-                parsed.entries.forEach { entry ->
-                    if (entry.key.isBlank()) return@forEach
-                    if (!isEntryFresh(entry.storedAtEpochMs, entry.expiresAtEpochMs, now)) return@forEach
-                    val value = entry.toValue() ?: return@forEach
-                    entries[entry.key] = StoredTmdb(value, entry.storedAtEpochMs, entry.expiresAtEpochMs)
-                }
-                trimToCapacityLocked()
-            }
-        }
-        loaded = true
-    }
-
-    private suspend fun persistLocked() {
-        val record = TmdbCacheFile(
-            version = VERSION,
-            entries = entries.map { (key, stored) -> stored.toEntry(key) },
-        )
-        val payload = json.encodeToString(TmdbCacheFile.serializer(), record)
-        withContext(ioDispatcher) { file.writeText(payload) }
-    }
-
-    private fun trimToCapacityLocked() {
-        while (entries.size > MAX_ENTRIES) {
-            val iterator = entries.entries.iterator()
-            if (!iterator.hasNext()) break
-            iterator.next()
-            iterator.remove()
-        }
-    }
-
-    private fun isEntryFresh(storedAt: Long, expiresAt: Long, now: Long): Boolean {
-        if (storedAt < 0L || storedAt > now) return false
-        if (expiresAt <= storedAt) return false
-        if (expiresAt - storedAt > TTL_MILLIS) return false
-        if (now - storedAt >= TTL_MILLIS) return false
-        return now < expiresAt
-    }
-
-    private sealed interface TmdbCachedValue {
-        data class Config(val baseUrl: String) : TmdbCachedValue
-        data class Metadata(val metadata: TmdbMetadata) : TmdbCachedValue
-        data class Season(val episodes: Map<Int, TmdbEpisode>) : TmdbCachedValue
-        data class SearchId(val id: Int) : TmdbCachedValue
-        data class ImagePaths(val paths: TmdbImagePaths) : TmdbCachedValue
-    }
-
-    private data class StoredTmdb(
-        val value: TmdbCachedValue,
-        val storedAtEpochMs: Long,
-        val expiresAtEpochMs: Long,
-    ) {
-        fun toEntry(key: String): TmdbCacheEntry = when (value) {
-            is TmdbCachedValue.Config -> TmdbCacheEntry(
-                key = key,
-                storedAtEpochMs = storedAtEpochMs,
-                expiresAtEpochMs = expiresAtEpochMs,
-                configBaseUrl = value.baseUrl,
-            )
-            is TmdbCachedValue.Metadata -> TmdbCacheEntry(
-                key = key,
-                storedAtEpochMs = storedAtEpochMs,
-                expiresAtEpochMs = expiresAtEpochMs,
-                metadata = value.metadata.toSnapshot(),
-            )
-            is TmdbCachedValue.Season -> TmdbCacheEntry(
-                key = key,
-                storedAtEpochMs = storedAtEpochMs,
-                expiresAtEpochMs = expiresAtEpochMs,
-                season = TmdbSeasonSnapshot(value.episodes.values.map { it.toSnapshot() }),
-            )
-            is TmdbCachedValue.SearchId -> TmdbCacheEntry(
-                key = key,
-                storedAtEpochMs = storedAtEpochMs,
-                expiresAtEpochMs = expiresAtEpochMs,
-                searchTmdbId = value.id,
-            )
-            is TmdbCachedValue.ImagePaths -> TmdbCacheEntry(
-                key = key,
-                storedAtEpochMs = storedAtEpochMs,
-                expiresAtEpochMs = expiresAtEpochMs,
-                imagePosterPath = value.paths.posterPath,
-                imageBackdropPath = value.paths.backdropPath,
-                imageLogoPath = value.paths.logoPath,
-            )
-        }
-    }
-
-    private fun TmdbCacheEntry.toValue(): TmdbCachedValue? = when {
-        configBaseUrl != null -> configBaseUrl.takeIf { it.isNotBlank() }?.let { TmdbCachedValue.Config(it) }
-        metadata != null -> TmdbCachedValue.Metadata(metadata.toDomain())
-        season != null -> TmdbCachedValue.Season(
-            season.episodes.associate { it.episodeNumber to it.toDomain() },
-        )
-        searchTmdbId != null -> searchTmdbId.takeIf { it > 0 }?.let { TmdbCachedValue.SearchId(it) }
-        imagePosterPath != null || imageBackdropPath != null || imageLogoPath != null ->
-            TmdbCachedValue.ImagePaths(
-                TmdbImagePaths(
-                    posterPath = imagePosterPath,
-                    backdropPath = imageBackdropPath,
-                    logoPath = imageLogoPath,
-                ),
-            )
-        else -> null
+    suspend fun flush() {
+        cache.flush()
     }
 
     companion object {
@@ -238,6 +97,103 @@ class TmdbCacheStore internal constructor(
         const val TTL_MILLIS: Long = 24L * 60L * 60L * 1000L
         const val MAX_ENTRIES = 500
     }
+}
+
+private sealed interface TmdbCachedValue {
+    data class Config(val baseUrl: String) : TmdbCachedValue
+    data class Metadata(val metadata: TmdbMetadata) : TmdbCachedValue
+    data class Season(val episodes: Map<Int, TmdbEpisode>) : TmdbCachedValue
+    data class SearchId(val id: Int) : TmdbCachedValue
+    data class ImagePaths(val paths: TmdbImagePaths) : TmdbCachedValue
+}
+
+private object TmdbCacheCodec : PersistentTtlCodec<TmdbCachedValue> {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        coerceInputValues = true
+    }
+
+    override fun encode(entries: List<PersistentTtlEntry<TmdbCachedValue>>): String =
+        json.encodeToString(
+            TmdbCacheFile.serializer(),
+            TmdbCacheFile(
+                version = TmdbCacheStore.VERSION,
+                entries = entries.map { it.toCacheEntry() },
+            ),
+        )
+
+    override fun decode(text: String): List<PersistentTtlEntry<TmdbCachedValue>>? {
+        val parsed = runCatching {
+            json.decodeFromString(TmdbCacheFile.serializer(), text)
+        }.getOrNull() ?: return null
+        if (parsed.version != TmdbCacheStore.VERSION) return null
+        return parsed.entries.mapNotNull { entry ->
+            val value = entry.toValue() ?: return@mapNotNull null
+            PersistentTtlEntry(
+                key = entry.key,
+                value = value,
+                storedAtEpochMs = entry.storedAtEpochMs,
+                expiresAtEpochMs = entry.expiresAtEpochMs,
+            )
+        }
+    }
+}
+
+private fun PersistentTtlEntry<TmdbCachedValue>.toCacheEntry(): TmdbCacheEntry {
+    val cached = value
+    return when (cached) {
+        is TmdbCachedValue.Config -> TmdbCacheEntry(
+            key = key,
+            storedAtEpochMs = storedAtEpochMs,
+            expiresAtEpochMs = expiresAtEpochMs,
+            configBaseUrl = cached.baseUrl,
+        )
+        is TmdbCachedValue.Metadata -> TmdbCacheEntry(
+            key = key,
+            storedAtEpochMs = storedAtEpochMs,
+            expiresAtEpochMs = expiresAtEpochMs,
+            metadata = cached.metadata.toSnapshot(),
+        )
+        is TmdbCachedValue.Season -> TmdbCacheEntry(
+            key = key,
+            storedAtEpochMs = storedAtEpochMs,
+            expiresAtEpochMs = expiresAtEpochMs,
+            season = TmdbSeasonSnapshot(cached.episodes.values.map { it.toSnapshot() }),
+        )
+        is TmdbCachedValue.SearchId -> TmdbCacheEntry(
+            key = key,
+            storedAtEpochMs = storedAtEpochMs,
+            expiresAtEpochMs = expiresAtEpochMs,
+            searchTmdbId = cached.id,
+        )
+        is TmdbCachedValue.ImagePaths -> TmdbCacheEntry(
+            key = key,
+            storedAtEpochMs = storedAtEpochMs,
+            expiresAtEpochMs = expiresAtEpochMs,
+            imagePosterPath = cached.paths.posterPath,
+            imageBackdropPath = cached.paths.backdropPath,
+            imageLogoPath = cached.paths.logoPath,
+        )
+    }
+}
+
+private fun TmdbCacheEntry.toValue(): TmdbCachedValue? = when {
+    configBaseUrl != null -> configBaseUrl.takeIf { it.isNotBlank() }?.let { TmdbCachedValue.Config(it) }
+    metadata != null -> TmdbCachedValue.Metadata(metadata.toDomain())
+    season != null -> TmdbCachedValue.Season(
+        season.episodes.associate { it.episodeNumber to it.toDomain() },
+    )
+    searchTmdbId != null -> searchTmdbId.takeIf { it > 0 }?.let { TmdbCachedValue.SearchId(it) }
+    imagePosterPath != null || imageBackdropPath != null || imageLogoPath != null ->
+        TmdbCachedValue.ImagePaths(
+            TmdbImagePaths(
+                posterPath = imagePosterPath,
+                backdropPath = imageBackdropPath,
+                logoPath = imageLogoPath,
+            ),
+        )
+    else -> null
 }
 
 @Serializable
