@@ -225,25 +225,19 @@ class PlayerPrototypeModelsTest {
     }
 
     @Test
-    fun avChoices_expandedSpeedsAspectsAndResizeModes_withTags() {
+    fun avChoices_aspectsAndResizeModes_withTags() {
         val state = PlayerUiState(playbackSpeed = 1.5f, resizeMode = VideoResizeMode.ZOOM, videoAspect = "4_3")
         val choices = buildAvChoices(state)
 
-        assertEquals(16, choices.size)
-        assertEquals(
-            listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f),
-            choices.take(10).map { it.speed },
-        )
+        assertEquals(6, choices.size)
+        assertEquals(listOf("auto", "16_9", "4_3", "original"), choices.take(4).map { it.aspect })
+        assertTrue(choices[2].selected)
+        assertTrue(choices.take(4).all { it.tag == PlayerTrackTag.PICTURE })
+        assertEquals(VideoResizeMode.FIT, choices[4].resizeMode)
+        assertFalse(choices[4].selected)
+        assertEquals(VideoResizeMode.ZOOM, choices[5].resizeMode)
         assertTrue(choices[5].selected)
-        assertTrue(choices.take(10).all { it.tag == PlayerTrackTag.SPEED })
-        assertEquals(listOf("auto", "16_9", "4_3", "original"), choices.drop(10).take(4).map { it.aspect })
-        assertTrue(choices[12].selected)
-        assertTrue(choices.drop(10).take(4).all { it.tag == PlayerTrackTag.PICTURE })
-        assertEquals(VideoResizeMode.FIT, choices[14].resizeMode)
-        assertFalse(choices[14].selected)
-        assertEquals(VideoResizeMode.ZOOM, choices[15].resizeMode)
-        assertTrue(choices[15].selected)
-        assertTrue(choices.drop(14).all { it.tag == PlayerTrackTag.PICTURE })
+        assertTrue(choices.drop(4).all { it.tag == PlayerTrackTag.PICTURE })
     }
 
     @Test
@@ -449,10 +443,8 @@ class PlayerPrototypeModelsTest {
             listOf(
                 PLAYER_SUBTITLE_SELECT_KEY,
                 "subtitle:off",
-                "sub:delay:minus",
-                "sub:delay:plus",
-                "sub:size:minus",
-                "sub:size:plus",
+                PLAYER_STEPPER_SUB_DELAY_KEY,
+                PLAYER_STEPPER_SUB_SIZE_KEY,
                 "sub:position",
                 "sub:style",
                 "sub:online",
@@ -461,22 +453,21 @@ class PlayerPrototypeModelsTest {
         )
         assertEquals(PLAYER_SUBTITLE_SELECT_KEY, initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.SUBTITLES, state))
         assertEquals(
-            listOf(PLAYER_AUDIO_SELECT_KEY, "audio:volume:down", "audio:volume:up", "audio:mute"),
+            listOf(PLAYER_AUDIO_SELECT_KEY, PLAYER_STEPPER_AUDIO_VOLUME_KEY, "audio:mute"),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, state),
         )
         assertEquals(PLAYER_AUDIO_SELECT_KEY, initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AUDIO, state))
         assertEquals(
-            PLAYER_AV_SPEED_SELECT_KEY,
+            PLAYER_STEPPER_AV_SPEED_KEY,
             initialPlayerPanelKey(com.neko.tv.core.player.PlayerMenu.AV, state),
         )
         assertEquals(
             listOf(
-                PLAYER_AV_SPEED_SELECT_KEY,
+                PLAYER_STEPPER_AV_SPEED_KEY,
                 PLAYER_AV_ASPECT_SELECT_KEY,
                 "resize:FIT",
                 "resize:ZOOM",
-                "av:zoom:minus",
-                "av:zoom:plus",
+                PLAYER_STEPPER_AV_ZOOM_KEY,
             ),
             playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AV, state),
         )
@@ -520,7 +511,7 @@ class PlayerPrototypeModelsTest {
         )
         val mpv = state.copy(engineType = PlayerEngineType.MPV)
         assertTrue("sub:ass" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.SUBTITLES, mpv))
-        assertTrue("audio:delay:minus" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, mpv))
+        assertTrue(PLAYER_STEPPER_AUDIO_DELAY_KEY in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.AUDIO, mpv))
         assertTrue("quality:tonemap" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.QUALITY, mpv))
         assertFalse("quality:resolution" in playerPanelKeys(com.neko.tv.core.player.PlayerMenu.QUALITY, mpv))
     }
@@ -647,18 +638,8 @@ class PlayerPrototypeModelsTest {
     }
 
     @Test
-    fun avSelectOptions_feedSpeedAndAspectDropdowns() {
+    fun avSelectOptions_feedAspectDropdown() {
         val state = PlayerUiState(playbackSpeed = 1.5f, videoAspect = "4_3")
-        val speedOptions = avSpeedSelectOptions(state)
-        assertEquals(
-            PlayerViewModel.PLAYBACK_SPEEDS.map { "speed:$it" },
-            speedOptions.map { it.key },
-        )
-        assertTrue(speedOptions.all { it.track == null })
-        assertTrue(speedOptions.all { it.avChoice?.speed != null })
-        assertTrue(speedOptions[5].selected)
-        assertEquals(listOf(PlayerTrackTag.SPEED), speedOptions[5].tags)
-
         val aspectOptions = avAspectSelectOptions(state)
         assertEquals(
             listOf("aspect:auto", "aspect:16_9", "aspect:4_3", "aspect:original"),

@@ -113,7 +113,6 @@ fun initialPanelFocusIndex(itemCount: Int, selectedIndex: Int): Int {
 enum class PlayerTrackTag {
     FORCED,
     EXTERNAL,
-    SPEED,
     PICTURE,
 }
 
@@ -202,7 +201,6 @@ fun buildAudioChoices(uiState: PlayerUiState): List<PlayerTrackChoice> {
 
 const val PLAYER_SUBTITLE_SELECT_KEY: String = "subtitle:select"
 const val PLAYER_AUDIO_SELECT_KEY: String = "audio:select"
-const val PLAYER_AV_SPEED_SELECT_KEY: String = "av:speed:select"
 const val PLAYER_AV_ASPECT_SELECT_KEY: String = "av:aspect:select"
 
 /** Currently selected track shown on the trigger row (null = off / unknown). */
@@ -217,20 +215,6 @@ fun subtitleSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
 
 fun audioSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
     buildAudioChoices(uiState)
-
-/** Dropdown options for playback speed: the 10 local PLAYBACK_SPEEDS choices. */
-fun avSpeedSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
-    buildAvChoices(uiState)
-        .filter { it.speed != null }
-        .map { choice ->
-            PlayerTrackChoice(
-                key = choice.key,
-                track = null,
-                selected = choice.selected,
-                tags = listOf(choice.tag),
-                avChoice = choice,
-            )
-        }
 
 /** Dropdown options for aspect ratio: AUTO / 16:9 / 4:3 / ORIGINAL. */
 fun avAspectSelectOptions(uiState: PlayerUiState): List<PlayerTrackChoice> =
@@ -429,7 +413,6 @@ fun computeSelectScroll(
 
 data class PlayerAvChoice(
     val key: String,
-    val speed: Float? = null,
     val resizeMode: VideoResizeMode? = null,
     val aspect: String? = null,
     val selected: Boolean,
@@ -439,18 +422,8 @@ data class PlayerAvChoice(
 /** Aspect presets applied locally via Media3 container sizing / mpv aspect override. */
 val PLAYER_ASPECT_OPTIONS: List<String> = listOf("auto", "16_9", "4_3", "original")
 
-/** Picture & speed panel: expanded local speeds, aspect presets, then FIT/ZOOM. */
+/** Picture & speed panel: aspect presets, then FIT/ZOOM. */
 fun buildAvChoices(uiState: PlayerUiState): List<PlayerAvChoice> = buildList {
-    PlayerViewModel.PLAYBACK_SPEEDS.forEach { speed ->
-        add(
-            PlayerAvChoice(
-                key = "speed:$speed",
-                speed = speed,
-                selected = uiState.playbackSpeed == speed,
-                tag = PlayerTrackTag.SPEED,
-            ),
-        )
-    }
     PLAYER_ASPECT_OPTIONS.forEach { aspect ->
         add(
             PlayerAvChoice(
@@ -608,10 +581,8 @@ fun nextEpisodeChoiceOf(uiState: PlayerUiState): PlayerEpisode? {
 
 /** Fixed keys for the local subtitle adjustment rows shown below the track list. */
 fun subtitleAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
-    add("sub:delay:minus")
-    add("sub:delay:plus")
-    add("sub:size:minus")
-    add("sub:size:plus")
+    add(PLAYER_STEPPER_SUB_DELAY_KEY)
+    add(PLAYER_STEPPER_SUB_SIZE_KEY)
     add("sub:position")
     add("sub:style")
     if (uiState.engineType == PlayerEngineType.MPV) add("sub:ass")
@@ -620,17 +591,15 @@ fun subtitleAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
 
 /** Fixed keys for the live local audio adjustment rows shown below the track list. */
 fun audioAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
-    add("audio:volume:down")
-    add("audio:volume:up")
+    add(PLAYER_STEPPER_AUDIO_VOLUME_KEY)
     add("audio:mute")
     if (uiState.engineType == PlayerEngineType.MPV) {
-        add("audio:delay:minus")
-        add("audio:delay:plus")
+        add(PLAYER_STEPPER_AUDIO_DELAY_KEY)
     }
 }
 
-/** Local zoom adjustment rows for the picture & speed panel. */
-fun avAdjustmentKeys(): List<String> = listOf("av:zoom:minus", "av:zoom:plus")
+/** Local zoom adjustment row for the picture & speed panel. */
+fun avAdjustmentKeys(): List<String> = listOf(PLAYER_STEPPER_AV_ZOOM_KEY)
 
 /** Local decode/quality adjustment keys available for the active engine. */
 fun qualityPanelKeys(uiState: PlayerUiState): List<String> = buildList {
@@ -896,7 +865,7 @@ fun playerPanelKeys(
         com.neko.tv.core.player.PlayerMenu.AUDIO ->
             listOf(PLAYER_AUDIO_SELECT_KEY) + audioAdjustmentKeys(uiState)
         com.neko.tv.core.player.PlayerMenu.AV ->
-            listOf(PLAYER_AV_SPEED_SELECT_KEY, PLAYER_AV_ASPECT_SELECT_KEY) +
+            listOf(PLAYER_STEPPER_AV_SPEED_KEY, PLAYER_AV_ASPECT_SELECT_KEY) +
                 buildAvChoices(uiState).filter { it.resizeMode != null }.map { it.key } +
                 avAdjustmentKeys()
         com.neko.tv.core.player.PlayerMenu.MORE -> buildMoreChoices(uiState, danmakuState).map { it.key }
@@ -919,7 +888,7 @@ fun initialPlayerPanelKey(
     when (menu) {
         com.neko.tv.core.player.PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
         com.neko.tv.core.player.PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
-        com.neko.tv.core.player.PlayerMenu.AV -> PLAYER_AV_SPEED_SELECT_KEY
+        com.neko.tv.core.player.PlayerMenu.AV -> PLAYER_STEPPER_AV_SPEED_KEY
         com.neko.tv.core.player.PlayerMenu.MORE ->
             buildMoreChoices(uiState, danmakuState).firstOrNull()?.key
         com.neko.tv.core.player.PlayerMenu.EPISODES ->

@@ -40,9 +40,10 @@
 |---|---|
 | 主按钮 | `PlayerViewModel.togglePlayPause()` + Toast 继续播放/已暂停 |
 | 上一集 / 下一集按钮（仅剧集，播放暂停两侧） | 按 `episodeNeighborAvailability` 与 `isEpisodeSwitching` 启用/置灰；点击 `selectEpisode` + Toast；无相邻集或切集中不触发 |
-| 字幕按钮 | `PlayerMenu.SUBTITLES`：首行轨道下拉触发器（标题=当前字幕，弹层列出真实 `subtitleTracks`、选中 `selectSubtitleTrack(track)` + Toast“字幕：{name}”，选择后面板保持打开）→ 普通“关闭字幕”行（`selectSubtitleTrack(null)` + Toast）→ 实时调节行：延迟 ±0.1s、字号 ±10%、位置上/下、样式四档、mpv ASS 覆盖、在线搜索字幕，全部本地零网络，保留 ASS 提示 |
-| 音轨按钮 | `PlayerMenu.AUDIO`：首行轨道下拉触发器（标题=当前音轨，弹层列出真实 `audioTracks`，选中 `selectAudioTrack(track)` + Toast“音轨：{name}”，选择后面板保持打开）→ 实时调节行：音量 ±5%、静音、mpv 音频延迟 ±50ms，全部本地零网络 |
-| 画面与倍速 | `PlayerMenu.AV`：首行倍速下拉触发器（`av:speed:select`，标题=当前倍速，弹层 10 档真实 `PLAYBACK_SPEEDS` 0.25–4.0，选择 `setPlaybackSpeed` + Toast，仅关闭弹层面板保持打开）→ 画面比例下拉触发器（`av:aspect:select`，标题=当前比例，弹层 `AUTO/16:9/4:3/ORIGINAL`，选择 `setAspect` + Toast，仅关闭弹层）→ FIT/ZOOM 普通行 + 缩放 ±5%；无虚假码率/分辨率档位 |
+| 字幕按钮 | `PlayerMenu.SUBTITLES`：首行轨道下拉触发器（标题=当前字幕，弹层列出真实 `subtitleTracks`、选中 `selectSubtitleTrack(track)` + Toast“字幕：{name}”，选择后面板保持打开）→ 普通“关闭字幕”行（`selectSubtitleTrack(null)` + Toast）→ 实时调节行：字幕延迟、字幕字号（数值调节器，见下）、位置上/下、样式四档、mpv ASS 覆盖、在线搜索字幕，全部本地零网络，保留 ASS 提示 |
+| 音轨按钮 | `PlayerMenu.AUDIO`：首行轨道下拉触发器（标题=当前音轨，弹层列出真实 `audioTracks`，选中 `selectAudioTrack(track)` + Toast“音轨：{name}”，选择后面板保持打开）→ 实时调节行：音量、静音、mpv 音频延迟（数值调节器，见下），全部本地零网络 |
+| 画面与倍速 | `PlayerMenu.AV`：首行播放速度行（`av:speed`，数值调节器，0.25–4.0× 步进 0.05×）→ 画面比例下拉触发器（`av:aspect:select`，标题=当前比例，弹层 `AUTO/16:9/4:3/ORIGINAL`，选择 `setAspect` + Toast，仅关闭弹层）→ FIT/ZOOM 普通行 + 画面缩放（数值调节器）；无倍速下拉、无虚假码率/分辨率档位 |
+| 数值调节器（底部 HUD 内嵌，`PlayerStepperUi.kt`/`PlayerStepperModels.kt`，设计来源 `emby-stepper.html`） | 6 项连续数值：字幕延迟（±5.0s，步进 0.1s）、字幕字号（80–200%，步进 10%）、音量（0–100%，步进 5%，默认 80%）、mpv 音频延迟（±500ms，步进 50ms）、画面缩放（50–200%，步进 5%）、播放速度（0.25–4.0×，步进 0.05×）；内部以整数步序号存储与下发（`setSubtitleDelayTenths/setSubtitleSizePercent/setAudioDelayMs/setVolumePercent/setZoomPercent/setPlaybackSpeed`），实时生效零 `PlaybackInfo`/`Playing`。面板行 OK 打开：右侧面板收起重开、HUD 隐藏、视频保持可见；焦点块=读数（96/700 `tnum`）+ 刻度尺（每步 28px、按 `labelEvery` 主刻度带标签、两侧 120px alpha 渐隐、固定白色指针）+ 语义说明；左右键调值（长按 <500ms×1、500–1400ms×accel[1]、>1400ms×accel[2]，到边界停住不循环、末端按钮 30% 透明）；DOWN/UP 在调节区与「重置/完成」间切换（按钮列不循环、初始落「完成」），调节区 OK 无响应；「重置」回默认（已是默认值 Toast「已是默认值」），「完成」或 BACK 关闭并在值变化时 Toast「{标签} {值}」、面板滑入回焦原行；`uiState.error` 或切集时静默关闭；动画走 `LocalTvMotionEnabled`（关闭 0ms） |
 | 更多 | `PlayerMenu.MORE`：播放信息（已显示/已隐藏开关浮层）、播放内核（`switchEngine()` + Toast“已切换到 {内核}，正在重新加载”）、播放版本（`availableVersions.size > 1`，当前版本名，进入 `PlayerMenu.VERSIONS`）、画质与解码（进入 `PlayerMenu.QUALITY`）、选集（仅 `isEpisode`，当前集右侧值，进入 `PlayerMenu.EPISODES`）、章节（`chapters` 非空，章节数，进入 `PlayerMenu.CHAPTERS`）、退出播放（danger → `onBack`）；不实现睡眠定时 |
 | 播放版本 | `PlayerMenu.VERSIONS`：仅列出同一次 `PlaybackInfo` 响应中可本地直放的 `availableSources`（排除纯转码源），选中调用 `selectMediaSource`，当前引擎本地 prepare 新版本（保留位置/播放暂停/音轨字幕选择），0 新增 `PlaybackInfo`/`Playing`/`Stopped`，Toast“已切换到：{name}”或当前版本提示 |
 | 画质与解码 | `PlayerMenu.QUALITY`：硬解/自动/软解、Media3 分辨率上限、缓冲策略、mpv tone mapping/缩放算法、音频声道、直通、夜间压缩；实时属性走 `applyPlaybackConfig`，构造期参数（硬解/缓冲）走同内核本地重建，右侧显示当前值，0 新增 `PlaybackInfo`/`Playing`/`Stopped`，不改写持久化设置 |
@@ -59,6 +60,7 @@
 
 ## 6. 与原型/旧实现的差异说明
 
+- 播放速度以底部 HUD 数值调节器（0.25–4.0× 步进 0.05×）替代原 10 档下拉（`PLAYER_AV_SPEED_SELECT_KEY`/`avSpeedSelectOptions`/`PlayerAvChoice.speed` 与 `PlayerTrackTag.SPEED` 已移除）；连续数值项统一由调节器承载，不再使用成对 ± 面板行。
 - 原型中的占位数据（4K HDR、Dolby Atmos、码率、解码器名、丢帧、睡眠定时、画质转码档位）不伪造；码率/解码器/丢帧仅在引擎上报真实值时展示，其余按上表替换为真实能力；顶部只显示真实音轨徽章。
 - 进度气泡按 `emby-player.html` 的 `.bubble { top: 76px }` 放在进度条与按钮行之间（空隙 100px 内），不遮挡元信息行。
 - 原型 4s 自动隐藏不采用，继续使用既有 5s 契约以通过既有测试。

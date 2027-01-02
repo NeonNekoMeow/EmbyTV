@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -153,6 +154,10 @@ fun PlayerScreen(
     var holdTriggered by remember { mutableStateOf(false) }
     var holdJob by remember { mutableStateOf<Job?>(null) }
     var rewindJob by remember { mutableStateOf<Job?>(null) }
+    var stepper by remember { mutableStateOf<PlayerStepperSession?>(null) }
+    val stepperFocusRequester = remember { FocusRequester() }
+    var stepperHoldDirection by remember { mutableIntStateOf(0) }
+    var stepperHoldStartedMs by remember { mutableLongStateOf(0L) }
 
     // Display refresh rate selection from the start-of-playback snapshot; restored on leave.
     DisposableEffect(uiState.refreshRateMode, uiState.videoFrameRate) {
@@ -250,7 +255,7 @@ fun PlayerScreen(
                     PlayerMenu.SUBTITLES -> PLAYER_SUBTITLE_SELECT_KEY
                     PlayerMenu.AUDIO -> PLAYER_AUDIO_SELECT_KEY
                     PlayerMenu.AV -> selectOpenKey?.takeIf {
-                        it == PLAYER_AV_SPEED_SELECT_KEY || it == PLAYER_AV_ASPECT_SELECT_KEY
+                        it == PLAYER_AV_ASPECT_SELECT_KEY
                     }
                     else -> null
                 }
@@ -261,28 +266,130 @@ fun PlayerScreen(
             }
         }
     }
-    val panelOpen = uiState.openMenu != PlayerMenu.NONE
+    val menuOpen = uiState.openMenu != PlayerMenu.NONE
+    val stepperOpen = stepper != null
+    val panelOpen = menuOpen && !stepperOpen
+    val modalOpen = menuOpen || stepperOpen
     // Dropdown is only valid while the trigger row is the active panel row of the matching menu.
     val activeSelectKey: String? = selectOpenKey?.takeIf { key ->
         panelOpen && panelFocusKey == key && when (key) {
             PLAYER_SUBTITLE_SELECT_KEY -> uiState.openMenu == PlayerMenu.SUBTITLES
             PLAYER_AUDIO_SELECT_KEY -> uiState.openMenu == PlayerMenu.AUDIO
-            PLAYER_AV_SPEED_SELECT_KEY, PLAYER_AV_ASPECT_SELECT_KEY -> uiState.openMenu == PlayerMenu.AV
+            PLAYER_AV_ASPECT_SELECT_KEY -> uiState.openMenu == PlayerMenu.AV
             else -> false
         }
     }
     val selectOptions: List<PlayerTrackChoice> = when (activeSelectKey) {
         PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
         PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
-        PLAYER_AV_SPEED_SELECT_KEY -> avSpeedSelectOptions(uiState)
         PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
         else -> emptyList()
+    }
+
+    fun showToast(text: String) {
+        toastSeq += 1L
+        toast = PlayerToast(toastSeq, text)
+    }
+
+    fun applyStepperIndex(kind: PlayerStepperKind, index: Int) {
+        val raw = stepperRawAt(playerStepperSpec(kind), index)
+        when (kind) {
+            PlayerStepperKind.SUBTITLE_DELAY -> viewModel.setSubtitleDelayTenths(raw)
+            PlayerStepperKind.SUBTITLE_SIZE -> viewModel.setSubtitleSizePercent(raw)
+            PlayerStepperKind.VOLUME -> viewModel.setVolumePercent(raw)
+            PlayerStepperKind.AUDIO_DELAY -> viewModel.setAudioDelayMs(raw)
+            PlayerStepperKind.ZOOM -> viewModel.setZoomPercent(raw)
+            PlayerStepperKind.SPEED -> viewModel.setPlaybackSpeed(stepperSpeedValue(raw))
+        }
+    }
+
+    fun clearStepperState() {
+        stepper = null
+        stepperHoldDirection = 0
+        stepperHoldStartedMs = 0L
+    }
+
+    fun openStepper(kind: PlayerStepperKind, originRowKey: String) {
+        val index = playerStepperIndexOfState(kind, uiState)
+        selectOpenKey = null
+        stepperHoldDirection = 0
+        stepperHoldStartedMs = 0L
+        stepper = PlayerStepperSession(
+            kind = kind,
+            originRowKey = originRowKey,
+            openIndex = index,
+            currentIndex = index,
+            itemId = uiState.itemId,
+        )
+    }
+
+    fun closeStepper(showChangedToast: Boolean = true) {
+        val session = stepper ?: return
+        clearStepperState()
+        panelFocusKey = session.originRowKey
+        if (showChangedToast && stepperIsChanged(session.openIndex, session.currentIndex)) {
+            val spec = playerStepperSpec(session.kind)
+            showToast(
+                context.getString(
+                    R.string.player_stepper_changed,
+                    context.getString(stepperTitleRes(session.kind)),
+                    formatPlayerStepperValue(spec, session.currentIndex),
+                ),
+            )
+        }
+    }
+
+    fun adjustStepper(direction: Int, multiplier: Int) {
+        val session = stepper ?: return
+        val spec = playerStepperSpec(session.kind)
+        val next = stepperApplyStep(spec, session.currentIndex, direction, multiplier)
+        if (next == session.currentIndex) return
+        stepper = session.copy(currentIndex = next)
+        applyStepperIndex(session.kind, next)
+    }
+
+    fun resetStepper() {
+        val session = stepper ?: return
+        val spec = playerStepperSpec(session.kind)
+        val target = spec.defaultIndex
+        if (session.currentIndex == target) {
+            showToast(context.getString(R.string.player_stepper_already_default))
+            return
+        }
+        stepper = session.copy(currentIndex = target)
+        applyStepperIndex(session.kind, target)
+    }
+
+    fun moveStepperFocusByDirection(direction: PlayerDirection) {
+        val session = stepper ?: return
+        stepperHoldDirection = 0
+        stepperHoldStartedMs = 0L
+        stepper = session.copy(focusState = moveStepperFocus(session.focusState, direction))
+    }
+
+    fun moveStepperButton(direction: Int) {
+        val session = stepper ?: return
+        stepper = session.copy(
+            focusState = session.focusState.copy(
+                buttonColumn = stepperMoveButtonColumn(session.focusState.buttonColumn, direction),
+            ),
+        )
+    }
+
+    LaunchedEffect(uiState.error) {
+        if (uiState.error != null && stepper != null) clearStepperState()
+    }
+
+    LaunchedEffect(uiState.itemId) {
+        val session = stepper
+        if (session != null && session.itemId != uiState.itemId) clearStepperState()
     }
 
     // Single BACK dispatcher covering every overlay priority and final HUD/exit semantics.
     BackHandler(enabled = true) {
         when {
             uiState.error != null -> onBack()
+            stepperOpen -> closeStepper()
             activeSelectKey != null -> selectOpenKey = null
             infoOpen -> infoOpen = false
             uiState.openMenu != PlayerMenu.NONE -> viewModel.closeMenu()
@@ -304,13 +411,9 @@ fun PlayerScreen(
     val hudVisible = uiState.controlsVisible &&
         uiState.nextEpisodePrompt == null &&
         uiState.skipPrompt == null &&
-        uiState.error == null
-    val hudInteractive = hudVisible && !panelOpen
-
-    fun showToast(text: String) {
-        toastSeq += 1L
-        toast = PlayerToast(toastSeq, text)
-    }
+        uiState.error == null &&
+        !modalOpen
+    val hudInteractive = hudVisible && !panelOpen && !stepperOpen
 
     LaunchedEffect(uiState.skipPrompt?.segmentId) {
         if (uiState.skipPrompt != null) infoOpen = false
@@ -401,7 +504,6 @@ fun PlayerScreen(
         val options = when (key) {
             PLAYER_SUBTITLE_SELECT_KEY -> subtitleSelectOptions(uiState)
             PLAYER_AUDIO_SELECT_KEY -> audioSelectOptions(uiState)
-            PLAYER_AV_SPEED_SELECT_KEY -> avSpeedSelectOptions(uiState)
             PLAYER_AV_ASPECT_SELECT_KEY -> avAspectSelectOptions(uiState)
             else -> return
         }
@@ -430,17 +532,6 @@ fun PlayerScreen(
                     ),
                 )
             }
-            PLAYER_AV_SPEED_SELECT_KEY -> {
-                val speed = choice.avChoice?.speed ?: return
-                viewModel.setPlaybackSpeed(speed)
-                selectOpenKey = null
-                showToast(
-                    context.getString(
-                        R.string.player_toast_speed,
-                        playerSpeedLabel(context, speed),
-                    ),
-                )
-            }
             PLAYER_AV_ASPECT_SELECT_KEY -> {
                 val aspect = choice.avChoice?.aspect ?: return
                 viewModel.setAspect(aspect)
@@ -456,6 +547,11 @@ fun PlayerScreen(
     }
 
     fun activatePanelItem(menu: PlayerMenu, key: String) {
+        val stepperKind = playerStepperKindForRowKey(key)
+        if (stepperKind != null) {
+            openStepper(stepperKind, key)
+            return
+        }
         when (menu) {
             PlayerMenu.SUBTITLES -> {
                 when (key) {
@@ -476,10 +572,6 @@ fun PlayerScreen(
                             ),
                         )
                     }
-                    "sub:delay:minus" -> viewModel.adjustSubtitleDelay(-1)
-                    "sub:delay:plus" -> viewModel.adjustSubtitleDelay(1)
-                    "sub:size:minus" -> viewModel.adjustSubtitleSize(-10)
-                    "sub:size:plus" -> viewModel.adjustSubtitleSize(10)
                     "sub:position" -> viewModel.toggleSubtitlePosition()
                     "sub:style" -> viewModel.cycleSubtitleStyle()
                     "sub:ass" -> viewModel.cycleAssOverride()
@@ -495,15 +587,11 @@ fun PlayerScreen(
                             openSelect(key)
                         }
                     }
-                    "audio:volume:down" -> viewModel.adjustVolume(-5)
-                    "audio:volume:up" -> viewModel.adjustVolume(5)
                     "audio:mute" -> viewModel.toggleMute()
-                    "audio:delay:minus" -> viewModel.adjustAudioDelay(-50)
-                    "audio:delay:plus" -> viewModel.adjustAudioDelay(50)
                 }
             }
             PlayerMenu.AV -> {
-                if (key == PLAYER_AV_SPEED_SELECT_KEY || key == PLAYER_AV_ASPECT_SELECT_KEY) {
+                if (key == PLAYER_AV_ASPECT_SELECT_KEY) {
                     if (selectOpenKey == key) {
                         selectOpenKey = null
                     } else {
@@ -511,25 +599,8 @@ fun PlayerScreen(
                     }
                     return
                 }
-                if (key.startsWith("av:")) {
-                    when (key) {
-                        "av:zoom:minus" -> viewModel.adjustZoomPercent(-5)
-                        "av:zoom:plus" -> viewModel.adjustZoomPercent(5)
-                    }
-                    return
-                }
                 val choice = buildAvChoices(uiState).firstOrNull { it.key == key } ?: return
-                if (choice.speed != null) {
-                    val speed = choice.speed
-                    viewModel.setPlaybackSpeed(speed)
-                    viewModel.closeMenu()
-                    showToast(
-                        context.getString(
-                            R.string.player_toast_speed,
-                            playerSpeedLabel(context, speed),
-                        ),
-                    )
-                } else if (choice.aspect != null) {
+                if (choice.aspect != null) {
                     val aspect = choice.aspect
                     viewModel.setAspect(aspect)
                     viewModel.closeMenu()
@@ -739,7 +810,7 @@ fun PlayerScreen(
                 when {
                     uiState.error != null || uiState.nextEpisodePrompt != null ||
                         uiState.skipPrompt != null -> false
-                    !panelOpen && !uiState.isEpisodeSwitching &&
+                    !menuOpen && !uiState.isEpisodeSwitching &&
                         (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
                             code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT) -> {
                         if (down) {
@@ -750,6 +821,69 @@ fun PlayerScreen(
                             }
                         }
                         true
+                    }
+                    stepperOpen -> {
+                        val session = stepper
+                        if (session == null) {
+                            true
+                        } else {
+                            when {
+                                code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                                    code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    val dir = if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                                    if (down) {
+                                        if (session.focusState.focus == PlayerStepperFocus.ADJUST) {
+                                            val now = SystemClock.uptimeMillis()
+                                            if (stepperHoldDirection != dir || stepperHoldStartedMs == 0L) {
+                                                stepperHoldDirection = dir
+                                                stepperHoldStartedMs = now
+                                            }
+                                            val elapsed = now - stepperHoldStartedMs
+                                            val multiplier = stepperAccelMultiplier(
+                                                elapsed,
+                                                playerStepperSpec(session.kind).accel,
+                                            )
+                                            adjustStepper(dir, multiplier)
+                                        } else {
+                                            moveStepperButton(dir)
+                                        }
+                                    } else if (stepperHoldDirection == dir) {
+                                        stepperHoldDirection = 0
+                                        stepperHoldStartedMs = 0L
+                                    }
+                                    true
+                                }
+                                code == android.view.KeyEvent.KEYCODE_DPAD_UP ||
+                                    code == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                    if (down) {
+                                        moveStepperFocusByDirection(
+                                            if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                                                PlayerDirection.UP
+                                            } else {
+                                                PlayerDirection.DOWN
+                                            },
+                                        )
+                                    }
+                                    true
+                                }
+                                confirm -> {
+                                    if (down) {
+                                        val latest = stepper
+                                        if (latest != null &&
+                                            latest.focusState.focus == PlayerStepperFocus.BUTTONS
+                                        ) {
+                                            if (latest.focusState.buttonColumn == PLAYER_STEPPER_RESET_COLUMN) {
+                                                resetStepper()
+                                            } else {
+                                                closeStepper()
+                                            }
+                                        }
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
                     }
                     panelOpen -> when {
                         activeSelectKey != null -> when {
@@ -897,16 +1031,26 @@ fun PlayerScreen(
         }
 
         // Request the focused side-panel row; retries until the row is composed. Skipped while the
-        // track dropdown is open (focus lives inside the dropdown until it closes).
-        LaunchedEffect(panelFocusKey, uiState.openMenu, panelKeys, activeSelectKey) {
+        // track dropdown or the stepper overlay owns focus.
+        LaunchedEffect(panelFocusKey, uiState.openMenu, panelKeys, activeSelectKey, stepperOpen) {
             val key = panelFocusKey
-            if (uiState.openMenu == PlayerMenu.NONE || key == null || activeSelectKey != null) {
+            if (!panelOpen || key == null || activeSelectKey != null) {
                 return@LaunchedEffect
             }
             var attempts = 0
             while (attempts < 10) {
                 val requester = panelFocusRequesters[key]
                 if (requester != null && tryRequestFocus(requester)) break
+                withFrameNanos { }
+                attempts++
+            }
+        }
+
+        LaunchedEffect(stepperOpen) {
+            if (!stepperOpen) return@LaunchedEffect
+            var attempts = 0
+            while (attempts < 10) {
+                if (tryRequestFocus(stepperFocusRequester)) break
                 withFrameNanos { }
                 attempts++
             }
@@ -957,7 +1101,7 @@ fun PlayerScreen(
             // Panels are a modal layer: the whole HUD (top bar/badge/info button, bottom bar,
             // progress bar, dock buttons) is removed while a side panel is open so nothing leaks
             // through or takes focus from the panel.
-            if (!panelOpen) {
+            if (!modalOpen) {
                 AnimatedVisibility(
                     visible = hudVisible,
                     enter = fadeIn(tween(if (motion) 300 else 0, easing = PlayerProtoEase)),
@@ -1011,7 +1155,7 @@ fun PlayerScreen(
                 label = bufferingLabel,
             )
 
-            if (!panelOpen) {
+            if (!modalOpen) {
                 PlayerInfoOverlay(
                     metrics = metrics,
                     uiState = uiState,
@@ -1044,6 +1188,17 @@ fun PlayerScreen(
                 selectState = selectUi,
                 danmakuState = danmakuState,
             )
+
+            val stepperSession = stepper
+            if (stepperOpen && stepperSession != null) {
+                PlayerStepperLayer(
+                    metrics = metrics,
+                    spec = playerStepperSpec(stepperSession.kind),
+                    index = stepperSession.currentIndex,
+                    focusState = stepperSession.focusState,
+                    focusRequester = stepperFocusRequester,
+                )
+            }
 
             val skipPrompt = uiState.skipPrompt
             if (skipPrompt != null) {
@@ -1112,6 +1267,16 @@ fun PlayerScreen(
 
 private const val HOLD_TRIGGER_DELAY_MS: Long = 350L
 private const val REWIND_HOLD_TICK_MS: Long = 180L
+
+/** Local state of one open stepper session (value index is applied immediately on key repeat). */
+private data class PlayerStepperSession(
+    val kind: PlayerStepperKind,
+    val originRowKey: String,
+    val openIndex: Int,
+    val currentIndex: Int,
+    val itemId: String,
+    val focusState: PlayerStepperFocusState = PlayerStepperFocusState(),
+)
 
 private fun tryRequestFocus(requester: FocusRequester?): Boolean {
     if (requester == null) return false

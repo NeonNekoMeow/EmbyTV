@@ -1937,18 +1937,26 @@ class PlaybackController(
         engine?.setVolumePercent(_state.value.volumePercent, muted)
     }
 
-    fun adjustSubtitleDelay(deltaTenths: Int) {
+    fun setSubtitleDelayTenths(tenths: Int) {
         settingsCache = settingsCache.copy(
-            subtitleDelayTenths = (settingsCache.subtitleDelayTenths + deltaTenths).coerceIn(-50, 50),
+            subtitleDelayTenths = tenths.coerceIn(-50, 50),
+        )
+        syncLiveConfig()
+    }
+
+    fun adjustSubtitleDelay(deltaTenths: Int) {
+        setSubtitleDelayTenths(settingsCache.subtitleDelayTenths + deltaTenths)
+    }
+
+    fun setSubtitleSizePercent(percent: Int) {
+        settingsCache = settingsCache.copy(
+            subtitleSizePercent = percent.coerceIn(80, 200),
         )
         syncLiveConfig()
     }
 
     fun adjustSubtitleSize(deltaPercent: Int) {
-        settingsCache = settingsCache.copy(
-            subtitleSizePercent = (settingsCache.subtitleSizePercent + deltaPercent).coerceIn(80, 200),
-        )
-        syncLiveConfig()
+        setSubtitleSizePercent(settingsCache.subtitleSizePercent + deltaPercent)
     }
 
     fun toggleSubtitlePosition() {
@@ -1976,11 +1984,15 @@ class PlaybackController(
         syncLiveConfig()
     }
 
-    fun adjustAudioDelay(deltaMs: Int) {
+    fun setAudioDelayMs(delayMs: Int) {
         settingsCache = settingsCache.copy(
-            audioDelayMs = (settingsCache.audioDelayMs + deltaMs).coerceIn(-500, 500),
+            audioDelayMs = delayMs.coerceIn(-500, 500),
         )
         syncLiveConfig()
+    }
+
+    fun adjustAudioDelay(deltaMs: Int) {
+        setAudioDelayMs(settingsCache.audioDelayMs + deltaMs)
     }
 
     fun setAspect(aspect: String) {

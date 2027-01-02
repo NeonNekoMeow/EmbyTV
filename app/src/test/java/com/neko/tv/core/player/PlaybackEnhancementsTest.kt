@@ -863,6 +863,52 @@ class PlaybackEnhancementsTest {
     }
 
     @Test
+    fun absoluteStepperSetters_clampAndApplyLocally_zeroNetwork() = runTest {
+        controller = createController(scope = this)
+        controller.start("item-1", null, "电影", "user-1")
+        waitFor("initial plan") { controller.state.value.plan != null }
+        val engine = factory.latest()
+
+        controller.setSubtitleDelayTenths(5)
+        controller.setSubtitleSizePercent(110)
+        controller.setAudioDelayMs(-100)
+        controller.setVolumePercent(45)
+        controller.setZoomPercent(125)
+        controller.setPlaybackSpeed(1.25f)
+        runCurrent()
+
+        val state = controller.state.value
+        assertEquals(5, state.subtitleDelayTenths)
+        assertEquals(110, state.subtitleSizePercent)
+        assertEquals(-100, state.audioDelayMs)
+        assertEquals(45, state.volumePercent)
+        assertEquals(125, state.videoZoomPercent)
+        assertEquals(1.25f, state.playbackSpeed, 0.0001f)
+        val cfg = engine.configCalls.last()
+        assertEquals(5, cfg.subtitleDelayTenths)
+        assertEquals(110, cfg.subtitleSizePercent)
+        assertEquals(-100, cfg.audioDelayMs)
+        assertEquals(125, cfg.zoomPercent)
+        assertEquals(1.25f, engine.speedCalls.last(), 0.0001f)
+        assertEquals(1, repository.playbackInfoRequests.size)
+
+        // Out-of-range writes clamp to the real controller bounds.
+        controller.setSubtitleDelayTenths(999)
+        controller.setSubtitleSizePercent(10)
+        controller.setAudioDelayMs(-999)
+        controller.setSubtitleDelayTenths(-999)
+        controller.setSubtitleSizePercent(999)
+        controller.setAudioDelayMs(999)
+        runCurrent()
+        assertEquals(-50, controller.state.value.subtitleDelayTenths)
+        assertEquals(200, controller.state.value.subtitleSizePercent)
+        assertEquals(500, controller.state.value.audioDelayMs)
+        assertEquals(1, repository.playbackInfoRequests.size)
+        controller.stopAndRelease()
+        waitFor("Stopped") { repository.stoppedRequests.size >= 1 }
+    }
+
+    @Test
     fun speedAndResize_areLocalOnly_zeroNetwork() = runTest {
         controller = createController(scope = this)
         controller.start("item-1", null, "电影", "user-1")

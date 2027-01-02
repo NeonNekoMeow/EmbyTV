@@ -222,8 +222,7 @@ internal fun playerAspectLabelRes(aspect: String): Int = when (aspect) {
 
 internal fun playerAvChoiceLabel(context: Context, choice: PlayerAvChoice?): String? {
     if (choice == null) return null
-    return choice.speed?.let { playerSpeedLabel(context, it) }
-        ?: choice.aspect?.let { context.getString(playerAspectLabelRes(it)) }
+    return choice.aspect?.let { context.getString(playerAspectLabelRes(it)) }
         ?: choice.resizeMode?.let { context.getString(playerResizeLabelRes(it)) }
 }
 
@@ -288,16 +287,6 @@ private fun playerAssOverrideLabelRes(pref: String): Int = when (pref) {
 private fun playerSubtitlePositionLabelRes(pref: String): Int =
     if (pref == "top") R.string.settings_position_top else R.string.settings_position_bottom
 
-private fun signedSecondsText(context: Context, tenths: Int): String {
-    val number = String.format(java.util.Locale.US, "%+.1f", tenths / 10.0)
-    return context.getString(R.string.player_value_seconds, number)
-}
-
-private fun signedMsText(context: Context, ms: Int): String {
-    val number = String.format(java.util.Locale.US, "%+d", ms)
-    return context.getString(R.string.player_value_ms, number)
-}
-
 internal fun playerRefreshLabelRes(preferenceValue: String): Int = when (RefreshRateMode.fromPreference(preferenceValue)) {
     RefreshRateMode.MATCH_SOURCE -> R.string.settings_refresh_match
     RefreshRateMode.FORCE_60 -> R.string.settings_refresh_60
@@ -314,7 +303,6 @@ internal fun playerSurfaceLabelRes(preferenceValue: String): Int =
 internal fun playerTagLabelRes(tag: PlayerTrackTag): Int = when (tag) {
     PlayerTrackTag.FORCED -> R.string.player_tag_forced
     PlayerTrackTag.EXTERNAL -> R.string.player_track_external
-    PlayerTrackTag.SPEED -> R.string.player_tag_speed
     PlayerTrackTag.PICTURE -> R.string.player_tag_picture
 }
 
@@ -1275,25 +1263,24 @@ private fun PlayerSidePanelContent(
                         onClick = { onActivate("subtitle:off") },
                     )
                     subtitleAdjustmentKeys(uiState).forEach { key ->
-                        val (labelRes, rightValue) = when (key) {
-                            "sub:delay:minus" -> R.string.player_sub_delay_minus to
-                                signedSecondsText(context, uiState.subtitleDelayTenths)
-                            "sub:delay:plus" -> R.string.player_sub_delay_plus to
-                                signedSecondsText(context, uiState.subtitleDelayTenths)
-                            "sub:size:minus" -> R.string.player_sub_size_minus to
-                                context.getString(R.string.player_value_percent, uiState.subtitleSizePercent)
-                            "sub:size:plus" -> R.string.player_sub_size_plus to
-                                context.getString(R.string.player_value_percent, uiState.subtitleSizePercent)
-                            "sub:position" -> R.string.player_sub_position to
-                                context.getString(
-                                    playerSubtitlePositionLabelRes(uiState.subtitlePosition),
-                                )
-                            "sub:style" -> R.string.player_sub_style to
-                                context.getString(playerSubtitleStyleLabelRes(uiState.subtitleStyle))
-                            "sub:online" -> R.string.player_sub_online_search to
-                                context.getString(R.string.player_sub_online_provider)
-                            else -> R.string.player_sub_ass to
-                                context.getString(playerAssOverrideLabelRes(uiState.assOverride))
+                        val stepperKind = playerStepperKindForRowKey(key)
+                        val labelRes = when {
+                            stepperKind != null -> stepperTitleRes(stepperKind)
+                            key == "sub:position" -> R.string.player_sub_position
+                            key == "sub:style" -> R.string.player_sub_style
+                            key == "sub:online" -> R.string.player_sub_online_search
+                            else -> R.string.player_sub_ass
+                        }
+                        val rightValue = when {
+                            stepperKind != null -> playerStepperPanelValue(context, stepperKind, uiState)
+                            key == "sub:position" -> context.getString(
+                                playerSubtitlePositionLabelRes(uiState.subtitlePosition),
+                            )
+                            key == "sub:style" -> context.getString(
+                                playerSubtitleStyleLabelRes(uiState.subtitleStyle),
+                            )
+                            key == "sub:online" -> context.getString(R.string.player_sub_online_provider)
+                            else -> context.getString(playerAssOverrideLabelRes(uiState.assOverride))
                         }
                         PanelOptionRow(
                             metrics = metrics,
@@ -1336,22 +1323,16 @@ private fun PlayerSidePanelContent(
                         onPositioned = reportTriggerAnchor,
                     )
                     audioAdjustmentKeys(uiState).forEach { key ->
-                        val volumeRight = if (uiState.muted) {
-                            context.getString(R.string.player_value_muted)
-                        } else {
-                            context.getString(R.string.player_value_percent, uiState.volumePercent)
+                        val stepperKind = playerStepperKindForRowKey(key)
+                        val labelRes = when {
+                            stepperKind != null -> stepperTitleRes(stepperKind)
+                            else -> R.string.player_audio_mute
                         }
-                        val (labelRes, rightValue) = when (key) {
-                            "audio:volume:down" -> R.string.player_audio_volume_down to volumeRight
-                            "audio:volume:up" -> R.string.player_audio_volume_up to volumeRight
-                            "audio:mute" -> R.string.player_audio_mute to
-                                context.getString(
-                                    if (uiState.muted) R.string.player_value_muted else R.string.settings_off,
-                                )
-                            "audio:delay:minus" -> R.string.player_audio_delay_minus to
-                                signedMsText(context, uiState.audioDelayMs)
-                            else -> R.string.player_audio_delay_plus to
-                                signedMsText(context, uiState.audioDelayMs)
+                        val rightValue = when {
+                            stepperKind != null -> playerStepperPanelValue(context, stepperKind, uiState)
+                            else -> context.getString(
+                                if (uiState.muted) R.string.player_value_muted else R.string.settings_off,
+                            )
                         }
                         PanelOptionRow(
                             metrics = metrics,
@@ -1370,27 +1351,19 @@ private fun PlayerSidePanelContent(
                     }
                 }
                 PlayerMenu.AV -> {
-                    val speedOptions = avSpeedSelectOptions(uiState)
-                    val selectedSpeed = speedOptions.firstOrNull { it.selected }
                     PanelOptionRow(
                         metrics = metrics,
-                        key = PLAYER_AV_SPEED_SELECT_KEY,
-                        title = playerAvChoiceLabel(context, selectedSpeed?.avChoice)
-                            ?: playerSpeedLabel(context, uiState.playbackSpeed),
-                        tags = selectedSpeed?.tags
-                            ?.map { context.getString(playerTagLabelRes(it)) }
-                            .orEmpty(),
+                        key = PLAYER_STEPPER_AV_SPEED_KEY,
+                        title = context.getString(stepperTitleRes(PlayerStepperKind.SPEED)),
+                        tags = emptyList(),
                         desc = null,
-                        rightValue = null,
+                        rightValue = playerStepperPanelValue(context, PlayerStepperKind.SPEED, uiState),
                         selected = false,
                         danger = false,
                         enabled = panelOpen,
                         focusKey = focusKey,
                         focusRequesters = focusRequesters,
-                        onClick = { onActivate(PLAYER_AV_SPEED_SELECT_KEY) },
-                        trailingIcon = PhosphorBoldIcons.CaretDown,
-                        forceActive = selectState?.openKey == PLAYER_AV_SPEED_SELECT_KEY,
-                        onPositioned = reportTriggerAnchor,
+                        onClick = { onActivate(PLAYER_STEPPER_AV_SPEED_KEY) },
                     )
                     val aspectOptions = avAspectSelectOptions(uiState)
                     val selectedAspect = aspectOptions.firstOrNull { it.selected }
@@ -1433,21 +1406,14 @@ private fun PlayerSidePanelContent(
                         )
                     }
                     avAdjustmentKeys().forEach { key ->
-                        val labelRes = if (key == "av:zoom:minus") {
-                            R.string.player_av_zoom_minus
-                        } else {
-                            R.string.player_av_zoom_plus
-                        }
+                        val stepperKind = playerStepperKindForRowKey(key) ?: return@forEach
                         PanelOptionRow(
                             metrics = metrics,
                             key = key,
-                            title = context.getString(labelRes),
+                            title = context.getString(stepperTitleRes(stepperKind)),
                             tags = emptyList(),
                             desc = null,
-                            rightValue = context.getString(
-                                R.string.player_value_percent,
-                                uiState.videoZoomPercent,
-                            ),
+                            rightValue = playerStepperPanelValue(context, stepperKind, uiState),
                             selected = false,
                             danger = false,
                             enabled = panelOpen,
