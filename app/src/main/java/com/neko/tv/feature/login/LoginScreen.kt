@@ -633,7 +633,7 @@ private fun ServerStep(
                     onDone = {
                         keyboardController?.hide()
                         onServerAddressFocusLost()
-                        connectFocus.requestFocus()
+                        runCatching { connectFocus.requestFocus() }
                     },
                 ),
             )
@@ -660,7 +660,7 @@ private fun ServerStep(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         keyboardController?.hide()
-                        connectFocus.requestFocus()
+                        runCatching { connectFocus.requestFocus() }
                     },
                 ),
             )
@@ -991,7 +991,7 @@ private fun ManualStep(
                     imeAction = ImeAction.Next,
                 ),
                 keyboardActions = KeyboardActions(
-                    onNext = { passwordFocus.requestFocus() },
+                    onNext = { runCatching { passwordFocus.requestFocus() } },
                 ),
             )
             LoginHtmlField(
@@ -1016,7 +1016,7 @@ private fun ManualStep(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         keyboardController?.hide()
-                        loginFocus.requestFocus()
+                        runCatching { loginFocus.requestFocus() }
                     },
                 ),
             )
@@ -1141,7 +1141,7 @@ private fun PasswordStep(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         keyboardController?.hide()
-                        loginFocus.requestFocus()
+                        runCatching { loginFocus.requestFocus() }
                     },
                 ),
             )

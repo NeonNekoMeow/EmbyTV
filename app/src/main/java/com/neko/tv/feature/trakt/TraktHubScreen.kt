@@ -86,13 +86,64 @@ fun TraktHubScreen(
 ) {
     val context = LocalContext.current
     val backFocus = remember { FocusRequester() }
+    val firstEntryFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    val listRowFocuses = remember(uiState.lists) {
+        uiState.lists.associate { it.slug to FocusRequester() }
+    }
+    var returningListSlug by remember { mutableStateOf<String?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
 
-    BackHandler {
-        if (uiState.openList != null) onCloseList() else onBack()
+    val closeOpenList = {
+        returningListSlug = uiState.openList?.slug
+        onCloseList()
     }
+    BackHandler {
+        if (uiState.openList != null) closeOpenList() else onBack()
+    }
+    val openListSlug = uiState.openList?.slug
+    val returnListSlug = returningListSlug
     LaunchedEffect(Unit) { focusWhenReady(backFocus) }
-    LaunchedEffect(uiState.openList?.slug) { focusWhenReady(backFocus) }
+    LaunchedEffect(
+        openListSlug,
+        returnListSlug,
+        uiState.loading,
+        uiState.failed,
+        uiState.entries.size,
+        uiState.lists.size,
+    ) {
+        val target = traktHubFocusTarget(
+            openListSlug = openListSlug,
+            returnListSlug = returnListSlug,
+            loading = uiState.loading,
+            failed = uiState.failed,
+            entryCount = uiState.entries.size,
+            listCount = uiState.lists.size,
+            returnRowPresent = returnListSlug != null &&
+                uiState.lists.any { it.slug == returnListSlug },
+        )
+        when (target) {
+            TraktHubFocusTarget.NONE -> Unit
+            TraktHubFocusTarget.BACK -> focusWhenReady(backFocus)
+            TraktHubFocusTarget.RETRY -> focusWhenReady(retryFocus)
+            TraktHubFocusTarget.FIRST_ENTRY -> focusWhenReady(firstEntryFocus)
+            TraktHubFocusTarget.FIRST_LIST -> {
+                val requester = uiState.lists.firstOrNull()?.slug?.let { listRowFocuses[it] }
+                focusWhenReady(requester ?: backFocus)
+            }
+            TraktHubFocusTarget.RETURN_LIST_ROW -> {
+                val preferred = returnListSlug?.let { listRowFocuses[it] }
+                val focusedPreferred = preferred != null && focusWhenReady(preferred, attempts = 4)
+                if (!focusedPreferred) {
+                    val fallback = uiState.lists.firstOrNull()?.slug?.let { listRowFocuses[it] }
+                    focusWhenReady(fallback ?: backFocus)
+                }
+            }
+        }
+        if (openListSlug == null && returnListSlug != null && !uiState.loading && !uiState.failed) {
+            returningListSlug = null
+        }
+    }
     LaunchedEffect(uiState.messageSeq) {
         if (uiState.messageSeq == 0) return@LaunchedEffect
         val messageRes = uiState.messageRes ?: return@LaunchedEffect
@@ -122,7 +173,7 @@ fun TraktHubScreen(
                     text = stringResource(R.string.trakt_hub_back),
                     selected = false,
                     modifier = Modifier.focusRequester(backFocus),
-                    onClick = { if (uiState.openList != null) onCloseList() else onBack() },
+                    onClick = { if (uiState.openList != null) closeOpenList() else onBack() },
                 )
                 Text(
                     text = stringResource(R.string.trakt_hub_title),
@@ -149,7 +200,10 @@ fun TraktHubScreen(
                     TraktChip(
                         text = stringResource(tabTitleRes(tab)),
                         selected = uiState.tab == tab && uiState.openList == null,
-                        onClick = { onSelectTab(tab) },
+                        onClick = {
+                            returningListSlug = null
+                            onSelectTab(tab)
+                        },
                     )
                 }
             }
@@ -168,17 +222,22 @@ fun TraktHubScreen(
             }
             when {
                 uiState.loading -> TraktStateText(stringResource(R.string.trakt_hub_loading))
-                uiState.failed -> TraktRetryState(onRetry)
+                uiState.failed -> TraktRetryState(onRetry, retryFocus)
                 openList != null -> TraktEntryList(
                     entries = uiState.entries,
                     emptyRes = R.string.trakt_hub_empty_list,
                     tab = TraktHubTab.LISTS,
+                    firstEntryFocus = firstEntryFocus,
                     onOpenEntry = onOpenEntry,
                 )
                 uiState.tab == TraktHubTab.LISTS -> TraktLists(
                     lists = uiState.lists,
                     emptyRes = R.string.trakt_hub_empty_lists,
-                    onOpenList = onOpenList,
+                    focusRequesters = listRowFocuses,
+                    onOpenList = { list ->
+                        returningListSlug = null
+                        onOpenList(list)
+                    },
                 )
                 uiState.tab == TraktHubTab.STATS -> TraktStatsContent(uiState.stats)
                 else -> TraktEntryList(
@@ -190,6 +249,7 @@ fun TraktHubScreen(
                         else -> R.string.trakt_hub_empty_calendar
                     },
                     tab = uiState.tab,
+                    firstEntryFocus = firstEntryFocus,
                     onOpenEntry = onOpenEntry,
                 )
             }
@@ -221,11 +281,50 @@ fun TraktHubScreen(
     }
 }
 
-private suspend fun focusWhenReady(requester: FocusRequester) {
-    repeat(20) {
-        withFrameNanos { }
-        if (runCatching { requester.requestFocus() }.isSuccess) return
+internal enum class TraktHubFocusTarget {
+    NONE,
+    BACK,
+    RETRY,
+    FIRST_ENTRY,
+    FIRST_LIST,
+    RETURN_LIST_ROW,
+}
+
+/**
+ * Focus target after a custom-list open/close transition settles. Returns [NONE] while the
+ * regular tab content is shown so tab/data updates never steal focus.
+ */
+internal fun traktHubFocusTarget(
+    openListSlug: String?,
+    returnListSlug: String?,
+    loading: Boolean,
+    failed: Boolean,
+    entryCount: Int,
+    listCount: Int,
+    returnRowPresent: Boolean,
+): TraktHubFocusTarget = when {
+    openListSlug != null -> when {
+        failed -> TraktHubFocusTarget.RETRY
+        loading -> TraktHubFocusTarget.BACK
+        entryCount > 0 -> TraktHubFocusTarget.FIRST_ENTRY
+        else -> TraktHubFocusTarget.BACK
     }
+    returnListSlug != null -> when {
+        failed -> TraktHubFocusTarget.RETRY
+        loading -> TraktHubFocusTarget.BACK
+        returnRowPresent -> TraktHubFocusTarget.RETURN_LIST_ROW
+        listCount > 0 -> TraktHubFocusTarget.FIRST_LIST
+        else -> TraktHubFocusTarget.BACK
+    }
+    else -> TraktHubFocusTarget.NONE
+}
+
+private suspend fun focusWhenReady(requester: FocusRequester, attempts: Int = 20): Boolean {
+    repeat(attempts) {
+        withFrameNanos { }
+        if (runCatching { requester.requestFocus() }.isSuccess) return true
+    }
+    return false
 }
 
 @Composable
@@ -266,7 +365,7 @@ private fun TraktStateText(text: String) {
 }
 
 @Composable
-private fun TraktRetryState(onRetry: () -> Unit) {
+private fun TraktRetryState(onRetry: () -> Unit, focusRequester: FocusRequester) {
     Column(modifier = Modifier.padding(vertical = 16.dp)) {
         Text(
             text = stringResource(R.string.trakt_hub_load_failed),
@@ -277,6 +376,7 @@ private fun TraktRetryState(onRetry: () -> Unit) {
         TraktChip(
             text = stringResource(R.string.trakt_hub_retry),
             selected = false,
+            modifier = Modifier.focusRequester(focusRequester),
             onClick = onRetry,
         )
     }
@@ -287,6 +387,7 @@ private fun ColumnScope.TraktEntryList(
     entries: List<TraktEntry>,
     emptyRes: Int,
     tab: TraktHubTab,
+    firstEntryFocus: FocusRequester,
     onOpenEntry: (TraktEntry) -> Unit,
 ) {
     if (entries.isEmpty()) {
@@ -299,7 +400,12 @@ private fun ColumnScope.TraktEntryList(
     ) {
         items(entries.size, key = { index -> "${tab.name}:${index}" }) { index ->
             val entry = entries[index]
-            TraktEntryRow(entry = entry, tab = tab, onClick = { onOpenEntry(entry) })
+            TraktEntryRow(
+                entry = entry,
+                tab = tab,
+                onClick = { onOpenEntry(entry) },
+                modifier = if (index == 0) Modifier.focusRequester(firstEntryFocus) else Modifier,
+            )
         }
     }
 }
@@ -308,6 +414,7 @@ private fun ColumnScope.TraktEntryList(
 private fun ColumnScope.TraktLists(
     lists: List<TraktListSummary>,
     emptyRes: Int,
+    focusRequesters: Map<String, FocusRequester>,
     onOpenList: (TraktListSummary) -> Unit,
 ) {
     if (lists.isEmpty()) {
@@ -320,9 +427,11 @@ private fun ColumnScope.TraktLists(
     ) {
         items(lists.size, key = { index -> lists[index].slug }) { index ->
             val list = lists[index]
+            val rowFocus = focusRequesters[list.slug]?.let { Modifier.focusRequester(it) } ?: Modifier
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(rowFocus)
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         onClick = { onOpenList(list) },
@@ -370,6 +479,7 @@ private fun TraktEntryRow(
     entry: TraktEntry,
     tab: TraktHubTab,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val media = entry.media
     val isEpisode = media.type == TraktContentType.EPISODE
@@ -420,7 +530,7 @@ private fun TraktEntryRow(
         extraLabel?.let(::add)
     }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .tvFocusable(
                 shape = RoundedCornerShape(12.dp),

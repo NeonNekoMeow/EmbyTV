@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,8 +113,8 @@ import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.SearchFilter
-import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.network.rememberEmbyImageFailures
 import com.neko.tv.core.tmdb.TmdbImagePaths
 import com.neko.tv.core.tmdb.tmdbArtworkKey
 import com.neko.tv.core.tmdb.tmdbArtworkUrl
@@ -557,6 +556,7 @@ fun SearchScreen(
                 uiState.hasMore,
                 uiState.isLoadingMore,
                 uiState.isSearching,
+                uiState.loadMoreFailed,
                 kb != null,
             ) {
                 if (kb != null) return@LaunchedEffect
@@ -565,6 +565,7 @@ fun SearchScreen(
                         rowSize = focusedRowSize,
                         hasMore = uiState.hasMore,
                         isLoading = uiState.isSearching || uiState.isLoadingMore,
+                        loadMoreFailed = uiState.loadMoreFailed,
                     )
                 ) {
                     onLoadMore()
@@ -901,52 +902,6 @@ fun SearchScreen(
                         )
                     }
                 }
-
-                // Top fade mask, visible only when the content actually scrolled up.
-                val maskAlphaState = animateFloatAsState(
-                    targetValue = if (targetScroll > 0f) 1f else 0f,
-                    animationSpec = tween(
-                        durationMillis = if (motion) 400 else 0,
-                        easing = SearchEase,
-                    ),
-                    label = "searchMaskAlpha",
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(top = metrics.d(326f))
-                        .height(metrics.d(90f))
-                        .graphicsLayer { alpha = maskAlphaState.value }
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    SearchColors.STAGE_BG,
-                                    Color(0xEB060608),
-                                    Color(0x00060608),
-                                ),
-                            ),
-                        ),
-                )
-
-                // Top-level fixed scrim: keeps the navigation bar, search box and filter chips
-                // readable while results scroll underneath, without an opaque secondary-page slab.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .height(metrics.d(390f))
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0f to Color(0xF2060608),
-                                    0.62f to Color(0xCC060608),
-                                    0.84f to Color(0x66060608),
-                                    1f to Color(0x00060608),
-                                ),
-                            ),
-                        ),
-                )
 
                 SearchTopBar(
                     metrics = metrics,
@@ -1762,31 +1717,6 @@ private fun SearchRowBlock(
                     content = content,
                 )
             }
-            // Right edge fade (40px) and left edge fade (96px once scrolled). Wrapped in a
-            // matchParentSize layer so the fades never participate in the row height
-            // measurement (previously fillMaxHeight expanded each row to the stage height).
-            Box(modifier = Modifier.matchParentSize()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .width(metrics.d(40f))
-                        .background(
-                            Brush.horizontalGradient(listOf(Color(0x000A0A0E), SearchColors.BG)),
-                        ),
-                )
-                if (shiftPx > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxHeight()
-                            .width(metrics.d(96f))
-                            .background(
-                                Brush.horizontalGradient(listOf(SearchColors.BG, Color(0x000A0A0E))),
-                            ),
-                    )
-                }
-            }
         }
     }
 }
@@ -1938,18 +1868,17 @@ private fun SearchResultCard(
                     }
                 }.getOrNull()
             }
-            var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+            val failedImageUrls = rememberEmbyImageFailures(item.id)
             val imageUrl = listOfNotNull(tmdbUrl, embyImageUrl).firstOrNull { candidate ->
-                candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
+                !failedImageUrls.isFailed(candidate)
             }
             if (imageUrl != null) {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = null,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    onError = {
-                        EmbyImageFailureCache.markFailed(imageUrl)
-                        failedImageUrls = failedImageUrls + imageUrl
+                    onError = { state ->
+                        failedImageUrls.recordFailure(imageUrl, state.result.throwable)
                     },
                     modifier = Modifier.matchParentSize(),
                 )

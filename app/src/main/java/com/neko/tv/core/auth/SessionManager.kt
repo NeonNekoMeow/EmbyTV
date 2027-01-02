@@ -3,6 +3,7 @@ package com.neko.tv.core.auth
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.datastore.SessionPersistence
 import com.neko.tv.core.logging.DiagnosticLog
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.SessionExpiryEvents
 import com.neko.tv.core.network.cache.TtlCache
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +43,7 @@ class SessionManager @Inject constructor(
     private val launchTimeouts: LaunchTimeouts = LaunchTimeouts(),
     private val logoutTimeouts: LogoutTimeouts = LogoutTimeouts(),
     private val sessionExpiryEvents: SessionExpiryEvents = SessionExpiryEvents(),
+    private val imageMemoryCleaner: ImageMemoryCleaner = ImageMemoryCleaner.NoOp,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -172,6 +174,7 @@ class SessionManager @Inject constructor(
                 DiagnosticLog.i(TAG, "Server changed; clearing old session and cache")
                 sessionStore.clearSession()
                 cache.clear()
+                clearImageState()
                 if (_authState.value is AuthState.Authenticated) {
                     _authState.value = AuthState.Unauthenticated
                     _loginEpoch.update { it + 1 }
@@ -243,6 +246,7 @@ class SessionManager @Inject constructor(
                 DiagnosticLog.i(TAG, "Login server changed; clearing old session and cache")
                 sessionStore.clearSession()
                 cache.clear()
+                clearImageState()
             } else if (!autoLogin) {
                 // The persisted token of any previous account must not survive an in-memory login.
                 sessionStore.clearSession()
@@ -360,6 +364,7 @@ class SessionManager @Inject constructor(
                         // Session state is still cleared below.
                     }
                     cache.clear()
+                    clearImageState()
                     activeServerUrl = null
                     _restoreState.value = SessionRestoreState.Idle
                     // Publish the epoch before leaving Authenticated so the login screen's first
@@ -402,6 +407,7 @@ class SessionManager @Inject constructor(
                     // Session state is still cleared below.
                 }
                 cache.clear()
+                clearImageState()
                 activeServerUrl = null
                 _restoreState.value = SessionRestoreState.Idle
                 _loginEpoch.update { it + 1 }
@@ -433,6 +439,7 @@ class SessionManager @Inject constructor(
                 // A rejected token must not be retried automatically on the next start either.
                 savedServerStore?.setAutoLogin(enabled = false, userId = "")
                 cache.clear()
+                clearImageState()
                 activeServerUrl = null
                 verifying.set(false)
                 _launchExpired.value = true
@@ -446,6 +453,15 @@ class SessionManager @Inject constructor(
                 _authState.value = AuthState.Unauthenticated
                 _restoreState.value = SessionRestoreState.Failed(result.error)
             }
+        }
+    }
+
+    private fun clearImageState() {
+        EmbyImageFailureCache.clear()
+        try {
+            imageMemoryCleaner.clearMemory()
+        } catch (_: Throwable) {
+            // Image memory cleanup must never block session cleanup.
         }
     }
 

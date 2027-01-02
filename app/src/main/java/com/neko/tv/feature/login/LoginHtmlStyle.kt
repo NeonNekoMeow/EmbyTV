@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -350,6 +351,21 @@ internal fun LoginBusySpinner(
 }
 
 /**
+ * Requests focus across frames without throwing when the target node was recreated or is not
+ * attached yet (the busy button switches between `clickable` and `focusable`).
+ */
+internal suspend fun requestLoginFocusWhenReady(
+    requester: FocusRequester?,
+    attempts: Int = 12,
+) {
+    if (requester == null) return
+    repeat(attempts) {
+        if (runCatching { requester.requestFocus() }.isSuccess) return
+        withFrameNanos { }
+    }
+}
+
+/**
  * HTML `.btn` / `.btn.primary`: centered capsule (min-width 160dp, height 42dp); focus is the
  * white-card inversion (scale 1.06, soft outer ring); busy keeps focus via the focusable branch.
  */
@@ -376,10 +392,10 @@ internal fun LoginHtmlButton(
         if (isBusy) {
             if (idleFocused) {
                 restoreFocusOnIdle = true
-                focusRequester?.requestFocus()
+                requestLoginFocusWhenReady(focusRequester)
             }
         } else if (restoreFocusOnIdle) {
-            focusRequester?.requestFocus()
+            requestLoginFocusWhenReady(focusRequester)
             restoreFocusOnIdle = false
         }
     }

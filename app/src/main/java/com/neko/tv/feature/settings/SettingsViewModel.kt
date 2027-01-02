@@ -531,19 +531,27 @@ class SettingsViewModel @Inject constructor(
         val blockedRegexes = mapping.parseBlockedRegexes(editor.blockedRegexes)
         val previousUrl = _uiState.value.danmakuConfig.serverUrl
         val previousToken = _uiState.value.danmakuConfig.apiToken
+        val token = editor.apiToken.trim()
+        val endpointChanged = previousUrl != url || previousToken != token
         viewModelScope.launch {
+            if (endpointChanged) {
+                try {
+                    danmakuRepository.clearCache()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    // Cache cleanup failure must not block saving the new configuration.
+                }
+            }
             danmakuConfigStore.update {
                 it.copy(
                     serverUrl = url,
-                    apiToken = editor.apiToken.trim(),
+                    apiToken = token,
                     blockedKeywords = blocked,
                     blockedColors = blockedColors,
                     blockedUsers = blockedUsers,
                     blockedRegexes = blockedRegexes,
                 )
-            }
-            if (previousUrl != url || previousToken != editor.apiToken.trim()) {
-                runCatching { danmakuRepository.clearCache() }
             }
             _uiState.update {
                 it.copy(

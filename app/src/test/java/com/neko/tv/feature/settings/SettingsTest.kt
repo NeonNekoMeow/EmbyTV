@@ -7,6 +7,13 @@ import com.neko.tv.core.common.WallClock
 import com.neko.tv.core.datastore.AuthSession
 import com.neko.tv.core.datastore.SessionPersistence
 import com.neko.tv.core.datastore.SessionSnapshot
+import com.neko.tv.core.danmaku.DanmakuCacheStore
+import com.neko.tv.core.danmaku.DanmakuComment
+import com.neko.tv.core.danmaku.DanmakuConfig
+import com.neko.tv.core.danmaku.DanmakuConfigStore
+import com.neko.tv.core.danmaku.DanmakuRepository
+import com.neko.tv.core.danmaku.InMemoryDanmakuConfigStore
+import com.neko.tv.core.danmaku.NoOpDanmakuProvider
 import com.neko.tv.core.logging.DiagnosticLog
 import com.neko.tv.core.logging.LogExportResult
 import com.neko.tv.core.logging.LogExporter
@@ -156,6 +163,9 @@ class SettingsTest {
         aboutDeviceInfoProvider: AboutDeviceInfoProvider = AboutDeviceInfoProvider.EMPTY,
         traktDataSource: TraktDataSource = NoOpTraktDataSource,
         wallClock: WallClock = WallClock { nowMs },
+        danmakuConfigStore: DanmakuConfigStore = InMemoryDanmakuConfigStore(),
+        danmakuRepository: DanmakuRepository =
+            com.neko.tv.core.danmaku.NoOpDanmakuRepositoryHolder.repository,
     ): SettingsViewModel = SettingsViewModel(
         settingsStore = settingsStore,
         settingsRepository = settingsRepository,
@@ -174,6 +184,8 @@ class SettingsTest {
         aboutDeviceInfoProvider = aboutDeviceInfoProvider,
         traktDataSource = traktDataSource,
         wallClock = wallClock,
+        danmakuConfigStore = danmakuConfigStore,
+        danmakuRepository = danmakuRepository,
     )
 
     private class FakeKeyProvider(
@@ -533,6 +545,65 @@ class SettingsTest {
         assertEquals("device-uuid-1234", store.deviceId)
         assertEquals(0, cache.size)
         assertEquals(1, imageCacheCleaner.clearMemoryCalls)
+    }
+
+    @Test
+    fun saveDanmakuEditor_awaitsCacheClearBeforePublishingNewEndpoint() {
+        val clearGate = CompletableDeferred<Unit>()
+        val clearStarted = CompletableDeferred<Unit>()
+        var clearCalls = 0
+        val cacheStore = object : DanmakuCacheStore {
+            override suspend fun get(
+                itemId: String,
+                candidateId: String,
+                serverUrl: String,
+                source: String?,
+            ): List<DanmakuComment>? = null
+
+            override suspend fun put(
+                itemId: String,
+                candidateId: String,
+                comments: List<DanmakuComment>,
+                serverUrl: String,
+                source: String?,
+            ) = Unit
+
+            override suspend fun clear() {
+                clearCalls += 1
+                clearStarted.complete(Unit)
+                clearGate.await()
+            }
+        }
+        val configStore = InMemoryDanmakuConfigStore(
+            DanmakuConfig(enabled = true, serverUrl = "http://old-danmaku.test"),
+        )
+        val repository = DanmakuRepository(
+            provider = NoOpDanmakuProvider,
+            cache = cacheStore,
+            configStore = configStore,
+        )
+        val viewModel = newViewModel(
+            danmakuConfigStore = configStore,
+            danmakuRepository = repository,
+        )
+        viewModel.start()
+        viewModel.openDanmakuEditor()
+        viewModel.updateDanmakuEditorUrl("http://new-danmaku.test")
+        viewModel.saveDanmakuEditor()
+
+        assertTrue(clearStarted.isCompleted)
+        assertEquals(1, clearCalls)
+        assertEquals("http://old-danmaku.test", configStore.config.value.serverUrl)
+        assertNotNull(viewModel.uiState.value.dialog)
+
+        clearGate.complete(Unit)
+        runBlocking {
+            withTimeout(5_000L) {
+                while (configStore.config.value.serverUrl != "http://new-danmaku.test") delay(5L)
+            }
+        }
+        assertEquals("http://new-danmaku.test", configStore.config.value.serverUrl)
+        assertNull(viewModel.uiState.value.dialog)
     }
 
     @Test

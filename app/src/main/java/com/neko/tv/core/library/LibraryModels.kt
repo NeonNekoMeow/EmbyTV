@@ -149,6 +149,8 @@ data class SearchPage(
 data class LibraryPage(
     val items: List<GridItem>,
     val totalRecordCount: Int,
+    /** Number of raw items returned by the server page before client-side filtering. */
+    val rawCount: Int = items.size,
 )
 
 enum class LibraryLoadError {

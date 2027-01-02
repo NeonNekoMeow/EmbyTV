@@ -81,7 +81,9 @@ class MpvPlayerEngine(
     private var playbackSpeed: Float = 1.0f
     private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
 
+    @Volatile
     private var loadGeneration: Int = 0
+    private val generationLock = Any()
     private var fileStartedGeneration: Int = 0
     private var fileLoadedGeneration: Int = 0
     private var voValidatedGeneration: Int = 0
@@ -179,7 +181,45 @@ class MpvPlayerEngine(
     }
 
     override fun prepare(plan: PlaybackSessionPlan, startPositionMs: Long) {
-        post { prepareOnExecutor(plan, startPositionMs) }
+        if (released.get()) return
+        // Advance the generation and publish the not-ready/buffering snapshot synchronously so
+        // callers never observe the previous file's isReady=true while the serial executor is
+        // still queued, and stale old-generation events are ignored immediately.
+        val gen = nextLoadGeneration()
+        subtitleAddReady = false
+        val startMs = startPositionMs.coerceAtLeast(0L)
+        _state.update {
+            it.copy(
+                positionMs = startMs,
+                durationMs = 0L,
+                isReady = false,
+                isBuffering = true,
+                isPlaying = false,
+                ended = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                selectedAudioTrack = null,
+                selectedSubtitleTrack = null,
+                videoFrameRate = 0f,
+                videoWidth = 0,
+                videoHeight = 0,
+                videoCodec = null,
+                audioCodec = null,
+                videoDynamicRange = null,
+                audioChannels = 0,
+                videoDecoderName = null,
+                audioDecoderName = null,
+                videoBitrateBps = 0L,
+                audioBitrateBps = 0L,
+                droppedVideoFrames = 0,
+            )
+        }
+        post { prepareOnExecutor(plan, startPositionMs, gen) }
+    }
+
+    private fun nextLoadGeneration(): Int = synchronized(generationLock) {
+        loadGeneration += 1
+        loadGeneration
     }
 
     override fun play() {
@@ -338,9 +378,13 @@ class MpvPlayerEngine(
         }
     }
 
-    private fun prepareOnExecutor(plan: PlaybackSessionPlan, startPositionMs: Long) {
+    private fun prepareOnExecutor(
+        plan: PlaybackSessionPlan,
+        startPositionMs: Long,
+        gen: Int,
+    ) {
+        if (released.get() || gen != loadGeneration) return
         val b = bridge
-        val gen = ++loadGeneration
         cancelTimeouts()
         currentPlan = plan
         phase = LoadPhase.LOADING
@@ -777,7 +821,9 @@ class MpvPlayerEngine(
     private fun handlePropertyString(name: String, value: String) {
         if (released.get()) return
         if (name == "current-vo" && value.isNotBlank() &&
-            (phase == LoadPhase.LOADING || phase == LoadPhase.LOADED) && !hasError
+            (phase == LoadPhase.LOADING ||
+                (phase == LoadPhase.LOADED && fileLoadedGeneration == loadGeneration)) &&
+            !hasError
         ) {
             if (value != MpvInitOptions.TARGET_VO) {
                 DiagnosticLog.e(TAG, "Vo mismatch gen=$loadGeneration current=${value.take(24)}")
@@ -1272,7 +1318,7 @@ class MpvPlayerEngine(
     private fun releaseOnExecutor() {
         DiagnosticLog.i(TAG, "Release")
         cancelTimeouts()
-        loadGeneration += 1
+        nextLoadGeneration()
         phase = LoadPhase.IDLE
         subtitleAddReady = false
         hasError = false

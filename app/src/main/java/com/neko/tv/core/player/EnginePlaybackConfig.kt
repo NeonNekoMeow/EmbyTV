@@ -395,6 +395,74 @@ object EngineConfigMappers {
     }
 
     /**
+     * Position-driven decision for delayed subtitle display/clear. Positive delay holds the cue
+     * group (and its clear event) until the playback position reaches presentation + delay;
+     * negative/zero delay applies immediately. The caller re-evaluates on every cue change and
+     * position update, so pausing/buffering freezes the wait (the position stops advancing) and
+     * a seek recomputes from the new position instead of a wall-clock timer. [seekReset] marks a
+     * position discontinuity (seek/jump): a stale displayed group is hidden, an old pending
+     * clear is completed, and an old pending show keeps waiting for the position target.
+     */
+    enum class SubtitleDelayAction {
+        SHOW_INCOMING,
+        CLEAR_DISPLAY,
+        CLEAR_DISPLAY_AND_WAIT,
+        WAIT_FOR_POSITION,
+    }
+
+    /** True only for positive subtitle delay, where cue transitions wait for playback position. */
+    fun subtitleDelayNeedsPositionTracking(subtitleDelayTenths: Int): Boolean =
+        subtitleDelayMs(subtitleDelayTenths) > 0L
+
+    fun subtitleDelayAction(
+        incomingCueCount: Int,
+        presentationMs: Long,
+        lastPresentationMs: Long,
+        currentPositionMs: Long,
+        subtitleDelayTenths: Int,
+        seekReset: Boolean = false,
+    ): SubtitleDelayAction {
+        val delayMs = subtitleDelayMs(subtitleDelayTenths)
+        val positionMs = currentPositionMs.coerceAtLeast(0L)
+        if (incomingCueCount > 0) {
+            if (delayMs <= 0L) return SubtitleDelayAction.SHOW_INCOMING
+            val startMs = presentationMs.coerceAtLeast(0L)
+            if (seekReset && positionMs < startMs) {
+                return SubtitleDelayAction.CLEAR_DISPLAY_AND_WAIT
+            }
+            return if (positionMs >= startMs + delayMs) {
+                SubtitleDelayAction.SHOW_INCOMING
+            } else {
+                SubtitleDelayAction.WAIT_FOR_POSITION
+            }
+        }
+        if (delayMs <= 0L) return SubtitleDelayAction.CLEAR_DISPLAY
+        val baseMs = if (presentationMs > 0L) presentationMs else lastPresentationMs
+        if (baseMs <= 0L) return SubtitleDelayAction.CLEAR_DISPLAY
+        if (seekReset || positionMs < baseMs) return SubtitleDelayAction.CLEAR_DISPLAY
+        return if (positionMs >= baseMs + delayMs) {
+            SubtitleDelayAction.CLEAR_DISPLAY
+        } else {
+            SubtitleDelayAction.WAIT_FOR_POSITION
+        }
+    }
+
+    /**
+     * True when the reported position moved backwards or jumped much further than normal
+     * playback between two progress updates (a seek, skip or media switch), used to invalidate
+     * stale delayed-subtitle scheduling.
+     */
+    fun isSubtitlePositionDiscontinuity(
+        previousPositionMs: Long,
+        currentPositionMs: Long,
+    ): Boolean =
+        currentPositionMs < previousPositionMs - SUBTITLE_SEEK_BACKWARD_TOLERANCE_MS ||
+            currentPositionMs > previousPositionMs + SUBTITLE_SEEK_FORWARD_JUMP_MS
+
+    const val SUBTITLE_SEEK_BACKWARD_TOLERANCE_MS: Long = 500L
+    const val SUBTITLE_SEEK_FORWARD_JUMP_MS: Long = 4_000L
+
+    /**
      * Media3 video container size (in the same unit as the inputs) for the configured picture
      * aspect and zoom. AUTO/ORIGINAL fit the container to the source video aspect ratio
      * (letterbox/pillarbox) when the engine reported valid dimensions, so the video is never
@@ -433,6 +501,22 @@ object EngineConfigMappers {
             }
         }
         return (fitted.first * zoom) to (fitted.second * zoom)
+    }
+
+    /**
+     * Media3 container size for ZOOM cropped to fill (AUTO/ORIGINAL). Media3's
+     * SCALE_TO_FIT_WITH_CROPPING already fills the container at 100%, so the container starts at
+     * the full screen and is scaled by zoomPercent around the center; the parent clips the
+     * overflow. Non-positive containers are returned unchanged and zoom is clamped to 50..200.
+     */
+    fun media3ZoomedFillContainerSize(
+        containerWidth: Float,
+        containerHeight: Float,
+        zoomPercent: Int,
+    ): Pair<Float, Float> {
+        if (containerWidth <= 0f || containerHeight <= 0f) return containerWidth to containerHeight
+        val zoom = zoomPercent.coerceIn(50, 200) / 100f
+        return (containerWidth * zoom) to (containerHeight * zoom)
     }
 
     /** Fixed refresh-rate target for FORCE_60/FORCE_50; 0 means "match the source frame rate". */

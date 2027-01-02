@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,8 +96,8 @@ import com.neko.tv.core.library.GridItem
 import com.neko.tv.core.library.LibraryKind
 import com.neko.tv.core.library.LibraryLoadError
 import com.neko.tv.core.library.LibrarySort
-import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.network.rememberEmbyImageFailures
 import com.neko.tv.core.tmdb.TmdbImagePaths
 import com.neko.tv.core.tmdb.tmdbArtworkKey
 import com.neko.tv.core.tmdb.tmdbArtworkUrl
@@ -551,19 +553,23 @@ fun LibraryScreen(
 
     BackHandler(enabled = true) { handleBack() }
 
-    val scrollOffset by animateFloatAsState(
+    val scrollOffset = animateFloatAsState(
         targetValue = if (hasContent) libraryScrollOffset(activeFocus, viewMode, gridCount) else 0f,
         animationSpec = tween(if (motion) 500 else 0, easing = LibraryEase),
         label = "libraryScroll",
     )
-    val scrolled = hasContent && libraryScrolled(scrollOffset)
-    val canScroll = hasContent && libraryCanScroll(scrollOffset, viewMode, gridCount)
-    val topScrimAlpha by animateFloatAsState(
+    val scrolled by remember(hasContent) {
+        derivedStateOf { hasContent && libraryScrolled(scrollOffset.value) }
+    }
+    val canScroll by remember(hasContent, viewMode, gridCount) {
+        derivedStateOf { hasContent && libraryCanScroll(scrollOffset.value, viewMode, gridCount) }
+    }
+    val topScrimAlpha = animateFloatAsState(
         targetValue = if (scrolled) 1f else 0f,
         animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
         label = "libraryScrim",
     )
-    val bottomEdgeAlpha by animateFloatAsState(
+    val bottomEdgeAlpha = animateFloatAsState(
         targetValue = if (canScroll) 1f else 0f,
         animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
         label = "libraryBottomEdge",
@@ -607,14 +613,14 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(metrics.d(138f))
-                        .graphicsLayer { alpha = topScrimAlpha }
+                        .graphicsLayer { alpha = topScrimAlpha.value }
                         .background(LibraryColors.STAGE_BG),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(metrics.d(330f))
-                        .graphicsLayer { alpha = topScrimAlpha }
+                        .graphicsLayer { alpha = topScrimAlpha.value }
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
@@ -632,7 +638,7 @@ fun LibraryScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(metrics.d(130f))
-                        .graphicsLayer { alpha = bottomEdgeAlpha }
+                        .graphicsLayer { alpha = bottomEdgeAlpha.value }
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
@@ -687,33 +693,31 @@ fun LibraryScreen(
 
                 // Dropdown sheet (genre / sort): focus is locked inside while open.
                 val sheetVisible = sheet != null
-                val maskAlpha by animateFloatAsState(
+                val maskAlpha = animateFloatAsState(
                     targetValue = if (sheetVisible) 1f else 0f,
                     animationSpec = tween(if (motion) 250 else 0, easing = LibraryEase),
                     label = "sheetMask",
                 )
-                val sheetScale by animateFloatAsState(
+                val sheetScale = animateFloatAsState(
                     targetValue = if (sheetVisible) 1f else 0.9f,
                     animationSpec = tween(if (motion) 300 else 0, easing = LibraryEase),
                     label = "sheetScale",
                 )
-                if (maskAlpha > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(20f)
-                            .graphicsLayer { alpha = maskAlpha }
-                            .background(Color.Black.copy(alpha = 0.55f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val activeSheet = sheet
-                        if (activeSheet != null) {
-                            LibrarySheetPanel(
-                                metrics = metrics,
-                                sheet = activeSheet,
-                                scale = sheetScale,
-                            )
-                        }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(20f)
+                        .graphicsLayer { alpha = maskAlpha.value }
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val activeSheet = sheet
+                    if (activeSheet != null) {
+                        LibrarySheetPanel(
+                            metrics = metrics,
+                            sheet = activeSheet,
+                            scale = sheetScale,
+                        )
                     }
                 }
 
@@ -1121,7 +1125,7 @@ private fun LibraryContent(
     kinds: List<LibraryKind>,
     viewMode: LibraryViewMode,
     focus: LibraryFocusState,
-    scrollOffset: Float,
+    scrollOffset: State<Float>,
     unit: Float,
     motion: Boolean,
     kindLabelOf: (LibraryKind) -> String,
@@ -1142,7 +1146,7 @@ private fun LibraryContent(
             .offset(x = metrics.safeX, y = metrics.d(LIBRARY_CONTENT_TOP))
             .width(metrics.d(LIBRARY_GRID_WIDTH))
             .height(metrics.d(gridHeightDesignPx))
-            .graphicsLayer { translationY = -scrollOffset * unit },
+            .graphicsLayer { translationY = -scrollOffset.value * unit },
     ) {
         // Page title「媒体库」64/700
         Text(
@@ -1248,7 +1252,9 @@ private fun LibraryContent(
         ) {
             val cols = libraryColumns(viewMode)
             val pitch = libraryRowPitch(viewMode)
-            val visibleRows = libraryVisibleRowRange(scrollOffset, viewMode, items.size)
+            val visibleRows by remember(scrollOffset, viewMode, items.size) {
+                derivedStateOf { libraryVisibleRowRange(scrollOffset.value, viewMode, items.size) }
+            }
             items.forEachIndexed { index, item ->
                 val row = index / cols
                 if (row !in visibleRows) return@forEachIndexed
@@ -1558,9 +1564,9 @@ internal fun LibraryPosterCard(
             }.getOrNull()
         }
     }
-    var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+    val failedImageUrls = rememberEmbyImageFailures(item.id)
     val url = listOfNotNull(tmdbUrl, embyUrl).firstOrNull { candidate ->
-        candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
+        !failedImageUrls.isFailed(candidate)
     }
     Box(
         modifier = modifier
@@ -1580,9 +1586,8 @@ internal fun LibraryPosterCard(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 colorFilter = if (item.played) LibraryPlayedFilter else null,
-                onError = {
-                    EmbyImageFailureCache.markFailed(url)
-                    failedImageUrls = failedImageUrls + url
+                onError = { state ->
+                    failedImageUrls.recordFailure(url, state.result.throwable)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1761,9 +1766,9 @@ private fun LibraryListRow(
             }.getOrNull()
         }
     }
-    var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+    val failedImageUrls = rememberEmbyImageFailures(item.id)
     val thumbUrl = listOfNotNull(tmdbUrl, embyThumbUrl).firstOrNull { candidate ->
-        candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
+        !failedImageUrls.isFailed(candidate)
     }
     Row(
         modifier = modifier
@@ -1792,9 +1797,8 @@ private fun LibraryListRow(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     colorFilter = if (item.played) LibraryPlayedFilter else null,
-                    onError = {
-                        EmbyImageFailureCache.markFailed(thumbUrl)
-                        failedImageUrls = failedImageUrls + thumbUrl
+                    onError = { state ->
+                        failedImageUrls.recordFailure(thumbUrl, state.result.throwable)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -2044,13 +2048,13 @@ private fun LibraryListStatusLabel(metrics: LibraryMetrics, label: String, color
 private fun LibrarySheetPanel(
     metrics: LibraryMetrics,
     sheet: LibrarySheet,
-    scale: Float,
+    scale: State<Float>,
 ) {
     val shape = RoundedCornerShape(metrics.d(46f))
     Column(
         modifier = Modifier
             .width(metrics.d(780f))
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .shadow(metrics.d(50f), shape, clip = false)
             .clip(shape)
             .background(LibraryColors.SHEET_BG)

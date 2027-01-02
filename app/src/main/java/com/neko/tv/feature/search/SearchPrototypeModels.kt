@@ -432,4 +432,6 @@ fun shouldPrefetchSearchPage(
     hasMore: Boolean,
     isLoading: Boolean,
     threshold: Int = 4,
-): Boolean = hasMore && !isLoading && rowSize > 0 && focusIndex >= rowSize - threshold
+    loadMoreFailed: Boolean = false,
+): Boolean = hasMore && !isLoading && !loadMoreFailed && rowSize > 0 &&
+    focusIndex >= rowSize - threshold

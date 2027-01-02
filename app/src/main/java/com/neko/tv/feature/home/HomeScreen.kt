@@ -37,11 +37,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -51,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -95,8 +96,8 @@ import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.home.HomeItem
 import com.neko.tv.core.home.HomeLoadError
-import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.network.rememberEmbyImageFailures
 import com.neko.tv.core.tmdb.TmdbImagePaths
 import com.neko.tv.core.tmdb.tmdbArtworkKey
 import com.neko.tv.core.tmdb.tmdbArtworkUrl
@@ -134,6 +135,18 @@ private data class HomeMetrics(val scale: Float) {
     val safeX: Dp get() = maxOf(48.dp, d(HOME_SAFE_X))
     val topInset: Dp get() = maxOf(32.dp, d(HOME_TOP_INSET))
     val contentWidthPx: Float get() = HOME_CANVAS_WIDTH - HOME_SAFE_X * 2
+}
+
+/** Plain per-row shift memory used to restore horizontal scroll when a row re-enters the window. */
+@Stable
+private class HomeRowShiftMemory {
+    private val shifts = HashMap<String, Float>()
+
+    fun shiftOf(key: String): Float = shifts[key] ?: 0f
+
+    fun set(key: String, shift: Float) {
+        shifts[key] = shift
+    }
 }
 
 private val HomeFocusStateSaver = listSaver<HomeFocusState, Int>(
@@ -403,8 +416,10 @@ fun HomeScreen(
         )
     }
     // Horizontal scroll offsets hoisted per row key so a row leaving/re-entering the window
-    // resumes at its remembered shift instead of animating from zero again.
-    val rowShifts = remember { mutableStateMapOf<String, Float>() }
+    // resumes at its remembered shift instead of animating from zero again. The map is plain
+    // (not snapshot-backed): each row owns its own state and only reads this for restoration.
+    val rowShiftMemory = remember { HomeRowShiftMemory() }
+    val tmdbImagesState = rememberUpdatedState(uiState.tmdbImages)
 
     fun activateTop(index: Int) {
         when (homeTopAction(index)) {
@@ -568,7 +583,7 @@ fun HomeScreen(
                     item = heroItem,
                     serverUrl = uiState.serverUrl,
                     tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
-                    tmdbImages = uiState.tmdbImages,
+                    tmdbImagesState = tmdbImagesState,
                     onCardVisible = onCardVisible,
                     dim = backdropDim,
                     motion = motion,
@@ -593,7 +608,7 @@ fun HomeScreen(
                         deep = deepProgress,
                         motion = motion,
                         tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
-                        tmdbImages = uiState.tmdbImages,
+                        tmdbImagesState = tmdbImagesState,
                         onPlay = { item ->
                             onPlayItem(heroCandidate?.playItemId ?: item.id)
                         },
@@ -651,11 +666,11 @@ fun HomeScreen(
                                     rowActive = focusedRow == rowIndex,
                                     artworkVisible = rowIndex in artworkAnchorRow..(artworkAnchorRow + 1),
                                     tmdbArtworkBaseUrl = uiState.tmdbArtworkBaseUrl,
-                                    tmdbImages = uiState.tmdbImages,
+                                    tmdbImagesState = tmdbImagesState,
                                     showItemTitles = showItemTitles,
                                     motion = motion,
                                     unit = unit,
-                                    rowShifts = rowShifts,
+                                    rowShiftMemory = rowShiftMemory,
                                     onCardVisible = onCardVisible,
                                     onCardClick = { item -> onItemClick(homeDetailTargetId(item)) },
                                     onPlaceholderClick = { libraryId ->
@@ -755,7 +770,7 @@ private fun HomeBackdropLayer(
     item: HomeItem?,
     serverUrl: String,
     tmdbArtworkBaseUrl: String? = null,
-    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    tmdbImagesState: State<Map<String, TmdbImagePaths>>,
     onCardVisible: (mediaType: String, tmdbId: Int) -> Unit = { _, _ -> },
     dim: State<Float>,
     motion: Boolean,
@@ -786,7 +801,9 @@ private fun HomeBackdropLayer(
                     if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
                     else tmdbArtworkKey(mediaType, tmdbId)
                 }
-                val targetTmdbPaths = targetTmdbKey?.let { tmdbImages[it] }
+                val targetTmdbPaths by remember(targetTmdbKey) {
+                    derivedStateOf { targetTmdbKey?.let { tmdbImagesState.value[it] } }
+                }
                 val tmdbBackdropUrl = remember(tmdbArtworkBaseUrl, targetTmdbPaths) {
                     tmdbArtworkUrl(tmdbArtworkBaseUrl, "w1280", targetTmdbPaths?.backdropPath)
                         ?: tmdbArtworkUrl(tmdbArtworkBaseUrl, "w780", targetTmdbPaths?.posterPath)
@@ -803,11 +820,9 @@ private fun HomeBackdropLayer(
                         )
                     }
                 }
-                var failedUrls by remember(target.id, tmdbBackdropUrl, embyBackdropUrl) {
-                    mutableStateOf(emptySet<String>())
-                }
+                val failedUrls = rememberEmbyImageFailures(target.id, tmdbBackdropUrl, embyBackdropUrl)
                 val url = listOfNotNull(tmdbBackdropUrl, embyBackdropUrl).firstOrNull { candidate ->
-                    candidate !in failedUrls && !EmbyImageFailureCache.isFailed(candidate)
+                    !failedUrls.isFailed(candidate)
                 }
                 Box(
                     modifier = Modifier
@@ -823,9 +838,8 @@ private fun HomeBackdropLayer(
                             model = url,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            onError = {
-                                EmbyImageFailureCache.markFailed(url)
-                                failedUrls = failedUrls + url
+                            onError = { state ->
+                                failedUrls.recordFailure(url, state.result.throwable)
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1174,12 +1188,20 @@ private fun HomeHeroLayer(
     deep: State<Float>,
     motion: Boolean,
     tmdbArtworkBaseUrl: String? = null,
-    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    tmdbImagesState: State<Map<String, TmdbImagePaths>>,
     onPlay: (HomeItem) -> Unit,
     onDetail: (HomeItem) -> Unit,
 ) {
     if (item == null) return
-    val tmdbPaths = homeTmdbPaths(item, tmdbImages)
+    val heroTmdbKey = remember(item.tmdbMediaType, item.tmdbId) {
+        val mediaType = item.tmdbMediaType
+        val tmdbId = item.tmdbId
+        if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) null
+        else tmdbArtworkKey(mediaType, tmdbId)
+    }
+    val tmdbPaths by remember(heroTmdbKey) {
+        derivedStateOf { heroTmdbKey?.let { tmdbImagesState.value[it] } }
+    }
     val tmdbLogoUrl = remember(tmdbArtworkBaseUrl, tmdbPaths) {
         tmdbArtworkUrl(tmdbArtworkBaseUrl, "w500", tmdbPaths?.logoPath)
     }
@@ -1195,10 +1217,10 @@ private fun HomeHeroLayer(
             )
         }
     }
-    var failedLogoUrls by remember(item.id, tmdbLogoUrl, embyLogoUrl) { mutableStateOf(emptySet<String>()) }
+    val failedLogoUrls = rememberEmbyImageFailures(item.id, tmdbLogoUrl, embyLogoUrl)
     // TMDB logo is primary; the Emby logo is the fallback when TMDB has none or it fails to load.
     val logoUrl = listOfNotNull(tmdbLogoUrl, embyLogoUrl).firstOrNull { candidate ->
-        candidate !in failedLogoUrls && !EmbyImageFailureCache.isFailed(candidate)
+        !failedLogoUrls.isFailed(candidate)
     }
     val hasLogoImage = logoUrl != null
     val original = item.originalTitle?.trim()?.takeIf { it.isNotEmpty() }
@@ -1231,9 +1253,8 @@ private fun HomeHeroLayer(
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.CenterStart,
-                    onError = {
-                        EmbyImageFailureCache.markFailed(logoUrl)
-                        failedLogoUrls = failedLogoUrls + logoUrl
+                    onError = { state ->
+                        failedLogoUrls.recordFailure(logoUrl, state.result.throwable)
                     },
                     modifier = Modifier
                         .width(metrics.d(HOME_HERO_WIDTH))
@@ -1534,28 +1555,32 @@ private fun HomeRowBlock(
     rowActive: Boolean,
     artworkVisible: Boolean = true,
     tmdbArtworkBaseUrl: String? = null,
-    tmdbImages: Map<String, TmdbImagePaths> = emptyMap(),
+    tmdbImagesState: State<Map<String, TmdbImagePaths>>,
     showItemTitles: Boolean,
     motion: Boolean,
     unit: Float,
-    rowShifts: MutableMap<String, Float>,
+    rowShiftMemory: HomeRowShiftMemory,
     onCardVisible: (String, Int) -> Unit = { _, _ -> },
     onCardClick: (HomeItem) -> Unit,
     onPlaceholderClick: (String?) -> Unit,
 ) {
     val itemCount = if (row.isPlaceholder) 1 else row.items.size.coerceAtLeast(1)
-    // Horizontal shift is remembered in the parent map so recycling a row keeps its scroll offset.
-    val shift = rowShifts[row.key] ?: 0f
+    // Per-row shift state; the plain parent holder only restores it when a recycled row returns.
+    val shiftState = remember(row.key) { mutableFloatStateOf(rowShiftMemory.shiftOf(row.key)) }
     LaunchedEffect(focusedCardIndex, itemCount, row.key) {
-        val next = rowShiftForFocus(shift, focusedCardIndex, itemCount)
-        if (next != shift) rowShifts[row.key] = next
+        val current = shiftState.floatValue
+        val next = rowShiftForFocus(current, focusedCardIndex, itemCount)
+        if (next != current) {
+            shiftState.floatValue = next
+            rowShiftMemory.set(row.key, next)
+        }
     }
     val animatedShift = animateFloatAsState(
-        targetValue = shift,
+        targetValue = shiftState.floatValue,
         animationSpec = tween(if (motion) 450 else 0, easing = HomeEase),
         label = "rowShift-${row.key}",
     )
-    val countAlpha by animateFloatAsState(
+    val countAlpha = animateFloatAsState(
         targetValue = if (rowActive) 1f else 0f,
         animationSpec = tween(if (motion) 250 else 0, easing = HomeEase),
         label = "rowCount",
@@ -1592,7 +1617,7 @@ private fun HomeRowBlock(
                     fontWeight = FontWeight.Medium,
                     fontFamily = HarmonyOsFontFamily,
                     maxLines = 1,
-                    modifier = Modifier.alpha(countAlpha),
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha.value },
                 )
             }
         }
@@ -1634,7 +1659,7 @@ private fun HomeRowBlock(
                             serverUrl = serverUrl,
                             artworkVisible = artworkVisible,
                             tmdbArtworkBaseUrl = tmdbArtworkBaseUrl,
-                            tmdbPaths = homeTmdbPaths(item, tmdbImages),
+                            tmdbImagesState = tmdbImagesState,
                             showItemTitles = showItemTitles,
                             focused = focused,
                             motion = motion,
@@ -1646,17 +1671,6 @@ private fun HomeRowBlock(
             }
         }
     }
-}
-
-/** Resolves the TMDB artwork for one card so unrelated map changes do not invalidate it. */
-private fun homeTmdbPaths(
-    item: HomeItem,
-    tmdbImages: Map<String, TmdbImagePaths>,
-): TmdbImagePaths? {
-    val mediaType = item.tmdbMediaType
-    val tmdbId = item.tmdbId
-    if (mediaType.isNullOrBlank() || tmdbId == null || tmdbId <= 0) return null
-    return tmdbImages[tmdbArtworkKey(mediaType, tmdbId)]
 }
 
 @Composable
@@ -1691,7 +1705,7 @@ private fun HomeCard(
     serverUrl: String,
     artworkVisible: Boolean = true,
     tmdbArtworkBaseUrl: String? = null,
-    tmdbPaths: TmdbImagePaths? = null,
+    tmdbImagesState: State<Map<String, TmdbImagePaths>>,
     showItemTitles: Boolean,
     focused: Boolean,
     motion: Boolean,
@@ -1708,6 +1722,9 @@ private fun HomeCard(
         if (artworkVisible && tmdbKey != null && item.tmdbMediaType != null && item.tmdbId != null) {
             onCardVisible(item.tmdbMediaType, item.tmdbId)
         }
+    }
+    val tmdbPaths by remember(tmdbKey) {
+        derivedStateOf { tmdbKey?.let { tmdbImagesState.value[it] } }
     }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1f,
@@ -1732,9 +1749,9 @@ private fun HomeCard(
             addAll(homeCardImageCandidates(serverUrl = serverUrl, item = item, maxWidth = 720))
         }
     }
-    var failedImageUrls by remember(item.id) { mutableStateOf(emptySet<String>()) }
+    val failedImageUrls = rememberEmbyImageFailures(item.id)
     val imageUrl = imageCandidates.firstOrNull { candidate ->
-        candidate !in failedImageUrls && !EmbyImageFailureCache.isFailed(candidate)
+        !failedImageUrls.isFailed(candidate)
     }
 
     val badgeText = remainingMinutes(item)?.let {
@@ -1774,9 +1791,8 @@ private fun HomeCard(
                 model = imageUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onError = {
-                    EmbyImageFailureCache.markFailed(imageUrl)
-                    failedImageUrls = failedImageUrls + imageUrl
+                onError = { state ->
+                    failedImageUrls.recordFailure(imageUrl, state.result.throwable)
                 },
                 modifier = Modifier.fillMaxSize(),
             )

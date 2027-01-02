@@ -313,6 +313,7 @@ fun PlayerErrorKind.textRes(): Int = when (this) {
     PlayerErrorKind.MPV_DECODE -> R.string.player_error_mpv_decode
     PlayerErrorKind.MPV_AUDIO_OUTPUT -> R.string.player_error_mpv_audio
     PlayerErrorKind.MPV_HTTP -> R.string.player_error_mpv_http
+    PlayerErrorKind.TLS_CERTIFICATE -> R.string.home_error_tls_certificate
 }
 
 @StringRes

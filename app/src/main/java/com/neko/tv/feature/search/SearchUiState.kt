@@ -14,6 +14,8 @@ data class SearchUiState(
     val totalRecordCount: Int = 0,
     val isSearching: Boolean = false,
     val isLoadingMore: Boolean = false,
+    /** A page prefetch failed; automatic prefetch stops until the query/filter changes or a retry. */
+    val loadMoreFailed: Boolean = false,
     val error: LibraryLoadError? = null,
     val serverUrl: String = "",
     val serverName: String = "",

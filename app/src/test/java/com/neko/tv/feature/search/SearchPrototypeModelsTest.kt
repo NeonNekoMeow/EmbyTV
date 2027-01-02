@@ -319,6 +319,24 @@ class SearchPrototypeModelsTest {
         assertFalse(shouldPrefetchSearchPage(focusIndex = 18, rowSize = 20, hasMore = false, isLoading = false))
         assertFalse(shouldPrefetchSearchPage(focusIndex = 18, rowSize = 20, hasMore = true, isLoading = true))
         assertFalse(shouldPrefetchSearchPage(focusIndex = 0, rowSize = 0, hasMore = true, isLoading = false))
+        assertFalse(
+            shouldPrefetchSearchPage(
+                focusIndex = 18,
+                rowSize = 20,
+                hasMore = true,
+                isLoading = false,
+                loadMoreFailed = true,
+            ),
+        )
+        assertTrue(
+            shouldPrefetchSearchPage(
+                focusIndex = 18,
+                rowSize = 20,
+                hasMore = true,
+                isLoading = false,
+                loadMoreFailed = false,
+            ),
+        )
     }
 
     @Test

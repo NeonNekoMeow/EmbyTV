@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -321,19 +322,23 @@ fun RecentScreen(
 
     BackHandler(enabled = true) { handleBack() }
 
-    val scrollOffset by animateFloatAsState(
+    val scrollOffset = animateFloatAsState(
         targetValue = if (hasContent) recentScrollOffset(activeFocus, gridCount) else 0f,
         animationSpec = tween(if (motion) 500 else 0, easing = LibraryEase),
         label = "recentScroll",
     )
-    val scrolled = hasContent && scrollOffset > 0f
-    val canScroll = hasContent && recentCanScroll(scrollOffset, gridCount)
-    val topScrimAlpha by animateFloatAsState(
+    val scrolled by remember(hasContent) {
+        derivedStateOf { hasContent && scrollOffset.value > 0f }
+    }
+    val canScroll by remember(hasContent, gridCount) {
+        derivedStateOf { hasContent && recentCanScroll(scrollOffset.value, gridCount) }
+    }
+    val topScrimAlpha = animateFloatAsState(
         targetValue = if (scrolled) 1f else 0f,
         animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
         label = "recentScrim",
     )
-    val bottomEdgeAlpha by animateFloatAsState(
+    val bottomEdgeAlpha = animateFloatAsState(
         targetValue = if (canScroll) 1f else 0f,
         animationSpec = tween(if (motion) 400 else 0, easing = LibraryEase),
         label = "recentBottomEdge",
@@ -376,14 +381,14 @@ fun RecentScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(metrics.d(138f))
-                        .graphicsLayer { alpha = topScrimAlpha }
+                        .graphicsLayer { alpha = topScrimAlpha.value }
                         .background(LibraryColors.STAGE_BG),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(metrics.d(330f))
-                        .graphicsLayer { alpha = topScrimAlpha }
+                        .graphicsLayer { alpha = topScrimAlpha.value }
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
@@ -401,7 +406,7 @@ fun RecentScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(metrics.d(130f))
-                        .graphicsLayer { alpha = bottomEdgeAlpha }
+                        .graphicsLayer { alpha = bottomEdgeAlpha.value }
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
@@ -432,7 +437,7 @@ fun RecentScreen(
                             .offset(x = metrics.safeX, y = metrics.d(LIBRARY_CONTENT_TOP))
                             .width(metrics.d(LIBRARY_GRID_WIDTH))
                             .height(metrics.d(contentHeight))
-                            .graphicsLayer { translationY = -scrollOffset * unit },
+                            .graphicsLayer { translationY = -scrollOffset.value * unit },
                     ) {
                         Text(
                             text = stringResource(R.string.recent_title),
@@ -451,7 +456,9 @@ fun RecentScreen(
                                 .height(metrics.d(recentGridHeight(gridCount))),
                         ) {
                             val gridNavFocus = activeFocus.area == RecentArea.GRID
-                            val visibleRows = recentVisibleRowRange(scrollOffset, gridCount)
+                            val visibleRows by remember(scrollOffset, gridCount) {
+                                derivedStateOf { recentVisibleRowRange(scrollOffset.value, gridCount) }
+                            }
                             items.forEachIndexed { index, item ->
                                 val row = index / LIBRARY_COLUMNS
                                 if (row !in visibleRows) return@forEachIndexed

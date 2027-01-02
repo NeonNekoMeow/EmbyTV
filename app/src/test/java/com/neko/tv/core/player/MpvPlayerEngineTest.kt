@@ -919,6 +919,41 @@ class MpvPlayerEngineTest {
     }
 
     @Test
+    fun prepare_synchronouslyClearsReady_andStaleOldGenerationEventsCannotRepublishIt() {
+        val bridge = FakeMpvBridge()
+        val queued = ArrayDeque<Runnable>()
+        val executor = Executor { runnable -> queued.addLast(runnable) }
+        val engine = newEngine(bridge, executor = executor)
+        engine.prepare(plan(), 0L)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        bridge.emitEvent(MPV_START_FILE)
+        bridge.emitEvent(MPV_FILE_LOADED)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertTrue(engine.state.value.isReady)
+
+        // Queue a stale old-generation event before requesting the next prepare.
+        bridge.emitEvent(MPV_PLAYBACK_RESTART)
+        engine.prepare(plan(streamUrl = "https://emby.example.com/Videos/item-1/stream.mp4"), 5_000L)
+        assertFalse("prepare must publish not-ready synchronously", engine.state.value.isReady)
+        assertTrue(engine.state.value.isBuffering)
+
+        // The queued stale restart runs before the new prepare task and must be ignored.
+        queued.removeFirst().run()
+        assertFalse("stale event must not republish isReady", engine.state.value.isReady)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertFalse(engine.state.value.isReady)
+        assertEquals(5_000L, engine.state.value.positionMs)
+
+        bridge.emitEvent(MPV_START_FILE)
+        bridge.emitEvent(MPV_FILE_LOADED)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertTrue(engine.state.value.isReady)
+        assertFalse(engine.state.value.isBuffering)
+        engine.release()
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+    }
+
+    @Test
     fun serialExecutor_defersBridgeWorkOffCallerThread() {
         val bridge = FakeMpvBridge()
         val queued = ArrayDeque<Runnable>()

@@ -231,6 +231,113 @@ class EnginePlaybackConfigTest {
     }
 
     @Test
+    fun subtitleDelayAction_isPositionDriven_andRequiresNoTrackingWithoutPositiveDelay() {
+        // Positive delay: the cue waits until the playback position reaches presentation + delay.
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.WAIT_FOR_POSITION,
+            EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 10_000, 3),
+        )
+        // Paused/buffering: the position stops advancing, so repeated evaluations keep waiting.
+        repeat(3) {
+            assertEquals(
+                EngineConfigMappers.SubtitleDelayAction.WAIT_FOR_POSITION,
+                EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 10_200, 3),
+            )
+        }
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.SHOW_INCOMING,
+            EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 10_300, 3),
+        )
+        // Zero/negative delay shows immediately and schedules nothing.
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.SHOW_INCOMING,
+            EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 10_000, 0),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.SHOW_INCOMING,
+            EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 10_000, -5),
+        )
+        assertFalse(EngineConfigMappers.subtitleDelayNeedsPositionTracking(0))
+        assertFalse(EngineConfigMappers.subtitleDelayNeedsPositionTracking(-5))
+        assertTrue(EngineConfigMappers.subtitleDelayNeedsPositionTracking(3))
+
+        // Clear holds until last presentation + delay, using explicit presentation when present.
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.WAIT_FOR_POSITION,
+            EngineConfigMappers.subtitleDelayAction(0, 0, 10_000, 10_200, 3),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY,
+            EngineConfigMappers.subtitleDelayAction(0, 0, 10_000, 10_300, 3),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY,
+            EngineConfigMappers.subtitleDelayAction(0, 12_000, 10_000, 12_300, 3),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY,
+            EngineConfigMappers.subtitleDelayAction(0, 0, 10_000, 10_050, 0),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY,
+            EngineConfigMappers.subtitleDelayAction(0, 0, 10_000, 10_050, -3),
+        )
+    }
+
+    @Test
+    fun subtitleDelayAction_seekResetsPendingSchedule() {
+        // Pending show: seeking before the cue start clears the stale display and waits for the
+        // new position; seeking past the target re-evaluates instead of firing the old delay.
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY_AND_WAIT,
+            EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 5_000, 3, seekReset = true),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.SHOW_INCOMING,
+            EngineConfigMappers.subtitleDelayAction(1, 10_000, 0, 20_000, 3, seekReset = true),
+        )
+        // Pending clear: a seek completes the old schedule immediately; moving before the last
+        // presentation time also clears instead of holding a stale cue.
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY,
+            EngineConfigMappers.subtitleDelayAction(0, 0, 10_000, 10_200, 3, seekReset = true),
+        )
+        assertEquals(
+            EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY,
+            EngineConfigMappers.subtitleDelayAction(0, 0, 10_000, 5_000, 3),
+        )
+        // Normal 500ms polling (including 4x playback) is not a discontinuity.
+        assertFalse(EngineConfigMappers.isSubtitlePositionDiscontinuity(1_000, 1_500))
+        assertFalse(EngineConfigMappers.isSubtitlePositionDiscontinuity(1_000, 3_000))
+        assertTrue(EngineConfigMappers.isSubtitlePositionDiscontinuity(10_000, 1_000))
+        assertTrue(EngineConfigMappers.isSubtitlePositionDiscontinuity(1_000, 20_000))
+    }
+
+    @Test
+    fun media3ZoomedFillContainerSize_appliesZoomToCropFill() {
+        val base = EngineConfigMappers.media3ZoomedFillContainerSize(1920f, 1080f, 100)
+        assertEquals(1920f, base.first, 0.01f)
+        assertEquals(1080f, base.second, 0.01f)
+        val zoomIn = EngineConfigMappers.media3ZoomedFillContainerSize(1920f, 1080f, 150)
+        assertEquals(2880f, zoomIn.first, 0.01f)
+        assertEquals(1620f, zoomIn.second, 0.01f)
+        val zoomOut = EngineConfigMappers.media3ZoomedFillContainerSize(1920f, 1080f, 50)
+        assertEquals(960f, zoomOut.first, 0.01f)
+        assertEquals(540f, zoomOut.second, 0.01f)
+        val clamped = EngineConfigMappers.media3ZoomedFillContainerSize(1920f, 1080f, 999)
+        assertEquals(3840f, clamped.first, 0.01f)
+        assertEquals(2160f, clamped.second, 0.01f)
+        // Never produce zero or negative sizes.
+        assertEquals(
+            0f to 1080f,
+            EngineConfigMappers.media3ZoomedFillContainerSize(0f, 1080f, 150),
+        )
+        val clampedLow = EngineConfigMappers.media3ZoomedFillContainerSize(1920f, 1080f, -100)
+        assertEquals(960f, clampedLow.first, 0.01f)
+        assertEquals(540f, clampedLow.second, 0.01f)
+    }
+
+    @Test
     fun videoContainerAndDisplayModeSelection() {
         val auto = EngineConfigMappers.media3VideoContainerSize(1920f, 1080f, AspectSetting.AUTO, 100)
         assertEquals(1920f, auto.first, 0.01f)

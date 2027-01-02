@@ -473,6 +473,30 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun traktDisconnected_watchlistAndRatingShowNotice_collectionStillWritesEmbyFavorite() = runBlocking {
+        dispatcher = DetailDispatcher(movieJson())
+        server.dispatcher = dispatcher
+        startViewModel()
+        viewModel.load("movie-1")
+        awaitState { it.item?.id == "movie-1" }
+        assertFalse(viewModel.uiState.value.traktConnected)
+
+        viewModel.toggleTraktWatchlist()
+        val watchlistNotice = awaitState { it.traktMessageSeq == 1 }
+        assertEquals(R.string.trakt_hub_not_connected, watchlistNotice.traktMessageRes)
+
+        viewModel.openTraktRatingDialog()
+        val ratingNotice = awaitState { it.traktMessageSeq == 2 }
+        assertEquals(R.string.trakt_hub_not_connected, ratingNotice.traktMessageRes)
+        assertFalse(ratingNotice.traktRatingDialogVisible)
+
+        viewModel.toggleTraktCollection()
+        val collected = awaitState { it.item?.userData?.isFavorite == true && !it.traktActionInFlight }
+        assertTrue(collected.item!!.userData.isFavorite)
+        assertEquals(1, dispatcher.count("/Users/$USER_ID/FavoriteItems/movie-1"))
+    }
+
+    @Test
     fun tmdbUnconfigured_mdblistStillLoadsFromProviderIds() {
         dispatcher = DetailDispatcher(movieWithSourcesJson())
         server.dispatcher = dispatcher

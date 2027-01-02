@@ -1350,8 +1350,9 @@ private fun PlayerVideoLayer(
     val aspect = AspectSetting.fromPreference(uiState.videoAspect)
     val isMedia3 = uiState.engineType == PlayerEngineType.MEDIA3
     // ZOOM on Media3 fills the screen and crops (MediaCodec WITH_CROPPING); AUTO/ORIGINAL let the
-    // full container drive the crop. FIT resizes the surface to the source aspect so the codec's
-    // SCALE_TO_FIT never stretches the picture to the screen (e.g. 4:3 -> 16:9).
+    // full container drive the crop and scale that container by the zoom percent around center.
+    // FIT resizes the surface to the source aspect so the codec's SCALE_TO_FIT never stretches
+    // the picture to the screen (e.g. 4:3 -> 16:9).
     val cropToFill = isMedia3 && uiState.resizeMode == VideoResizeMode.ZOOM &&
         (aspect == AspectSetting.AUTO || aspect == AspectSetting.ORIGINAL)
     val applyContainer = isMedia3 && !cropToFill && (
@@ -1365,18 +1366,27 @@ private fun PlayerVideoLayer(
             .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
-        val videoModifier = if (applyContainer) {
-            val (w, h) = EngineConfigMappers.media3VideoContainerSize(
-                containerWidth = maxWidth.value,
-                containerHeight = maxHeight.value,
-                aspect = aspect,
-                zoomPercent = uiState.videoZoomPercent,
-                videoWidth = uiState.videoWidth,
-                videoHeight = uiState.videoHeight,
-            )
-            Modifier.requiredSize(w.coerceAtLeast(1f).dp, h.coerceAtLeast(1f).dp)
-        } else {
-            Modifier.fillMaxSize()
+        val videoModifier = when {
+            cropToFill && uiState.videoZoomPercent != 100 -> {
+                val (w, h) = EngineConfigMappers.media3ZoomedFillContainerSize(
+                    containerWidth = maxWidth.value,
+                    containerHeight = maxHeight.value,
+                    zoomPercent = uiState.videoZoomPercent,
+                )
+                Modifier.requiredSize(w.coerceAtLeast(1f).dp, h.coerceAtLeast(1f).dp)
+            }
+            applyContainer -> {
+                val (w, h) = EngineConfigMappers.media3VideoContainerSize(
+                    containerWidth = maxWidth.value,
+                    containerHeight = maxHeight.value,
+                    aspect = aspect,
+                    zoomPercent = uiState.videoZoomPercent,
+                    videoWidth = uiState.videoWidth,
+                    videoHeight = uiState.videoHeight,
+                )
+                Modifier.requiredSize(w.coerceAtLeast(1f).dp, h.coerceAtLeast(1f).dp)
+            }
+            else -> Modifier.fillMaxSize()
         }
         key(uiState.videoSurfaceType) {
             if (useTextureView) {
@@ -1451,7 +1461,8 @@ private fun PlayerVideoLayer(
 
 /**
  * Media3 subtitle cue overlay. Cues come from the playback-start snapshot; positive subtitle
- * delay schedules cue/clear updates, negative/zero show immediately. Non-focusable.
+ * delay is evaluated against playback position (pausing freezes the wait and seeks re-evaluate
+ * instead of a wall-clock timer), while negative/zero delay shows immediately. Non-focusable.
  */
 @Composable
 private fun PlayerSubtitleOverlay(
@@ -1462,34 +1473,80 @@ private fun PlayerSubtitleOverlay(
 ) {
     val styleMode = SubtitleStyleMode.fromPreference(uiState.subtitleStyle)
     val positionMode = SubtitlePositionMode.fromPreference(uiState.subtitlePosition)
-    var displayedCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
-    var lastPresentationMs by remember { mutableStateOf(0L) }
+    var displayedCues by remember(
+        uiState.itemId,
+        uiState.currentEpisodeId,
+        uiState.currentMediaSourceId,
+    ) { mutableStateOf<List<SubtitleCue>>(emptyList()) }
+    var lastPresentationMs by remember(
+        uiState.itemId,
+        uiState.currentEpisodeId,
+        uiState.currentMediaSourceId,
+    ) { mutableLongStateOf(0L) }
 
     LaunchedEffect(
+        uiState.itemId,
+        uiState.currentEpisodeId,
+        uiState.currentMediaSourceId,
         uiState.subtitleCues,
         uiState.subtitleCuePresentationMs,
         uiState.subtitleDelayTenths,
+        progressFlow,
     ) {
         val incoming = uiState.subtitleCues
         val presentationMs = uiState.subtitleCuePresentationMs
         val delayTenths = uiState.subtitleDelayTenths
-        val currentPositionMs = progressFlow.value.positionMs
-        val waitMs = if (incoming.isNotEmpty()) {
-            EngineConfigMappers.subtitleCueDisplayDelayMs(
-                cuePresentationMs = presentationMs,
-                currentPositionMs = currentPositionMs,
-                subtitleDelayTenths = delayTenths,
-            )
-        } else {
-            EngineConfigMappers.subtitleCueClearDelayMs(
-                lastPresentationMs = if (presentationMs > 0L) presentationMs else lastPresentationMs,
-                currentPositionMs = currentPositionMs,
-                subtitleDelayTenths = delayTenths,
-            )
+        if (!EngineConfigMappers.subtitleDelayNeedsPositionTracking(delayTenths)) {
+            if (incoming.isNotEmpty()) lastPresentationMs = presentationMs
+            displayedCues = incoming
+            return@LaunchedEffect
         }
-        if (waitMs > 0L) delay(waitMs)
-        if (incoming.isNotEmpty()) lastPresentationMs = presentationMs
-        displayedCues = incoming
+        var waiting = true
+        fun evaluate(positionMs: Long, seekReset: Boolean) {
+            val action = EngineConfigMappers.subtitleDelayAction(
+                incomingCueCount = incoming.size,
+                presentationMs = presentationMs,
+                lastPresentationMs = lastPresentationMs,
+                currentPositionMs = positionMs,
+                subtitleDelayTenths = delayTenths,
+                seekReset = seekReset,
+            )
+            when (action) {
+                EngineConfigMappers.SubtitleDelayAction.SHOW_INCOMING -> {
+                    lastPresentationMs = presentationMs
+                    displayedCues = incoming
+                    waiting = false
+                }
+                EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY -> {
+                    if (displayedCues.isNotEmpty()) displayedCues = emptyList()
+                    waiting = false
+                }
+                EngineConfigMappers.SubtitleDelayAction.CLEAR_DISPLAY_AND_WAIT -> {
+                    if (displayedCues.isNotEmpty()) displayedCues = emptyList()
+                    waiting = true
+                }
+                EngineConfigMappers.SubtitleDelayAction.WAIT_FOR_POSITION -> waiting = true
+            }
+        }
+        var lastPositionMs = progressFlow.value.positionMs.coerceAtLeast(0L)
+        var seekPreviewSeen = progressFlow.value.seekPreviewMs != null
+        evaluate(lastPositionMs, seekReset = false)
+        if (!waiting) return@LaunchedEffect
+        progressFlow.collect { progress ->
+            if (!waiting) return@collect
+            val positionMs = progress.positionMs.coerceAtLeast(0L)
+            val preview = progress.seekPreviewMs
+            val previewCleared = seekPreviewSeen && preview == null
+            seekPreviewSeen = preview != null
+            val discontinuity = EngineConfigMappers.isSubtitlePositionDiscontinuity(
+                previousPositionMs = lastPositionMs,
+                currentPositionMs = positionMs,
+            )
+            val positionChanged = positionMs != lastPositionMs
+            lastPositionMs = positionMs
+            if (!positionChanged && !previewCleared && !discontinuity) return@collect
+            evaluate(positionMs, seekReset = previewCleared || discontinuity)
+        }
     }
 
     AndroidView(

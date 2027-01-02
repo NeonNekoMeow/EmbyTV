@@ -110,6 +110,7 @@ class SearchViewModel @Inject constructor(
                                 totalRecordCount = 0,
                                 isSearching = false,
                                 isLoadingMore = false,
+                                loadMoreFailed = false,
                                 error = null,
                                 hasSearched = false,
                             )
@@ -158,6 +159,7 @@ class SearchViewModel @Inject constructor(
                             is SearchOutcome.Loading -> it.copy(
                                 isSearching = true,
                                 isLoadingMore = false,
+                                loadMoreFailed = false,
                                 error = null,
                                 results = emptyList(),
                                 totalRecordCount = 0,
@@ -165,6 +167,7 @@ class SearchViewModel @Inject constructor(
                             is SearchOutcome.Loaded -> it.copy(
                                 isSearching = false,
                                 isLoadingMore = false,
+                                loadMoreFailed = false,
                                 error = null,
                                 results = outcome.page.items,
                                 totalRecordCount = outcome.page.totalRecordCount,
@@ -173,6 +176,7 @@ class SearchViewModel @Inject constructor(
                             is SearchOutcome.Failed -> it.copy(
                                 isSearching = false,
                                 isLoadingMore = false,
+                                loadMoreFailed = false,
                                 error = outcome.error,
                                 results = emptyList(),
                                 totalRecordCount = 0,
@@ -192,7 +196,7 @@ class SearchViewModel @Inject constructor(
      */
     fun loadMore() {
         val state = _uiState.value
-        if (!state.hasMore || state.isSearching || state.isLoadingMore) return
+        if (!state.hasMore || state.isSearching || state.isLoadingMore || state.loadMoreFailed) return
         if (loadMoreJob?.isActive == true) return
         val session = (sessionManager.authState.value as? AuthState.Authenticated)?.session ?: return
         val query = state.query.trim()
@@ -230,6 +234,7 @@ class SearchViewModel @Inject constructor(
                                     maxOf(page.totalRecordCount, merged.size)
                                 },
                                 isLoadingMore = false,
+                                loadMoreFailed = false,
                             )
                         }
                     }
@@ -239,7 +244,7 @@ class SearchViewModel @Inject constructor(
                         if (latest.query.trim() != query || latest.filter != filter) {
                             latest
                         } else {
-                            latest.copy(isLoadingMore = false)
+                            latest.copy(isLoadingMore = false, loadMoreFailed = true)
                         }
                     }
                 }

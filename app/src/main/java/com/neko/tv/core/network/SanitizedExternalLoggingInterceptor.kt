@@ -28,7 +28,11 @@ class SanitizedExternalLoggingInterceptor(
             response
         } catch (exception: IOException) {
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
-            DiagnosticLog.w(tag, "<-- IO_FAILURE $method $host (${elapsedMs}ms) ${exception.javaClass.simpleName}")
+            if (isCanceledRequest(chain, exception)) {
+                DiagnosticLog.i(tag, "<-- canceled $method $host (${elapsedMs}ms) ${exception.javaClass.simpleName}")
+            } else {
+                DiagnosticLog.w(tag, "<-- IO_FAILURE $method $host (${elapsedMs}ms) ${exception.javaClass.simpleName}")
+            }
             throw exception
         }
     }

@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,17 +41,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +67,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -80,6 +87,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -87,7 +95,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -137,6 +144,7 @@ import com.neko.tv.core.settings.SubtitleStyleMode
 import com.neko.tv.core.settings.UiThemeSetting
 import com.neko.tv.core.settings.VideoRenderSurfaceMode
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Stateful settings entry point wired from the authenticated NavHost. */
 @Composable
@@ -1366,7 +1374,7 @@ private fun rowLabelColor(isDanger: Boolean, focused: Boolean): Color {
     )
 }
 
-/** Monospace parameter chip (HTML `.param`). Truncates before the main title would. */
+/** Tabular parameter chip (HTML `.param`). Truncates before the main title would. */
 @Composable
 private fun SettingsParamChip(
     text: String,
@@ -1378,9 +1386,12 @@ private fun SettingsParamChip(
     Text(
         text = text,
         color = fg,
-        fontFamily = FontFamily.Monospace,
         fontSize = 10.sp,
         lineHeight = 15.sp,
+        style = TextStyle(
+            fontFeatureSettings = "tnum",
+            fontFamily = HarmonyOsFontFamily,
+        ),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
@@ -1884,6 +1895,20 @@ private fun UpdateCheckDialog(
     LaunchedEffect(Unit) { tryRequestFocusWhenAttached(closeFocus) }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.bringIntoViewOnFocus(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return this
+        .bringIntoViewRequester(requester)
+        .onFocusChanged { state ->
+            if (state.isFocused) {
+                scope.launch { requester.bringIntoView() }
+            }
+        }
+}
+
 @Composable
 private fun DanmakuEditorDialog(
     state: DanmakuEditorState,
@@ -1898,13 +1923,16 @@ private fun DanmakuEditorDialog(
     onSave: () -> Unit,
 ) {
     val urlFocus = remember { FocusRequester() }
+    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.88f
     Dialog(onDismissRequest = onDismiss, properties = SettingsFullScreenDialogProperties) {
         TrackModalDialog()
         SettingsDialogScrim {
             Column(
                 modifier = Modifier
                     .width(560.dp)
-                    .settingsDialogShell(),
+                    .heightIn(max = maxSheetHeight)
+                    .settingsDialogShell()
+                    .verticalScroll(rememberScrollState()),
             ) {
                 SettingsDialogTitle(
                     text = stringResource(R.string.settings_danmaku_editor_title),
@@ -1925,7 +1953,10 @@ private fun DanmakuEditorDialog(
                 TvTextField(
                     value = state.serverUrl,
                     onValueChange = onUrlChange,
-                    modifier = Modifier.fillMaxWidth().focusRequester(urlFocus),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .focusRequester(urlFocus),
                     placeholder = stringResource(R.string.settings_danmaku_editor_url_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
@@ -1938,7 +1969,7 @@ private fun DanmakuEditorDialog(
                 TvTextField(
                     value = state.apiToken,
                     onValueChange = onTokenChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                     placeholder = stringResource(R.string.settings_danmaku_editor_token_placeholder),
                     isPassword = true,
                     passwordVisible = state.tokenVisible,
@@ -1952,7 +1983,7 @@ private fun DanmakuEditorDialog(
                     ),
                     onClick = onToggleTokenVisibility,
                     isDanger = false,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -1963,7 +1994,7 @@ private fun DanmakuEditorDialog(
                 TvTextField(
                     value = state.blockedKeywords,
                     onValueChange = onBlockedChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                     placeholder = stringResource(R.string.settings_danmaku_editor_blocked_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
@@ -1976,7 +2007,7 @@ private fun DanmakuEditorDialog(
                 TvTextField(
                     value = state.blockedColors,
                     onValueChange = onBlockedColorsChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                     placeholder = stringResource(R.string.settings_danmaku_editor_blocked_colors_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
@@ -1989,7 +2020,7 @@ private fun DanmakuEditorDialog(
                 TvTextField(
                     value = state.blockedUsers,
                     onValueChange = onBlockedUsersChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                     placeholder = stringResource(R.string.settings_danmaku_editor_blocked_users_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
@@ -2002,7 +2033,7 @@ private fun DanmakuEditorDialog(
                 TvTextField(
                     value = state.blockedRegexes,
                     onValueChange = onBlockedRegexesChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                     placeholder = stringResource(R.string.settings_danmaku_editor_blocked_regex_placeholder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
@@ -2020,13 +2051,13 @@ private fun DanmakuEditorDialog(
                         text = stringResource(R.string.settings_api_key_save),
                         onClick = onSave,
                         isDanger = false,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).bringIntoViewOnFocus(),
                     )
                     SettingsDialogButton(
                         text = stringResource(R.string.action_cancel),
                         onClick = onDismiss,
                         isDanger = false,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).bringIntoViewOnFocus(),
                     )
                 }
             }
@@ -2773,7 +2804,7 @@ private fun ApiKeyInputField(
             color = Color.White,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HarmonyOsFontFamily,
             letterSpacing = 0.56.sp,
             lineHeight = 20.sp,
         ),

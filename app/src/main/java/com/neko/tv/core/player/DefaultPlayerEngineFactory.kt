@@ -2,6 +2,7 @@ package com.neko.tv.core.player
 
 import android.content.Context
 import com.neko.tv.core.datastore.SessionSnapshotProvider
+import com.neko.tv.core.network.NetworkModule
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -22,11 +23,13 @@ class DefaultPlayerEngineFactory @Inject constructor(
 
     /**
      * Media3-only client derived from the read client: inherits interceptors, retry policy and the
-     * shared connection pool but uses a long read timeout for streams that do not match Emby's
+     * shared connection pool but uses an independent Dispatcher (so stream requests do not share
+     * API per-host slots) and a long read timeout for streams that do not match Emby's
      * `/Videos/` path heuristic (for example external strm URLs).
      */
     private val playbackClient: OkHttpClient by lazy {
-        okHttpClient.newBuilder()
+        NetworkModule.buildPlaybackHttpClient(okHttpClient)
+            .newBuilder()
             .readTimeout(PLAYBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
     }

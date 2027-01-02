@@ -60,12 +60,14 @@ class LibraryRepository @Inject constructor(
             // Server-side `Filters=IsPlayed` is the primary filter, but some Emby-compatible
             // servers ignore it and return unplayed items sorted by DatePlayed. Verify the user
             // data locally so never-watched items can never leak into the recent-played page.
+            val rawCount = response.items.size
             val page = LibraryPage(
                 items = response.items
                     .filter { it.userData?.played == true }
                     .mapNotNull { it.toGridItem() }
                     .distinctBy { it.id },
                 totalRecordCount = response.totalRecordCount,
+                rawCount = rawCount,
             )
             if (epoch == historyInvalidationEpoch.get()) {
                 cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)
@@ -126,6 +128,7 @@ class LibraryRepository @Inject constructor(
             val page = LibraryPage(
                 items = response.items.mapNotNull { it.toGridItem() }.distinctBy { it.id },
                 totalRecordCount = response.totalRecordCount,
+                rawCount = response.items.size,
             )
             if (epoch == libraryInvalidationEpoch.get()) {
                 cache.put(key, page, EmbyCacheTtls.FIRST_PAGE_MILLIS)

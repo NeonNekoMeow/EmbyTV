@@ -15,6 +15,9 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Response
 
 /** All playback-related Emby HTTP calls; injectable so tests can use an in-memory double. */
@@ -53,8 +56,10 @@ interface PlaybackRepository {
 /**
  * Production implementation.
  *
- * Every call is gated by the global Semaphore(4) and uses relative paths, so the shared OkHttp
- * interceptors inject the current session's auth headers. POSTs are never cached or auto-retried.
+ * PlaybackInfo/Playing/Progress are gated by the global Semaphore(4); the terminal Stopped report
+ * uses its own single-request gate and 3s budget so it never waits behind ordinary requests. All
+ * calls use relative paths, so the shared OkHttp interceptors inject the current session's auth
+ * headers. POSTs are never cached or auto-retried.
  */
 @Singleton
 class DefaultPlaybackRepository @Inject constructor(
@@ -64,6 +69,9 @@ class DefaultPlaybackRepository @Inject constructor(
     private val settingsStore: SettingsStore,
     private val networkTypeProvider: NetworkTypeProvider,
 ) : PlaybackRepository {
+
+    /** Dedicated single-request gate for terminal Stopped (never shares Semaphore(4)). */
+    private val stoppedLimiter = Semaphore(permits = 1)
 
     override suspend fun fetchPlan(
         itemId: String,
@@ -149,18 +157,40 @@ class DefaultPlaybackRepository @Inject constructor(
         )
     }
 
+    /**
+     * Terminal Stopped never waits for the shared Semaphore(4): ordinary Emby requests can hold
+     * those permits for up to 30s, which would drop the final progress update. It uses its own
+     * single-request gate and a 3s end-to-end budget, never retries, and keeps the same
+     * origin-scoped auth/sanitized logging through the shared Retrofit/OkHttp stack.
+     */
     override suspend fun reportStopped(
         plan: PlaybackSessionPlan,
         positionMs: Long,
-    ): Result<Unit> = safePost {
-        api.reportStopped(
-            PlayingStoppedRequestDto(
-                itemId = plan.itemId,
-                mediaSourceId = plan.mediaSourceId,
-                positionTicks = PlaybackTicks.fromMs(positionMs),
-                playSessionId = plan.playSessionId,
-            ),
-        )
+    ): Result<Unit> = try {
+        val completed = withTimeoutOrNull(STOPPED_TIMEOUT_MILLIS) {
+            stoppedLimiter.withPermit {
+                val response = api.reportStopped(
+                    PlayingStoppedRequestDto(
+                        itemId = plan.itemId,
+                        mediaSourceId = plan.mediaSourceId,
+                        positionTicks = PlaybackTicks.fromMs(positionMs),
+                        playSessionId = plan.playSessionId,
+                    ),
+                )
+                if (!response.isSuccessful) {
+                    error("Playback report HTTP ${response.code()}")
+                }
+            }
+        }
+        if (completed == null) {
+            Result.failure(IllegalStateException("Playback Stopped report timed out"))
+        } else {
+            Result.success(Unit)
+        }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (throwable: Throwable) {
+        Result.failure(throwable)
     }
 
     private suspend fun safePost(block: suspend () -> Response<Unit>): Result<Unit> = try {
@@ -178,6 +208,9 @@ class DefaultPlaybackRepository @Inject constructor(
     companion object {
         /** Cellular high-def ceiling applied when `wifiOnlyHighDef` is enabled. */
         const val CELLULAR_BITRATE_CEILING: Long = 8_000_000L
+
+        /** Terminal Stopped end-to-end budget; Progress/Playing remain 8s. */
+        const val STOPPED_TIMEOUT_MILLIS: Long = 3_000L
 
         /**
          * Pure bitrate resolution shared with tests: the quality preset capped by the resolution

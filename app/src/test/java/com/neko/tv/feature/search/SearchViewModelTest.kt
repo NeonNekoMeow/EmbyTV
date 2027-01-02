@@ -354,6 +354,91 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun loadMoreFailure_stopsAutomaticPrefetch_andExplicitRetryRecovers() = startTest {
+        var failNextPages = true
+        val pageIds = listOf("p1", "p2", "p3", "p4")
+        api.onSearchItems = { call ->
+            if (call.startIndex > 0 && failNextPages) {
+                error("simulated page failure")
+            }
+            itemsResult(
+                pageIds.drop(call.startIndex).take(2).map { item(it, "Title $it") },
+                total = pageIds.size,
+            )
+        }
+        viewModel.onQueryChange("bat")
+        settleDebounce()
+        assertEquals(listOf("p1", "p2"), viewModel.uiState.value.results.map { it.id })
+        assertTrue(viewModel.uiState.value.hasMore)
+
+        viewModel.loadMore()
+        runCurrent()
+        val failed = viewModel.uiState.value
+        assertTrue(failed.loadMoreFailed)
+        assertFalse(failed.isLoadingMore)
+        assertTrue(failed.hasMore)
+        assertFalse(
+            shouldPrefetchSearchPage(
+                focusIndex = failed.results.lastIndex,
+                rowSize = failed.results.size,
+                hasMore = failed.hasMore,
+                isLoading = failed.isSearching || failed.isLoadingMore,
+                loadMoreFailed = failed.loadMoreFailed,
+            ),
+        )
+
+        val callsAfterFailure = api.searchCalls.size
+        repeat(3) { viewModel.loadMore() }
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(callsAfterFailure, api.searchCalls.size)
+
+        failNextPages = false
+        viewModel.retry()
+        settleDebounce()
+        val recovered = viewModel.uiState.value
+        assertFalse(recovered.loadMoreFailed)
+        assertEquals(listOf("p1", "p2"), recovered.results.map { it.id })
+        viewModel.loadMore()
+        runCurrent()
+        assertEquals(pageIds, viewModel.uiState.value.results.map { it.id })
+        assertFalse(viewModel.uiState.value.hasMore)
+    }
+
+    @Test
+    fun loadMoreFailure_isClearedByQueryAndFilterChanges() = startTest {
+        api.onSearchItems = { call ->
+            when {
+                call.startIndex > 0 -> error("simulated page failure")
+                call.searchTerm == "superman" -> itemsResult(listOf(item("s1", "超人")))
+                call.includeItemTypes == "Series" -> itemsResult(listOf(item("series-1", "剧集")))
+                else -> itemsResult(listOf(item("batman-1", "蝙蝠侠")), total = 2)
+            }
+        }
+        viewModel.onQueryChange("batman")
+        settleDebounce()
+        viewModel.loadMore()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.loadMoreFailed)
+
+        viewModel.onQueryChange("superman")
+        settleDebounce()
+        assertFalse(viewModel.uiState.value.loadMoreFailed)
+        assertEquals("s1", viewModel.uiState.value.results.single().id)
+
+        viewModel.onQueryChange("batman")
+        settleDebounce()
+        viewModel.loadMore()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.loadMoreFailed)
+
+        viewModel.onFilterChange(SearchFilter.SERIES)
+        settleDebounce()
+        assertFalse(viewModel.uiState.value.loadMoreFailed)
+        assertEquals("series-1", viewModel.uiState.value.results.single().id)
+    }
+
+    @Test
     fun loadMore_withBlankQuery_neverSendsRequest() = startTest {
         viewModel.loadMore()
         advanceTimeBy(300L)

@@ -289,6 +289,73 @@ class PlaybackControllerSkipTest {
     }
 
     @Test
+    fun notReadyOrBuffering_blocksManualSkipSeek_keepsPromptRetryable_andReappliesWhenReady() = runTest {
+        val source = FakeSkipSource().apply {
+            result = SkipLookupResult.Success(listOf(SkipSegment("i", SkipSegmentKind.INTRO, 30_000L, 90_000L)))
+        }
+        val s = stack(this, skipSettings(SkipModeSetting.PROMPT), source, movieExtras())
+        s.controller.start("movie-1", null, "Movie", "user-1")
+        pumpUntil("plan") { s.controller.state.value.plan != null }
+        pumpUntil("segments") { source.requests.size == 1 }
+        val engine = s.factory.latest()
+        engine.setPosition(40_000L)
+        runCurrent()
+        assertNotNull(s.controller.state.value.skipPrompt)
+
+        // Engine enters buffering/not-ready: reconcile dismisses the card without handling the
+        // segment, and a direct confirm must not call engine.seekTo.
+        engine.setBuffering(true)
+        s.controller.confirmSkipSegment()
+        runCurrent()
+        assertTrue(engine.seekCalls.isEmpty())
+        assertNull(s.controller.state.value.skipPrompt)
+        assertEquals(1, s.repository.playbackInfoRequests.size)
+
+        // Once ready again, the same segment is offered again and a confirm performs one seek.
+        engine.setBuffering(false)
+        runCurrent()
+        assertNotNull(s.controller.state.value.skipPrompt)
+        s.controller.confirmSkipSegment()
+        runCurrent()
+        assertEquals(listOf(90_000L), engine.seekCalls)
+        assertNull(s.controller.state.value.skipPrompt)
+        assertEquals(1, s.repository.playbackInfoRequests.size)
+        s.controller.stopAndRelease()
+    }
+
+    @Test
+    fun notReadyOrBuffering_blocksAutoCountdownSkip_andResumesAfterReady() = runTest {
+        val source = FakeSkipSource().apply {
+            result = SkipLookupResult.Success(listOf(SkipSegment("i", SkipSegmentKind.INTRO, 30_000L, 90_000L)))
+        }
+        val s = stack(this, skipSettings(SkipModeSetting.COUNTDOWN, 3), source, movieExtras())
+        s.controller.start("movie-1", null, "Movie", "user-1")
+        pumpUntil("plan") { s.controller.state.value.plan != null }
+        pumpUntil("segments") { source.requests.size == 1 }
+        val engine = s.factory.latest()
+        engine.setPosition(40_000L)
+        runCurrent()
+        assertEquals(3, s.controller.state.value.skipPrompt?.secondsRemaining)
+
+        engine.setBuffering(true)
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(engine.seekCalls.isEmpty())
+        assertNull(s.controller.state.value.skipPrompt)
+
+        engine.setBuffering(false)
+        runCurrent()
+        assertEquals(3, s.controller.state.value.skipPrompt?.secondsRemaining)
+        advanceTimeBy(3_100)
+        runCurrent()
+        assertEquals(listOf(90_000L), engine.seekCalls)
+        assertNull(s.controller.state.value.skipPrompt)
+        assertEquals(1, s.repository.playbackInfoRequests.size)
+        s.controller.stopAndRelease()
+    }
+
+    @Test
     fun creditsSkipToEof_suppressesNextPrompt_andExistingAutoNextPlaysOnce() = runTest {
         val episodes = listOf(
             PlayerEpisode("ep-1", "Episode 1", seasonNumber = 1, episodeNumber = 1),

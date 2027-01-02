@@ -186,8 +186,14 @@ class Media3PlayerEngine(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             // Never surface raw exception text: it may include URLs or headers.
-            DiagnosticLog.e(TAG, "Player error code=${error.errorCodeName} (${error.errorCode})")
-            _errors.tryEmit(PlayerEngineError.Playback("Media3 playback failed"))
+            val reason = media3PlaybackErrorReason(error.errorCode, error)
+            DiagnosticLog.e(
+                TAG,
+                "Player error code=${error.errorCodeName} (${error.errorCode}) reason=${reason.name}",
+            )
+            _errors.tryEmit(
+                PlayerEngineError.Playback("Media3 playback failed", reason = reason),
+            )
         }
     }
 

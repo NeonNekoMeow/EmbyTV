@@ -92,7 +92,52 @@ enum class PlayerEngineErrorReason {
     AUDIO_OUTPUT,
     HTTP_ERROR,
     SHUTDOWN,
+    TLS_CERTIFICATE,
 }
+
+/**
+ * Maps a Media3 `PlaybackException.errorCode` (plus its cause chain) to the shared engine reason.
+ * Certificate/peer-verification failures arrive as IO/runtime errors whose cause is the TLS
+ * exception, so the cause is checked before the numeric error code.
+ */
+fun media3PlaybackErrorReason(
+    errorCode: Int,
+    error: Throwable? = null,
+): PlayerEngineErrorReason = when {
+    error != null && com.neko.tv.core.network.TransportErrorClassifier
+        .isTlsCertificateFailure(error) -> PlayerEngineErrorReason.TLS_CERTIFICATE
+    errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_TIMEOUT ->
+        PlayerEngineErrorReason.LOAD_TIMEOUT
+    errorCode in MEDIA3_HTTP_ERROR_CODES -> PlayerEngineErrorReason.HTTP_ERROR
+    errorCode in MEDIA3_DECODE_ERROR_CODES -> PlayerEngineErrorReason.DECODE
+    else -> PlayerEngineErrorReason.GENERIC
+}
+
+private val MEDIA3_HTTP_ERROR_CODES = setOf(
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+)
+
+private val MEDIA3_DECODE_ERROR_CODES = setOf(
+    androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+)
 
 /** Redacted playback error surfaced to the UI; messages never contain tokens or headers. */
 sealed interface PlayerEngineError {

@@ -24,8 +24,10 @@ import kotlinx.coroutines.launch
  * Recent-played / watch-history ViewModel.
  *
  * Same paging protections as [LibraryViewModel]: one active page job, loaded StartIndex set,
- * sequence guard against stale responses, stop on empty page / fewer than page size / reaching
- * `TotalRecordCount`, 30s page cache, manual-only retry and a 3-second refresh cooldown.
+ * sequence guard against stale responses, stop on empty raw page / fewer raw items than page
+ * size / reaching `TotalRecordCount`, 30s page cache, manual-only retry and a 3-second refresh
+ * cooldown. Paging advances by the raw server page size so servers ignoring `Filters=IsPlayed`
+ * still page through every result, and appended pages are deduplicated by id.
  */
 @HiltViewModel
 class RecentViewModel @Inject constructor(
@@ -164,15 +166,18 @@ class RecentViewModel @Inject constructor(
                     if (seq != loadSeq.get()) return@launch
                     val page = result.value
                     val combined = if (startIndex == 0) {
-                        page.items
+                        page.items.distinctBy { it.id }
                     } else {
-                        _uiState.value.items + page.items
+                        (_uiState.value.items + page.items).distinctBy { it.id }
                     }
-                    val stop = page.items.isEmpty() ||
-                        page.items.size < LibraryRepository.LIBRARY_PAGE_SIZE ||
-                        combined.size >= page.totalRecordCount
+                    val rawCount = page.rawCount
+                    val rawExhausted = rawCount <= 0 ||
+                        rawCount < LibraryRepository.LIBRARY_PAGE_SIZE
+                    val reachedTotal = page.totalRecordCount > 0 &&
+                        startIndex + rawCount >= page.totalRecordCount
+                    val stop = rawExhausted || reachedTotal
                     canLoadMore = !stop
-                    nextStartIndex = startIndex + page.items.size
+                    nextStartIndex = startIndex + rawCount
                     _uiState.update {
                         it.copy(
                             items = combined,

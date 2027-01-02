@@ -324,6 +324,7 @@ class DanmakuSessionControllerTest {
             DanmakuManualSearchSnapshot("Show", "1", "2", isMovie = false),
             controller.state.value.manualSearch.searched,
         )
+        provider.searchCalls.clear()
 
         // Editing the query does not clear the previous failure state.
         controller.updateManualQuery("Another")

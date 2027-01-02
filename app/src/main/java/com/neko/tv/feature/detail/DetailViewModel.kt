@@ -353,7 +353,11 @@ class DetailViewModel @Inject constructor(
     /** Toggles Trakt watchlist membership for the current movie/show (episode maps to its show). */
     fun toggleTraktWatchlist() {
         val state = _uiState.value
-        if (!state.traktConnected || state.traktActionInFlight) return
+        if (!state.traktConnected) {
+            postTraktMessage(R.string.trakt_hub_not_connected)
+            return
+        }
+        if (state.traktActionInFlight) return
         val target = traktTarget
         if (target == null) {
             postTraktMessage(R.string.detail_trakt_action_failed)
@@ -418,7 +422,10 @@ class DetailViewModel @Inject constructor(
 
     fun openTraktRatingDialog() {
         val state = _uiState.value
-        if (!state.traktConnected) return
+        if (!state.traktConnected) {
+            postTraktMessage(R.string.trakt_hub_not_connected)
+            return
+        }
         _uiState.update { it.copy(traktRatingDialogVisible = true) }
     }
 
@@ -430,7 +437,11 @@ class DetailViewModel @Inject constructor(
     fun setTraktRating(rating: Int?) {
         _uiState.update { it.copy(traktRatingDialogVisible = false) }
         val state = _uiState.value
-        if (!state.traktConnected || state.traktActionInFlight) return
+        if (!state.traktConnected) {
+            postTraktMessage(R.string.trakt_hub_not_connected)
+            return
+        }
+        if (state.traktActionInFlight) return
         val target = traktTarget
         if (target == null) {
             postTraktMessage(R.string.detail_trakt_action_failed)

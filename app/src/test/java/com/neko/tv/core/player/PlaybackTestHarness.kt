@@ -202,6 +202,10 @@ class FakePlayerEngine(
         _state.update { it.copy(isReady = ready) }
     }
 
+    fun setBuffering(buffering: Boolean) {
+        _state.update { it.copy(isBuffering = buffering, isReady = !buffering) }
+    }
+
     fun setEnded() {
         _state.update { it.copy(isPlaying = false, ended = true) }
     }

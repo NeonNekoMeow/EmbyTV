@@ -81,6 +81,15 @@ object LucideIcons {
         stroke("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0")
     }.build()
 
+    val Bookmark: ImageVector = builder("LucideBookmark").apply {
+        stroke("m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z")
+    }.build()
+
+    val BookmarkCheck: ImageVector = builder("LucideBookmarkCheck").apply {
+        stroke("m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z")
+        stroke("m9 10 2 2 4-4")
+    }.build()
+
     val Heart: ImageVector = builder("LucideHeart").apply {
         stroke("M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z")
     }.build()

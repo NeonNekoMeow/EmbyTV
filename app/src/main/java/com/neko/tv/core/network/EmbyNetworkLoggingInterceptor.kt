@@ -45,10 +45,17 @@ class EmbyNetworkLoggingInterceptor @Inject constructor() : Interceptor {
             response
         } catch (exception: IOException) {
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
-            DiagnosticLog.w(
-                TAG,
-                "<-- IO_FAILURE $method $safeUrl (${elapsedMs}ms) ${exception.javaClass.simpleName}",
-            )
+            if (isCanceledRequest(chain, exception)) {
+                DiagnosticLog.i(
+                    TAG,
+                    "<-- canceled $method $safeUrl (${elapsedMs}ms) ${exception.javaClass.simpleName}",
+                )
+            } else {
+                DiagnosticLog.w(
+                    TAG,
+                    "<-- IO_FAILURE $method $safeUrl (${elapsedMs}ms) ${exception.javaClass.simpleName}",
+                )
+            }
             throw exception
         }
     }
@@ -57,3 +64,6 @@ class EmbyNetworkLoggingInterceptor @Inject constructor() : Interceptor {
         const val TAG = "EmbyNetwork"
     }
 }
+
+internal fun isCanceledRequest(chain: Interceptor.Chain, exception: IOException): Boolean =
+    chain.call().isCanceled() || exception.message == "Canceled"

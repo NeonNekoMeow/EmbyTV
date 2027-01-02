@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,14 +107,15 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.neko.tv.R
+import com.neko.tv.core.common.TrackModalDialog
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.icon.LucideIcons
 import com.neko.tv.core.designsystem.theme.HarmonyOsFontFamily
 import com.neko.tv.core.designsystem.theme.LocalTvMotionEnabled
 import com.neko.tv.core.detail.DetailItem
 import com.neko.tv.core.detail.MediaSourceInfo
-import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyImageUrlBuilder
+import com.neko.tv.core.network.rememberEmbyImageFailures
 import com.neko.tv.core.mdblist.MdblistRatings
 import com.neko.tv.core.tmdb.TmdbMetadata
 import com.neko.tv.core.tmdb.TmdbRecommendation
@@ -566,17 +569,17 @@ private fun DetailStage(
     val effectiveBelowHeight = if (measuredBelowHeight > 0.5f) measuredBelowHeight else staticBelowHeight
     val deep = focus.area != DetailFocusArea.TOP && focus.area != DetailFocusArea.ACTIONS
     val scrollTarget = detailScrollOffsetPx(focus.area, effectiveRows, effectiveBelowHeight)
-    val belowOffset by animateDpAsState(
+    val belowOffset = animateDpAsState(
         targetValue = metrics.d(scrollTarget),
         animationSpec = tween(detailMotion(500), easing = DetailProtoEase),
         label = "detailBelowOffset",
     )
-    val deepProgress by animateFloatAsState(
+    val deepProgress = animateFloatAsState(
         targetValue = if (deep) 1f else 0f,
         animationSpec = tween(detailMotion(400), easing = DetailProtoEase),
         label = "detailDeep",
     )
-    val heroOffset by animateDpAsState(
+    val heroOffset = animateDpAsState(
         targetValue = if (deep) metrics.d(-30f) else 0.dp,
         animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
         label = "detailHeroOffset",
@@ -699,10 +702,10 @@ private fun DetailStage(
                         onPlay(item.id, selectedVersion?.id ?: item.primaryMediaSourceId)
                     }
                 }
-                1 -> if (uiState.traktConnected) onToggleTraktWatchlist()
+                1 -> onToggleTraktWatchlist()
                 2 -> onToggleTraktCollection()
                 3 -> onTogglePlayed()
-                4 -> if (uiState.traktConnected) onOpenTraktRating()
+                4 -> onOpenTraktRating()
             }
             DetailFocusArea.SEASON -> openSeasonSheet()
             DetailFocusArea.EPISODES -> {
@@ -926,13 +929,13 @@ private fun DetailStage(
                 // current top to the screen bottom, even when content is shorter than the stage.
                 val stageDensity = LocalDensity.current
                 val belowTopPx = with(stageDensity) { metrics.d(DetailLayoutPx.BELOW_TOP).toPx() }
-                val belowOffsetPx = with(stageDensity) { belowOffset.toPx() }
                 val gradientBandPx = with(stageDensity) { metrics.d(420f).toPx() }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(7.5f)
                         .drawBehind {
+                            val belowOffsetPx = with(stageDensity) { belowOffset.value.toPx() }
                             val topPx = belowTopPx - belowOffsetPx
                             val endPx = topPx + gradientBandPx
                             if (endPx > 0f) {
@@ -1033,6 +1036,7 @@ private fun DetailStage(
                         ),
                     )
                     layout(constraints.maxWidth, constraints.maxHeight) {
+                        val belowOffsetPx = with(stageDensity) { belowOffset.value.toPx() }
                         child.place(0, (belowTopPx - belowOffsetPx).roundToInt())
                     }
                 }
@@ -1051,7 +1055,7 @@ private fun DetailStage(
                                 ),
                             ),
                         )
-                        .graphicsLayer { alpha = deepProgress }
+                        .graphicsLayer { alpha = deepProgress.value }
                         .zIndex(9f),
                 )
 
@@ -1159,7 +1163,7 @@ private fun DetailBackdrop(
     item: DetailItem,
     imageBase: String?,
     tmdb: TmdbMetadata?,
-    deepAlpha: Float,
+    deepAlpha: State<Float>,
 ) {
     val tmdbBackdrop = remember(imageBase, tmdb?.backdropPath) {
         tmdbImageUrl(imageBase, "w1280", tmdb?.backdropPath)
@@ -1184,9 +1188,9 @@ private fun DetailBackdrop(
             }
         }.getOrNull()
     }
-    var failedBackdrops by remember(tmdbBackdrop, embyBackdrop) { mutableStateOf(emptySet<String>()) }
+    val failedBackdrops = rememberEmbyImageFailures(tmdbBackdrop, embyBackdrop)
     val model: String? = listOfNotNull(tmdbBackdrop, embyBackdrop).firstOrNull { candidate ->
-        candidate !in failedBackdrops && !EmbyImageFailureCache.isFailed(candidate)
+        !failedBackdrops.isFailed(candidate)
     }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (model != null) {
@@ -1194,9 +1198,8 @@ private fun DetailBackdrop(
                 model = model,
                 contentDescription = item.name,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                onError = {
-                    EmbyImageFailureCache.markFailed(model)
-                    failedBackdrops = failedBackdrops + model
+                onError = { state ->
+                    failedBackdrops.recordFailure(model, state.result.throwable)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1226,13 +1229,14 @@ private fun DetailBackdrop(
                     ),
                 ),
         )
-        if (deepAlpha > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.58f * deepAlpha)),
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val dim = 0.58f * deepAlpha.value
+                    if (dim > 0f) drawRect(Color.Black, alpha = dim)
+                },
+        )
     }
 }
 
@@ -1410,8 +1414,8 @@ private fun DetailHero(
     imageBase: String?,
     selectedSource: MediaSourceInfo?,
     playUi: PlayButtonUi,
-    deepAlpha: Float,
-    heroOffset: Dp,
+    deepAlpha: State<Float>,
+    heroOffset: State<Dp>,
     focus: DetailFocusPosition,
     sheetOpen: Boolean,
     deep: Boolean,
@@ -1459,12 +1463,10 @@ private fun DetailHero(
             }.getOrNull()
         }
     }
-    var failedLogoUrls by remember(item.id, tmdbLogoUrl, embyLogoUrl) {
-        mutableStateOf(emptySet<String>())
-    }
+    val failedLogoUrls = rememberEmbyImageFailures(item.id, tmdbLogoUrl, embyLogoUrl)
     // TMDB logo is primary; the Emby logo is the fallback when TMDB has none or it fails to load.
     val logoUrl = listOfNotNull(tmdbLogoUrl, embyLogoUrl).firstOrNull { candidate ->
-        candidate !in failedLogoUrls && !EmbyImageFailureCache.isFailed(candidate)
+        !failedLogoUrls.isFailed(candidate)
     }
     Box(
         modifier = Modifier
@@ -1475,8 +1477,8 @@ private fun DetailHero(
             modifier = Modifier
                 .padding(start = metrics.safeX, top = metrics.d(DetailLayoutPx.HERO_TOP))
                 .width(metrics.d(1180f))
-                .offset(y = heroOffset)
-                .graphicsLayer { alpha = 1f - deepAlpha },
+                .offset { IntOffset(0, heroOffset.value.roundToPx()) }
+                .graphicsLayer { alpha = 1f - deepAlpha.value },
         ) {
             Text(
                 text = kicker,
@@ -1493,9 +1495,8 @@ private fun DetailHero(
                     contentDescription = hero.title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                     alignment = Alignment.CenterStart,
-                    onError = {
-                        EmbyImageFailureCache.markFailed(logoUrl)
-                        failedLogoUrls = failedLogoUrls + logoUrl
+                    onError = { state ->
+                        failedLogoUrls.recordFailure(logoUrl, state.result.throwable)
                     },
                     modifier = Modifier
                         .width(metrics.d(820f))
@@ -1599,7 +1600,8 @@ private fun DetailHero(
                 val userRating = traktDetail?.userRating
                 DetailActionChip(
                     metrics = metrics,
-                    label = context.getString(
+                    icon = if (watchlisted) LucideIcons.BookmarkCheck else LucideIcons.Bookmark,
+                    contentDescription = context.getString(
                         if (watchlisted) R.string.detail_trakt_action_watchlist_remove
                         else R.string.detail_trakt_action_watchlist_add,
                     ),
@@ -1612,7 +1614,8 @@ private fun DetailHero(
                 )
                 DetailActionChip(
                     metrics = metrics,
-                    label = context.getString(
+                    icon = LucideIcons.Heart,
+                    contentDescription = context.getString(
                         if (collected) R.string.detail_trakt_action_collection_remove
                         else R.string.detail_trakt_action_collection_add,
                     ),
@@ -1625,7 +1628,8 @@ private fun DetailHero(
                 )
                 DetailActionChip(
                     metrics = metrics,
-                    label = context.getString(
+                    icon = if (played) LucideIcons.CircleCheck else LucideIcons.Circle,
+                    contentDescription = context.getString(
                         if (played) R.string.detail_action_mark_unplayed
                         else R.string.detail_action_mark_played,
                     ),
@@ -1638,7 +1642,8 @@ private fun DetailHero(
                 )
                 DetailActionChip(
                     metrics = metrics,
-                    label = if (userRating != null) {
+                    icon = LucideIcons.Star,
+                    contentDescription = if (userRating != null) {
                         context.getString(R.string.detail_trakt_rating_value, userRating)
                     } else {
                         context.getString(R.string.detail_trakt_action_rating)
@@ -1830,7 +1835,8 @@ private fun DetailPlayButton(
 @Composable
 private fun DetailActionChip(
     metrics: DetailMetrics,
-    label: String,
+    icon: ImageVector,
+    contentDescription: String,
     selected: Boolean,
     enabledVisual: Boolean,
     focused: Boolean,
@@ -1858,7 +1864,7 @@ private fun DetailActionChip(
     }
     Box(
         modifier = Modifier
-            .height(metrics.d(64f))
+            .size(metrics.d(64f))
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -1871,13 +1877,11 @@ private fun DetailActionChip(
             .detailFocusTarget(key, focusRequesters, enabled),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = metrics.s(24f),
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = metrics.d(22f)),
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = textColor,
+            modifier = Modifier.size(metrics.d(30f)),
         )
     }
 }
@@ -1899,6 +1903,7 @@ private fun TraktRatingDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        TrackModalDialog()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2006,8 +2011,8 @@ private fun DetailCredits(
     writerLabel: String,
     castLabel: String,
     dateLabel: String,
-    deepAlpha: Float,
-    heroOffset: Dp,
+    deepAlpha: State<Float>,
+    heroOffset: State<Dp>,
 ) {
     val rows = buildList {
         if (hero.castNames.isNotEmpty()) add(castLabel to hero.castNames.joinToString(" / "))
@@ -2026,8 +2031,8 @@ private fun DetailCredits(
                 .align(Alignment.BottomEnd)
                 .padding(end = metrics.safeX, bottom = metrics.d(348f))
                 .width(metrics.d(480f))
-                .offset(y = heroOffset)
-                .graphicsLayer { alpha = 1f - deepAlpha },
+                .offset { IntOffset(0, heroOffset.value.roundToPx()) }
+                .graphicsLayer { alpha = 1f - deepAlpha.value },
             verticalArrangement = Arrangement.spacedBy(metrics.d(12f)),
         ) {
             rows.forEach { (label, value) ->
@@ -2116,7 +2121,7 @@ private fun DetailBelowContent(
                     letterSpacing = metrics.s(38f * 0.01f),
                     maxLines = 1,
                 )
-                val countAlpha by animateFloatAsState(
+                val countAlpha = animateFloatAsState(
                     targetValue = if (activeArea == DetailFocusArea.EPISODES) 1f else 0f,
                     animationSpec = tween(detailMotion(250)),
                     label = "epCountAlpha",
@@ -2126,7 +2131,7 @@ private fun DetailBelowContent(
                     color = DetailText3,
                     fontSize = metrics.s(24f),
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha.value },
                 )
                 Spacer(Modifier.weight(1f))
                 val selectedSeason = seasonsUi.firstOrNull { it.id == uiState.selectedSeasonId }
@@ -2202,7 +2207,7 @@ private fun DetailBelowContent(
                     letterSpacing = metrics.s(38f * 0.01f),
                     maxLines = 1,
                 )
-                val countAlpha by animateFloatAsState(
+                val countAlpha = animateFloatAsState(
                     targetValue = if (activeArea == DetailFocusArea.VERSIONS) 1f else 0f,
                     animationSpec = tween(detailMotion(250)),
                     label = "verCountAlpha",
@@ -2212,7 +2217,7 @@ private fun DetailBelowContent(
                     color = DetailText3,
                     fontSize = metrics.s(24f),
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha.value },
                 )
             }
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
@@ -2319,7 +2324,7 @@ private fun DetailBelowContent(
                     letterSpacing = metrics.s(38f * 0.01f),
                     maxLines = 1,
                 )
-                val countAlpha by animateFloatAsState(
+                val countAlpha = animateFloatAsState(
                     targetValue = if (activeArea == DetailFocusArea.RECOMMENDATIONS) 1f else 0f,
                     animationSpec = tween(detailMotion(250)),
                     label = "recCountAlpha",
@@ -2329,7 +2334,7 @@ private fun DetailBelowContent(
                     color = DetailText3,
                     fontSize = metrics.s(24f),
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.graphicsLayer { alpha = countAlpha },
+                    modifier = Modifier.graphicsLayer { alpha = countAlpha.value },
                 )
             }
             Spacer(Modifier.height(metrics.d(DetailLayoutPx.TRACK_PAD_TOP)))
@@ -2444,7 +2449,7 @@ private fun DetailScrollRow(
     showLeftFade: Boolean,
     content: @Composable () -> Unit,
 ) {
-    val shift by animateDpAsState(
+    val shift = animateDpAsState(
         targetValue = metrics.d(shiftPx),
         animationSpec = tween(detailMotion(450), easing = DetailProtoEase),
         label = "detailRowShift",
@@ -2472,7 +2477,7 @@ private fun DetailScrollRow(
         Box(
             modifier = Modifier
                 .wrapContentWidth(Alignment.Start, unbounded = true)
-                .offset(x = metrics.safeX - shift),
+                .offset { IntOffset((metrics.safeX - shift.value).roundToPx(), 0) },
         ) {
             content()
         }
@@ -2594,9 +2599,9 @@ private fun DetailEpisodeCard(
             }
         }.getOrNull()
     }
-    var failedStills by remember(tmdbStillUrl, embyStillUrl) { mutableStateOf(emptySet<String>()) }
+    val failedStills = rememberEmbyImageFailures(tmdbStillUrl, embyStillUrl)
     val imageModel: String? = listOfNotNull(tmdbStillUrl, embyStillUrl).firstOrNull { candidate ->
-        candidate !in failedStills && !EmbyImageFailureCache.isFailed(candidate)
+        !failedStills.isFailed(candidate)
     }
     Column(
         modifier = Modifier
@@ -2622,9 +2627,8 @@ private fun DetailEpisodeCard(
             if (imageModel != null) {
                 AsyncImage(
                     model = imageModel,
-                    onError = {
-                        EmbyImageFailureCache.markFailed(imageModel)
-                        failedStills = failedStills + imageModel
+                    onError = { state ->
+                        failedStills.recordFailure(imageModel, state.result.throwable)
                     },
                     contentDescription = episode.title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -2757,10 +2761,8 @@ private fun DetailRecommendationCard(
     val rawImageUrl = remember(imageBase, recommendation.backdropPath, recommendation.posterPath) {
         tmdbImageUrl(imageBase, "w500", recommendation.backdropPath ?: recommendation.posterPath)
     }
-    var recommendationImageFailed by remember(rawImageUrl) { mutableStateOf(false) }
-    val imageUrl = rawImageUrl?.takeIf {
-        !recommendationImageFailed && !EmbyImageFailureCache.isFailed(it)
-    }
+    val recommendationFailures = rememberEmbyImageFailures(rawImageUrl)
+    val imageUrl = rawImageUrl?.takeIf { !recommendationFailures.isFailed(it) }
     val typeLabel = context.getString(
         if (recommendation.mediaType.equals("tv", ignoreCase = true)) {
             R.string.detail_recommendation_type_tv
@@ -2797,10 +2799,9 @@ private fun DetailRecommendationCard(
                     model = imageUrl,
                     contentDescription = recommendation.title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    onError = {
+                    onError = { state ->
                         if (rawImageUrl != null) {
-                            EmbyImageFailureCache.markFailed(rawImageUrl)
-                            recommendationImageFailed = true
+                            recommendationFailures.recordFailure(rawImageUrl, state.result.throwable)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -3059,9 +3060,9 @@ private fun DetailCastCard(
             }
         }.getOrNull()
     }
-    var failedAvatars by remember(tmdbAvatarUrl, embyAvatarUrl) { mutableStateOf(emptySet<String>()) }
+    val failedAvatars = rememberEmbyImageFailures(tmdbAvatarUrl, embyAvatarUrl)
     val imageModel: String? = listOfNotNull(tmdbAvatarUrl, embyAvatarUrl).firstOrNull { candidate ->
-        candidate !in failedAvatars && !EmbyImageFailureCache.isFailed(candidate)
+        !failedAvatars.isFailed(candidate)
     }
     Column(
         modifier = Modifier
@@ -3087,9 +3088,8 @@ private fun DetailCastCard(
             if (imageModel != null) {
                 AsyncImage(
                     model = imageModel,
-                    onError = {
-                        EmbyImageFailureCache.markFailed(imageModel)
-                        failedAvatars = failedAvatars + imageModel
+                    onError = { state ->
+                        failedAvatars.recordFailure(imageModel, state.result.throwable)
                     },
                     contentDescription = member.name,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,

@@ -7,6 +7,7 @@ import com.neko.tv.core.network.EmbyApi
 import com.neko.tv.core.network.EmbyBaseUrlInterceptor
 import com.neko.tv.core.network.EmbyAuthInterceptor
 import com.neko.tv.core.network.EmbyDefaults
+import com.neko.tv.core.network.EmbyImageFailureCache
 import com.neko.tv.core.network.EmbyUnauthorizedInterceptor
 import com.neko.tv.core.network.NetworkRequestLimiter
 import com.neko.tv.core.network.SessionExpiryEvents
@@ -52,11 +53,14 @@ class SessionManagerTest {
     private lateinit var repository: AuthRepository
     private lateinit var manager: SessionManager
     private lateinit var expiryEvents: SessionExpiryEvents
+    private lateinit var imageMemoryCleaner: RecordingImageMemoryCleaner
     private lateinit var serverUrl: String
     private var nowMs: Long = 0L
 
     @Before
     fun setUp() {
+        EmbyImageFailureCache.clear()
+        imageMemoryCleaner = RecordingImageMemoryCleaner()
         server = MockWebServer()
         server.start()
         serverUrl = server.url("/").toString().trimEnd('/')
@@ -88,12 +92,14 @@ class SessionManagerTest {
             sessionStore = store,
             cache = cache,
             sessionExpiryEvents = expiryEvents,
+            imageMemoryCleaner = imageMemoryCleaner,
         )
     }
 
     @After
     fun tearDown() {
         server.shutdown()
+        EmbyImageFailureCache.clear()
     }
 
     @Test
@@ -257,6 +263,7 @@ class SessionManagerTest {
     fun coldStart_401_clearsTokenAndCacheAndReturnsToLogin() = runBlocking {
         store.session = savedSession()
         cache.put("home:rows", "cached", 60_000L)
+        EmbyImageFailureCache.markFailed("http://emby.test/Items/poster")
         server.enqueue(MockResponse().setResponseCode(401))
 
         manager.start()
@@ -269,6 +276,8 @@ class SessionManagerTest {
         assertNull(store.session)
         assertEquals(DEVICE_ID, store.deviceId)
         assertEquals(0, cache.size)
+        assertFalse(EmbyImageFailureCache.isFailed("http://emby.test/Items/poster"))
+        assertEquals(1, imageMemoryCleaner.clearCalls)
         assertEquals(1, server.requestCount)
 
         val recorded = server.takeRequest()
@@ -319,6 +328,7 @@ class SessionManagerTest {
         }
         cache.put("home:rows", "cached", 60_000L)
         cache.put("item:detail:1", "detail", 60_000L)
+        EmbyImageFailureCache.markFailed("http://emby.test/Items/poster")
 
         assertTrue(manager.logout())
 
@@ -327,6 +337,8 @@ class SessionManagerTest {
         assertNull(store.session)
         assertEquals(DEVICE_ID, store.deviceId)
         assertEquals(0, cache.size)
+        assertFalse(EmbyImageFailureCache.isFailed("http://emby.test/Items/poster"))
+        assertEquals(1, imageMemoryCleaner.clearCalls)
         assertEquals(2, server.requestCount)
 
         val verify = server.takeRequest()
@@ -345,6 +357,7 @@ class SessionManagerTest {
         store.session = savedSession(serverUrl = serverUrlA, accessToken = "token-a")
         cache.put("home:rows", "from-server-a", 60_000L)
         cache.put("server:public:$serverUrlA", "from-server-a", 60_000L)
+        EmbyImageFailureCache.markFailed("http://emby.test/emby-a/Items/poster")
         server.enqueue(publicInfoJson(serverName = "Server B", version = "4.9.0.0"))
 
         val result = manager.connectServer("$serverUrlB/")
@@ -359,6 +372,8 @@ class SessionManagerTest {
         assertEquals(1, cache.size)
         assertNull(cache.get("home:rows"))
         assertNull(cache.get("server:public:$serverUrlA"))
+        assertFalse(EmbyImageFailureCache.isFailed("http://emby.test/emby-a/Items/poster"))
+        assertEquals(1, imageMemoryCleaner.clearCalls)
 
         val probe = server.takeRequest()
         assertEquals("GET", probe.method)
@@ -471,6 +486,7 @@ class SessionManagerTest {
             manager.authState.first { it is AuthState.Authenticated }
         }
         cache.put("home:rows", "cached", 60_000L)
+        EmbyImageFailureCache.markFailed("http://emby.test/Items/poster")
         val epochBefore = manager.loginEpoch.value
         val clearedBefore = store.clearedCount
 
@@ -484,6 +500,8 @@ class SessionManagerTest {
         assertNull(store.session)
         assertEquals(DEVICE_ID, store.deviceId)
         assertEquals(0, cache.size)
+        assertFalse(EmbyImageFailureCache.isFailed("http://emby.test/Items/poster"))
+        assertEquals(1, imageMemoryCleaner.clearCalls)
         assertEquals(SessionRestoreState.Idle, manager.restoreState.value)
         // The interceptor event and the explicit unauthorized result must clean up only once.
         assertEquals(clearedBefore + 1, store.clearedCount)
@@ -622,6 +640,7 @@ class SessionManagerTest {
             manager.authState.first { it is AuthState.Authenticated }
         }
         cache.put("history:page:user-1:0", "cached", 60_000L)
+        EmbyImageFailureCache.markFailed("http://emby.test/Items/poster")
         val epochBefore = manager.loginEpoch.value
 
         val target = "http://192.168.1.50:8096"
@@ -632,6 +651,8 @@ class SessionManagerTest {
         assertNull(store.session)
         assertEquals(DEVICE_ID, store.deviceId)
         assertEquals(0, cache.size)
+        assertFalse(EmbyImageFailureCache.isFailed("http://emby.test/Items/poster"))
+        assertEquals(1, imageMemoryCleaner.clearCalls)
         assertEquals(epochBefore + 1, manager.loginEpoch.value)
         assertEquals(target, manager.pendingSwitchServerUrl.value)
 
@@ -734,6 +755,14 @@ class SessionManagerTest {
         override suspend fun clearSession() {
             session = null
             clearedCount += 1
+        }
+    }
+
+    private class RecordingImageMemoryCleaner : ImageMemoryCleaner {
+        var clearCalls: Int = 0
+
+        override fun clearMemory() {
+            clearCalls += 1
         }
     }
 

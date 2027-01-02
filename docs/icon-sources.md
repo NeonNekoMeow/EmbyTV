@@ -29,7 +29,10 @@
 | 首页空状态 | 纯文本 | Lucide `Film`（`film`） |
 | 详情页 : 返回 | 纯文本 | Lucide `ArrowLeft`（`arrow-left`） |
 | 详情页 : 播放 / 继续播放 | 纯文本 | Lucide `Play`（`play`） |
+| 详情页 : 想看 / 取消想看 | 纯文本 | Lucide `Bookmark`（`bookmark`） / `BookmarkCheck`（`bookmark-check`） |
+| 详情页 : 收藏 / 取消收藏 | 纯文本 | Lucide `Heart`（`heart`） |
 | 详情页 : 标为已看 / 标为未看 | 纯文本 | Lucide `CircleCheck`（`circle-check`） / `Circle`（`circle`） |
+| 详情页 : 评分 | 纯文本 | Lucide `Star`（`star`） |
 | 详情页错误 : 重试 / 状态图标 | 纯文本 / 无 | Lucide `RotateCcw` / `errorIconFor(...)` |
 | 媒体库 : 返回 | 纯文本 | Lucide `ArrowLeft` |
 | 媒体库 : 搜索 | 纯文本 | Lucide `Search` |

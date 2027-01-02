@@ -116,6 +116,8 @@ TRAKT_CLIENT_SECRET=...
 - 列表项点击 OK 时按 TMDB/标题解析为 Emby 媒体库条目并跳转详情页；未找到或失败仅页内 Toast，
   不打开外部链接、不发起猜测请求；失败态可聚焦重试。页面使用 `TvScreen`、`tvFocusable`、
   `HarmonyOsFontFamily`/纯文本布局，无蓝色、无系统 Toast。
+- 焦点：首次进入只聚焦一次顶部返回；打开自定义列表后加载中回退返回，加载完成聚焦首个条目
+  （空列表回退返回、失败聚焦重试）；关闭列表后回到对应列表行（行不在当前可见节点时回退首个列表行或返回）。
 
 ## 8. 详情页 Trakt 操作与展示
 
@@ -127,7 +129,7 @@ TRAKT_CLIENT_SECRET=...
 - ACTIONS 依次为：播放、想看（Trakt watchlist，单集映射到父剧）、收藏（Emby `FavoriteItems` + Trakt collection 双写，
   状态取二者并集）、已看（Emby `PlayedItems` + Trakt `sync/history` 双写）、评分（Trakt `sync/ratings`，1–10 分或清除）。
   每个写操作有 in-flight 锁、永不自动重试；成功后本地更新 StateFlow 与精确失效相关缓存，失败仅页内 Toast；
-  未连接 Trakt 时想看/评分置灰不可触发，收藏/已看仍可操作 Emby。评分弹窗为全屏遮罩 Dialog，D-pad 可选择 1–10/清除/取消。
+  未连接 Trakt 时想看/评分置灰，触发后页内提示“未连接 Trakt，请先在设置中连接。”且不发起请求；收藏/已看仍可操作 Emby。评分弹窗为全屏遮罩 Dialog，D-pad 可选择 1–10/清除/取消。
 - Emby 用户元数据写操作新增 `FavoriteItems`（POST/DELETE），沿用既有 `PlayedItems` 精确失效策略；
   Trakt 写操作不会改变 Emby `PlaybackInfo/Playing/Progress/Stopped` 次数。
 

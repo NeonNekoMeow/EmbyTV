@@ -188,6 +188,56 @@ class RecentViewModelTest {
     }
 
     @Test
+    fun filteredPageBelowPageSize_butRawFullPage_advancesByRawCountAndContinues() = startTest {
+        val rawPages = mapOf(
+            0 to (1..50).map { id -> historyItem("raw-$id", played = id <= 30) },
+            50 to (51..100).map { id -> historyItem("raw-$id", played = id <= 70) },
+        )
+        api.onHistoryItems = { call ->
+            ItemsResultDto(
+                items = rawPages[call.startIndex].orEmpty(),
+                totalRecordCount = 100,
+            )
+        }
+
+        viewModel.loadInitial()
+        runCurrent()
+        assertEquals(30, viewModel.uiState.value.items.size)
+        assertTrue(viewModel.uiState.value.canLoadMore)
+        assertEquals(listOf(0), historyCalls().map { it.startIndex })
+
+        viewModel.loadMore()
+        runCurrent()
+        assertEquals(listOf(0, 50), historyCalls().map { it.startIndex })
+        assertEquals(50, viewModel.uiState.value.items.size)
+        assertTrue(viewModel.uiState.value.items.all { it.played })
+        assertFalse(viewModel.uiState.value.canLoadMore)
+    }
+
+    @Test
+    fun duplicateIdsAcrossPages_areDeduplicatedPreservingFirstSeenOrder() = startTest {
+        val page0 = (1..50).map { historyItem("item-$it", played = true) }
+        val page1 = listOf(historyItem("item-50", played = true)) +
+            (51..99).map { historyItem("item-$it", played = true) }
+        val rawPages = mapOf(0 to page0, 50 to page1)
+        api.onHistoryItems = { call ->
+            ItemsResultDto(
+                items = rawPages[call.startIndex].orEmpty(),
+                totalRecordCount = 100,
+            )
+        }
+
+        viewModel.loadInitial()
+        runCurrent()
+        viewModel.loadMore()
+        runCurrent()
+
+        assertEquals((1..99).map { "item-$it" }, viewModel.uiState.value.items.map { it.id })
+        assertFalse(viewModel.uiState.value.canLoadMore)
+        assertEquals(listOf(0, 50), historyCalls().map { it.startIndex })
+    }
+
+    @Test
     fun emptyHistory_stopsImmediately_andRepeatedLoadMoreSendsNoRequests() = startTest {
         pages = emptyMap(); totalRecordCount = 0
         viewModel.loadInitial()
@@ -361,13 +411,22 @@ class RecentViewModelTest {
             val repo = LibraryRepository(retrofitApi, TtlCache(), NetworkRequestLimiter())
             val result = repo.getHistoryPage(USER_ID, 0)
             assertTrue(result is LibraryResult.Success)
-            val items = (result as LibraryResult.Success<LibraryPage>).value.items
-            assertEquals(listOf("watched"), items.map { it.id })
-            assertTrue(items.single().played)
+            val page = (result as LibraryResult.Success<LibraryPage>).value
+            assertEquals(listOf("watched"), page.items.map { it.id })
+            assertTrue(page.items.single().played)
+            assertEquals(2, page.rawCount)
         } finally {
             server.shutdown()
         }
     }
+
+    private fun historyItem(id: String, played: Boolean) = MediaItemDto(
+        id = id,
+        name = "影片 $id",
+        type = "Episode",
+        imageTags = com.neko.tv.core.network.ImageTagsDto(primary = "tag-$id"),
+        userData = UserItemDataDto(played = played),
+    )
 
     private companion object {
         const val USER_ID = "user-1"
