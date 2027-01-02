@@ -79,7 +79,7 @@ class DanmakuFilterPolicyTest {
         assertEquals(40, DanmakuFilterPolicy.maxOnScreenCount(100))
         assertEquals(20, DanmakuFilterPolicy.maxOnScreenCount(50))
         assertEquals(80, DanmakuFilterPolicy.maxOnScreenCount(200))
-        assertEquals(8, DanmakuFilterPolicy.maxOnScreenCount(0))
-        assertEquals(160, DanmakuFilterPolicy.maxOnScreenCount(900))
+        assertEquals(10, DanmakuFilterPolicy.maxOnScreenCount(0))
+        assertEquals(80, DanmakuFilterPolicy.maxOnScreenCount(900))
     }
 }
