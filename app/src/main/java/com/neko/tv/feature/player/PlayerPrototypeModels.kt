@@ -585,7 +585,19 @@ fun subtitleAdjustmentKeys(uiState: PlayerUiState): List<String> = buildList {
     add(PLAYER_STEPPER_SUB_SIZE_KEY)
     add("sub:position")
     add("sub:style")
+    if (uiState.subtitleStyle == com.neko.tv.core.settings.SubtitleStyleMode.CUSTOM.preferenceValue) {
+        add("sub:color")
+        add("sub:bg_opacity")
+        add("sub:outline")
+    }
     if (uiState.engineType == PlayerEngineType.MPV) add("sub:ass")
+    if (com.neko.tv.core.player.SubtitleSupportPolicy.shouldOfferMpvSwitch(
+            uiState.engineType,
+            uiState.selectedSubtitleCodec,
+        )
+    ) {
+        add("sub:mpv_switch")
+    }
     add("sub:online")
 }
 

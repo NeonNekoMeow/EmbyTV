@@ -516,7 +516,14 @@ class PlayerViewModel @Inject constructor(
     fun adjustSubtitleSize(deltaPercent: Int) = controller.adjustSubtitleSize(deltaPercent)
     fun toggleSubtitlePosition() = controller.toggleSubtitlePosition()
     fun cycleSubtitleStyle() = controller.cycleSubtitleStyle()
+    fun cycleSubtitleColor() = controller.cycleSubtitleColor()
+    fun cycleSubtitleOutline() = controller.cycleSubtitleOutline()
+    fun cycleSubtitleBackgroundOpacity() = controller.cycleSubtitleBackgroundOpacity()
     fun cycleAssOverride() = controller.cycleAssOverride()
+    fun switchToMpvForAssSubtitle() {
+        wakeControls()
+        controller.switchToMpvForAssSubtitle()
+    }
     fun setAudioDelayMs(delayMs: Int) = controller.setAudioDelayMs(delayMs)
     fun adjustAudioDelay(deltaMs: Int) = controller.adjustAudioDelay(deltaMs)
     fun setAspect(aspect: String) = controller.setAspect(aspect)

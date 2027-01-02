@@ -55,7 +55,9 @@ import com.neko.tv.core.designsystem.component.TvScreen
 import com.neko.tv.core.designsystem.modifier.tvFocusable
 import com.neko.tv.core.designsystem.theme.EmbyTvColors
 import com.neko.tv.core.settings.AppSettings
+import com.neko.tv.core.settings.AssMpvSwitchMode
 import com.neko.tv.core.settings.AssOverrideMode
+import com.neko.tv.core.settings.AudioLanguagePreference
 import com.neko.tv.core.settings.AudioOutputChannels
 import com.neko.tv.core.settings.BufferStrategy
 import com.neko.tv.core.settings.HdrOutputMode
@@ -69,7 +71,9 @@ import com.neko.tv.core.settings.MpvVideoOutputMode
 import com.neko.tv.core.settings.PlaybackQuality
 import com.neko.tv.core.settings.RefreshRateMode
 import com.neko.tv.core.settings.ResolutionCap
+import com.neko.tv.core.settings.SubtitleColorMode
 import com.neko.tv.core.settings.SubtitleLanguageBackup
+import com.neko.tv.core.settings.SubtitleOutlineWidth
 import com.neko.tv.core.settings.SubtitlePositionMode
 import com.neko.tv.core.settings.SubtitlePreference
 import com.neko.tv.core.settings.SubtitleStyleMode
@@ -179,6 +183,7 @@ internal fun toggleRow(settings: AppSettings, key: String): AppSettings = when (
     "audio/passthrough_mpv" -> settings.copy(mpvAudioPassthrough = !settings.mpvAudioPassthrough)
     "audio/offload" -> settings.copy(audioOffload = !settings.audioOffload)
     "audio/night" -> settings.copy(nightMode = !settings.nightMode)
+    "audio/remember_track_language" -> settings.copy(rememberTrackLanguage = !settings.rememberTrackLanguage)
     "subtitle/forced" -> settings.copy(showForcedSubtitles = !settings.showForcedSubtitles)
     "subtitle/embedded_first" -> settings.copy(preferEmbeddedSubtitles = !settings.preferEmbeddedSubtitles)
     "interface/motion" -> settings.copy(motionEnabled = !settings.motionEnabled)
@@ -260,6 +265,29 @@ internal object ChannelEntries {
     fun from(value: String): AudioOutputChannels =
         AudioOutputChannels.entries.firstOrNull { it.preferenceValue == value }
             ?: AudioOutputChannels.AUTO
+}
+
+internal object AudioLanguageEntries {
+    fun from(value: String): AudioLanguagePreference =
+        AudioLanguagePreference.entries.firstOrNull { it.preferenceValue == value }
+            ?: AudioLanguagePreference.AUTO
+}
+
+internal object AssMpvSwitchEntries {
+    fun from(value: String): AssMpvSwitchMode =
+        AssMpvSwitchMode.entries.firstOrNull { it.preferenceValue == value }
+            ?: AssMpvSwitchMode.MANUAL
+}
+
+internal object SubtitleColorEntries {
+    fun from(value: String): SubtitleColorMode =
+        SubtitleColorMode.entries.firstOrNull { it.preferenceValue == value } ?: SubtitleColorMode.WHITE
+}
+
+internal object SubtitleOutlineEntries {
+    fun from(value: String): SubtitleOutlineWidth =
+        SubtitleOutlineWidth.entries.firstOrNull { it.preferenceValue == value }
+            ?: SubtitleOutlineWidth.MEDIUM
 }
 
 internal object SubtitleEntries {
@@ -350,6 +378,7 @@ internal fun applyOption(settings: AppSettings, key: String, optionValue: String
         "video/mpv_tonemap" -> settings.copy(mpvTonemap = TonemapEntries.from(optionValue))
         "video/mpv_scale" -> settings.copy(mpvScaleAlgorithm = ScaleEntries.from(optionValue))
         "audio/channels" -> settings.copy(audioOutputChannels = ChannelEntries.from(optionValue))
+        "audio/language" -> settings.copy(audioLanguagePreference = AudioLanguageEntries.from(optionValue))
         "audio/volume" -> settings.copy(defaultVolumePercent = optionValue.toIntOrNull() ?: settings.defaultVolumePercent)
         "audio/delay" -> settings.copy(audioDelayMs = optionValue.toIntOrNull() ?: settings.audioDelayMs)
         "subtitle/lang" -> settings.copy(subtitlePreference = SubtitleEntries.from(optionValue))
@@ -358,6 +387,9 @@ internal fun applyOption(settings: AppSettings, key: String, optionValue: String
         "subtitle/size" -> settings.copy(subtitleSizePercent = optionValue.toIntOrNull() ?: settings.subtitleSizePercent)
         "subtitle/position" -> settings.copy(subtitlePosition = PositionEntries.from(optionValue))
         "subtitle/ass_override" -> settings.copy(assOverride = AssEntries.from(optionValue))
+        "subtitle/ass_mpv_switch" -> settings.copy(assMpvSwitchMode = AssMpvSwitchEntries.from(optionValue))
+        "subtitle/color" -> settings.copy(subtitleColor = SubtitleColorEntries.from(optionValue))
+        "subtitle/outline" -> settings.copy(subtitleOutline = SubtitleOutlineEntries.from(optionValue))
         "subtitle/delay" -> settings.copy(subtitleDelayTenths = optionValue.toIntOrNull() ?: settings.subtitleDelayTenths)
         "interface/theme" -> settings.copy(theme = ThemeEntries.from(optionValue))
         "interface/layout" -> settings.copy(homeLayout = LayoutEntries.from(optionValue))
@@ -382,6 +414,10 @@ internal fun applySliderDelta(settings: AppSettings, key: String, delta: Int): A
         )
         "subtitle/delay_slider" -> settings.copy(
             subtitleDelayTenths = (settings.subtitleDelayTenths + delta).coerceIn(-50, 50),
+        )
+        "subtitle/bg_opacity_slider" -> settings.copy(
+            subtitleBackgroundOpacityPercent = (settings.subtitleBackgroundOpacityPercent + delta)
+                .coerceIn(0, 100),
         )
         else -> settings
     }

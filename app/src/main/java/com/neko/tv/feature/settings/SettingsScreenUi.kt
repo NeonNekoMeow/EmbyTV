@@ -3116,6 +3116,34 @@ internal fun styleLabelRes(mode: SubtitleStyleMode): Int = when (mode) {
     SubtitleStyleMode.OUTLINE -> R.string.settings_style_outline
     SubtitleStyleMode.TRANSLUCENT_BG -> R.string.settings_style_bg
     SubtitleStyleMode.PURE_WHITE -> R.string.settings_style_white
+    SubtitleStyleMode.CUSTOM -> R.string.settings_style_custom
+}
+
+internal fun audioLanguageLabelRes(mode: com.neko.tv.core.settings.AudioLanguagePreference): Int = when (mode) {
+    com.neko.tv.core.settings.AudioLanguagePreference.AUTO -> R.string.settings_audio_lang_auto
+    com.neko.tv.core.settings.AudioLanguagePreference.PREFER_CHINESE -> R.string.settings_audio_lang_zh
+    com.neko.tv.core.settings.AudioLanguagePreference.PREFER_ZH_HANT -> R.string.settings_audio_lang_zh_hant
+    com.neko.tv.core.settings.AudioLanguagePreference.PREFER_ENGLISH -> R.string.settings_audio_lang_en
+    com.neko.tv.core.settings.AudioLanguagePreference.PREFER_JAPANESE -> R.string.settings_audio_lang_ja
+}
+
+internal fun subtitleColorLabelRes(mode: com.neko.tv.core.settings.SubtitleColorMode): Int = when (mode) {
+    com.neko.tv.core.settings.SubtitleColorMode.WHITE -> R.string.settings_sub_color_white
+    com.neko.tv.core.settings.SubtitleColorMode.YELLOW -> R.string.settings_sub_color_yellow
+    com.neko.tv.core.settings.SubtitleColorMode.CYAN -> R.string.settings_sub_color_cyan
+    com.neko.tv.core.settings.SubtitleColorMode.GREEN -> R.string.settings_sub_color_green
+}
+
+internal fun subtitleOutlineLabelRes(mode: com.neko.tv.core.settings.SubtitleOutlineWidth): Int = when (mode) {
+    com.neko.tv.core.settings.SubtitleOutlineWidth.NONE -> R.string.settings_sub_outline_none
+    com.neko.tv.core.settings.SubtitleOutlineWidth.THIN -> R.string.settings_sub_outline_thin
+    com.neko.tv.core.settings.SubtitleOutlineWidth.MEDIUM -> R.string.settings_sub_outline_medium
+    com.neko.tv.core.settings.SubtitleOutlineWidth.THICK -> R.string.settings_sub_outline_thick
+}
+
+internal fun assMpvSwitchLabelRes(mode: com.neko.tv.core.settings.AssMpvSwitchMode): Int = when (mode) {
+    com.neko.tv.core.settings.AssMpvSwitchMode.MANUAL -> R.string.settings_ass_mpv_manual
+    com.neko.tv.core.settings.AssMpvSwitchMode.AUTO -> R.string.settings_ass_mpv_auto
 }
 
 internal fun positionLabelRes(mode: SubtitlePositionMode): Int = when (mode) {

@@ -132,6 +132,9 @@ data class PlayerSessionState(
     val subtitlePosition: String = "bottom",
     val subtitleDelayTenths: Int = 0,
     val assOverride: String = "no",
+    val subtitleColor: String = "white",
+    val subtitleBackgroundOpacityPercent: Int = 0,
+    val subtitleOutline: String = "medium",
     val videoAspect: String = "auto",
     val videoZoomPercent: Int = 100,
     // --- Live local controls (never trigger PlaybackInfo or server transcoding) ---
@@ -163,6 +166,16 @@ data class PlayerSessionState(
     val skipNotice: SkipNotice? = null,
 ) {
     val isDirectPlay: Boolean? get() = plan?.isDirectPlay
+
+    /** Codec/format tag of the currently selected subtitle track, when known from the plan. */
+    val selectedSubtitleCodec: String?
+        get() {
+            val track = selectedSubtitleTrack ?: return null
+            val stream = plan?.subtitleStreams?.firstOrNull { it.embyIndex == track.embyIndex }
+                ?: return null
+            return stream.format?.takeIf { it.isNotBlank() }
+                ?: stream.codec.takeIf { it.isNotBlank() }
+        }
 }
 
 /** Countdown prompt shown over the last 30 seconds of an episode. */
@@ -272,6 +285,9 @@ class PlaybackController(
     private var hasPreferredSubtitleSelection: Boolean = false
     private var preferredSubtitleEmbyIndex: Int? = null
     private var initialSubtitlePreference: SubtitlePreference = SubtitlePreference.SERVER_DEFAULT
+    private var trackLanguageMemory: TrackLanguageMemory = TrackLanguageMemory()
+    private var assMpvAutoSwitchUsed: Boolean = false
+    private var currentServerUrlForLanguageMemory: String = ""
 
     /**
      * Settings snapshot taken once at session start (and per episode switch); playback changes
@@ -412,6 +428,7 @@ class PlaybackController(
     }
 
     private fun resetPerItemPlaybackState() {
+        assMpvAutoSwitchUsed = false
         resetSeekPreviewState()
         nextEpisodeCountdownJob?.cancel()
         nextEpisodeCountdownJob = null
@@ -500,8 +517,15 @@ class PlaybackController(
                         seriesId = contextSeriesId,
                     )
                     currentPreferenceKey = scopeKey
+                    currentServerUrlForLanguageMemory = plan.serverUrl
                     val stored = runCatching { playbackPreferences.get(scopeKey) }.getOrNull()
                     savedPlaybackPreferences = stored
+                    val memoryKey = trackLanguageMemoryKey(currentUserId, plan.serverUrl)
+                    val memoryEntry = runCatching { playbackPreferences.get(memoryKey) }.getOrNull()
+                    trackLanguageMemory = TrackLanguageMemory(
+                        audioLanguage = memoryEntry?.lastAudioLanguage,
+                        subtitleLanguage = memoryEntry?.lastSubtitleLanguage,
+                    )
                     if (stored != null) settingsCache = stored.applyToSettings(settingsCache)
                     val initialSpeed = stored?.playbackSpeed?.coerceIn(0.25f, 4.0f)
                         ?: settingsCache.defaultSpeed
@@ -518,6 +542,9 @@ class PlaybackController(
                             subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
                             subtitleDelayTenths = settingsCache.subtitleDelayTenths,
                             assOverride = settingsCache.assOverride.preferenceValue,
+                            subtitleColor = settingsCache.subtitleColor.preferenceValue,
+                            subtitleBackgroundOpacityPercent = settingsCache.subtitleBackgroundOpacityPercent,
+                            subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
                             videoAspect = settingsCache.aspect.preferenceValue,
                             videoZoomPercent = settingsCache.zoomPercent,
                             seekStepMs = settingsCache.seekStepSeconds * 1000L,
@@ -641,6 +668,18 @@ class PlaybackController(
         else -> PlayerErrorKind.NETWORK
     }
 
+    private fun pickSubtitleByLanguageMemory(plan: PlaybackSessionPlan): PlaybackStream? {
+        if (!settingsCache.rememberTrackLanguage) return null
+        val memory = TrackSelectionPolicy.normalizeLanguage(trackLanguageMemory.subtitleLanguage)
+            ?: return null
+        return TrackSelectionPolicy.pickSubtitleStreamByLanguage(
+            streams = plan.subtitleStreams,
+            prefixes = listOf(memory),
+            includeForced = settingsCache.showForcedSubtitles,
+            preferEmbedded = settingsCache.preferEmbeddedSubtitles,
+        )
+    }
+
     private fun configureInitialSubtitleSelection(plan: PlaybackSessionPlan) {
         val targetIndex: Int? = if (hasPreferredSubtitleSelection) {
             preferredSubtitleEmbyIndex?.takeIf { index ->
@@ -648,10 +687,13 @@ class PlaybackController(
             }
         } else {
             when (initialSubtitlePreference) {
-                SubtitlePreference.SERVER_DEFAULT -> plan.defaultSubtitleStream?.embyIndex
+                SubtitlePreference.SERVER_DEFAULT ->
+                    pickSubtitleByLanguageMemory(plan)?.embyIndex
+                        ?: plan.defaultSubtitleStream?.embyIndex
                 SubtitlePreference.OFF -> null
                 else -> pickPreferredLanguageSubtitle(plan)?.embyIndex
                     ?: pickBackupLanguageSubtitle(plan)?.embyIndex
+                    ?: pickSubtitleByLanguageMemory(plan)?.embyIndex
                     ?: plan.defaultSubtitleStream?.embyIndex.takeIf {
                         initialSubtitlePreference != SubtitlePreference.OFF
                     }
@@ -667,10 +709,12 @@ class PlaybackController(
     private fun applyInitialTrackPreferences(plan: PlaybackSessionPlan) {
         val prefs = savedPlaybackPreferences
         var subtitleHandled = false
+        var audioHandled = false
         if (prefs != null) {
             val savedAudio = prefs.audioEmbyIndex
             if (savedAudio != null && plan.audioStreams.any { it.embyIndex == savedAudio }) {
                 pendingAudioEmbyIndex = savedAudio
+                audioHandled = true
             }
             if (prefs.hasSubtitleSelection) {
                 val savedSubtitle = prefs.subtitleEmbyIndex
@@ -689,9 +733,46 @@ class PlaybackController(
                 }
             }
         }
+        if (!audioHandled) {
+            pendingAudioEmbyIndex = TrackSelectionPolicy.pickAudioStream(
+                streams = plan.audioStreams,
+                defaultStream = plan.defaultAudioStream,
+                preference = settingsCache.audioLanguagePreference,
+                rememberedLanguage = trackLanguageMemory.audioLanguage.takeIf {
+                    settingsCache.rememberTrackLanguage
+                },
+                preferEmbedded = settingsCache.preferEmbeddedSubtitles,
+            )?.embyIndex
+        }
         if (!subtitleHandled) {
             configureInitialSubtitleSelection(plan)
         }
+    }
+
+    private fun persistLanguageMemory() {
+        val serverUrl = currentServerUrlForLanguageMemory.ifBlank {
+            _state.value.plan?.serverUrl.orEmpty()
+        }
+        if (currentUserId.isBlank() || serverUrl.isBlank()) return
+        val key = trackLanguageMemoryKey(currentUserId, serverUrl)
+        val stored = StoredPlaybackPreferences(
+            lastAudioLanguage = trackLanguageMemory.audioLanguage,
+            lastSubtitleLanguage = trackLanguageMemory.subtitleLanguage,
+        )
+        scope.launch { runCatching { playbackPreferences.save(key, stored) } }
+    }
+
+    /** One-click switch to mpv for full ASS/SSA styling; reuses plan/position with 0 PlaybackInfo. */
+    fun switchToMpvForAssSubtitle() {
+        val state = _state.value
+        if (state.engineType != PlayerEngineType.MEDIA3) return
+        if (state.isSwitchingEngine || state.isEpisodeSwitching) return
+        if (state.plan == null) return
+        if (!SubtitleSupportPolicy.shouldOfferMpvSwitch(state.engineType, state.selectedSubtitleCodec)) return
+        markUserInteraction()
+        assMpvAutoSwitchUsed = true
+        DiagnosticLog.i(TAG, "Switch Media3 -> MPV for ASS/SSA subtitle")
+        switchToEngineType(PlayerEngineType.MPV, resumePositionMs = null)
     }
 
     private fun pickPreferredLanguageSubtitle(plan: PlaybackSessionPlan): PlaybackStream? =
@@ -1977,6 +2058,28 @@ class PlaybackController(
         syncLiveConfig()
     }
 
+    fun cycleSubtitleColor() {
+        val modes = com.neko.tv.core.settings.SubtitleColorMode.entries
+        val next = modes[(modes.indexOf(settingsCache.subtitleColor) + 1) % modes.size]
+        settingsCache = settingsCache.copy(subtitleColor = next)
+        syncLiveConfig()
+    }
+
+    fun cycleSubtitleOutline() {
+        val modes = com.neko.tv.core.settings.SubtitleOutlineWidth.entries
+        val next = modes[(modes.indexOf(settingsCache.subtitleOutline) + 1) % modes.size]
+        settingsCache = settingsCache.copy(subtitleOutline = next)
+        syncLiveConfig()
+    }
+
+    fun cycleSubtitleBackgroundOpacity() {
+        val steps = listOf(0, 25, 50, 75, 100)
+        val current = settingsCache.subtitleBackgroundOpacityPercent.coerceIn(0, 100)
+        val next = steps.firstOrNull { it > current } ?: steps.first()
+        settingsCache = settingsCache.copy(subtitleBackgroundOpacityPercent = next)
+        syncLiveConfig()
+    }
+
     fun cycleAssOverride() {
         val modes = AssOverrideMode.entries
         val next = modes[(modes.indexOf(settingsCache.assOverride) + 1) % modes.size]
@@ -2079,6 +2182,9 @@ class PlaybackController(
                 subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
                 subtitleDelayTenths = settingsCache.subtitleDelayTenths,
                 assOverride = settingsCache.assOverride.preferenceValue,
+                subtitleColor = settingsCache.subtitleColor.preferenceValue,
+                subtitleBackgroundOpacityPercent = settingsCache.subtitleBackgroundOpacityPercent,
+                subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
                 videoAspect = settingsCache.aspect.preferenceValue,
                 videoZoomPercent = settingsCache.zoomPercent,
                 audioDelayMs = settingsCache.audioDelayMs,
@@ -2359,6 +2465,7 @@ class PlaybackController(
         DiagnosticLog.i(TAG, "Select audio track index=${track.embyIndex} (local)")
         engine?.selectAudioTrack(track)
         _state.update { it.copy(selectedAudioTrack = track) }
+        rememberTrackLanguage(track.language, subtitle = false)
         schedulePreferenceSave()
     }
 
@@ -2371,7 +2478,36 @@ class PlaybackController(
         DiagnosticLog.i(TAG, "Select subtitle index=${track?.embyIndex ?: "off"} (local)")
         engine?.selectSubtitleTrack(track)
         _state.update { it.copy(selectedSubtitleTrack = track) }
+        if (track != null) {
+            rememberTrackLanguage(track.language, subtitle = true)
+            val codec = _state.value.plan?.subtitleStreams
+                ?.firstOrNull { it.embyIndex == track.embyIndex }
+                ?.let { stream ->
+                    stream.format?.takeIf { it.isNotBlank() } ?: stream.codec
+                }
+            if (settingsCache.assMpvSwitchMode == com.neko.tv.core.settings.AssMpvSwitchMode.AUTO &&
+                settingsCache.kernel == KernelPreference.AUTO &&
+                state.engineType == PlayerEngineType.MEDIA3 &&
+                !assMpvAutoSwitchUsed &&
+                SubtitleSupportPolicy.isAssOrSsaCodec(codec)
+            ) {
+                switchToMpvForAssSubtitle()
+            }
+        }
         schedulePreferenceSave()
+    }
+
+    private fun rememberTrackLanguage(language: String?, subtitle: Boolean) {
+        val normalized = TrackSelectionPolicy.normalizeLanguage(language) ?: return
+        val next = if (subtitle) {
+            if (trackLanguageMemory.subtitleLanguage == normalized) return
+            trackLanguageMemory.copy(subtitleLanguage = normalized)
+        } else {
+            if (trackLanguageMemory.audioLanguage == normalized) return
+            trackLanguageMemory.copy(audioLanguage = normalized)
+        }
+        trackLanguageMemory = next
+        persistLanguageMemory()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2528,6 +2664,9 @@ class PlaybackController(
                         subtitlePosition = settingsCache.subtitlePosition.preferenceValue,
                         subtitleDelayTenths = settingsCache.subtitleDelayTenths,
                         assOverride = settingsCache.assOverride.preferenceValue,
+                        subtitleColor = settingsCache.subtitleColor.preferenceValue,
+                        subtitleBackgroundOpacityPercent = settingsCache.subtitleBackgroundOpacityPercent,
+                        subtitleOutline = settingsCache.subtitleOutline.preferenceValue,
                         videoAspect = settingsCache.aspect.preferenceValue,
                         videoZoomPercent = settingsCache.zoomPercent,
                         volumePercent = settingsCache.defaultVolumePercent,

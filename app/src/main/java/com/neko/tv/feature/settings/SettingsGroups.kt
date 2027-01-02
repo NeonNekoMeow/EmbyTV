@@ -5,7 +5,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import com.neko.tv.R
 import com.neko.tv.core.settings.AppSettings
+import com.neko.tv.core.settings.AudioLanguagePreference
 import com.neko.tv.core.settings.KernelPreference
+import com.neko.tv.core.settings.SubtitleColorMode
+import com.neko.tv.core.settings.SubtitleOutlineWidth
+import com.neko.tv.core.settings.SubtitleStyleMode
 import java.util.Locale
 
 /** Kernel badge enum + pure mapping (kept out of composables for tests). */
@@ -494,15 +498,35 @@ private fun rememberAudioGroups(settings: AppSettings): List<SettingsGroup> {
     val channelsDisplay = stringResource(channelsLabelRes(settings.audioOutputChannels))
     val volumeDisplay = stringResource(R.string.settings_value_percent, settings.defaultVolumePercent)
     val delayDisplay = stringResource(R.string.settings_value_ms, settings.audioDelayMs)
+    val audioLanguageDisplay = stringResource(audioLanguageLabelRes(settings.audioLanguagePreference))
     return remember(settings.kernel, settings.audioOutputChannels, settings.media3AudioPassthrough,
         settings.mpvAudioPassthrough, settings.audioOffload, settings.nightMode,
         settings.defaultVolumePercent, settings.audioDelayMs,
-        channelsDisplay, volumeDisplay, delayDisplay,
+        settings.audioLanguagePreference, settings.rememberTrackLanguage,
+        channelsDisplay, volumeDisplay, delayDisplay, audioLanguageDisplay,
     ) {
         listOf(
             SettingsGroup(
                 titleRes = R.string.settings_group_audio_output,
                 rows = listOf(
+                    SettingsRow.Select(
+                        key = "audio/language",
+                        titleRes = R.string.settings_audio_lang_title,
+                        options = listOf(
+                            SettingsOption("auto", R.string.settings_audio_lang_auto),
+                            SettingsOption("prefer_chinese", R.string.settings_audio_lang_zh),
+                            SettingsOption("prefer_zh_hant", R.string.settings_audio_lang_zh_hant),
+                            SettingsOption("prefer_en", R.string.settings_audio_lang_en),
+                            SettingsOption("prefer_ja", R.string.settings_audio_lang_ja),
+                        ),
+                        selectedValue = settings.audioLanguagePreference.preferenceValue,
+                        displayValue = audioLanguageDisplay,
+                    ),
+                    SettingsRow.Toggle(
+                        key = "audio/remember_track_language",
+                        titleRes = R.string.settings_remember_track_language_title,
+                        checked = settings.rememberTrackLanguage,
+                    ),
                     SettingsRow.Select(
                         key = "audio/channels",
                         titleRes = R.string.settings_channels_title,
@@ -577,12 +601,17 @@ private fun rememberSubtitleGroups(settings: AppSettings): List<SettingsGroup> {
         R.string.settings_value_delay_signed,
         String.format(Locale.US, "%+.1f", settings.subtitleDelayTenths / 10.0),
     )
+    val colorDisplay = stringResource(subtitleColorLabelRes(settings.subtitleColor))
+    val bgOpacityDisplay = stringResource(R.string.settings_value_percent, settings.subtitleBackgroundOpacityPercent)
+    val outlineDisplay = stringResource(subtitleOutlineLabelRes(settings.subtitleOutline))
+    val assMpvDisplay = stringResource(assMpvSwitchLabelRes(settings.assMpvSwitchMode))
     return remember(settings.subtitlePreference, settings.subtitleLangBackup,
         settings.showForcedSubtitles, settings.preferEmbeddedSubtitles, settings.subtitleStyle,
         settings.subtitleSizePercent, settings.subtitlePosition, settings.assOverride,
-        settings.subtitleDelayTenths,
+        settings.subtitleDelayTenths, settings.subtitleColor, settings.subtitleBackgroundOpacityPercent,
+        settings.subtitleOutline, settings.assMpvSwitchMode,
         langDisplay, backupDisplay, styleDisplay, sizeDisplay, positionDisplay, assDisplay,
-        delayDisplay,
+        delayDisplay, colorDisplay, bgOpacityDisplay, outlineDisplay, assMpvDisplay,
     ) {
         listOf(
             SettingsGroup(
@@ -636,9 +665,46 @@ private fun rememberSubtitleGroups(settings: AppSettings): List<SettingsGroup> {
                             SettingsOption("outline", R.string.settings_style_outline),
                             SettingsOption("translucent_bg", R.string.settings_style_bg),
                             SettingsOption("pure_white", R.string.settings_style_white),
+                            SettingsOption("custom", R.string.settings_style_custom),
                         ),
                         selectedValue = settings.subtitleStyle.preferenceValue,
                         displayValue = styleDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "subtitle/color",
+                        titleRes = R.string.settings_sub_color_title,
+                        options = listOf(
+                            SettingsOption("white", R.string.settings_sub_color_white),
+                            SettingsOption("yellow", R.string.settings_sub_color_yellow),
+                            SettingsOption("cyan", R.string.settings_sub_color_cyan),
+                            SettingsOption("green", R.string.settings_sub_color_green),
+                        ),
+                        selectedValue = settings.subtitleColor.preferenceValue,
+                        displayValue = colorDisplay,
+                        isEnabled = settings.subtitleStyle == SubtitleStyleMode.CUSTOM,
+                    ),
+                    SettingsRow.Slider(
+                        key = "subtitle/bg_opacity_slider",
+                        titleRes = R.string.settings_sub_bg_opacity_title,
+                        min = 0,
+                        max = 100,
+                        current = settings.subtitleBackgroundOpacityPercent,
+                        displayValue = bgOpacityDisplay,
+                        step = 25,
+                        isEnabled = settings.subtitleStyle == SubtitleStyleMode.CUSTOM,
+                    ),
+                    SettingsRow.Select(
+                        key = "subtitle/outline",
+                        titleRes = R.string.settings_sub_outline_title,
+                        options = listOf(
+                            SettingsOption("none", R.string.settings_sub_outline_none),
+                            SettingsOption("thin", R.string.settings_sub_outline_thin),
+                            SettingsOption("medium", R.string.settings_sub_outline_medium),
+                            SettingsOption("thick", R.string.settings_sub_outline_thick),
+                        ),
+                        selectedValue = settings.subtitleOutline.preferenceValue,
+                        displayValue = outlineDisplay,
+                        isEnabled = settings.subtitleStyle == SubtitleStyleMode.CUSTOM,
                     ),
                     SettingsRow.Slider(
                         key = "subtitle/size_slider",
@@ -669,6 +735,16 @@ private fun rememberSubtitleGroups(settings: AppSettings): List<SettingsGroup> {
                         ),
                         selectedValue = settings.assOverride.preferenceValue,
                         displayValue = assDisplay,
+                    ),
+                    SettingsRow.Select(
+                        key = "subtitle/ass_mpv_switch",
+                        titleRes = R.string.settings_sub_ass_mpv_title,
+                        options = listOf(
+                            SettingsOption("manual", R.string.settings_ass_mpv_manual),
+                            SettingsOption("auto", R.string.settings_ass_mpv_auto),
+                        ),
+                        selectedValue = settings.assMpvSwitchMode.preferenceValue,
+                        displayValue = assMpvDisplay,
                     ),
                     SettingsRow.Slider(
                         key = "subtitle/delay_slider",

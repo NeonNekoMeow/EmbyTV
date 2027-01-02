@@ -275,7 +275,22 @@ private fun playerSubtitleStyleLabelRes(pref: String): Int = when (pref) {
     "outline" -> R.string.settings_style_outline
     "translucent_bg" -> R.string.settings_style_bg
     "pure_white" -> R.string.settings_style_white
+    "custom" -> R.string.settings_style_custom
     else -> R.string.settings_style_default
+}
+
+private fun playerSubtitleColorLabelRes(pref: String): Int = when (pref) {
+    "yellow" -> R.string.settings_sub_color_yellow
+    "cyan" -> R.string.settings_sub_color_cyan
+    "green" -> R.string.settings_sub_color_green
+    else -> R.string.settings_sub_color_white
+}
+
+private fun playerSubtitleOutlineLabelRes(pref: String): Int = when (pref) {
+    "none" -> R.string.settings_sub_outline_none
+    "thin" -> R.string.settings_sub_outline_thin
+    "thick" -> R.string.settings_sub_outline_thick
+    else -> R.string.settings_sub_outline_medium
 }
 
 private fun playerAssOverrideLabelRes(pref: String): Int = when (pref) {
@@ -1268,6 +1283,10 @@ private fun PlayerSidePanelContent(
                             stepperKind != null -> stepperTitleRes(stepperKind)
                             key == "sub:position" -> R.string.player_sub_position
                             key == "sub:style" -> R.string.player_sub_style
+                            key == "sub:color" -> R.string.player_sub_color
+                            key == "sub:bg_opacity" -> R.string.player_sub_bg_opacity
+                            key == "sub:outline" -> R.string.player_sub_outline
+                            key == "sub:mpv_switch" -> R.string.player_sub_mpv_switch
                             key == "sub:online" -> R.string.player_sub_online_search
                             else -> R.string.player_sub_ass
                         }
@@ -1279,6 +1298,17 @@ private fun PlayerSidePanelContent(
                             key == "sub:style" -> context.getString(
                                 playerSubtitleStyleLabelRes(uiState.subtitleStyle),
                             )
+                            key == "sub:color" -> context.getString(
+                                playerSubtitleColorLabelRes(uiState.subtitleColor),
+                            )
+                            key == "sub:bg_opacity" -> context.getString(
+                                R.string.player_value_percent,
+                                uiState.subtitleBackgroundOpacityPercent,
+                            )
+                            key == "sub:outline" -> context.getString(
+                                playerSubtitleOutlineLabelRes(uiState.subtitleOutline),
+                            )
+                            key == "sub:mpv_switch" -> null
                             key == "sub:online" -> context.getString(R.string.player_sub_online_provider)
                             else -> context.getString(playerAssOverrideLabelRes(uiState.assOverride))
                         }

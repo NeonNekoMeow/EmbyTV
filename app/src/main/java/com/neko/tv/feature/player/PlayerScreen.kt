@@ -574,7 +574,15 @@ fun PlayerScreen(
                     }
                     "sub:position" -> viewModel.toggleSubtitlePosition()
                     "sub:style" -> viewModel.cycleSubtitleStyle()
+                    "sub:color" -> viewModel.cycleSubtitleColor()
+                    "sub:bg_opacity" -> viewModel.cycleSubtitleBackgroundOpacity()
+                    "sub:outline" -> viewModel.cycleSubtitleOutline()
                     "sub:ass" -> viewModel.cycleAssOverride()
+                    "sub:mpv_switch" -> {
+                        viewModel.closeMenu()
+                        viewModel.switchToMpvForAssSubtitle()
+                        showToast(context.getString(R.string.player_toast_switch_mpv_ass))
+                    }
                     "sub:online" -> viewModel.openSubtitleSearch()
                 }
             }
@@ -1463,7 +1471,12 @@ private fun PlayerSubtitleOverlay(
             }
         },
         update = { view ->
-            val spec = EngineConfigMappers.media3CaptionStyleSpec(styleMode)
+            val spec = EngineConfigMappers.media3CaptionStyleSpec(
+                mode = styleMode,
+                color = com.neko.tv.core.settings.SubtitleColorMode.fromPreference(uiState.subtitleColor),
+                backgroundOpacityPercent = uiState.subtitleBackgroundOpacityPercent,
+                outline = com.neko.tv.core.settings.SubtitleOutlineWidth.fromPreference(uiState.subtitleOutline),
+            )
             view.setStyle(
                 CaptionStyleCompat(
                     spec.foregroundArgb,

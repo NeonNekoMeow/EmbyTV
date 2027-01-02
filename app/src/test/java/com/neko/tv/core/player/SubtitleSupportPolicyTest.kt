@@ -59,4 +59,13 @@ class SubtitleSupportPolicyTest {
         assertFalse(SubtitleSupportPolicy.containsAssOrSsa(listOf(stream("subrip"))))
         assertTrue(SubtitleSupportPolicy.containsAssOrSsa(listOf(stream("ssa"))))
     }
+
+    @Test
+    fun mpvSwitchOffer_requiresMedia3AndSelectedAssOrSsa() {
+        assertTrue(SubtitleSupportPolicy.shouldOfferMpvSwitch(PlayerEngineType.MEDIA3, "ass"))
+        assertTrue(SubtitleSupportPolicy.shouldOfferMpvSwitch(PlayerEngineType.MEDIA3, "SSA"))
+        assertFalse(SubtitleSupportPolicy.shouldOfferMpvSwitch(PlayerEngineType.MEDIA3, "srt"))
+        assertFalse(SubtitleSupportPolicy.shouldOfferMpvSwitch(PlayerEngineType.MEDIA3, null))
+        assertFalse(SubtitleSupportPolicy.shouldOfferMpvSwitch(PlayerEngineType.MPV, "ass"))
+    }
 }

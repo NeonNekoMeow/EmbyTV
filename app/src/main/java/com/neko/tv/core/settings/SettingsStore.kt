@@ -172,6 +172,14 @@ object SettingsPreferencesMapping {
         nextEpisodeCountdownSeconds = PlaybackQoSSettings.validNextEpisodeCountdownSeconds(
             prefs[Keys.NEXT_EPISODE_COUNTDOWN_SECONDS],
         ),
+        audioLanguagePreference = AudioLanguagePreference.fromPreference(
+            prefs[Keys.AUDIO_LANGUAGE_PREFERENCE],
+        ),
+        rememberTrackLanguage = prefs[Keys.REMEMBER_TRACK_LANGUAGE] ?: true,
+        assMpvSwitchMode = AssMpvSwitchMode.fromPreference(prefs[Keys.ASS_MPV_SWITCH_MODE]),
+        subtitleColor = SubtitleColorMode.fromPreference(prefs[Keys.SUBTITLE_COLOR]),
+        subtitleBackgroundOpacityPercent = (prefs[Keys.SUBTITLE_BACKGROUND_OPACITY] ?: 0).coerceIn(0, 100),
+        subtitleOutline = SubtitleOutlineWidth.fromPreference(prefs[Keys.SUBTITLE_OUTLINE]),
     )
 
     /** Writes [settings] into [prefs]; used by PreferencesSettingsStore inside one edit block. */
@@ -235,6 +243,12 @@ object SettingsPreferencesMapping {
             prefs[Keys.NEXT_EPISODE_COUNTDOWN_SECONDS] = PlaybackQoSSettings.validNextEpisodeCountdownSeconds(
                 nextEpisodeCountdownSeconds,
             )
+            prefs[Keys.AUDIO_LANGUAGE_PREFERENCE] = audioLanguagePreference.preferenceValue
+            prefs[Keys.REMEMBER_TRACK_LANGUAGE] = rememberTrackLanguage
+            prefs[Keys.ASS_MPV_SWITCH_MODE] = assMpvSwitchMode.preferenceValue
+            prefs[Keys.SUBTITLE_COLOR] = subtitleColor.preferenceValue
+            prefs[Keys.SUBTITLE_BACKGROUND_OPACITY] = subtitleBackgroundOpacityPercent.coerceIn(0, 100)
+            prefs[Keys.SUBTITLE_OUTLINE] = subtitleOutline.preferenceValue
         }
     }
 
@@ -293,6 +307,12 @@ object SettingsPreferencesMapping {
         val RESUME_REWIND_SECONDS = intPreferencesKey("resume_rewind_seconds")
         val PASSOUT_PROTECTION_MINUTES = intPreferencesKey("passout_protection_minutes")
         val NEXT_EPISODE_COUNTDOWN_SECONDS = intPreferencesKey("next_episode_countdown_seconds")
+        val AUDIO_LANGUAGE_PREFERENCE = stringPreferencesKey("audio_language_preference")
+        val REMEMBER_TRACK_LANGUAGE = booleanPreferencesKey("remember_track_language")
+        val ASS_MPV_SWITCH_MODE = stringPreferencesKey("ass_mpv_switch_mode")
+        val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
+        val SUBTITLE_BACKGROUND_OPACITY = intPreferencesKey("subtitle_background_opacity")
+        val SUBTITLE_OUTLINE = stringPreferencesKey("subtitle_outline")
     }
 }
 

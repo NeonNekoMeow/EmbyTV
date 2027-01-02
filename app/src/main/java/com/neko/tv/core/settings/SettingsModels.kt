@@ -35,6 +35,32 @@ enum class SubtitlePreference(val preferenceValue: String) {
     }
 }
 
+/** Preferred audio track language when a new playback session starts. */
+enum class AudioLanguagePreference(val preferenceValue: String) {
+    AUTO("auto"),
+    PREFER_CHINESE("prefer_chinese"),
+    PREFER_ZH_HANT("prefer_zh_hant"),
+    PREFER_ENGLISH("prefer_en"),
+    PREFER_JAPANESE("prefer_ja");
+
+    companion object {
+        fun fromPreference(value: String?): AudioLanguagePreference =
+            entries.firstOrNull { it.preferenceValue.equals(value, ignoreCase = true) }
+                ?: AUTO
+    }
+}
+
+/** Behavior when a selected subtitle is ASS/SSA on the Media3 kernel. */
+enum class AssMpvSwitchMode(val preferenceValue: String) {
+    MANUAL("manual"),
+    AUTO("auto");
+
+    companion object {
+        fun fromPreference(value: String?): AssMpvSwitchMode =
+            entries.firstOrNull { it.preferenceValue == value } ?: MANUAL
+    }
+}
+
 /** Preferred playback kernel. AUTO maps to Media3 first with a one-shot mpv fallback. */
 enum class KernelPreference(val preferenceValue: String) {
     AUTO("auto"),
@@ -144,11 +170,38 @@ enum class SubtitleStyleMode(val preferenceValue: String) {
     DEFAULT("default"),
     OUTLINE("outline"),
     TRANSLUCENT_BG("translucent_bg"),
-    PURE_WHITE("pure_white");
+    PURE_WHITE("pure_white"),
+    CUSTOM("custom");
 
     companion object {
         fun fromPreference(value: String?): SubtitleStyleMode =
             entries.firstOrNull { it.preferenceValue == value } ?: DEFAULT
+    }
+}
+
+/** Custom subtitle foreground color (used when [SubtitleStyleMode.CUSTOM] is active). */
+enum class SubtitleColorMode(val preferenceValue: String) {
+    WHITE("white"),
+    YELLOW("yellow"),
+    CYAN("cyan"),
+    GREEN("green");
+
+    companion object {
+        fun fromPreference(value: String?): SubtitleColorMode =
+            entries.firstOrNull { it.preferenceValue == value } ?: WHITE
+    }
+}
+
+/** Custom subtitle outline thickness (used when [SubtitleStyleMode.CUSTOM] is active). */
+enum class SubtitleOutlineWidth(val preferenceValue: String, val mpvBorderSize: Float) {
+    NONE("none", 0f),
+    THIN("thin", 1.5f),
+    MEDIUM("medium", 2.5f),
+    THICK("thick", 3.5f);
+
+    companion object {
+        fun fromPreference(value: String?): SubtitleOutlineWidth =
+            entries.firstOrNull { it.preferenceValue == value } ?: MEDIUM
     }
 }
 
@@ -368,6 +421,13 @@ data class AppSettings(
     val resumeRewindSeconds: Int = 0,
     val passoutProtectionMinutes: Int = 0,
     val nextEpisodeCountdownSeconds: Int = 10,
+    // Track language preference/memory, ASS→mpv switching and custom subtitle appearance.
+    val audioLanguagePreference: AudioLanguagePreference = AudioLanguagePreference.AUTO,
+    val rememberTrackLanguage: Boolean = true,
+    val assMpvSwitchMode: AssMpvSwitchMode = AssMpvSwitchMode.MANUAL,
+    val subtitleColor: SubtitleColorMode = SubtitleColorMode.WHITE,
+    val subtitleBackgroundOpacityPercent: Int = 0,
+    val subtitleOutline: SubtitleOutlineWidth = SubtitleOutlineWidth.MEDIUM,
 ) {
     val maxStreamingBitrate: Long get() = playbackQuality.bitrate
 }

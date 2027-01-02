@@ -56,13 +56,16 @@ data class StoredPlaybackPreferences(
     val media3AudioPassthrough: Boolean? = null,
     val mpvAudioPassthrough: Boolean? = null,
     val nightMode: Boolean? = null,
+    /** Last manually chosen track languages for this user/server (normalized tags only). */
+    val lastAudioLanguage: String? = null,
+    val lastSubtitleLanguage: String? = null,
 ) {
     val isEmpty: Boolean
         get() = audioEmbyIndex == null && !hasSubtitleSelection && playbackSpeed == null &&
             aspect == null && zoomPercent == null && resizeMode == null && resolution == null &&
             hwDec == null && bufferStrategy == null && mpvTonemap == null && mpvScale == null &&
             audioChannels == null && media3AudioPassthrough == null && mpvAudioPassthrough == null &&
-            nightMode == null
+            nightMode == null && lastAudioLanguage == null && lastSubtitleLanguage == null
 
     /** Merges stored picture/quality fields over the global settings snapshot for this session. */
     fun applyToSettings(base: AppSettings): AppSettings = base.copy(
@@ -98,6 +101,12 @@ fun playbackPreferenceKey(
     } else {
         "v1|$owner|item:$itemId"
     }
+}
+
+/** Stable user/server scope key for the remembered audio/subtitle language pair. */
+fun trackLanguageMemoryKey(userId: String, serverUrl: String): String {
+    val owner = "$userId|${serverUrl.trim().trimEnd('/')}"
+    return "v1|$owner|language-memory"
 }
 
 interface PlaybackPreferenceStore {

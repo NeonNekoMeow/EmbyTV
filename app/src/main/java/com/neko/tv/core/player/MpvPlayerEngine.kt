@@ -1093,6 +1093,19 @@ class MpvPlayerEngine(
                 setPropertyStringChecked(b, "sub-color", "#FFFFFFFF")
                 setPropertyStringChecked(b, "sub-shadow-offset", "0")
             }
+            com.neko.tv.core.settings.SubtitleStyleMode.CUSTOM -> {
+                val appearance = SubtitleAppearanceMapper.resolve(
+                    styleMode = com.neko.tv.core.settings.SubtitleStyleMode.CUSTOM,
+                    color = config.subtitleColor,
+                    backgroundOpacityPercent = config.subtitleBackgroundOpacityPercent,
+                    outline = config.subtitleOutline,
+                )
+                setPropertyStringChecked(b, "sub-border-size", SubtitleAppearanceMapper.mpvBorderSize(appearance.outlineWidth))
+                setPropertyStringChecked(b, "sub-border-color", SubtitleAppearanceMapper.mpvBackgroundHex(appearance.outlineArgb))
+                setPropertyStringChecked(b, "sub-back-color", SubtitleAppearanceMapper.mpvBackgroundHex(appearance.backgroundArgb))
+                setPropertyStringChecked(b, "sub-color", SubtitleAppearanceMapper.mpvBackgroundHex(appearance.foregroundArgb))
+                setPropertyStringChecked(b, "sub-shadow-offset", SubtitleAppearanceMapper.mpvBorderSize(appearance.shadowOffset))
+            }
         }
     }
 

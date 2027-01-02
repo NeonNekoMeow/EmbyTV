@@ -44,6 +44,11 @@ data class EnginePlaybackConfig(
     val assOverride: com.neko.tv.core.settings.AssOverrideMode =
         com.neko.tv.core.settings.AssOverrideMode.NO_OVERRIDE,
     val subtitleDelayTenths: Int = 0,
+    val subtitleColor: com.neko.tv.core.settings.SubtitleColorMode =
+        com.neko.tv.core.settings.SubtitleColorMode.WHITE,
+    val subtitleBackgroundOpacityPercent: Int = 0,
+    val subtitleOutline: com.neko.tv.core.settings.SubtitleOutlineWidth =
+        com.neko.tv.core.settings.SubtitleOutlineWidth.MEDIUM,
     val aspect: AspectSetting = AspectSetting.AUTO,
     val zoomPercent: Int = 100,
     val refreshRateMode: RefreshRateMode = RefreshRateMode.MATCH_SOURCE,
@@ -87,6 +92,9 @@ data class EnginePlaybackConfig(
                 preferEmbeddedSubtitles = settings.preferEmbeddedSubtitles,
                 assOverride = settings.assOverride,
                 subtitleDelayTenths = settings.subtitleDelayTenths,
+                subtitleColor = settings.subtitleColor,
+                subtitleBackgroundOpacityPercent = settings.subtitleBackgroundOpacityPercent,
+                subtitleOutline = settings.subtitleOutline,
                 aspect = settings.aspect,
                 zoomPercent = settings.zoomPercent,
                 refreshRateMode = settings.refreshRateMode,
@@ -163,13 +171,14 @@ object EngineConfigMappers {
         androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
 
     /** Media3 subtitle caption style mapping input (pure, testable). */
-    enum class Media3CaptionStyle { DEFAULT, OUTLINE, TRANSLUCENT_BG, PURE_WHITE }
+    enum class Media3CaptionStyle { DEFAULT, OUTLINE, TRANSLUCENT_BG, PURE_WHITE, CUSTOM }
 
     fun media3CaptionStyle(mode: SubtitleStyleMode): Media3CaptionStyle = when (mode) {
         SubtitleStyleMode.DEFAULT -> Media3CaptionStyle.DEFAULT
         SubtitleStyleMode.OUTLINE -> Media3CaptionStyle.OUTLINE
         SubtitleStyleMode.TRANSLUCENT_BG -> Media3CaptionStyle.TRANSLUCENT_BG
         SubtitleStyleMode.PURE_WHITE -> Media3CaptionStyle.PURE_WHITE
+        SubtitleStyleMode.CUSTOM -> Media3CaptionStyle.CUSTOM
     }
 
     /**
@@ -184,7 +193,14 @@ object EngineConfigMappers {
         val edgeColorArgb: Int,
     )
 
-    fun media3CaptionStyleSpec(mode: SubtitleStyleMode): Media3CaptionStyleSpec = when (mode) {
+    fun media3CaptionStyleSpec(
+        mode: SubtitleStyleMode,
+        color: com.neko.tv.core.settings.SubtitleColorMode =
+            com.neko.tv.core.settings.SubtitleColorMode.WHITE,
+        backgroundOpacityPercent: Int = 0,
+        outline: com.neko.tv.core.settings.SubtitleOutlineWidth =
+            com.neko.tv.core.settings.SubtitleOutlineWidth.MEDIUM,
+    ): Media3CaptionStyleSpec = when (mode) {
         SubtitleStyleMode.DEFAULT -> Media3CaptionStyleSpec(
             foregroundArgb = 0xFFFFFFFF.toInt(),
             backgroundArgb = 0x00000000,
@@ -213,6 +229,21 @@ object EngineConfigMappers {
             edgeType = 0,
             edgeColorArgb = 0xFF000000.toInt(),
         )
+        SubtitleStyleMode.CUSTOM -> {
+            val appearance = SubtitleAppearanceMapper.resolve(
+                styleMode = SubtitleStyleMode.CUSTOM,
+                color = color,
+                backgroundOpacityPercent = backgroundOpacityPercent,
+                outline = outline,
+            )
+            Media3CaptionStyleSpec(
+                foregroundArgb = appearance.foregroundArgb,
+                backgroundArgb = appearance.backgroundArgb,
+                windowArgb = appearance.backgroundArgb,
+                edgeType = appearance.edgeType,
+                edgeColorArgb = appearance.outlineArgb,
+            )
+        }
     }
 
     /** Fractional text size for SubtitleView; 100% -> 1.0 (clamped to 80..200%). */
